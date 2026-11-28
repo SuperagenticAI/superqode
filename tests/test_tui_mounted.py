@@ -3523,7 +3523,7 @@ async def test_reviewed_deepagents_code_recipe_can_install_and_connect(monkeypat
         await _settle(pilot)
         rendered = "\n".join(line.text for line in log.lines)
         assert "Install it for me" in rendered
-        assert "uv tool install deepagents-code" in rendered
+        assert "uv tool install --python 3.13 deepagents-code" in rendered
         assert "MIT" in rendered
 
         app._apply_agent_install_choice(
