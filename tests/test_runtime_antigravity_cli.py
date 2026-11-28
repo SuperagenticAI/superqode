@@ -408,3 +408,123 @@ def test_resume_thread_updates_conversation_id(monkeypatch, tmp_path):
         "--conversation",
         "conv-99",
     ]
+
+
+def test_agy_1_5_flags_and_slash_catalog(monkeypatch, tmp_path):
+    monkeypatch.setattr("shutil.which", lambda _name: "/tmp/agy")
+    extra_dir = tmp_path / "extra"
+    extra_dir.mkdir()
+    runtime = AntigravityCLIRuntime(
+        config=AgentConfig(
+            provider="google", model="gemini-4-neon-high", working_directory=tmp_path
+        )
+    )
+    runtime.set_mode("plan")
+    runtime.set_sandbox("off")
+    runtime.add_workspace_dir(str(extra_dir))
+    runtime.set_remote_agent("on")
+    runtime.set_remote_control("on")
+    runtime.set_settings('{"telemetry":false}')
+    runtime.set_json_schema('{"type":"object"}')
+    runtime.set_print_timeout("30m")
+    runtime.set_disable_slash_commands(True)
+
+    cmd = runtime._command("/goal ship it")
+    assert "--sandbox" not in cmd
+    assert "--new-project" not in cmd  # remote-agent opens default remote project
+    assert cmd[cmd.index("--mode") + 1] == "plan"
+    assert cmd[cmd.index("--add-dir") + 1] == str(extra_dir.resolve())
+    assert "--remote-agent" in cmd
+    assert "--remote-control" in cmd
+    assert cmd[cmd.index("--settings") + 1] == '{"telemetry":false}'
+    assert cmd[cmd.index("--json-schema") + 1] == '{"type":"object"}'
+    assert cmd[cmd.index("--print-timeout") + 1] == "30m"
+    assert "--disable-slash-commands" in cmd
+
+    runtime.continue_conversation(True)
+    cmd_continue = runtime._command("next")
+    assert "--continue" in cmd_continue
+    assert "--conversation" not in cmd_continue
+
+    names = {item["name"] for item in runtime.available_commands}
+    assert {
+        "goal",
+        "swarm",
+        "schedule",
+        "plan",
+        "boost",
+        "btw",
+        "compact",
+        "rewind",
+        "usage",
+    } <= names
+
+
+def test_parse_stream_handles_slash_command_json_and_auxiliary_steps(monkeypatch, tmp_path):
+    monkeypatch.setattr("shutil.which", lambda _name: "/tmp/agy")
+    runtime = AntigravityCLIRuntime(
+        config=AgentConfig(provider="google", model="", working_directory=tmp_path)
+    )
+    state = {
+        "emitted_request": False,
+        "saw_text_delta": False,
+        "seen_tools": set(),
+        "completed": False,
+        "usage": {},
+    }
+    events, terminal = runtime._parse_stream_line(
+        '{"command":{"text":"Quota: 95% remaining"}}', state
+    )
+    assert terminal is True
+    assert [e.type for e in events] == ["model_delta", "turn_complete", "model_result"]
+    assert "95%" in events[0].data["text"]
+
+    art_events, art_term = runtime._parse_stream_line(
+        '{"event":"step_update","step_update":{"step_index":4,"state":"DONE","step_type":"artifact","path":"/tmp/plan.md","title":"Plan"}}',
+        state,
+    )
+    assert art_term is False
+    assert art_events[0].type == "artifact"
+    assert art_events[0].data["path"] == "/tmp/plan.md"
+
+    sub_events, sub_term = runtime._parse_stream_line(
+        '{"event":"step_update","step_update":{"step_index":5,"state":"ACTIVE","step_type":"swarm","title":"worker-1","summary":"editing tests"}}',
+        state,
+    )
+    assert sub_term is False
+    assert sub_events[0].type == "subagent_update"
+    assert sub_events[0].data["kind"] == "swarm"
+
+
+@pytest.mark.asyncio
+async def test_cli_local_slash_commands_route_to_oneshot_json(monkeypatch, tmp_path):
+    monkeypatch.setattr("shutil.which", lambda _name: "/tmp/agy")
+    runtime = AntigravityCLIRuntime(
+        config=AgentConfig(
+            provider="google", model="gemini-4-neon-low", working_directory=tmp_path
+        ),
+        persistent=True,
+    )
+    runtime._checked_version = True
+    runtime._cli_version = (1, 5, 19)
+
+    captured = []
+
+    class FakeProc:
+        returncode = 0
+
+        async def communicate(self):
+            return (
+                b'{"status":"SUCCESS","response":"Gemini Models\\tWeekly\\t25%","command":{"name":"usage","data":{"groups":[]}}}',
+                b"",
+            )
+
+    async def fake_exec(*args, **_kwargs):
+        captured.append(list(args))
+        return FakeProc()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    events = [e async for e in runtime.run_harness_events("/usage")]
+    assert captured[0][-4:] == ["--output-format", "json", "--print", "/usage"]
+    assert any(e.type == "model_delta" and "25%" in e.data["text"] for e in events)
+    assert any(e.type == "turn_complete" and e.data["status"] == "completed" for e in events)

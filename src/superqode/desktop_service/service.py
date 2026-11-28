@@ -2275,6 +2275,99 @@ class DesktopService:
                 ("recovery-ack:" + params["project"], json.dumps(time.time())),
             )
             return {"ok": True}
+        if method in {
+            "vendor.quota",
+            "vendor.action.start",
+            "vendor.permissions.get",
+            "vendor.permissions.update",
+        }:
+            vendor = str(params.get("vendor") or "").strip().lower()
+            project_id = str(params.get("project") or "")
+            root = self.project(project_id) if project_id else Path.cwd()
+            if method == "vendor.quota":
+                from superqode.runtime.vendor_hub import fetch_vendor_quota
+
+                return self.authentication.start(lambda _status: fetch_vendor_quota(vendor, root))
+            if method == "vendor.action.start":
+                from superqode.runtime.vendor_hub import run_vendor_action
+
+                category = str(params.get("category") or "")
+                action = str(params.get("action") or "")
+                raw_args = params.get("arguments") or []
+                if not isinstance(raw_args, list):
+                    raise ValueError("arguments must be a list of strings")
+                return self.authentication.start(
+                    lambda _status: run_vendor_action(vendor, root, category, action, raw_args)
+                )
+            from superqode.runtime.vendor_permissions import (
+                read_vendor_permissions,
+                update_vendor_permissions,
+            )
+
+            scope = str(params.get("scope") or "global")
+            if method == "vendor.permissions.get":
+                return read_vendor_permissions(
+                    vendor, workspace=root if project_id else None, scope=scope
+                )
+            changes = params.get("changes")
+            if not isinstance(changes, dict):
+                raise ValueError("changes must be an object")
+            return update_vendor_permissions(
+                vendor, changes, workspace=root if project_id else None, scope=scope
+            )
+        if method in {
+            "antigravity.quota",
+            "antigravity.artifacts.list",
+            "antigravity.artifacts.read",
+            "antigravity.conversations.list",
+            "antigravity.action.start",
+        }:
+            from superqode.runtime.antigravity_hub import (
+                fetch_antigravity_quota,
+                list_antigravity_artifacts,
+                list_antigravity_conversations,
+                read_antigravity_artifact,
+                run_antigravity_action,
+            )
+
+            project_id = str(params.get("project") or "")
+            root = self.project(project_id) if project_id else Path.cwd()
+            if method == "antigravity.artifacts.list":
+                return list_antigravity_artifacts(
+                    conversation_id=str(params.get("conversation_id") or "") or None,
+                    limit=int(params.get("limit") or 50),
+                )
+            if method == "antigravity.artifacts.read":
+                return read_antigravity_artifact(str(params.get("relative_path") or ""))
+            if method == "antigravity.quota":
+                return self.authentication.start(lambda _status: fetch_antigravity_quota(root))
+            if method == "antigravity.conversations.list":
+                return self.authentication.start(
+                    lambda _status: list_antigravity_conversations(root)
+                )
+            category = str(params.get("category") or "")
+            action = str(params.get("action") or "")
+            raw_args = params.get("arguments") or []
+            if not isinstance(raw_args, list):
+                raise ValueError("arguments must be a list of strings")
+            return self.authentication.start(
+                lambda _status: run_antigravity_action(root, category, action, raw_args)
+            )
+        if method in {"antigravity.permissions.get", "antigravity.permissions.update"}:
+            from superqode.runtime.antigravity_permissions import (
+                read_antigravity_permissions,
+                update_antigravity_permissions,
+            )
+
+            project_id = str(params.get("project") or "")
+            root = self.project(project_id) if project_id else None
+            scope = str(params.get("scope") or "global")
+            if method == "antigravity.permissions.get":
+                return read_antigravity_permissions(workspace=root, scope=scope)
+            changes = params.get("changes")
+            if not isinstance(changes, dict):
+                raise ValueError("changes must be an object")
+            return update_antigravity_permissions(changes, workspace=root, scope=scope)
         if method in {"connect.controls", "connect.command.start", "connect.cli.arguments"}:
             from .connect_workflow import profile_route
             from .connection_controls import cli_plan, command_catalog, run_command, vendor_help

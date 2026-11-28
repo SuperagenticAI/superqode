@@ -140,10 +140,63 @@ def _probe_antigravity_cli(*, timeout: float) -> AntigravityCLIStatus:
     return AntigravityCLIStatus(binary=binary, version_text=text, version=version)
 
 
+def parse_agy_agents(output: str) -> list[dict[str, str]]:
+    """Parse ``agy agents`` tabular or bullet output into structured rows."""
+    agents: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw_line in output.splitlines():
+        line = raw_line.rsplit("\r", 1)[-1].strip()
+        if not line or line.startswith(("#", "-", "─", "=")):
+            continue
+        if line.startswith(("*", "•", "- ")):
+            line = line.lstrip("*•- ").strip()
+        if "\t" in line:
+            identity, _, description = line.partition("\t")
+        else:
+            parts = re.split(r"\s{2,}", line, maxsplit=1)
+            identity = parts[0]
+            description = parts[1] if len(parts) > 1 else ""
+        if (
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", identity)
+            and identity.lower()
+            not in {"agent", "agents", "available", "name", "builtin", "custom"}
+            and identity not in seen
+        ):
+            seen.add(identity)
+            agents.append({"id": identity, "name": identity, "description": description.strip()})
+    return agents
+
+
+def parse_agy_conversations(output: str) -> list[dict[str, str]]:
+    """Parse ``agy conversations list`` rows into IDs and summaries."""
+    rows: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw_line in output.splitlines():
+        line = raw_line.rsplit("\r", 1)[-1].strip()
+        if not line or line.startswith(("#", "-", "─", "=")):
+            continue
+        if "\t" in line:
+            identity, _, summary = line.partition("\t")
+        else:
+            parts = re.split(r"\s{2,}", line, maxsplit=1)
+            identity = parts[0]
+            summary = parts[1] if len(parts) > 1 else ""
+        if (
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{5,}", identity)
+            and identity.lower() not in {"conversation", "conversations", "total", "id"}
+            and identity not in seen
+        ):
+            seen.add(identity)
+            rows.append({"id": identity, "summary": summary.strip()})
+    return rows
+
+
 __all__ = [
     "AntigravityCLIStatus",
     "MINIMUM_ANTIGRAVITY_CLI_VERSION",
     "clear_antigravity_cli_cache",
+    "parse_agy_agents",
+    "parse_agy_conversations",
     "parse_agy_models",
     "probe_antigravity_cli",
     "version_tuple",

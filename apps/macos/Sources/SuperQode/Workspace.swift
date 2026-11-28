@@ -2378,15 +2378,39 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
     return matches
   }
+  var slashCommandQuery: String? {
+    guard isManaged, !agentCommands.isEmpty else { return nil }
+    return ComposerSlashCommands.query(in: mentionPrefix)
+  }
+  var slashCommandMatches: [[String: Any]] {
+    guard let query = slashCommandQuery else { return [] }
+    return ComposerSlashCommands.matches(query: query, commands: agentCommands, limit: 10)
+  }
   func noteComposerCursor(_ prefix: String) {
     guard prefix != mentionPrefix else { return }
     mentionPrefix = prefix
   }
   func acceptTopMentionIfNeeded() -> Bool {
+    if let query = slashCommandQuery,
+       !ComposerSlashCommands.isExactMatch(text: draft, prefix: mentionPrefix, commands: agentCommands),
+       let top = slashCommandMatches.first {
+      let name = string(top, "name")
+      if !name.isEmpty {
+        acceptSlashCommand(name)
+        return true
+      }
+      let _ = query
+    }
     guard !ComposerMentions.isComplete(text: draft, prefix: mentionPrefix, paths: files),
       let path = mentionMatches.first else { return false }
     acceptMention(path)
     return true
+  }
+  func acceptSlashCommand(_ name: String) {
+    let next = ComposerSlashCommands.insert(text: draft, prefix: mentionPrefix, command: name)
+    guard next != draft else { return }
+    draft = next
+    mentionPrefix = ""
   }
   func acceptMention(_ path: String) {
     let next = ComposerMentions.insert(text: draft, prefix: mentionPrefix, path: path)

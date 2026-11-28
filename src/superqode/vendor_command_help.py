@@ -5,17 +5,21 @@ from __future__ import annotations
 import re
 import shlex
 
-FAMILIES = {"antigravity": "agy", "codex": "codex", "grok": "grok"}
+FAMILIES = {"antigravity": "agy", "codex": "codex", "gemini": "gemini", "grok": "grok"}
 ANTIGRAVITY_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+ANTIGRAVITY_MODES = ("auto", "accept-edits", "plan")
 CODEX_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 GROK_EFFORTS = ("low", "medium", "high", "xhigh")
 _STARTUP_EFFORTS = {
     "antigravity": ANTIGRAVITY_EFFORTS,
     "codex": CODEX_EFFORTS,
+    "gemini": (),
     "grok": GROK_EFFORTS,
 }
 _COMMAND = re.compile(r"[a-z][a-z0-9-]{0,63}")
-_ROW = re.compile(r"^( {2,4})([a-z][a-z0-9-]*)(?: +(?:\[[^\]]+\]|<[^>]+>))*(?: {2,}(.+))?\s*$")
+_ROW = re.compile(
+    r"^( {2,4})(?:(?:gemini|agy)\s+)?([a-z][a-z0-9-]*)(?: +(?:\[[^\]]+\]|<[^>]+>))*(?: {2,}(.+))?\s*$"
+)
 _FLAG = re.compile(r"^ *(?:-\w, )?(--[a-z][a-z0-9-]+)(?=\s|=|$)")
 
 
@@ -57,6 +61,8 @@ def cli_arguments(value: str) -> list[str]:
 
 
 def help_arguments(family: str, path: list[str]) -> list[str]:
+    if family == "gemini":
+        return [*path, "--help"]
     if family == "antigravity" and not path:
         return ["--help"]
     return ["help", *path]
@@ -101,3 +107,10 @@ def antigravity_efforts(help_text: str) -> list[str]:
         (line for line in help_text.splitlines() if line.lstrip().startswith("--effort ")), ""
     )
     return [level for level in ANTIGRAVITY_EFFORTS if re.search(rf"\b{level}\b", line)]
+
+
+def antigravity_modes(help_text: str) -> list[str]:
+    line = next(
+        (line for line in help_text.splitlines() if line.lstrip().startswith("--mode ")), ""
+    )
+    return [mode for mode in ANTIGRAVITY_MODES if re.search(rf"\b{re.escape(mode)}\b", line)]

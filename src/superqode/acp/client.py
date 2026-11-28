@@ -200,6 +200,7 @@ class ACPClient(ACPv2ClientMixin):
     # Per-connection overrides for agents whose settings are environment-only
     # (Prime Agent's ``RLM_MAX_DEPTH``). Never applied to SuperQode's own env.
     extra_env: Optional[Dict[str, str]] = None
+    additional_directories: List[str] = field(default_factory=list)
 
     # Callbacks for handling agent events
     on_message: Optional[Callable[[str], Awaitable[None]]] = None
@@ -269,6 +270,7 @@ class ACPClient(ACPv2ClientMixin):
     _available_models: List[dict] = field(default_factory=list, repr=False)
     _config_options: List[dict] = field(default_factory=list, repr=False)
     _available_commands: List[dict] = field(default_factory=list, repr=False)
+    _last_activity_at: float = field(default_factory=monotonic, repr=False)
     _usage: Dict[str, Any] = field(default_factory=dict, repr=False)
     _session_info_updates: List[dict] = field(default_factory=list, repr=False)
     _last_stop_reason: str = field(default="", repr=False)
@@ -598,6 +600,7 @@ class ACPClient(ACPv2ClientMixin):
         response = await self._call_method(
             "session/prompt",
             timeout=self.prompt_timeout,
+            idle_timeout=True,
             prompt=content_blocks,
             sessionId=self._session_id,
         )
@@ -815,6 +818,15 @@ class ACPClient(ACPv2ClientMixin):
         """Return the latest token / context usage payload."""
         return dict(self._usage)
 
+    def _supports_session_capability(self, name: str) -> bool:
+        """Check v1/v2 ``sessionCapabilities`` / ``session_capabilities`` flags."""
+        caps = self._agent_capabilities or {}
+        for key in ("sessionCapabilities", "session_capabilities"):
+            section = caps.get(key)
+            if isinstance(section, dict) and section.get(name) is not None:
+                return True
+        return False
+
     async def list_persisted_sessions(
         self, *, cwd_only: bool = True, limit: int = 50
     ) -> List["StoredSession"]:
@@ -823,11 +835,52 @@ class ACPClient(ACPv2ClientMixin):
         ``cwd_only=True`` (the default) scopes the listing to the
         current project root — typically what a user wants. Pass
         ``cwd_only=False`` for the global cross-project view.
+        Falls back to live ACP ``session/list`` when the agent advertises
+        ``sessionCapabilities.list`` (for example ``agy acp``).
         """
-        if self.session_store is None or not self.agent_identity:
-            return []
         cwd = str(self.project_root) if cwd_only else None
-        return await self.session_store.list_for_agent(self.agent_identity, cwd=cwd, limit=limit)
+        if self.session_store is not None and self.agent_identity:
+            stored = await self.session_store.list_for_agent(
+                self.agent_identity, cwd=cwd, limit=limit
+            )
+            if stored:
+                return stored
+        if self._supports_session_capability("list"):
+            try:
+                params: Dict[str, Any] = {}
+                if cwd:
+                    params["cwd"] = cwd
+                response = await self.list_sessions(**params)
+                rows = response.get("sessions", []) if isinstance(response, dict) else []
+                results: List[StoredSession] = []
+                for index, row in enumerate(rows[:limit], start=1):
+                    if not isinstance(row, dict) or not row.get("sessionId"):
+                        continue
+                    ts = 0.0
+                    updated_raw = row.get("updatedAt")
+                    if isinstance(updated_raw, str) and updated_raw:
+                        try:
+                            ts = datetime.fromisoformat(
+                                updated_raw.replace("Z", "+00:00")
+                            ).timestamp()
+                        except ValueError:
+                            ts = 0.0
+                    results.append(
+                        StoredSession(
+                            id=index,
+                            agent_identity=self.agent_identity or "acp",
+                            session_id=str(row["sessionId"]),
+                            name=str(row.get("title") or ""),
+                            cwd=str(row.get("cwd") or self.project_root),
+                            created_at=ts,
+                            last_used_at=ts,
+                            metadata={"source": "acp-session-list"},
+                        )
+                    )
+                return results
+            except Exception:
+                pass
+        return []
 
     # ========================================================================
     # Internal Methods
@@ -902,6 +955,10 @@ class ACPClient(ACPv2ClientMixin):
         }
         if self.model:
             params["model"] = self.model
+        if self.additional_directories and self._supports_session_capability(
+            "additionalDirectories"
+        ):
+            params["additionalDirectories"] = list(self.additional_directories)
 
         response = await self._call_method(
             "session/new",
@@ -1211,9 +1268,16 @@ class ACPClient(ACPv2ClientMixin):
         method: str,
         *,
         timeout: Optional[float] = None,
+        idle_timeout: bool = False,
         **params,
     ) -> Dict[str, Any]:
-        """Call a JSON-RPC method and wait for response."""
+        """Call a JSON-RPC method and wait for response.
+
+        When ``idle_timeout`` is True (used for ``session/prompt``), the timeout
+        measures silence since the last incoming agent message rather than total
+        wall-clock duration so long-running loops (``/goal``, ``/swarm``,
+        ``/schedule``) remain alive while streaming activity.
+        """
         self._request_id += 1
         request_id = self._request_id
 
@@ -1229,8 +1293,24 @@ class ACPClient(ACPv2ClientMixin):
         self._pending_requests[request_id] = future
 
         try:
+            self._last_activity_at = monotonic()
             await self._send_json(request)
-            response = await asyncio.wait_for(future, timeout=timeout or self.request_timeout)
+            effective_timeout = self.request_timeout if timeout is None else timeout
+            if not idle_timeout:
+                response = await asyncio.wait_for(future, timeout=effective_timeout)
+            elif effective_timeout <= 0:
+                response = await future
+            else:
+                while True:
+                    remaining = effective_timeout - (monotonic() - self._last_activity_at)
+                    if remaining <= 0:
+                        raise asyncio.TimeoutError
+                    try:
+                        response = await asyncio.wait_for(asyncio.shield(future), timeout=remaining)
+                        break
+                    except asyncio.TimeoutError:
+                        if monotonic() - self._last_activity_at >= effective_timeout:
+                            raise
             return response
         except asyncio.CancelledError:
             if self.negotiated_version == 2:
@@ -1286,6 +1366,7 @@ class ACPClient(ACPv2ClientMixin):
 
                 try:
                     data = json.loads(line_str)
+                    self._last_activity_at = monotonic()
                     await self._log_traffic("agent->client", data)
                     if self.negotiated_version == 2:
                         try:
@@ -1693,7 +1774,12 @@ class ACPClient(ACPv2ClientMixin):
 
         # Step 2: user callback. If they pick an ``always`` option, save it.
         if self.on_permission_request:
-            option_id = await self.on_permission_request(options, tool_call)
+            tool_payload = (
+                {**tool_call, "acp_permission": True}
+                if isinstance(tool_call, dict)
+                else {"acp_permission": True}
+            )
+            option_id = await self.on_permission_request(options, tool_payload)
             if self.permission_store is not None and self.permission_scope and option_id:
                 picked = next(
                     (o for o in options if o.get("optionId") == option_id),

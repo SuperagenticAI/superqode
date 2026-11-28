@@ -282,4 +282,31 @@ final class RepositoryComposerTests: XCTestCase {
     XCTAssertFalse(app.inspectorVisible)
     defaults.removePersistentDomain(forName: suite)
   }
+
+  func testSlashCommandAutocompleteMatchesAndIgnoresFilesystemPaths() {
+    let commands: [[String: Any]] = [
+      ["name": "goal", "description": "Run autonomously until complete", "category": "Loops"],
+      ["name": "swarm", "description": "Coordinate parallel worker agents", "category": "Loops"],
+      ["name": "schedule", "description": "Schedule a recurring cron job", "category": "Loops"],
+      ["name": "compact", "description": "Compact conversation context", "category": "Session"],
+    ]
+    XCTAssertEqual(ComposerSlashCommands.query(in: "/"), "")
+    XCTAssertEqual(ComposerSlashCommands.query(in: "/go"), "go")
+    XCTAssertEqual(ComposerSlashCommands.query(in: "  /sw"), "sw")
+    XCTAssertNil(ComposerSlashCommands.query(in: "/goal ship it"))
+    XCTAssertNil(ComposerSlashCommands.query(in: "/Users/shashi/file.txt"))
+    XCTAssertNil(ComposerSlashCommands.query(in: "hello /goal"))
+
+    let matched = ComposerSlashCommands.matches(query: "sw", commands: commands)
+    XCTAssertEqual(matched.first?["name"] as? String, "swarm")
+
+    let byDescription = ComposerSlashCommands.matches(query: "cron", commands: commands)
+    XCTAssertEqual(byDescription.first?["name"] as? String, "schedule")
+
+    XCTAssertFalse(ComposerSlashCommands.isExactMatch(text: "/go", prefix: "/go", commands: commands))
+    XCTAssertTrue(ComposerSlashCommands.isExactMatch(text: "/goal", prefix: "/goal", commands: commands))
+
+    let inserted = ComposerSlashCommands.insert(text: "/go", prefix: "/go", command: "goal")
+    XCTAssertEqual(inserted, "/goal ")
+  }
 }

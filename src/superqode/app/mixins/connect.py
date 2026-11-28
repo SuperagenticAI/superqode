@@ -5334,6 +5334,7 @@ class ConnectMixin:
                 # Reset session for new agent connection
                 self._is_first_message = True
                 self._opencode_session_id = ""
+                self._live_acp_commands = []
 
                 # Picker agents manage their own log clearing (picker box or
                 # auto-select both clear). Doing a workspace clear here would flash

@@ -2739,7 +2739,8 @@ class AgentRunMixin:
                 self._call_ui(log.add_thinking, f"📋 Plan: {len(todos)} tasks", "planning")
 
         async def on_available_commands(commands: list[dict]) -> None:
-            """Remember agent-advertised commands without spamming the transcript."""
+            """Remember agent-advertised commands for `/` forwarding & completion."""
+            self._live_acp_commands = list(commands or [])
             if commands:
                 self._call_ui(log.add_meta, f"Agent commands available: {len(commands)}")
 
@@ -2885,7 +2886,7 @@ class AgentRunMixin:
                     extra_env=acp_extra_env or None,
                     startup_timeout=float(os.getenv("SUPERQODE_ACP_STARTUP_TIMEOUT", "15")),
                     request_timeout=float(os.getenv("SUPERQODE_ACP_REQUEST_TIMEOUT", "12")),
-                    prompt_timeout=float(os.getenv("SUPERQODE_ACP_PROMPT_TIMEOUT", "180")),
+                    prompt_timeout=float(os.getenv("SUPERQODE_ACP_PROMPT_TIMEOUT", "600")),
                     # Set only when this agent was reached from Subscriptions, so
                     # the vendor process starts without API keys that would move
                     # the session onto metered billing.

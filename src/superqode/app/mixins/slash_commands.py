@@ -36,6 +36,102 @@ from superqode.app.inputs import SelectionAwareInput
 from superqode.app.session_state import get_session, get_mode
 from superqode.app.welcome import _harness_display_name
 
+# Fallback Gemini CLI slash commands before `gemini --acp` pushes live `available_commands_update`.
+_GEMINI_CLI_FALLBACK_SLASH_COMMANDS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "chat",
+        "description": "Save, resume, list, delete, or share checkpoints",
+        "category": "Session",
+    },
+    {
+        "name": "compress",
+        "description": "Compress conversation context to save tokens",
+        "category": "Session",
+    },
+    {"name": "clear", "description": "Clear conversation context", "category": "Session"},
+    {
+        "name": "rewind",
+        "description": "Step back through conversation turns",
+        "category": "Session",
+    },
+    {
+        "name": "restore",
+        "description": "Restore a previous checkpoint or session",
+        "category": "Session",
+    },
+    {
+        "name": "plan",
+        "description": "Engage planning mode for multi-step coding tasks",
+        "category": "Planning",
+    },
+    {
+        "name": "init",
+        "description": "Initialize GEMINI.md project context",
+        "category": "Workspace",
+    },
+    {
+        "name": "memory",
+        "description": "Inspect or reload persistent memory files",
+        "category": "Workspace",
+    },
+    {
+        "name": "directory",
+        "description": "Add or show extra workspace directories",
+        "category": "Workspace",
+    },
+    {"name": "mcp", "description": "Manage Gemini CLI MCP servers", "category": "Customizations"},
+    {
+        "name": "extensions",
+        "description": "Manage Gemini CLI extensions",
+        "category": "Customizations",
+    },
+    {
+        "name": "skills",
+        "description": "Inspect or reload discovered workspace skills",
+        "category": "Customizations",
+    },
+    {
+        "name": "hooks",
+        "description": "Manage Gemini CLI lifecycle hooks",
+        "category": "Customizations",
+    },
+    {
+        "name": "tools",
+        "description": "Inspect active Gemini CLI tool declarations",
+        "category": "Customizations",
+    },
+    {
+        "name": "agents",
+        "description": "Manage local and remote Gemini subagents",
+        "category": "Customizations",
+    },
+    {
+        "name": "permissions",
+        "description": "Manage tool execution permissions",
+        "category": "Customizations",
+    },
+    {
+        "name": "policies",
+        "description": "Inspect active policy engines",
+        "category": "Customizations",
+    },
+    {
+        "name": "model",
+        "description": "Switch or inspect the active Gemini model",
+        "category": "Controls",
+    },
+    {
+        "name": "stats",
+        "description": "View session token usage and latency metrics",
+        "category": "Controls",
+    },
+    {
+        "name": "about",
+        "description": "Show Gemini CLI version and environment info",
+        "category": "Controls",
+    },
+)
+
 
 class SlashCommandMixin:
     """_handle_* slash-command dispatch."""
@@ -454,6 +550,119 @@ class SlashCommandMixin:
                 "Enter text or JSON state. The pack defines the questions and answer choices."
             )
 
+    def _connected_agent_slash_commands(self) -> tuple[str, list[dict[str, Any]]]:
+        """Return ``(source_tag, commands)`` for the currently connected agent path.
+
+        Path A (``antigravity-cli`` subscription loop) and Path B (ACP agents such as
+        ``agy acp`` and ``gemini --acp``) stay strictly separated: each advertises its
+        own slash commands and loops without conflating transports.
+        """
+        # Path A: Antigravity / Codex / Grok CLI subscription loops.
+        pure = getattr(self, "_pure_mode", None)
+        runtime = getattr(pure, "_runtime", None) if pure is not None else None
+        runtime_name = getattr(runtime, "name", "") if runtime is not None else ""
+        if runtime is not None and runtime_name == "antigravity-cli":
+            cmds = getattr(runtime, "available_commands", None)
+            if isinstance(cmds, list):
+                return "agy-loop", cmds
+        if runtime is not None and runtime_name == "codex-cli":
+            from superqode.runtime.vendor_hub import discover_codex_slash_commands
+
+            return "codex-loop", discover_codex_slash_commands(Path.cwd())
+        if runtime is not None and runtime_name == "grok-cli":
+            cmds = getattr(runtime, "available_commands", None)
+            if isinstance(cmds, list):
+                return "grok-loop", cmds
+
+        # Path B: Official ACP server (`agy acp`, `gemini --acp`, `grok agent stdio`, `codex-acp`, etc.).
+        client = getattr(self, "_acp_client", None)
+        current_agent = str(getattr(self, "current_agent", "") or "").lower()
+        current_mode = str(getattr(self, "current_mode", "") or "").lower()
+        live_acp = list(getattr(self, "_live_acp_commands", None) or [])
+        if client is not None and hasattr(client, "get_available_commands_cached"):
+            cached = client.get_available_commands_cached()
+            if cached:
+                live_acp = list(cached)
+        if live_acp and (client is not None or current_mode == "agent"):
+            tag = (
+                "gemini-acp"
+                if current_agent == "gemini"
+                else "grok-acp"
+                if current_agent == "grok"
+                else "codex-acp"
+                if current_agent == "codex"
+                else "acp"
+            )
+            return tag, live_acp
+        if current_mode == "agent" and current_agent == "antigravity":
+            from superqode.runtime.antigravity_cli import discover_antigravity_slash_commands
+
+            return "acp", discover_antigravity_slash_commands(Path.cwd())
+        if current_mode == "agent" and current_agent == "gemini":
+            return "gemini-acp", list(_GEMINI_CLI_FALLBACK_SLASH_COMMANDS)
+        if current_mode == "agent" and current_agent == "grok":
+            from superqode.runtime.vendor_hub import discover_grok_slash_commands
+
+            return "grok-acp", discover_grok_slash_commands(Path.cwd())
+        if current_mode == "agent" and current_agent == "codex":
+            from superqode.runtime.vendor_hub import discover_codex_slash_commands
+
+            return "codex-acp", discover_codex_slash_commands(Path.cwd())
+        return "", []
+
+    def _try_forward_agent_slash_command(
+        self, raw_cmd: str, name: str, log: ConversationLog
+    ) -> bool:
+        """Forward ``/command ...`` directly to the active Antigravity CLI loop or ACP agent.
+
+        Leading ``:`` commands are never forwarded here so SuperQode's own command surface
+        (``:status``, ``:model``, ``:clear``, ``:agy``, ``:gemini``, ``:disconnect``) remains
+        unambiguously reachable.
+        """
+        if not raw_cmd.startswith("/"):
+            return False
+        source_tag, commands = self._connected_agent_slash_commands()
+        if not source_tag:
+            return False
+
+        from superqode.command_registry import COMMAND_ROUTES
+
+        advertised = {
+            str(item.get("name") or "").lstrip("/").lower()
+            for item in commands
+            if isinstance(item, dict) and item.get("name")
+        }
+        # Never swallow SuperQode-only navigation/exit commands unless the agent explicitly
+        # advertises them AND they aren't SuperQode lifecycle exits.
+        if name in {"exit", "quit", "q", "disconnect", "home"}:
+            return False
+
+        matches_agent = name in advertised or (":" in name) or (name not in COMMAND_ROUTES)
+        if not matches_agent:
+            return False
+
+        # Mid-turn `/btw` delivery onto an active persistent Antigravity CLI stream-json session.
+        if getattr(self, "is_busy", False) and source_tag == "agy-loop":
+            pure = getattr(self, "_pure_mode", None)
+            runtime = getattr(pure, "_runtime", None) if pure is not None else None
+            send_mid = getattr(runtime, "send_mid_turn", None)
+            if callable(send_mid):
+
+                async def _deliver() -> None:
+                    delivered = await send_mid(raw_cmd)
+                    if delivered:
+                        log.add_info(f"Sent mid-turn to Antigravity loop: {raw_cmd}")
+                    else:
+                        log.add_info(
+                            "Antigravity loop is busy; wait for the current step or use :queue add."
+                        )
+
+                self.run_worker(_deliver(), exclusive=False)
+                return True
+
+        self._handle_message(raw_cmd, log)
+        return True
+
     def _handle_command(self, cmd: str, log: ConversationLog):
         # Command aliases for Vim-friendly shortcuts. The single-letter
         # :h/:s/:i shortcuts were retired in favour of the full commands.
@@ -461,10 +670,18 @@ class SlashCommandMixin:
             "m": "mode",
         }
 
+        raw_cmd = cmd
         parts = cmd[1:].split(maxsplit=1)
         if not parts or not parts[0]:
             return
         c = parts[0].lower()
+
+        # When connected to Antigravity (CLI loop or ACP) or Gemini CLI ACP, leading "/"
+        # prioritizes the connected agent's own slash commands and loops (/goal, /swarm,
+        # /schedule, /plan, /btw, /compact, /rewind, /usage, plugin commands, etc.).
+        if raw_cmd.startswith("/") and self._try_forward_agent_slash_command(raw_cmd, c, log):
+            self.set_timer(0.1, self._ensure_input_focus)
+            return
 
         # Expand alias if it's a single character
         if len(c) == 1 and c in alias_map:
@@ -692,6 +909,9 @@ class SlashCommandMixin:
 
     def _dispatch_agy(self, args, log, cmd, c):
         self._agy_cmd(args, log)
+
+    def _dispatch_gemini(self, args, log, cmd, c):
+        self._gemini_cmd(args, log)
 
     def _dispatch_approve(self, args, log, cmd, c):
         self.run_worker(self._approval_cmd("approve", args, log))

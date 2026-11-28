@@ -89,7 +89,26 @@ def test_agy_discovery_and_selected_options_reach_real_worker(desktop, agy):
             "current_reasoning_effort": "medium",
         },
     ]
-    assert {row["id"] for row in session["config_options"]} == {"agent", "effort"}
+    assert {row["id"] for row in session["config_options"]} == {
+        "add_dirs",
+        "agent",
+        "effort",
+        "mode",
+        "print_timeout",
+        "remote_agent",
+        "remote_control",
+        "sandbox",
+    }
+    assert {row["name"] for row in session["commands"]} >= {
+        "goal",
+        "swarm",
+        "schedule",
+        "plan",
+        "btw",
+        "compact",
+        "rewind",
+        "usage",
+    }
     effort = next(row for row in session["config_options"] if row["id"] == "effort")
     assert [option["value"] for option in effort["options"]] == [
         "low",
@@ -486,3 +505,74 @@ async def test_codex_desktop_catalogs_bound_plugins_and_allow_slow_app_pages(tmp
         call("app/list", {"limit": 50, "forceRefetch": False, "cursor": "app-page-two"}),
         call("plugin/list", {"cwds": [str(tmp_path)], "forceRefetch": False}),
     ]
+
+
+def test_antigravity_cli_full_controls_and_gemini_cli_catalog(tmp_path, monkeypatch):
+    from superqode.desktop_service.connection_controls import command_catalog, vendor_help
+
+    runtime = SimpleNamespace(
+        set_agent=Mock(),
+        set_reasoning_effort=Mock(),
+        set_mode=Mock(),
+        set_sandbox=Mock(),
+        set_add_dirs=Mock(),
+        set_remote_agent=Mock(),
+        set_remote_control=Mock(),
+        set_print_timeout=Mock(),
+    )
+    apply_runtime_controls(
+        runtime,
+        {"runtime": "antigravity-cli"},
+        {
+            "config": {
+                "effort": "xhigh",
+                "mode": "plan",
+                "agent": "reviewer",
+                "sandbox": "on",
+                "add_dirs": str(tmp_path),
+                "remote_agent": "on",
+                "remote_control": "off",
+                "print_timeout": "0s",
+            }
+        },
+    )
+    runtime.set_reasoning_effort.assert_called_once_with("xhigh")
+    runtime.set_mode.assert_called_once_with("plan")
+    runtime.set_agent.assert_called_once_with("reviewer")
+    runtime.set_sandbox.assert_called_once_with("on")
+    runtime.set_add_dirs.assert_called_once_with(str(tmp_path))
+    runtime.set_remote_agent.assert_called_once_with("on")
+    runtime.set_remote_control.assert_called_once_with("off")
+    runtime.set_print_timeout.assert_called_once_with("0s")
+
+    agy_acp_ids = {item["id"] for item in command_catalog({"agent_id": "antigravity"})}
+    assert {
+        "models",
+        "agents",
+        "conversations",
+        "mcp",
+        "plugins",
+        "remote-control",
+        "usage",
+        "changelog",
+    } <= agy_acp_ids
+
+    gemini_ids = {item["id"] for item in command_catalog({"agent_id": "gemini"})}
+    assert {"version", "mcp", "extensions", "skills", "hooks", "help"} <= gemini_ids
+
+    binary = tmp_path / "gemini"
+    binary.write_text(
+        "#!" + sys.executable + "\n"
+        "import sys\n"
+        "if sys.argv[1:] == ['--help']:\n"
+        "  print('Commands:\\n  gemini mcp  Manage MCP servers\\n  gemini extensions  Manage extensions\\n\\nOptions:\\n  --model  Model name')\n"
+        "elif sys.argv[1:] == ['mcp', '--help']:\n"
+        "  print('Commands:\\n  list  List MCP servers\\n  add  Add MCP server')\n"
+    )
+    binary.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    page = asyncio.run(vendor_help(tmp_path, {"agent_id": "gemini"}, []))
+    assert [row["id"] for row in page["subcommands"]] == ["mcp", "extensions"]
+    assert "--model" in page["flags"]
+    mcp_page = asyncio.run(vendor_help(tmp_path, {"agent_id": "gemini"}, ["mcp"]))
+    assert [row["id"] for row in mcp_page["subcommands"]] == ["list", "add"]

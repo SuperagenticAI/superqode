@@ -97,8 +97,8 @@ import SwiftUI
       return responder is NSView
     }()
     guard inComposer || neutral else { return false }
-    // An open mention list owns Esc and Return in the message box.
-    if inComposer && mentionQuery != nil { return false }
+    // An open mention or slash-command list owns Esc and Return in the message box.
+    if inComposer && (mentionQuery != nil || slashCommandQuery != nil) { return false }
     let composerEmpty = draftStore.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     if let request = pendingApprovalRequestID {
       // Never act on an approval while the user is typing a message.

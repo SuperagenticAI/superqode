@@ -11,7 +11,9 @@ from pathlib import Path
 from .redaction import redact
 from superqode.vendor_command_help import (
     ANTIGRAVITY_EFFORTS,
+    ANTIGRAVITY_MODES,
     CODEX_EFFORTS,
+    GROK_EFFORTS,
     command_flags,
     command_path,
     command_rows,
@@ -68,7 +70,7 @@ def select_option(identity, name, values):
     }
 
 
-def runtime_settings(runtime, *, antigravity_efforts=None):
+def runtime_settings(runtime, *, antigravity_efforts=None, antigravity_modes=None):
     if runtime == "antigravity-cli":
         return [
             select_option(
@@ -76,7 +78,17 @@ def runtime_settings(runtime, *, antigravity_efforts=None):
                 "Reasoning effort",
                 antigravity_efforts if antigravity_efforts is not None else ANTIGRAVITY_EFFORTS,
             ),
+            select_option(
+                "mode",
+                "Execution mode",
+                antigravity_modes if antigravity_modes is not None else ANTIGRAVITY_MODES,
+            ),
             {"id": "agent", "name": "Antigravity agent", "type": "text"},
+            select_option("sandbox", "Terminal sandbox", ["default", "on", "off"]),
+            {"id": "add_dirs", "name": "Extra workspace dirs (--add-dir)", "type": "text"},
+            select_option("remote_agent", "Remote agent", ["off", "on"]),
+            select_option("remote_control", "Remote control", ["off", "on"]),
+            {"id": "print_timeout", "name": "Loop timeout (--print-timeout)", "type": "text"},
         ]
     if runtime == "codex-cli":
         return [
@@ -88,6 +100,22 @@ def runtime_settings(runtime, *, antigravity_efforts=None):
             select_option("plan", "Codex mode", ["on", "off"]),
             select_option("sandbox", "Codex sandbox", ["read-only", "workspace-write"]),
             select_option("approval", "Codex approvals", ["on-request", "untrusted", "never"]),
+        ]
+    if runtime == "grok-cli":
+        return [
+            select_option("effort", "Reasoning effort", GROK_EFFORTS),
+            select_option(
+                "permission_mode",
+                "Permission mode",
+                ["default", "acceptEdits", "auto", "dontAsk", "plan"],
+            ),
+            {"id": "sandbox", "name": "Sandbox profile (--sandbox)", "type": "text"},
+            {"id": "add_dirs", "name": "Extra workspace dirs (--add-dir)", "type": "text"},
+            {"id": "agent", "name": "Grok agent (--agent)", "type": "text"},
+            select_option("worktree", "Git worktree (--worktree)", ["off", "on"]),
+            select_option("web_search", "Web search", ["on", "off"]),
+            select_option("memory", "Cross-session memory", ["on", "off"]),
+            {"id": "max_turns", "name": "Max turns (--max-turns)", "type": "text"},
         ]
     return []
 
@@ -108,8 +136,31 @@ def apply_runtime_controls(runtime, route, controls):
             runtime.set_agent(value)
         elif key == "effort":
             runtime.set_reasoning_effort(value)
+        elif key == "mode":
+            runtime.set_mode(value)
+        elif key == "permission_mode":
+            runtime.set_permission_mode(value)
         elif key == "sandbox":
-            runtime.set_sandbox_backend(value)
+            if route.get("runtime") in {"antigravity-cli", "grok-cli"}:
+                runtime.set_sandbox(value)
+            else:
+                runtime.set_sandbox_backend(value)
+        elif key == "add_dirs":
+            runtime.set_add_dirs(value)
+        elif key == "remote_agent":
+            runtime.set_remote_agent(value)
+        elif key == "remote_control":
+            runtime.set_remote_control(value)
+        elif key == "print_timeout":
+            runtime.set_print_timeout(value)
+        elif key == "worktree":
+            runtime.set_worktree(value)
+        elif key == "web_search":
+            runtime.set_web_search(value)
+        elif key == "memory":
+            runtime.set_memory(value)
+        elif key == "max_turns":
+            runtime.set_max_turns(value)
         elif key == "approval":
             runtime.set_approval_policy(value)
     # Plan requires the initialized app-server; apply after restoring the thread.
@@ -240,9 +291,9 @@ def cli_plan(route):
             for identity in (
                 (route.get("runtime") or "").removesuffix("-cli"),
                 route.get("subscription_vendor"),
-                route.get("agent_id"),
+                (route.get("agent_id") or "").removesuffix("-cli"),
             )
-            if identity in {"codex", "grok", "antigravity"}
+            if identity in {"codex", "grok", "antigravity", "gemini"}
         ),
         "",
     )
@@ -271,7 +322,11 @@ async def vendor_help(root, route, path):
                 root, [*plan["argv"], *args], family, timeout=6, include_stderr=True
             )
         except ValueError as exc:
-            if family != "antigravity" or not current or not str(exc).startswith("Usage"):
+            if (
+                family not in {"antigravity", "gemini"}
+                or not current
+                or not str(exc).startswith("Usage")
+            ):
                 raise
             text = str(exc)
         rows = command_rows(text)
@@ -300,23 +355,71 @@ CODEX_QUERIES = (
 AGY_QUERIES = {
     "models": ["models"],
     "agents": ["agents"],
-    "changelog": ["changelog"],
+    "conversations": ["conversations", "list"],
+    "permissions": ["--print", "/permissions", "--output-format", "json"],
+    "config": ["--print", "/config", "--output-format", "json"],
+    "usage": ["--print", "/usage", "--output-format", "json"],
+    "skills": ["--print", "/skills", "--output-format", "json"],
+    "hooks": ["--print", "/hooks", "--output-format", "json"],
+    "credits": ["--print", "/credits", "--output-format", "json"],
+    "mcp": ["mcp", "list"],
     "plugins": ["plugin", "list"],
+    "remote-control": ["remote-control", "status"],
+    "changelog": ["changelog"],
     "version": ["--version"],
+    "help": ["--help"],
+}
+GEMINI_QUERIES = {
+    "version": ["--version"],
+    "mcp": ["mcp", "list"],
+    "extensions": ["extensions", "list"],
+    "skills": ["skills", "list"],
+    "hooks": ["hooks", "list"],
+    "help": ["--help"],
+}
+GROK_QUERIES = {
+    "models": ["models"],
+    "inspect": ["inspect", "--json"],
+    "doctor": ["doctor", "--json"],
+    "sessions": ["sessions", "list"],
+    "mcp": ["mcp", "list"],
+    "plugins": ["plugin", "list"],
+    "worktrees": ["worktree", "list"],
+    "du": ["du", "--json"],
+    "usage": ["usage"],
+    "version": ["version"],
     "help": ["--help"],
 }
 
 
-def command_catalog(route):
+def _query_family(route):
     runtime = route.get("runtime")
+    agent_id = (route.get("agent_id") or "").removesuffix("-cli")
+    if runtime == "codex-cli" or agent_id == "codex":
+        return "codex"
+    if runtime == "antigravity-cli" or agent_id == "antigravity":
+        return "antigravity"
+    if runtime == "gemini-cli" or agent_id == "gemini":
+        return "gemini"
+    if runtime == "grok-cli" or agent_id == "grok":
+        return "grok"
+    return ""
+
+
+def command_catalog(route):
+    family = _query_family(route)
     names = (
         CODEX_QUERIES
-        if runtime == "codex-cli"
+        if family == "codex"
         else tuple(AGY_QUERIES)
-        if runtime == "antigravity-cli"
+        if family == "antigravity"
+        else tuple(GEMINI_QUERIES)
+        if family == "gemini"
+        else tuple(GROK_QUERIES)
+        if family == "grok"
         else ()
     )
-    return [{"id": name, "name": name.capitalize()} for name in names]
+    return [{"id": name, "name": name.replace("-", " ").capitalize()} for name in names]
 
 
 async def run_command(root, route, command, status, cursor=None):
@@ -327,15 +430,57 @@ async def run_command(root, route, command, status, cursor=None):
     if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 4000):
         raise ValueError("Invalid pagination cursor")
     status("Reading " + command + " from the installed agent…")
-    if route["runtime"] == "antigravity-cli":
+    family = _query_family(route)
+    if family == "antigravity":
         binary = shutil.which("agy")
         if not binary:
             raise ValueError("Install Antigravity CLI: https://antigravity.google/docs/cli-install")
+        argv = [binary, *AGY_QUERIES[command]]
+        raw = await cli_output(root, argv, route.get("subscription_vendor"))
+        if "--output-format" in argv and "json" in argv:
+            import json as _json
+
+            try:
+                parsed = _json.loads(raw)
+                if isinstance(parsed, dict):
+                    cmd_obj = parsed.get("command")
+                    data = cmd_obj.get("data") if isinstance(cmd_obj, dict) else parsed
+                    text = str(parsed.get("response") or "").strip()
+                    if not text:
+                        text = _json.dumps(data, indent=2, sort_keys=True)
+                    return {"text": text, "data": data}
+            except ValueError:
+                pass
+        return {"text": raw}
+    if family == "gemini":
+        binary = shutil.which("gemini")
+        if not binary:
+            raise ValueError("Install Gemini CLI: npm install -g @google/gemini-cli")
         return {
             "text": await cli_output(
-                root, [binary, *AGY_QUERIES[command]], route.get("subscription_vendor")
+                root, [binary, *GEMINI_QUERIES[command]], route.get("subscription_vendor")
             )
         }
+    if family == "grok":
+        binary = shutil.which("grok")
+        if not binary:
+            raise ValueError("Install Grok CLI from https://x.ai/cli and run `grok login`.")
+        argv = [binary, *GROK_QUERIES[command]]
+        raw = await cli_output(
+            root, argv, route.get("subscription_vendor") or "grok", include_stderr=True
+        )
+        if "--json" in argv:
+            import json as _json
+
+            try:
+                parsed = _json.loads(raw)
+                return {
+                    "text": f"Grok {command} loaded.",
+                    "data": parsed,
+                }
+            except ValueError:
+                pass
+        return {"text": raw}
     from superqode.agent.loop import AgentConfig
     from superqode.runtime.codex_cli import CodexCLIRuntime
     from superqode.codex_commands import redact_codex_data

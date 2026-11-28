@@ -962,6 +962,7 @@ struct CodingComposer: View {
   @State private var setupAfterCLI: String?
   @State private var isolatePlan: [String: Any]?
   @State private var requestedFiles = false
+  @State private var expandWhileWorking = false
   // Keyboard focus is driven through AppKit so the text view itself, not its
   // scroll container, becomes first responder.
   @State private var focusRequest = 0
@@ -974,10 +975,10 @@ struct CodingComposer: View {
   @State private var resizeCursorPushed = false
   private static let lineHeight: CGFloat = 20
   private static let minEditorHeight: CGFloat = lineHeight + 12
-  /// Give the transcript most of the available height and cap the editor at six lines.
+  /// Give the transcript generous breathing room and cap the editor cleanly.
   private var maxEditorHeight: CGFloat {
-    let transcriptReserve = min(460, availableHeight * 0.60)
-    return max(Self.minEditorHeight, min(132, availableHeight * 0.22, availableHeight - transcriptReserve - 120))
+    let transcriptReserve = min(520, availableHeight * 0.66)
+    return max(Self.minEditorHeight, min(132, availableHeight * 0.22, availableHeight - transcriptReserve - 108))
   }
   private var composerHeight: CGFloat {
     if savedEditorHeight > 0 {
@@ -1069,9 +1070,37 @@ struct CodingComposer: View {
     app.connected && app.connectionDisconnected && app.selectedJob.isEmpty
       && draftStore.text.isEmpty && app.imageAttachments.isEmpty && app.contextFiles.isEmpty
   }
+  /// Hide the prompt box while the agent is actively working so the conversation
+  /// gets maximum readable space; smoothly re-appears when the turn completes.
+  private var collapsedWhileWorking: Bool {
+    app.showsWorking && !expandWhileWorking
+      && draftStore.text.isEmpty && app.imageAttachments.isEmpty && app.contextFiles.isEmpty
+  }
+  private var composerCollapsed: Bool {
+    awaitingConnection || collapsedWhileWorking
+  }
   private var composer: some View {
-    VStack(alignment: .leading, spacing: awaitingConnection ? 0 : 8) {
-      if !awaitingConnection { resizeHandle.padding(.top, -8).padding(.bottom, -4) }
+    VStack(alignment: .leading, spacing: composerCollapsed ? 0 : 8) {
+      if !composerCollapsed { resizeHandle.padding(.top, -8).padding(.bottom, -4) }
+      if collapsedWhileWorking {
+        HStack(spacing: 10) {
+          ProgressView().controlSize(.small)
+          Text(app.activityStatus.isEmpty ? "Agent working…" : app.activityStatus.capitalized + "…")
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+          AntigravityQuotaBadge()
+          Spacer(minLength: 0)
+          Button("Reply / /btw") {
+            withAnimation(.easeInOut(duration: 0.26)) {
+              expandWhileWorking = true
+              focusRequest += 1
+            }
+          }.buttonStyle(.borderless).font(.caption)
+          Button(app.acpProtocolStatus.negotiated == 2 ? "Stop response" : "Stop", systemImage: "stop.fill", action: app.cancel)
+            .controlSize(.small)
+            .help("Stop the current run; wait for the agent to acknowledge cancellation")
+        }
+        .transition(.opacity)
+      } else {
       HStack(spacing: 8) {
         Menu {
           Button(app.connectionDisconnected ? "Connect an agent…" : "Change agent or model…") { app.openConnections() }
@@ -1115,10 +1144,17 @@ struct CodingComposer: View {
           HandoffMenu(store: app.handoffTargets, identifier: "composer.sendTo")
             .font(.system(size: 12))
         }
+        AntigravityQuotaBadge()
         Spacer(minLength: 0)
+        if app.showsWorking && expandWhileWorking {
+          Button("Hide prompt") {
+            withAnimation(.easeInOut(duration: 0.24)) { expandWhileWorking = false }
+          }.buttonStyle(.borderless).font(.caption)
+        }
         if awaitingConnection {
           Text("Choose a connection above to start.").font(.caption).foregroundStyle(.secondary)
         }
+      }
       }
       VStack(alignment: .leading, spacing: 6) {
       if app.needsSavedProviderKey {
@@ -1199,6 +1235,7 @@ struct CodingComposer: View {
           }
         }
         .accessibilityLabel("Message your coding agent")
+      slashCommandChoices
       mentionChoices
       if app.enforcesSessionControls && app.interactionMode == "plan" {
         Text("Plan mode inspects the repository. It does not edit files, run shell commands, or use the network.")
@@ -1294,13 +1331,19 @@ struct CodingComposer: View {
       }
       }
       // Collapse without unmounting, so the native editor keeps its identity.
-      .frame(height: awaitingConnection ? 0 : nil, alignment: .top).clipped()
-      .opacity(awaitingConnection ? 0 : 1)
-      .disabled(awaitingConnection).allowsHitTesting(!awaitingConnection)
-      .accessibilityHidden(awaitingConnection)
+      .frame(height: composerCollapsed ? 0 : nil, alignment: .top).clipped()
+      .opacity(composerCollapsed ? 0 : 1)
+      .disabled(composerCollapsed).allowsHitTesting(!composerCollapsed)
+      .accessibilityHidden(composerCollapsed)
     }
-    .onChange(of: awaitingConnection) { _, collapsed in
+    .animation(.easeInOut(duration: 0.30), value: composerCollapsed)
+    .onChange(of: composerCollapsed) { _, collapsed in
       if collapsed { blurRequest += 1 }
+    }
+    .onChange(of: app.showsWorking) { _, working in
+      if !working {
+        withAnimation(.easeOut(duration: 0.34)) { expandWhileWorking = false }
+      }
     }
     .onAppear {
       if !app.enforcesSessionControls && app.interactionMode == "plan" { app.interactionMode = "code" }
@@ -1308,9 +1351,9 @@ struct CodingComposer: View {
     .onChange(of: app.enforcesSessionControls) { _, enforced in
       if !enforced && app.interactionMode == "plan" { app.interactionMode = "code" }
     }
-    .padding(.horizontal, 12).padding(.vertical, awaitingConnection ? 9 : 7).brandSurface()
-    // Same readable column as the conversation, centred in wide windows.
-    .frame(maxWidth: 1080).frame(maxWidth: .infinity)
+    .padding(.horizontal, 12).padding(.vertical, composerCollapsed ? 8 : 7).brandSurface()
+    // Same generous readable column as the conversation, centred in wide windows.
+    .frame(maxWidth: 1260).frame(maxWidth: .infinity)
     .padding(.horizontal, 14).padding(.bottom, 6).padding(.top, 2)
     .sheet(isPresented: $showCLIControls, onDismiss: {
       if let page = setupAfterCLI { setupAfterCLI = nil; app.openConnections(page) }
@@ -1351,6 +1394,45 @@ struct CodingComposer: View {
         }.disabled(app.checkingConnection || app.active)
       }
     }.padding(20).frame(minWidth: 540)
+  }
+  @ViewBuilder private var slashCommandChoices: some View {
+    if let query = app.slashCommandQuery {
+      if app.slashCommandMatches.isEmpty {
+        Text("No agent command matches /" + query)
+          .font(.caption).foregroundStyle(.secondary)
+      } else {
+        VStack(alignment: .leading, spacing: 3) {
+          ForEach(app.slashCommandMatches, id: \.projectRowID) { command in
+            let name = string(command, "name")
+            let desc = string(command, "description")
+            let category = string(command, "category")
+            let hint = string(command["input"] as? [String: Any] ?? [:], "hint")
+            Button {
+              app.acceptSlashCommand(name)
+            } label: {
+              HStack(spacing: 8) {
+                Text("/" + name + (hint.isEmpty ? "" : " " + hint))
+                  .font(.system(size: 12, design: .monospaced))
+                if !category.isEmpty {
+                  Text(category)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+                if !desc.isEmpty {
+                  Text(desc)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+              }
+            }
+            .buttonStyle(.borderless)
+          }
+        }
+        .padding(.vertical, 4)
+      }
+    }
   }
   @ViewBuilder private var mentionChoices: some View {
     if app.mentionQuery != nil && app.mentionMatches.isEmpty {
@@ -1718,7 +1800,7 @@ struct EventStream: View {
             Color.clear.frame(height: 1).id("bottom")
           }.scrollTargetLayout().padding(.horizontal, 20).padding(.vertical, 14)
             // Generous readable column, centred in wide windows.
-            .frame(maxWidth: 1080, alignment: .leading).frame(maxWidth: .infinity)
+            .frame(maxWidth: 1260, alignment: .leading).frame(maxWidth: .infinity)
         }.scrollPosition(id: $visibleAnchor, anchor: follow && app.active ? .bottom : .top)
         .environmentObject(turnChanges)
         .environment(\.turnChangesWorkspace, app)
@@ -1901,6 +1983,68 @@ struct EventRow: View {
             .foregroundStyle(.red).textSelection(.enabled).padding(12)
         } else if ["delta", "model_delta", "message.delta"].contains(name) {
           AgentResponseView(text: string(payload, "text", string(payload, "content")), embedded: embeddedResponse)
+        } else if name == "artifact" {
+          VStack(alignment: .leading, spacing: 4) {
+            Label(string(payload, "title", "Artifact"), systemImage: "doc.richtext")
+              .font(.callout.weight(.medium))
+            let path = string(payload, "path")
+            if !path.isEmpty {
+              Text(path).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            let summary = string(payload, "summary")
+            if !summary.isEmpty {
+              Text(summary).font(.caption).foregroundStyle(.secondary)
+            }
+          }.padding(10).frame(maxWidth: .infinity, alignment: .leading).outlinedSurface(radius: 6)
+        } else if name == "subagent_update" {
+          HStack(spacing: 8) {
+            Image(systemName: "person.2.wave.2").foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+              HStack(spacing: 6) {
+                Text(string(payload, "title", string(payload, "kind", "Subagent")))
+                  .font(.callout.weight(.medium))
+                let state = string(payload, "state")
+                if !state.isEmpty {
+                  Text(state.lowercased()).font(.caption2).foregroundStyle(.secondary)
+                }
+              }
+              let detail = string(payload, "detail")
+              if !detail.isEmpty {
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+              }
+            }
+            Spacer(minLength: 0)
+          }.padding(10).outlinedSurface(radius: 6)
+        } else if name == "thinking" {
+          let thought = string(payload, "text")
+          if !thought.isEmpty {
+            DisclosureGroup("Reasoning") {
+              Text(thought).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }.font(.caption).padding(10).outlinedSurface(radius: 6)
+          }
+        } else if name == "tool_call" {
+          DisclosureGroup {
+            Text(pretty(payload["args"] ?? payload)).font(.system(size: 11, design: .monospaced))
+              .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+          } label: {
+            Label(string(payload, "tool_name", "Tool call"), systemImage: "wrench.and.screwdriver")
+              .font(.caption.monospaced())
+          }.padding(10).outlinedSurface(radius: 6)
+        } else if name == "tool_result" {
+          let ok = (payload["success"] as? Bool) ?? true
+          DisclosureGroup {
+            Text(string(payload, "error", string(payload, "output", pretty(payload))))
+              .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          } label: {
+            Label(
+              string(payload, "tool_name", "Tool result"),
+              systemImage: ok ? "checkmark.circle" : "xmark.circle"
+            )
+            .font(.caption.monospaced())
+            .foregroundStyle(ok ? Color.secondary : Color.red)
+          }.padding(10).outlinedSurface(radius: 6)
         } else {
           DisclosureGroup(name) {
             Text(pretty(payload)).font(.system(size: 11, design: .monospaced)).textSelection(
@@ -1940,11 +2084,14 @@ struct InspectorView: View {
       if fixedTab == nil {
       Picker("Inspector", selection: $tab) {
         Text("Changes").tag("Changes")
+        Text("Artifacts").tag("Artifacts")
         Text("Checks").tag("Checks")
         Text("Evidence").tag("Evidence")
       }.pickerStyle(.segmented)
       }
-      if (fixedTab ?? tab) == "Changes" {
+      if (fixedTab ?? tab) == "Artifacts" {
+        AntigravityArtifactsInspectorView()
+      } else if (fixedTab ?? tab) == "Changes" {
         Button("Open review workspace") { app.section = "Review" }
         Text("Current project preview. Open Review to choose a turn, staged/unstaged layers or a branch comparison.")
           .font(.caption).foregroundStyle(.secondary)

@@ -105,12 +105,37 @@ class CodexControlsMixin:
             "tools",
             "attach",
             "turn-options",
+            "update",
+            "remote-control",
+            "cloud",
+            "apply",
+            "policy",
+            "acp",
         }
         if sub not in supported:
             return False
+        if sub == "features" and rest.startswith(("enable ", "disable ")):
+            self._codex_hub_action_cmd("features", rest, log)
+            return True
+        if sub == "mcp" and rest.startswith(("add ", "remove ", "logout ")):
+            self._codex_hub_action_cmd("mcp", rest, log)
+            return True
+        if sub == "plugins" and rest.startswith(("install ", "remove ", "marketplace")):
+            self._codex_hub_action_cmd("plugin", rest, log)
+            return True
+
         try:
             if sub == "help":
                 self._codex_help(log)
+                return True
+            if sub == "acp":
+                self._connect_acp_cmd(("codex " + rest).strip(), log)
+                return True
+            if sub in {"update", "remote-control", "cloud", "apply"}:
+                self._codex_hub_action_cmd(sub, rest, log)
+                return True
+            if sub == "policy":
+                self._codex_policy_cmd(rest, log)
                 return True
             if sub == "diff":
                 pending = self._handle_diff(rest, log)
@@ -353,3 +378,75 @@ class CodexControlsMixin:
             "\nComplete sign-in, then use :codex account to check it. :codex login cancel cancels this sign-in.\n"
         )
         log.write(text)
+
+    def _codex_hub_action_cmd(self, category: str, rest: str, log) -> None:
+        from pathlib import Path
+        from superqode.runtime.vendor_hub import run_codex_action
+
+        parts = shlex.split(rest) if rest else []
+        if category in {"update", "apply"}:
+            action = category
+            args = parts
+        else:
+            action = (
+                parts[0].lower()
+                if parts
+                else ("list" if category in {"cloud", "features", "mcp", "plugin"} else "start")
+            )
+            args = parts[1:]
+
+        async def _execute() -> None:
+            log.add_info(
+                f"Running codex {category} {action if action != category else ''}…".strip()
+            )
+            try:
+                res = await run_codex_action(Path.cwd(), category, action, args)
+                text = str(res.get("text") or "").strip()
+                if text:
+                    log.add_info(text[:16000])
+                else:
+                    log.add_success(f"Codex {category} completed.")
+                if category == "update":
+                    self._codex_models = None
+            except Exception as exc:  # noqa: BLE001
+                log.add_error(f"Codex {category}: {exc}")
+
+        self.run_worker(_execute(), exclusive=False)
+
+    def _codex_policy_cmd(self, rest: str, log) -> None:
+        from pathlib import Path
+        from superqode.runtime.vendor_permissions import (
+            read_codex_permissions,
+            update_codex_permissions,
+        )
+
+        tokens = shlex.split(rest) if rest else []
+        scope = "global"
+        if "--project" in tokens:
+            scope = "project"
+            tokens = [t for t in tokens if t != "--project"]
+        elif "--global" in tokens:
+            scope = "global"
+            tokens = [t for t in tokens if t != "--global"]
+
+        if not tokens or tokens[0].lower() in {"show", "get", "list"}:
+            state = read_codex_permissions(workspace=Path.cwd(), scope=scope)
+            self._codex_control_result(log, f"native policy ({state['path']})", state["settings"])
+            return
+
+        if tokens[0].lower() == "set":
+            tokens = tokens[1:]
+        if len(tokens) < 2:
+            raise ValueError(
+                "Usage: :codex policy [show|set <approval_policy|sandbox_mode|model_reasoning_effort|web_search> <value>] [--project]"
+            )
+        key, value = tokens[0], tokens[1]
+        if value.lower() in {"default", "clear", "none"} and key in {
+            "model_reasoning_effort",
+            "web_search",
+        }:
+            value = ""
+        updated = update_codex_permissions({key: value}, workspace=Path.cwd(), scope=scope)
+        log.add_success(
+            f"Updated {updated['path']}: {key} = {updated['settings'].get(key) or '(default)'}"
+        )

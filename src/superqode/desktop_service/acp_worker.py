@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict
-from pathlib import Path
 import json
+import os
+from pathlib import Path
 import sys
 import time
 import uuid
@@ -287,6 +288,18 @@ async def run_acp(request, directory, emit, secrets):
                 },
             )
 
+    acp_opts = request.get("acp_options") or {}
+    raw_add_dirs = acp_opts.get("additional_directories") or (acp_opts.get("config") or {}).get(
+        "add_dirs"
+    )
+    additional_directories = []
+    if isinstance(raw_add_dirs, list):
+        additional_directories = [str(p).strip() for p in raw_add_dirs if str(p).strip()]
+    elif isinstance(raw_add_dirs, str) and raw_add_dirs.strip():
+        additional_directories = [
+            part.strip() for part in raw_add_dirs.split(os.pathsep) if part.strip()
+        ]
+
     client = DesktopACPClient(
         root,
         route["command"],
@@ -294,6 +307,7 @@ async def run_acp(request, directory, emit, secrets):
         model=request.get("model") or None,
         subscription_vendor=route.get("subscription_vendor"),
         extra_env=route.get("extra_env"),
+        additional_directories=additional_directories,
         traffic_log_enabled=False,
         resume_session_id=request.get("session_id"),
         require_resume=bool(request.get("session_id")),
@@ -373,7 +387,7 @@ async def run_acp(request, directory, emit, secrets):
         if controls.get("mode") and not await client.set_mode(str(controls["mode"])):
             raise ValueError("The agent rejected the requested mode")
         for identity, value in (controls.get("config") or {}).items():
-            if controls.get("model") and str(identity) == "model":
+            if (controls.get("model") and str(identity) == "model") or str(identity) == "add_dirs":
                 continue
             if not await client.set_config_option(
                 str(identity), value if client.negotiated_version == 2 else str(value)

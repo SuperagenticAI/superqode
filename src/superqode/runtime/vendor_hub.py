@@ -1,0 +1,834 @@
+"""Shared daily-driver hub for Codex CLI (0.172+) and Grok CLI (1.0+).
+
+Provides live quota/status summaries, slash-command/skill discovery, and
+validated non-shell management actions (update, MCP, plugins, remote-control,
+features, cloud, sessions, worktrees, memory, doctor, inspect) shared by both
+the SuperQode TUI and the native macOS app.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import shutil
+from typing import Any
+
+from superqode.desktop_service.connection_controls import cli_output
+
+
+# ---------------------------------------------------------------------------
+# Slash commands & skill discovery
+# ---------------------------------------------------------------------------
+
+CODEX_CLI_SLASH_COMMANDS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "plan",
+        "description": "Toggle or run native Codex Plan mode",
+        "category": "Loops & Modes",
+        "input": {"hint": "[on|off]"},
+    },
+    {
+        "name": "review",
+        "description": "Run a Codex code review (--uncommitted, --base, --commit)",
+        "category": "Loops & Modes",
+        "input": {"hint": "[--uncommitted|--base <branch>]"},
+    },
+    {
+        "name": "compact",
+        "description": "Compact the current Codex conversation context",
+        "category": "Session",
+    },
+    {
+        "name": "new",
+        "description": "Start a fresh Codex conversation thread",
+        "category": "Session",
+    },
+    {
+        "name": "sessions",
+        "description": "List saved Codex sessions",
+        "category": "Session",
+    },
+    {
+        "name": "resume",
+        "description": "Resume a previous Codex thread by ID or --last",
+        "category": "Session",
+        "input": {"hint": "[--last|<id>]"},
+    },
+    {
+        "name": "fork",
+        "description": "Fork the current Codex conversation",
+        "category": "Session",
+    },
+    {
+        "name": "model",
+        "description": "Switch or inspect the active Codex model",
+        "category": "Controls",
+        "input": {"hint": "[model]"},
+    },
+    {
+        "name": "effort",
+        "description": "Set Codex reasoning effort (none|minimal|low|medium|high|xhigh|max|ultra)",
+        "category": "Controls",
+        "input": {"hint": "<level>"},
+    },
+    {
+        "name": "sandbox",
+        "description": "Set Codex sandbox mode (read-only|workspace-write)",
+        "category": "Controls",
+        "input": {"hint": "<mode>"},
+    },
+    {
+        "name": "permissions",
+        "description": "Inspect or adjust Codex approval policy and profiles",
+        "category": "Controls",
+    },
+    {
+        "name": "usage",
+        "description": "Show live ChatGPT/Codex rate limits and token usage",
+        "category": "Controls",
+    },
+    {
+        "name": "mcp",
+        "description": "Inspect or reload Codex MCP servers",
+        "category": "Customizations",
+    },
+    {
+        "name": "skills",
+        "description": "List Codex skills",
+        "category": "Customizations",
+    },
+    {
+        "name": "plugins",
+        "description": "List and manage Codex plugins",
+        "category": "Customizations",
+    },
+    {
+        "name": "features",
+        "description": "Inspect Codex feature flags",
+        "category": "Customizations",
+    },
+    {
+        "name": "agents",
+        "description": "List descendant Codex agent sessions",
+        "category": "Subagents",
+    },
+    {
+        "name": "ps",
+        "description": "List background terminals for this Codex thread",
+        "category": "Workspace",
+    },
+    {
+        "name": "diff",
+        "description": "Inspect workspace diff",
+        "category": "Workspace",
+    },
+    {
+        "name": "status",
+        "description": "Show Codex account, CLI, and app-server status",
+        "category": "Workspace",
+    },
+    {
+        "name": "doctor",
+        "description": "Diagnose Codex installation, config, and auth",
+        "category": "Workspace",
+    },
+)
+
+GROK_CLI_SLASH_COMMANDS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "plan",
+        "description": "Enter or toggle Grok planning mode",
+        "category": "Loops & Modes",
+        "input": {"hint": "[task]"},
+    },
+    {
+        "name": "compact",
+        "description": "Compact conversation context to save tokens",
+        "category": "Session",
+    },
+    {
+        "name": "clear",
+        "description": "Clear the current Grok conversation",
+        "category": "Session",
+    },
+    {
+        "name": "sessions",
+        "description": "List, search, or restore saved Grok sessions",
+        "category": "Session",
+    },
+    {
+        "name": "resume",
+        "description": "Resume a previous Grok session by ID or title",
+        "category": "Session",
+        "input": {"hint": "[id|title]"},
+    },
+    {
+        "name": "fork",
+        "description": "Fork the active Grok session into a new branch",
+        "category": "Session",
+    },
+    {
+        "name": "export",
+        "description": "Export the current session transcript as Markdown",
+        "category": "Session",
+    },
+    {
+        "name": "usage",
+        "description": "Show your SuperGrok plan usage and session token cost",
+        "category": "Controls",
+    },
+    {
+        "name": "cost",
+        "description": "Inspect token and spend breakdown for this session",
+        "category": "Controls",
+    },
+    {
+        "name": "model",
+        "description": "Switch or inspect the active Grok model",
+        "category": "Controls",
+        "input": {"hint": "[model]"},
+    },
+    {
+        "name": "effort",
+        "description": "Set Grok reasoning effort (low|medium|high|xhigh)",
+        "category": "Controls",
+        "input": {"hint": "<level>"},
+    },
+    {
+        "name": "permissions",
+        "description": "Inspect or adjust Grok permission mode and rules",
+        "category": "Controls",
+    },
+    {
+        "name": "mcp",
+        "description": "Inspect and manage Grok MCP servers",
+        "category": "Customizations",
+    },
+    {
+        "name": "skills",
+        "description": "List bundled, global, and workspace Grok skills",
+        "category": "Customizations",
+    },
+    {
+        "name": "plugin",
+        "description": "List and manage Grok plugins and marketplaces",
+        "category": "Customizations",
+    },
+    {
+        "name": "memory",
+        "description": "Inspect or clear Grok cross-session memory",
+        "category": "Workspace",
+    },
+    {
+        "name": "worktree",
+        "description": "Manage Grok git worktrees and Grove clones",
+        "category": "Workspace",
+    },
+    {
+        "name": "inspect",
+        "description": "Show discovered Grok configuration, permissions, hooks, and skills",
+        "category": "Workspace",
+    },
+    {
+        "name": "doctor",
+        "description": "Diagnose Grok CLI installation and environment",
+        "category": "Workspace",
+    },
+    {
+        "name": "help",
+        "description": "Show Grok slash commands",
+        "category": "Workspace",
+    },
+)
+
+
+def _read_skill_description(skill_md: Path) -> str:
+    try:
+        text = skill_md.read_text(encoding="utf-8", errors="replace")[:2048]
+    except OSError:
+        return ""
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        for line in lines[1:30]:
+            stripped = line.strip()
+            if stripped == "---":
+                break
+            if stripped.lower().startswith("description:"):
+                desc = stripped.split(":", 1)[1].strip().strip("\"'")
+                if desc:
+                    return desc[:140]
+    for line in lines:
+        stripped = line.strip().lstrip("#").strip()
+        if stripped and stripped != "---":
+            return stripped[:140]
+    return ""
+
+
+def _discover_skills_in_roots(
+    roots: list[Path], *, category: str, seen: set[str]
+) -> list[dict[str, Any]]:
+    discovered: list[dict[str, Any]] = []
+    for root in roots:
+        try:
+            if not root.is_dir():
+                continue
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                skill_file = entry / "SKILL.md"
+                if not entry.is_dir() or not skill_file.is_file():
+                    continue
+                name = entry.name.strip()
+                if not name or name.lower() in seen:
+                    continue
+                seen.add(name.lower())
+                discovered.append(
+                    {
+                        "name": name,
+                        "description": _read_skill_description(skill_file) or f"{category}: {name}",
+                        "category": category,
+                    }
+                )
+            except OSError:
+                continue
+    return discovered
+
+
+def discover_codex_slash_commands(
+    working_directory: Path | str | None = None,
+) -> list[dict[str, Any]]:
+    """Return Codex CLI commands & locally installed Codex skills."""
+    commands = [dict(item) for item in CODEX_CLI_SLASH_COMMANDS]
+    seen = {str(item["name"]).lower() for item in commands}
+    codex_home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")).expanduser()
+    roots = [codex_home / "skills"]
+    if working_directory:
+        ws = Path(working_directory).expanduser()
+        roots.insert(0, ws / ".codex" / "skills")
+        roots.insert(1, ws / ".agents" / "skills")
+    commands.extend(_discover_skills_in_roots(roots, category="Codex Skill", seen=seen))
+    return commands
+
+
+def discover_grok_slash_commands(
+    working_directory: Path | str | None = None,
+) -> list[dict[str, Any]]:
+    """Return Grok CLI commands & bundled/global/workspace Grok skills."""
+    commands = [dict(item) for item in GROK_CLI_SLASH_COMMANDS]
+    seen = {str(item["name"]).lower() for item in commands}
+    grok_home = Path(os.environ.get("GROK_HOME") or (Path.home() / ".grok")).expanduser()
+    roots = [grok_home / "skills", grok_home / "bundled" / "skills"]
+    if working_directory:
+        ws = Path(working_directory).expanduser()
+        roots.insert(0, ws / ".grok" / "skills")
+        roots.insert(1, ws / ".agents" / "skills")
+    commands.extend(_discover_skills_in_roots(roots, category="Grok Skill", seen=seen))
+    return commands
+
+
+# ---------------------------------------------------------------------------
+# Quota / live status pill summaries
+# ---------------------------------------------------------------------------
+
+
+def _format_epoch_countdown(epoch_seconds: Any) -> str:
+    if not isinstance(epoch_seconds, (int, float)) or epoch_seconds <= 0:
+        return ""
+    now = datetime.now(timezone.utc).timestamp()
+    delta = int(epoch_seconds - now)
+    if delta <= 0:
+        return "now"
+    days, rem = divmod(delta, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes = rem // 60
+    if days > 0:
+        return f"{days}d {hours}h"
+    if hours > 0:
+        return f"{hours}h {minutes}m"
+    return f"{max(1, minutes)}m"
+
+
+def _window_label(window_mins: Any, default_label: str) -> str:
+    if isinstance(window_mins, (int, float)) and window_mins > 0:
+        mins = int(window_mins)
+        if mins >= 1440 * 6:
+            return "wk"
+        if mins >= 60 and mins % 60 == 0:
+            return f"{mins // 60}h"
+        return f"{mins}m"
+    return default_label
+
+
+def summarize_codex_quota_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Build a compact UI pill summary plus readable lines from Codex ``usage()``."""
+    limits = payload.get("rateLimits") if isinstance(payload.get("rateLimits"), dict) else {}
+    if not limits and isinstance(payload.get("rateLimitsByLimitId"), dict):
+        first = next(iter(payload["rateLimitsByLimitId"].values()), None)
+        if isinstance(first, dict):
+            limits = first
+
+    plan_type = str(limits.get("planType") or "").strip()
+    parts: list[str] = []
+    lines: list[str] = []
+    if plan_type:
+        lines.append(f"Plan: ChatGPT {plan_type.capitalize()}")
+
+    buckets: list[dict[str, Any]] = []
+    for key, fallback_label in (("primary", "5h"), ("secondary", "wk")):
+        window = limits.get(key)
+        if not isinstance(window, dict):
+            continue
+        used = window.get("usedPercent")
+        if not isinstance(used, (int, float)):
+            continue
+        remaining = max(0, min(100, int(round(100 - float(used)))))
+        label = _window_label(window.get("windowDurationMins"), fallback_label)
+        countdown = _format_epoch_countdown(window.get("resetsAt"))
+        buckets.append(
+            {
+                "id": key,
+                "label": label,
+                "used_percent": int(round(float(used))),
+                "remaining_percent": remaining,
+                "countdown": countdown,
+            }
+        )
+        suffix = f" ({countdown})" if countdown and key == "primary" else ""
+        parts.append(f"{label} {remaining}%{suffix}")
+        reset_detail = f" · resets in {countdown}" if countdown else ""
+        lines.append(
+            f"  {label}: {remaining}% remaining ({int(round(float(used)))}% used){reset_detail}"
+        )
+
+    credits = limits.get("credits") if isinstance(limits.get("credits"), dict) else {}
+    if credits.get("unlimited"):
+        lines.append("Credits: unlimited")
+    elif credits.get("hasCredits"):
+        lines.append(f"Credits balance: {credits.get('balance', '0')}")
+
+    if limits.get("spendControlReached"):
+        lines.append("Spend control reached.")
+
+    compact = (
+        ("Codex " + " · ".join(parts))
+        if parts
+        else (f"Codex {plan_type.capitalize()}" if plan_type else "")
+    )
+    return {
+        "vendor": "codex",
+        "compact": compact,
+        "plan": plan_type,
+        "buckets": buckets,
+        "response": "\n".join(lines).strip() or "Codex account connected.",
+    }
+
+
+async def fetch_codex_quota(root: Path) -> dict[str, Any]:
+    """Fetch live ChatGPT/Codex rate limits via ``CodexCLIRuntime.usage()``."""
+    from superqode.agent.loop import AgentConfig
+    from superqode.codex_commands import redact_codex_data
+    from superqode.runtime.codex_cli import CodexCLIRuntime
+
+    runtime = CodexCLIRuntime(
+        config=AgentConfig(provider="agent", model="", working_directory=root),
+        billing_requested="subscription",
+        request_timeout=15,
+    )
+    try:
+        await runtime.verify_account()
+        raw = redact_codex_data(await runtime.usage())
+        return summarize_codex_quota_payload(raw if isinstance(raw, dict) else {})
+    finally:
+        await runtime.aclose()
+
+
+def summarize_grok_inspect_payload(
+    inspect_data: dict[str, Any],
+    *,
+    models_data: dict[str, Any] | None = None,
+    usage_text: str = "",
+) -> dict[str, Any]:
+    """Build a compact UI pill summary and detail text for Grok CLI."""
+    version = str(inspect_data.get("grokVersion") or "").strip()
+    channel = str(inspect_data.get("channel") or "").strip()
+    default_model = str((models_data or {}).get("default") or "").strip()
+    models_list = list((models_data or {}).get("models") or [])
+    skills = inspect_data.get("skills") if isinstance(inspect_data.get("skills"), list) else []
+    hooks = inspect_data.get("hooks") if isinstance(inspect_data.get("hooks"), list) else []
+    perms = (
+        inspect_data.get("permissions") if isinstance(inspect_data.get("permissions"), dict) else {}
+    )
+
+    compact_parts = ["Grok"]
+    if default_model:
+        compact_parts.append(default_model)
+    if version:
+        compact_parts.append(f"v{version}")
+    compact = " · ".join(compact_parts) if len(compact_parts) > 1 else "Grok"
+
+    lines: list[str] = []
+    if version:
+        lines.append(f"Grok CLI: {version}" + (f" ({channel})" if channel else ""))
+    if default_model:
+        lines.append(f"Default model: {default_model}")
+    if models_list:
+        lines.append(f"Models: {', '.join(models_list)}")
+    lines.append(
+        f"Discovered: {len(skills)} skills · {len(hooks)} hooks · {int(perms.get('loaded') or 0)} permission rules"
+    )
+    if inspect_data.get("projectRoot"):
+        trusted = "trusted" if inspect_data.get("projectTrusted") else "untrusted"
+        lines.append(f"Project: {inspect_data['projectRoot']} ({trusted})")
+    if usage_text and "can't show your plan's usage" not in usage_text.lower():
+        lines.append("")
+        lines.append(usage_text.strip())
+    else:
+        lines.append("Plan usage: run /usage inside a Grok session for live SuperGrok plan limits.")
+
+    return {
+        "vendor": "grok",
+        "compact": compact,
+        "version": version,
+        "default_model": default_model,
+        "skills_count": len(skills),
+        "response": "\n".join(lines).strip(),
+    }
+
+
+async def fetch_grok_quota(root: Path) -> dict[str, Any]:
+    """Fetch live Grok CLI version, models, skills, and usage summary."""
+    binary = shutil.which("grok")
+    if not binary:
+        raise ValueError("Install Grok CLI: https://x.ai/cli")
+    inspect_data: dict[str, Any] = {}
+    try:
+        raw_inspect = await cli_output(
+            root, [binary, "inspect", "--json"], vendor="grok", timeout=12
+        )
+        parsed = json.loads(raw_inspect)
+        if isinstance(parsed, dict):
+            inspect_data = parsed
+    except (ValueError, OSError):
+        pass
+
+    models_data: dict[str, Any] = {}
+    try:
+        from superqode.providers.grok_cli_auth import parse_cli_models_output
+
+        raw_models = await cli_output(root, [binary, "models"], vendor="grok", timeout=12)
+        models_data = parse_cli_models_output(raw_models)
+    except (ValueError, OSError):
+        pass
+
+    usage_text = ""
+    try:
+        usage_text = await cli_output(root, [binary, "usage"], vendor="grok", timeout=8)
+    except (ValueError, OSError):
+        pass
+
+    return summarize_grok_inspect_payload(
+        inspect_data, models_data=models_data, usage_text=usage_text
+    )
+
+
+# ---------------------------------------------------------------------------
+# Validated non-shell management CLI actions
+# ---------------------------------------------------------------------------
+
+_FORBIDDEN_FLAGS = frozenset(
+    {
+        "--dangerously-skip-permissions",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--always-approve",
+    }
+)
+
+
+def _validate_args(arguments: list[str] | None) -> list[str]:
+    args = [str(item) for item in (arguments or []) if str(item).strip()]
+    if any(any(ord(c) < 32 for c in item) for item in args):
+        raise ValueError("Invalid control character in CLI arguments.")
+    for flag in _FORBIDDEN_FLAGS:
+        if flag in args:
+            raise ValueError(f"SuperQode does not invoke vendor CLIs with {flag}.")
+    return args
+
+
+def _require_binary(name: str, hint: str) -> str:
+    binary = shutil.which(name)
+    if not binary:
+        raise ValueError(hint)
+    return binary
+
+
+def parse_grok_sessions_list(output: str) -> list[dict[str, str]]:
+    """Parse tabular output from ``grok sessions list``."""
+    rows: list[dict[str, str]] = []
+    for raw in (output or "").splitlines():
+        line = raw.strip()
+        if (
+            not line
+            or line.startswith("(")
+            or line.upper().startswith("SESSION ID")
+            or line.startswith("---")
+        ):
+            continue
+        parts = line.split(None, 4)
+        if len(parts) < 2:
+            continue
+        session_id = parts[0]
+        if len(session_id) < 8:
+            continue
+        created = parts[1] if len(parts) > 1 else ""
+        updated = parts[2] if len(parts) > 2 else ""
+        source = parts[3] if len(parts) > 3 else ""
+        summary = parts[4].strip() if len(parts) > 4 else ""
+        rows.append(
+            {
+                "id": session_id,
+                "created": created,
+                "updated": updated,
+                "source": source,
+                "summary": summary,
+            }
+        )
+    return rows
+
+
+async def run_codex_action(
+    root: Path,
+    category: str,
+    action: str,
+    arguments: list[str] | None = None,
+) -> dict[str, Any]:
+    """Execute a validated Codex CLI management action (no shell)."""
+    binary = _require_binary("codex", "Install Codex CLI and run `codex login`.")
+    args = _validate_args(arguments)
+    cat = str(category or "").strip().lower()
+    act = str(action or "").strip().lower()
+
+    if cat == "update":
+        text = await cli_output(
+            root, [binary, "update", *args], vendor="codex", timeout=300, include_stderr=True
+        )
+        ver = ""
+        try:
+            ver = await cli_output(root, [binary, "--version"], vendor="codex", timeout=8)
+        except ValueError:
+            pass
+        return {"text": text or f"Codex CLI updated ({ver or 'latest'}).", "version": ver}
+
+    if cat == "remote-control":
+        if act not in {"start", "stop", "pair"}:
+            raise ValueError("Unsupported Codex remote-control action.")
+        text = await cli_output(
+            root,
+            [binary, "remote-control", act, *args],
+            vendor="codex",
+            timeout=30,
+            include_stderr=True,
+        )
+        return {"text": text or f"Codex remote-control {act} completed."}
+
+    if cat == "mcp":
+        if act not in {"list", "get", "add", "remove", "login", "logout"}:
+            raise ValueError("Unsupported Codex MCP action.")
+        text = await cli_output(
+            root, [binary, "mcp", act, *args], vendor="codex", timeout=30, include_stderr=True
+        )
+        return {"text": text or f"Codex MCP {act} completed."}
+
+    if cat == "plugin":
+        if act not in {"list", "install", "remove", "marketplace"}:
+            raise ValueError("Unsupported Codex plugin action.")
+        text = await cli_output(
+            root, [binary, "plugin", act, *args], vendor="codex", timeout=180, include_stderr=True
+        )
+        return {"text": text or f"Codex plugin {act} completed."}
+
+    if cat == "features":
+        if act not in {"list", "enable", "disable"}:
+            raise ValueError("Unsupported Codex features action.")
+        text = await cli_output(
+            root, [binary, "features", act, *args], vendor="codex", timeout=30, include_stderr=True
+        )
+        return {"text": text or f"Codex features {act} completed."}
+
+    if cat == "cloud":
+        if act not in {"list", "status", "diff", "apply"}:
+            raise ValueError("Unsupported Codex cloud action.")
+        text = await cli_output(
+            root, [binary, "cloud", act, *args], vendor="codex", timeout=60, include_stderr=True
+        )
+        return {"text": text or f"Codex cloud {act} completed."}
+
+    if cat == "doctor":
+        text = await cli_output(
+            root, [binary, "doctor", *args], vendor="codex", timeout=30, include_stderr=True
+        )
+        return {"text": text or "Codex doctor completed."}
+
+    if cat == "apply":
+        text = await cli_output(
+            root, [binary, "apply", *args], vendor="codex", timeout=30, include_stderr=True
+        )
+        return {"text": text or "Codex diff applied."}
+
+    raise ValueError(f"Unsupported Codex action category: {category}")
+
+
+async def run_grok_action(
+    root: Path,
+    category: str,
+    action: str,
+    arguments: list[str] | None = None,
+) -> dict[str, Any]:
+    """Execute a validated Grok CLI management action (no shell)."""
+    binary = _require_binary("grok", "Install Grok CLI from https://x.ai/cli and run `grok login`.")
+    args = _validate_args(arguments)
+    cat = str(category or "").strip().lower()
+    act = str(action or "").strip().lower()
+
+    if cat == "update":
+        argv = [binary, "update", *args]
+        if act == "check" and "--check" not in args:
+            argv.append("--check")
+        text = await cli_output(root, argv, vendor="grok", timeout=300, include_stderr=True)
+        from superqode.providers.grok_cli_auth import (
+            clear_cli_models_cache,
+            clear_cli_version_cache,
+            detect_cli_version,
+        )
+
+        clear_cli_version_cache()
+        clear_cli_models_cache()
+        ver = detect_cli_version()
+        return {"text": text or f"Grok CLI is {ver}.", "version": ver}
+
+    if cat == "mcp":
+        if act not in {"list", "add", "remove", "enable", "disable", "doctor"}:
+            raise ValueError("Unsupported Grok MCP action.")
+        text = await cli_output(
+            root, [binary, "mcp", act, *args], vendor="grok", timeout=30, include_stderr=True
+        )
+        return {"text": text or f"Grok MCP {act} completed."}
+
+    if cat == "plugin":
+        if act not in {
+            "list",
+            "install",
+            "uninstall",
+            "update",
+            "enable",
+            "disable",
+            "details",
+            "validate",
+            "marketplace",
+        }:
+            raise ValueError("Unsupported Grok plugin action.")
+        text = await cli_output(
+            root, [binary, "plugin", act, *args], vendor="grok", timeout=180, include_stderr=True
+        )
+        return {"text": text or f"Grok plugin {act} completed."}
+
+    if cat == "sessions":
+        if act not in {"list", "search", "delete"}:
+            raise ValueError("Unsupported Grok sessions action.")
+        text = await cli_output(
+            root, [binary, "sessions", act, *args], vendor="grok", timeout=30, include_stderr=True
+        )
+        return {
+            "text": text or f"Grok sessions {act} completed.",
+            "sessions": parse_grok_sessions_list(text) if act in {"list", "search"} else [],
+        }
+
+    if cat == "worktree":
+        if act not in {"list", "show", "gc", "rm", "clean-artifacts"}:
+            raise ValueError("Unsupported Grok worktree action.")
+        text = await cli_output(
+            root, [binary, "worktree", act, *args], vendor="grok", timeout=60, include_stderr=True
+        )
+        return {"text": text or f"Grok worktree {act} completed."}
+
+    if cat == "memory":
+        if act not in {"clear"}:
+            raise ValueError("Unsupported Grok memory action.")
+        text = await cli_output(
+            root, [binary, "memory", act, *args], vendor="grok", timeout=30, include_stderr=True
+        )
+        return {"text": text or "Grok workspace memory cleared."}
+
+    if cat == "inspect":
+        text = await cli_output(
+            root, [binary, "inspect", *args], vendor="grok", timeout=20, include_stderr=True
+        )
+        return {"text": text or "No Grok configuration discovered."}
+
+    if cat == "doctor":
+        text = await cli_output(
+            root, [binary, "doctor", *args], vendor="grok", timeout=30, include_stderr=True
+        )
+        return {"text": text or "Grok doctor completed."}
+
+    if cat == "du":
+        text = await cli_output(
+            root, [binary, "du", *args], vendor="grok", timeout=30, include_stderr=True
+        )
+        return {"text": text or "Grok disk usage check completed."}
+
+    raise ValueError(f"Unsupported Grok action category: {category}")
+
+
+async def fetch_vendor_quota(vendor: str, root: Path) -> dict[str, Any]:
+    """Dispatch live quota/status lookup for ``antigravity``, ``codex``, or ``grok``."""
+    v = str(vendor or "").strip().lower()
+    if v == "antigravity":
+        from superqode.runtime.antigravity_hub import fetch_antigravity_quota
+
+        return await fetch_antigravity_quota(root)
+    if v == "codex":
+        return await fetch_codex_quota(root)
+    if v == "grok":
+        return await fetch_grok_quota(root)
+    raise ValueError(f"Unsupported quota vendor: {vendor}")
+
+
+async def run_vendor_action(
+    vendor: str,
+    root: Path,
+    category: str,
+    action: str,
+    arguments: list[str] | None = None,
+) -> dict[str, Any]:
+    """Dispatch a validated management CLI action for ``antigravity``, ``codex``, or ``grok``."""
+    v = str(vendor or "").strip().lower()
+    if v == "antigravity":
+        from superqode.runtime.antigravity_hub import run_antigravity_action
+
+        return await run_antigravity_action(root, category, action, arguments)
+    if v == "codex":
+        return await run_codex_action(root, category, action, arguments)
+    if v == "grok":
+        return await run_grok_action(root, category, action, arguments)
+    raise ValueError(f"Unsupported action vendor: {vendor}")
+
+
+__all__ = [
+    "CODEX_CLI_SLASH_COMMANDS",
+    "GROK_CLI_SLASH_COMMANDS",
+    "discover_codex_slash_commands",
+    "discover_grok_slash_commands",
+    "fetch_codex_quota",
+    "fetch_grok_quota",
+    "fetch_vendor_quota",
+    "parse_grok_sessions_list",
+    "run_codex_action",
+    "run_grok_action",
+    "run_vendor_action",
+    "summarize_codex_quota_payload",
+    "summarize_grok_inspect_payload",
+]

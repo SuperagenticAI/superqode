@@ -1035,8 +1035,8 @@ class PureMode:
                     ),
                 )
             return ""
-        if event.type == "plan_update":
-            todos = event.data.get("todos")
+        if event.type in {"plan_update", "plan"}:
+            todos = event.data.get("todos") or event.data.get("entries")
             if isinstance(todos, list):
                 args = {"todos": todos}
                 if self.on_tool_call:
@@ -1056,6 +1056,49 @@ class PureMode:
                             },
                         ),
                     )
+            return ""
+        if event.type == "artifact":
+            title = str(event.data.get("title") or "Artifact")
+            path = str(event.data.get("path") or "")
+            summary = str(event.data.get("summary") or "")
+            label = f"Artifact: {title}" + (f" ({path})" if path else "")
+            if summary:
+                label = f"{label} — {summary}"
+            if self.on_thinking:
+                result = self.on_thinking(label)
+                if inspect.isawaitable(result):
+                    asyncio.create_task(result)
+            return ""
+        if event.type == "subagent_update":
+            kind = str(event.data.get("kind") or "subagent")
+            title = str(event.data.get("title") or kind)
+            state = str(event.data.get("state") or "")
+            detail = str(event.data.get("detail") or "")
+            parts = [f"[{kind}] {title}"]
+            if state:
+                parts.append(f"({state.lower()})")
+            if detail:
+                parts.append(f"— {detail}")
+            if self.on_thinking:
+                result = self.on_thinking(" ".join(parts))
+                if inspect.isawaitable(result):
+                    asyncio.create_task(result)
+            return ""
+        if (
+            event.type in {"turn_complete", "model_result"}
+            and self.runtime_name == "antigravity-cli"
+        ):
+            usage = event.data.get("usage")
+            if isinstance(usage, dict) and usage:
+                self._last_stats = {
+                    "prompt_tokens": usage.get("input_tokens") or usage.get("prompt_tokens"),
+                    "completion_tokens": usage.get("output_tokens")
+                    or usage.get("completion_tokens"),
+                    "thinking_tokens": usage.get("thinking_tokens"),
+                    "cached_tokens": usage.get("cache_read_tokens") or usage.get("cached_tokens"),
+                    "total_tokens": usage.get("total_tokens"),
+                    "cost_usd": None,
+                }
             return ""
         if event.type == "tool_result":
             name = str(event.data.get("tool_name") or "tool")

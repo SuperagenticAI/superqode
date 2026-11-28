@@ -92,8 +92,17 @@ async def run_connection(request, directory, emit, secrets):
         if plan:
             await runtime.set_plan_mode(plan == "on")
         if hasattr(runtime, "run_harness_events"):
+            import inspect as _inspect
+
             terminal_result = False
-            async for event in runtime.run_harness_events(request["prompt"]):
+            image_kwargs = {}
+            if request.get("image_snapshots"):
+                from .images import load_snapshots
+
+                sig = _inspect.signature(runtime.run_harness_events)
+                if "images" in sig.parameters:
+                    image_kwargs["images"] = load_snapshots(request)
+            async for event in runtime.run_harness_events(request["prompt"], **image_kwargs):
                 emit("harness_event", {"event": event.type, "payload": dict(event.data)})
                 if (
                     event.type in {"error", "run.failed"}

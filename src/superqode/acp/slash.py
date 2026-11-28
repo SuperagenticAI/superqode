@@ -138,15 +138,23 @@ def _format_capabilities(caps: Dict[str, object]) -> str:
     return "\n".join(lines)
 
 
+async def _resolve_current_model(client: "ACPClient") -> Optional[str]:
+    model = client.get_current_model()
+    if inspect.isawaitable(model):
+        model = await model
+    return str(model) if model else None
+
+
 async def handle_status(client: "ACPClient", _args: str) -> str:
     running = "running" if client.is_running() else "stopped"
     stats = client.get_stats()
     caps = client.get_agent_capabilities()
     duration = f"{stats.duration:.1f}s" if stats.duration else "0.0s"
+    model = await _resolve_current_model(client)
     return (
         f"ACP session: {running}\n"
         f"  session_id: {client.get_session_id() or '<none>'}\n"
-        f"  model: {client.get_current_model() or '<none>'}\n"
+        f"  model: {model or '<none>'}\n"
         f"  duration: {duration}\n"
         f"  tools called: {stats.tool_count}\n"
         f"  files read: {len(stats.files_read)}\n"
@@ -156,7 +164,7 @@ async def handle_status(client: "ACPClient", _args: str) -> str:
 
 
 async def handle_model(client: "ACPClient", _args: str) -> str:
-    model = client.get_current_model()
+    model = await _resolve_current_model(client)
     if model:
         return f"current model: {model}"
     return "no model selected"
@@ -189,7 +197,11 @@ async def handle_history(client: "ACPClient", args: str) -> str:
     lines = [f"sessions ({len(sessions)}, {'cwd' if cwd_only else 'all'}):"]
     for sess in sessions:
         sess_id = getattr(sess, "session_id", None) or getattr(sess, "id", "<?>")
-        label = getattr(sess, "label", None) or getattr(sess, "title", "")
+        label = (
+            getattr(sess, "label", None)
+            or getattr(sess, "name", None)
+            or getattr(sess, "title", "")
+        )
         suffix = f"  {label}" if label else ""
         lines.append(f"  {sess_id}{suffix}")
     return "\n".join(lines)

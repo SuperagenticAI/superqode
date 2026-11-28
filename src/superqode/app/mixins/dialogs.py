@@ -515,13 +515,41 @@ class DialogsMixin:
             if getattr(runtime, "name", "") == "antigravity-cli":
                 t.append("    Agent     ", style=THEME["muted"])
                 t.append(f"{runtime.agent_name or 'default'}\n", style=THEME["text"])
+                t.append("    Mode      ", style=THEME["muted"])
+                t.append(f"{getattr(runtime, 'mode', None) or 'default'}\n", style=THEME["text"])
+                t.append("    Sandbox   ", style=THEME["muted"])
+                sb = getattr(runtime, "sandbox", None)
+                sb_label = "cli-default" if sb is None else ("on" if sb else "off")
+                t.append(f"{sb_label}\n", style=THEME["text"])
+                if getattr(runtime, "add_dirs", None):
+                    t.append("    Add dirs  ", style=THEME["muted"])
+                    t.append(f"{', '.join(runtime.add_dirs)}\n", style=THEME["text"])
+                if getattr(runtime, "remote_agent", False):
+                    t.append("    Remote    ", style=THEME["muted"])
+                    t.append("remote-agent enabled\n", style=THEME["text"])
+                t.append("    Timeout   ", style=THEME["muted"])
+                t.append(f"{getattr(runtime, 'print_timeout', '0s')}\n", style=THEME["text"])
             t.append("    Model     ", style=THEME["muted"])
             t.append(f"{runtime.config.model or 'default'}\n", style=THEME["text"])
             t.append("    Effort    ", style=THEME["muted"])
             t.append(f"{runtime.reasoning_effort or 'auto'}\n", style=THEME["text"])
+        from superqode.runtime.antigravity_status import antigravity_acp_issue
+
+        acp_issue = antigravity_acp_issue()
+        t.append("    ACP path  ", style=THEME["muted"])
+        t.append(
+            "ready (`:agy acp` / `:connect acp antigravity`)\n"
+            if not acp_issue
+            else f"{acp_issue}\n",
+            style=THEME["success" if not acp_issue else "warning"],
+        )
         t.append("\n  Commands:\n", style=THEME["muted"])
-        t.append("    :antigravity launch    ", style=THEME["cyan"])
-        t.append("show the current-repo agy launch command\n", style=THEME["muted"])
+        t.append("    :agy connect           ", style=THEME["cyan"])
+        t.append("Antigravity CLI subscription loop (Path A)\n", style=THEME["muted"])
+        t.append("    :agy acp               ", style=THEME["cyan"])
+        t.append("Antigravity ACP server path (Path B)\n", style=THEME["muted"])
+        t.append("    :agy slash             ", style=THEME["cyan"])
+        t.append("show Antigravity slash commands and loops\n", style=THEME["muted"])
         t.append("    :antigravity migrate   ", style=THEME["cyan"])
         t.append("show Gemini CLI migration commands\n", style=THEME["muted"])
         log.write(t)
@@ -553,75 +581,168 @@ class DialogsMixin:
         log.write(t)
 
     def _show_agy_help(self, log) -> None:
-        """Show the native agy 1.1.x command tree available in SuperQode."""
+        """Show the native agy 1.5.x command tree available in SuperQode."""
 
         t = Text()
         t.append("\n  agy CLI commands in SuperQode\n\n", style=f"bold {THEME['text']}")
         sections = (
             (
-                "Harness and session",
+                "Antigravity CLI subscription loop (Path A)",
                 (
-                    (":agy connect", "connect the signed-in agy harness"),
-                    (":agy run <prompt>", "send a prompt through the connected runtime"),
-                    (":agy status", "binary, version, settings, runtime diagnostics"),
+                    (":agy connect", "connect the signed-in agy subscription loop"),
+                    (":agy run <prompt>", "send a prompt or /loop through the CLI loop"),
+                    (
+                        ":agy slash",
+                        "list Antigravity /slash commands & loops (/goal, /swarm, /schedule, …)",
+                    ),
+                    (
+                        ":agy status | :agy doctor",
+                        "binary, version, settings, loop & ACP diagnostics",
+                    ),
                     (":agy agent [name]", "list agents or select one for future turns"),
                     (":agy model [name]", "list models or select one for future turns"),
-                    (":agy effort <auto|low|medium|high>", "set reasoning effort"),
+                    (":agy effort <auto|low|medium|high|xhigh|max>", "set reasoning effort"),
+                    (":agy mode <default|auto|accept-edits|plan>", "set CLI execution mode"),
+                    (":agy sandbox <on|off>", "toggle terminal sandbox for the CLI loop"),
+                    (":agy add-dir <path|clear>", "add an extra workspace directory (--add-dir)"),
+                    (":agy project <id|name|new>", "pin or reset the Antigravity project"),
+                    (
+                        ":agy remote-agent <on|off> [project]",
+                        "run turns on Antigravity remote agents",
+                    ),
+                    (":agy settings <json|path|clear>", "set ephemeral --settings override"),
+                    (":agy timeout <0s|30m|2h>", "set --print-timeout (0s = unlimited loops)"),
+                    (
+                        ":agy continue | :agy resume [id]",
+                        "resume workspace or specific conversation in SuperQode",
+                    ),
+                    (":agy usage | :agy artifacts", "show token quota usage or session artifacts"),
                 ),
             ),
             (
-                "Native CLI",
+                "Separate ACP path (Path B)",
                 (
-                    (":agy native [args]", "open agy directly; add --help to browse its commands"),
-                    (":agy agents", "run `agy agents`"),
-                    (":agy models", "run `agy models`"),
-                    (":agy changelog", "show CLI release notes"),
-                    (":agy version", "show the installed version"),
-                    (":agy update", "update the agy installation"),
-                    (":agy install [flags]", "configure PATH and shell integration"),
+                    (":agy acp", "connect Antigravity over its official ACP server (`agy acp`)"),
+                    (":agy login", "sign in interactively with `agy acp --login`"),
                 ),
             ),
             (
-                "Plugins",
+                "Conversations, MCP, Plugins & Remote Control",
                 (
-                    (":agy plugin list", "list imported plugins"),
-                    (":agy plugin import [gemini|claude]", "import legacy plugins"),
-                    (":agy plugin install <target>", "install a plugin"),
-                    (":agy plugin uninstall <name>", "uninstall a plugin"),
-                    (":agy plugin enable|disable <name>", "change plugin state"),
-                    (":agy plugin validate [path]", "validate a plugin"),
-                    (":agy plugin link <marketplace> <target>", "generate a marketplace link"),
+                    (
+                        ":agy conversations [list|clean ...]",
+                        "list or clean saved Antigravity conversations",
+                    ),
+                    (":agy mcp [list|add|remove|enable|disable]", "manage Antigravity MCP servers"),
+                    (":agy plugin [list|import|install|uninstall|…]", "manage Antigravity plugins"),
+                    (
+                        ":agy remote-control [start|status|stop]",
+                        "manage the remote-control background daemon",
+                    ),
+                    (
+                        ":agy mic-serve [--addr ...]",
+                        "serve this machine's microphone to another host",
+                    ),
+                    (
+                        ":agy agents | :agy models | :agy changelog",
+                        "inspect agents, models, and release notes",
+                    ),
+                    (
+                        ":agy version | :agy update | :agy install",
+                        "check version, update agy, or configure PATH",
+                    ),
+                    (":agy native [args]", "run any agy subcommand directly; add --help to browse"),
                 ),
             ),
             (
-                "Interactive TUI and other routes",
+                "Other Antigravity & Google routes",
                 (
-                    (":agy launch [flags]", "show a copyable external agy TUI command"),
-                    (":agy continue", "show the workspace quick-resume command"),
-                    (":agy resume <conversation-id>", "show an exact resume command"),
-                    (":agy migrate", "show Gemini CLI migration steps"),
                     (":agy sdk", "use the local API-key SDK harness"),
                     (":agy managed", "use Google's hosted API-key agent"),
                     (":agy superqode", "use Google BYOK with SuperQode's harness"),
+                    (":agy launch [flags]", "show a copyable external agy TUI command"),
+                    (":agy migrate", "show Gemini CLI migration steps"),
                 ),
             ),
         )
         for title, rows in sections:
             t.append(f"  {title}\n", style=f"bold {THEME['purple']}")
             for command, description in rows:
-                t.append(f"    {command:<42}", style=THEME["cyan"])
+                t.append(f"    {command:<46}", style=THEME["cyan"])
                 t.append(f"{description}\n", style=THEME["muted"])
             t.append("\n")
         t.append(
-            "  Account-backed commands run only when you explicitly enter them. "
-            "`:agy help`, `:agy status`, and completion do not query your account.\n",
+            "  When connected to Antigravity (CLI loop or ACP), type /goal, /plan, /swarm, "
+            "/schedule, /boost, /btw, /compact, /rewind, etc. directly in the prompt.\n",
             style=THEME["dim"],
         )
+        log.write(t)
+
+    def _show_gemini_help(self, log) -> None:
+        """Show the Gemini CLI command tree available in SuperQode."""
+        t = Text()
+        t.append("\n  Gemini CLI commands in SuperQode\n\n", style=f"bold {THEME['text']}")
+        for command, description in (
+            (
+                ":gemini connect [model]",
+                "Connect Gemini CLI over its official ACP server (`gemini --acp`)",
+            ),
+            (
+                ":gemini status | :gemini doctor",
+                "Inspect Gemini CLI binary, version, and ACP readiness",
+            ),
+            (":gemini model [name]", "Select or inspect the active Gemini CLI model"),
+            (":gemini slash", "List Gemini CLI slash commands advertised over ACP"),
+            (":gemini mcp [args]", "Manage Gemini CLI MCP servers via `gemini mcp`"),
+            (":gemini extensions [args]", "Manage Gemini CLI extensions via `gemini extensions`"),
+            (":gemini skills [args]", "Manage Gemini CLI skills via `gemini skills`"),
+            (":gemini hooks [args]", "Manage Gemini CLI hooks via `gemini hooks`"),
+            (":gemini version | :gemini update", "Show installed version or update instructions"),
+            (":gemini native [args]", "Open Gemini CLI or pass any arguments / `--help` directly"),
+        ):
+            t.append(f"    {command:<36}", style=THEME["cyan"])
+            t.append(f"{description}\n", style=THEME["muted"])
         t.append(
-            "  A full-screen TUI cannot be nested reliably inside SuperQode, so "
-            "interactive panels (/resume, /agents, /config, /permissions, /mcp, "
-            "/skills) are opened through :agy launch.\n",
+            "\n  When connected via :gemini connect, type /chat, /compress, /memory, /plan, "
+            "/mcp, /extensions, /skills, /hooks, /rewind, etc. directly in the prompt.\n",
             style=THEME["dim"],
+        )
+        log.write(t)
+
+    def _show_gemini_status(self, log) -> None:
+        gemini_path = shutil.which("gemini")
+        version = ""
+        if gemini_path:
+            try:
+                res = subprocess.run(
+                    [gemini_path, "--version"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                if res.returncode == 0:
+                    version = (res.stdout or res.stderr or "").strip().splitlines()[0]
+            except Exception:
+                pass
+        t = Text()
+        t.append("\n  Gemini CLI status\n\n", style=f"bold {THEME['text']}")
+        t.append("    Binary    ", style=THEME["muted"])
+        t.append(
+            f"{gemini_path or 'not found'}\n", style=THEME["success" if gemini_path else "warning"]
+        )
+        if version:
+            t.append("    Version   ", style=THEME["muted"])
+            t.append(f"{version}\n", style=THEME["text"])
+        t.append("    ACP cmd   ", style=THEME["muted"])
+        t.append("gemini --acp\n", style=THEME["text"])
+        settings = Path.home() / ".gemini" / "settings.json"
+        t.append("    Settings  ", style=THEME["muted"])
+        t.append(str(settings), style=THEME["text" if settings.exists() else "dim"])
+        t.append("  ")
+        t.append(
+            "(found)\n" if settings.exists() else "(not found yet)\n",
+            style=THEME["success" if settings.exists() else "dim"],
         )
         log.write(t)
 
@@ -1059,24 +1180,43 @@ class DialogsMixin:
     def _show_grok_help(self, log) -> None:
         t = Text()
         t.append("\n  Grok in SuperQode\n\n", style=f"bold {THEME['text']}")
-        t.append("  :connect grok              ", style=THEME["cyan"])
-        t.append("Grok Build, xAI's own coding agent (ACP)\n", style=THEME["muted"])
         t.append("  :grok connect [model]      ", style=THEME["cyan"])
-        t.append("same as :connect grok; optional model hint\n", style=THEME["muted"])
-        t.append("  :grok api [model]          ", style=THEME["cyan"])
+        t.append("Grok Build over official ACP (`grok agent stdio`)\n", style=THEME["muted"])
+        t.append("  :grok cli                  ", style=THEME["cyan"])
+        t.append(
+            "Grok CLI subscription loop (`grok -p --output-format streaming-json`)\n",
+            style=THEME["muted"],
+        )
+        t.append("  :grok api [model|off]      ", style=THEME["cyan"])
         t.append("SuperQode harness on your subscription (opt-in)\n", style=THEME["muted"])
-        t.append("  :grok models               ", style=THEME["cyan"])
-        t.append("pick a subscription model (arrows / Enter / numbers)\n", style=THEME["muted"])
-        t.append("  :grok model [name]         ", style=THEME["cyan"])
-        t.append("pick a subscription model for the SuperQode harness path\n", style=THEME["muted"])
+        t.append("  :grok models / model [id]  ", style=THEME["cyan"])
+        t.append("pick or inspect subscription models\n", style=THEME["muted"])
         t.append("  :grok effort [level]       ", style=THEME["cyan"])
-        t.append("show or set reasoning effort for Grok Build\n", style=THEME["muted"])
-        t.append("  :grok api off              ", style=THEME["cyan"])
-        t.append("remove the imported session token\n", style=THEME["muted"])
-        t.append("  :grok status               ", style=THEME["cyan"])
-        t.append("check CLI and local auth readiness\n", style=THEME["muted"])
-        t.append("  :grok login                ", style=THEME["cyan"])
-        t.append("show browser and device-login commands\n", style=THEME["muted"])
+        t.append("show or set reasoning effort (low|medium|high|xhigh)\n", style=THEME["muted"])
+        t.append("  :grok permissions [...]    ", style=THEME["cyan"])
+        t.append(
+            "read or edit native ~/.grok/settings.json permissions & rules\n", style=THEME["muted"]
+        )
+        t.append("  :grok inspect / doctor     ", style=THEME["cyan"])
+        t.append(
+            "inspect discovered config, skills, hooks, and environment\n", style=THEME["muted"]
+        )
+        t.append("  :grok usage / du           ", style=THEME["cyan"])
+        t.append("show Grok usage info or ~/.grok disk usage\n", style=THEME["muted"])
+        t.append("  :grok sessions [list|search|delete] ", style=THEME["cyan"])
+        t.append("list, search, or delete saved Grok sessions\n", style=THEME["muted"])
+        t.append("  :grok mcp [list|doctor|enable|disable|remove] ", style=THEME["cyan"])
+        t.append("manage Grok MCP servers\n", style=THEME["muted"])
+        t.append("  :grok plugin [list|install|update|enable|disable] ", style=THEME["cyan"])
+        t.append("manage Grok plugins and marketplaces\n", style=THEME["muted"])
+        t.append("  :grok worktree [list|gc|rm] ", style=THEME["cyan"])
+        t.append("manage Grok git worktrees and Grove clones\n", style=THEME["muted"])
+        t.append("  :grok memory clear         ", style=THEME["cyan"])
+        t.append("clear Grok workspace cross-session memory\n", style=THEME["muted"])
+        t.append("  :grok update [--check]     ", style=THEME["cyan"])
+        t.append("update Grok CLI and refresh models\n", style=THEME["muted"])
+        t.append("  :grok status / login       ", style=THEME["cyan"])
+        t.append("check CLI/auth readiness or show login commands\n", style=THEME["muted"])
         t.append("  :grok native [args]        ", style=THEME["cyan"])
         t.append("open Grok directly; add --help to browse its commands\n", style=THEME["muted"])
         t.append(

@@ -224,7 +224,9 @@ class ACPv2ClientMixin:
             raise ValueError("A submission key cannot be reused with different input or session")
         entry = old or {"session_id": session_id, "prompt": deepcopy(blocks), "status": "pending"}
         self.outbox.put(key, entry)
-        response = await self._call_method("session/prompt", timeout=self.prompt_timeout, **params)
+        response = await self._call_method(
+            "session/prompt", timeout=self.prompt_timeout, idle_timeout=True, **params
+        )
         validate_v2("PromptResponse", response)
         self.outbox.put(
             key,
@@ -482,6 +484,6 @@ class ACPv2ClientMixin:
         return await self._call_method("session/close", sessionId=session_id)
 
     async def list_sessions(self, **params):
-        if self.negotiated_version != 2:
+        if self.negotiated_version != 2 and not self._supports_session_capability("list"):
             raise ValueError("Use the v1 session store for this connection")
         return await self._call_method("session/list", **params)

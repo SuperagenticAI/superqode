@@ -108,6 +108,11 @@ async def probe_route(
                 return
             status(message[:500])
 
+        commands_ready = asyncio.Event()
+
+        async def _note_commands(_commands):
+            commands_ready.set()
+
         client = DesktopACPClient(
             root,
             route["command"],
@@ -127,6 +132,7 @@ async def probe_route(
             terminal_service=ProbeTerminals(),
             on_permission_request=deny_tools,
             on_thinking=diagnostic,
+            on_available_commands=_note_commands,
         )
         try:
             if not await asyncio.wait_for(client.start(), timeout=30):
@@ -156,6 +162,14 @@ async def probe_route(
                     "initialization": client.get_initialization_info(),
                     "protocol_policy": client.protocol_policy,
                 }
+            # Many ACP servers (including `agy acp`) push `available_commands_update`
+            # asynchronously right after `session/new`. Wait briefly so the probe
+            # reliably captures live slash commands on the first connect.
+            if not getattr(client, "get_available_commands_cached", lambda: [])():
+                try:
+                    await asyncio.wait_for(commands_ready.wait(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    pass
             models = client.get_session_models()
             command = shlex.split(route["command"])
             if command and Path(command[0]).name == "opencode":
@@ -202,7 +216,11 @@ async def probe_route(
                 },
             }
         finally:
-            if getattr(client, "negotiated_version", 1) == 2 and client.get_session_id():
+            supports_close = getattr(client, "negotiated_version", 1) == 2 or (
+                hasattr(client, "_supports_session_capability")
+                and client._supports_session_capability("close")
+            )
+            if supports_close and client.get_session_id():
                 try:
                     await asyncio.wait_for(client.close_session(), 3)
                 except Exception:
@@ -228,6 +246,7 @@ async def probe_route(
             except Exception:
                 models = []
             from .connection_controls import runtime_settings
+            from superqode.runtime.vendor_hub import discover_codex_slash_commands
 
             public_models = [
                 {
@@ -262,14 +281,16 @@ async def probe_route(
                 "session": {
                     "models": {"availableModels": public_models, "currentModelId": default_model},
                     "config_options": runtime_settings("codex-cli"),
+                    "commands": discover_codex_slash_commands(root),
                 },
             }
         finally:
             await runtime.aclose()
     if route.get("runtime") == "antigravity-cli":
         import shutil
+        from superqode.runtime.antigravity_cli import discover_antigravity_slash_commands
         from superqode.runtime.antigravity_status import parse_agy_models, probe_antigravity_cli
-        from superqode.vendor_command_help import antigravity_efforts
+        from superqode.vendor_command_help import antigravity_efforts, antigravity_modes
         from .connection_controls import cli_output, runtime_settings
 
         binary = shutil.which("agy")
@@ -286,8 +307,10 @@ async def probe_route(
                 include_stderr=True,
             )
             efforts = antigravity_efforts(help_text) or ["low", "medium", "high"]
+            modes = antigravity_modes(help_text) or ["auto", "accept-edits", "plan"]
         except (OSError, ValueError):
             efforts = ["low", "medium", "high"]
+            modes = ["auto", "accept-edits", "plan"]
         default = {"id": ""}
         status_info = await asyncio.to_thread(probe_antigravity_cli)
         if status_info.version and status_info.version >= (1, 5, 7):
@@ -295,12 +318,18 @@ async def probe_route(
         return {
             "connected": False,
             "configured": True,
+            "checked_at": time.time(),
             "message": "Antigravity models loaded. Google Sign-In and model access are verified by agy when a task starts."
             if models
             else "Antigravity returned no models. Check Google Sign-In in agy and refresh.",
             "session": {
                 "models": {"availableModels": models, "defaultModelSettings": default},
-                "config_options": runtime_settings("antigravity-cli", antigravity_efforts=efforts),
+                "config_options": runtime_settings(
+                    "antigravity-cli",
+                    antigravity_efforts=efforts,
+                    antigravity_modes=modes,
+                ),
+                "commands": discover_antigravity_slash_commands(root),
             },
         }
     if route.get("runtime") in {"grok-cli", "copilot-cli"}:
@@ -313,9 +342,28 @@ async def probe_route(
             raise ValueError("Install and sign in to " + binary_name + " before loading models.")
         if binary_name == "grok":
             from superqode.providers.grok_cli_auth import parse_cli_models_output
+            from superqode.runtime.vendor_hub import discover_grok_slash_commands
+            from superqode.vendor_command_help import GROK_EFFORTS
+            from .connection_controls import runtime_settings
 
             data = parse_cli_models_output(await cli_output(root, [binary, "models"], "grok"))
-            models = [{"id": identity, "name": identity} for identity in data["models"]]
+            models = [
+                {"id": identity, "name": identity, "reasoning_efforts": list(GROK_EFFORTS)}
+                for identity in data["models"]
+            ]
+            default_model = str(data.get("default") or "")
+            return {
+                "connected": False,
+                "configured": bool(models),
+                "message": "Grok subscription models loaded. The CLI verifies access when a task starts."
+                if models
+                else "No models returned. Sign in with grok login and refresh.",
+                "session": {
+                    "models": {"availableModels": models, "currentModelId": default_model},
+                    "config_options": runtime_settings("grok-cli"),
+                    "commands": discover_grok_slash_commands(root),
+                },
+            }
         else:
             # Copilot's account catalog and modes are exposed over its ACP session.
             metadata = await probe_route(
@@ -332,14 +380,6 @@ async def probe_route(
             metadata["session"] = {"models": session.get("models", {})}
             metadata["allow_manual_model"] = False
             return metadata
-        return {
-            "connected": False,
-            "configured": bool(models),
-            "message": "Grok subscription models loaded. The CLI verifies access when a task starts."
-            if models
-            else "No models returned. Sign in with grok login and refresh.",
-            "session": {"models": {"availableModels": models}},
-        }
     if route.get("runtime") == "copilot-sdk":
         from superqode.agent.loop import AgentConfig
         from superqode.runtime.copilot_sdk import CopilotSDKRuntime

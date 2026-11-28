@@ -17,6 +17,7 @@ struct AgentCLIControlsView: View {
   @State private var helpOutput: [String: Any] = [:]
   @State private var showHelp = false
   @State private var commandSearch = ""
+  @State private var slashSearch = ""
   @State private var extraArguments = ""
   @State private var launching = false
   @State private var visible = false
@@ -68,33 +69,78 @@ struct AgentCLIControlsView: View {
                   .disabled(running || app.anyActive)
               }
             }
-            if string(catalog, "runtime") == "antigravity-cli" {
-              Text("This list comes from agy models for your current account. Gemini 4 Carbon and Argon require eligible Google access.")
+            if string(cli, "family") == "antigravity" {
+              antigravityGoogleSubscriptionCard
+              AntigravityPermissionsEditorView()
+              AntigravityManagementCard()
+            } else if string(cli, "family") == "codex" {
+              CodexSubscriptionCard(catalog: catalog, canRun: canRun)
+              CodexPermissionsEditorView()
+              CodexManagementCard()
+            } else if string(cli, "family") == "grok" {
+              GrokSubscriptionCard(catalog: catalog, canRun: canRun)
+              GrokPermissionsEditorView()
+              GrokManagementCard()
+            } else if string(cli, "family") == "gemini" {
+              Text("Gemini CLI ACP path (`gemini --acp`) · live ACP slash commands alongside Gemini CLI MCP, extensions, skills, and hooks.")
                 .font(.caption).foregroundStyle(.secondary)
-              Link("Google model availability", destination: URL(string: "https://antigravity.google/docs/models")!)
-                .font(.caption)
             }
             if !cli.isEmpty { vendorCommands }
             if !app.agentCommands.isEmpty {
-              Text("Agent slash commands").font(.headline)
-              ForEach(app.agentCommands, id: \.projectRowID) { command in
-                Button {
-                  if app.stageAgentCommand(string(command, "name")) { dismiss() }
-                } label: {
-                  HStack {
-                    Text("/" + string(command, "name")).font(.system(.body, design: .monospaced))
-                    Text(string(command, "description")).font(.caption).foregroundStyle(.secondary)
-                  }
-                }.disabled(app.active || running)
+              Divider()
+              HStack {
+                Text("Agent slash commands & loops").font(.headline)
+                Spacer()
+                Text("\(app.agentCommands.count) available").font(.caption).foregroundStyle(.secondary)
               }
-              Text("Selecting a command adds it to your draft. Review it before sending.")
+              TextField("Filter slash commands (e.g. goal, swarm, plan, usage…)", text: $slashSearch)
+                .textFieldStyle(.roundedBorder)
+              let filteredSlash = app.agentCommands.filter { item in
+                slashSearch.isEmpty
+                  || (string(item, "name") + " " + string(item, "description") + " " + string(item, "category"))
+                    .localizedCaseInsensitiveContains(slashSearch)
+              }
+              LazyVStack(alignment: .leading, spacing: 4) {
+                ForEach(filteredSlash, id: \.projectRowID) { command in
+                  let hint = string(command["input"] as? [String: Any] ?? [:], "hint")
+                  let category = string(command, "category")
+                  Button {
+                    if app.stageAgentCommand(string(command, "name")) { dismiss() }
+                  } label: {
+                    HStack(spacing: 8) {
+                      Text("/" + string(command, "name") + (hint.isEmpty ? "" : " " + hint))
+                        .font(.system(.callout, design: .monospaced))
+                      if !category.isEmpty {
+                        Text(category).font(.caption2).foregroundStyle(.secondary)
+                      }
+                      Text(string(command, "description"))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                      Spacer(minLength: 0)
+                    }.padding(.vertical, 3).contentShape(Rectangle())
+                  }.buttonStyle(.plain).disabled(app.active || running)
+                }
+              }
+              Text("Selecting a command adds it to your draft (or type / directly in the composer for live autocomplete).")
                 .font(.caption).foregroundStyle(.secondary)
             }
             if !commands.isEmpty {
               Divider()
-              Text("CLI information").font(.headline)
-              Text("Read from the installed agent without sending a coding prompt.")
+              Text("CLI information & management").font(.headline)
+              Text("Read conversations, MCP servers, plugins, usage, models, and release notes directly from the installed CLI.")
                 .font(.caption).foregroundStyle(.secondary)
+              ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                  ForEach(commands, id: \.projectRowID) { command in
+                    let cmdId = string(command, "id")
+                    Button(string(command, "name")) {
+                      selectedCommand = cmdId
+                      startCommand(cursor: nil)
+                    }
+                    .controlSize(.small)
+                    .disabled(running || app.busy || app.anyActive || app.checkingConnection || catalog["available"] as? Bool != true)
+                  }
+                }
+              }
               HStack {
                 Picker("Command", selection: $selectedCommand) {
                   ForEach(commands, id: \.projectRowID) { command in
@@ -142,7 +188,7 @@ struct AgentCLIControlsView: View {
         cancelCommand()
         app.terminals.stop(identity); cliOpen = false
         catalog = [:]; output = [:]; failure = ""; helpOutput = [:]
-        showHelp = false; commandSearch = ""; extraArguments = ""
+        showHelp = false; commandSearch = ""; slashSearch = ""; extraArguments = ""
         let key = connectionKey
         do {
           let result = try await app.engine.call("connect.controls", [
@@ -164,6 +210,68 @@ struct AgentCLIControlsView: View {
       }
       .onAppear { visible = true }
       .onDisappear { visible = false; cancelCommand(); app.terminals.stop(identity) }
+  }
+
+  private var antigravityGoogleSubscriptionCard: some View {
+    let isCLILoop = string(catalog, "runtime") == "antigravity-cli"
+    let cliID = app.harnesses.first { string($0, "runtime") == "antigravity-cli" }
+      .map { string($0, "id") } ?? "connection:antigravity"
+    let acpID = app.harnesses.first {
+      let id = string($0, "id")
+      return id == "acp:antigravity" || string($0, "agent_id") == "antigravity"
+    }.map { string($0, "id") } ?? "acp:antigravity"
+
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Google Subscription · Antigravity Paths").font(.headline)
+          Text("Uses your signed-in Google account from `agy` automatically. Switch between the CLI loop and ACP without re-authenticating.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer()
+        Link("Model availability", destination: URL(string: "https://antigravity.google/docs/models")!)
+          .font(.caption)
+      }
+      HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
+          HStack {
+            Text("Antigravity CLI Loop").font(.subheadline.weight(.semibold))
+            if isCLILoop {
+              Text("Active").font(.caption2.weight(.semibold)).foregroundStyle(.green)
+            }
+          }
+          Text("Full `agy` stream-json loop, CLI flags (`--mode`, `--add-dir`, `--remote-agent`), slash loops (`/goal`, `/swarm`, `/schedule`, `/usage`), conversations, MCP, and plugins.")
+            .font(.caption).foregroundStyle(.secondary)
+          if !isCLILoop {
+            Button("Use CLI Loop") {
+              app.chooseHarness(cliID)
+              app.perform { await app.checkManagedConnection() }
+            }.controlSize(.small).disabled(!canRun)
+          }
+        }
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading).outlinedSurface(radius: 6)
+
+        VStack(alignment: .leading, spacing: 6) {
+          HStack {
+            Text("Antigravity ACP (`agy acp`)").font(.subheadline.weight(.semibold))
+            if !isCLILoop {
+              Text("Active").font(.caption2.weight(.semibold)).foregroundStyle(.green)
+            }
+          }
+          Text("Interactive per-tool permission approval cards, live ACP modes (`default`, `accept-edits`, `auto`, `plan`), live thinking level, session listing, and `available_commands`.")
+            .font(.caption).foregroundStyle(.secondary)
+          if isCLILoop {
+            Button("Use ACP (`agy acp`)") {
+              app.chooseHarness(acpID)
+              app.perform { await app.checkManagedConnection() }
+            }.controlSize(.small).disabled(!canRun)
+          }
+        }
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading).outlinedSurface(radius: 6)
+      }
+    }
+    .padding(12)
+    .outlinedSurface(radius: 8)
   }
 
   private var vendorCommands: some View {

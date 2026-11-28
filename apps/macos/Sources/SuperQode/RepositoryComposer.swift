@@ -38,6 +38,57 @@ enum ComposerMentions {
   }
 }
 
+/// Inline `/` slash-command autocomplete for connected Antigravity CLI loops and ACP agents.
+enum ComposerSlashCommands {
+  static func query(in prefix: String) -> String? {
+    let trimmed = prefix.drop(while: { $0 == " " || $0 == "\t" })
+    guard trimmed.hasPrefix("/") else { return nil }
+    let body = trimmed.dropFirst()
+    // Stop once arguments begin or if the user is typing a filesystem path like `/Users/foo`.
+    if body.contains(where: { $0.isWhitespace || $0 == "/" }) { return nil }
+    return String(body)
+  }
+
+  static func matches(query: String, commands: [[String: Any]], limit: Int = 10) -> [[String: Any]] {
+    let lowered = query.lowercased()
+    var prefixMatches: [[String: Any]] = []
+    var containsMatches: [[String: Any]] = []
+    for item in commands {
+      let name = (item["name"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+      guard !name.isEmpty else { continue }
+      let nameLower = name.lowercased()
+      if lowered.isEmpty || nameLower.hasPrefix(lowered) {
+        prefixMatches.append(item)
+      } else {
+        let desc = (item["description"] as? String ?? "").lowercased()
+        let cat = (item["category"] as? String ?? "").lowercased()
+        if nameLower.contains(lowered) || desc.contains(lowered) || cat.contains(lowered) {
+          containsMatches.append(item)
+        }
+      }
+    }
+    return Array((prefixMatches + containsMatches).prefix(limit))
+  }
+
+  static func isExactMatch(text: String, prefix: String, commands: [[String: Any]]) -> Bool {
+    guard text.hasPrefix(prefix), let q = query(in: prefix), !q.isEmpty else { return false }
+    let lowered = q.lowercased()
+    return commands.contains { (($0["name"] as? String) ?? "").lowercased() == lowered }
+  }
+
+  static func insert(text: String, prefix: String, command: String) -> String {
+    let clean = command.trimmingCharacters(in: .whitespacesAndNewlines)
+      .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    guard !clean.isEmpty, !clean.contains("\n"), !clean.contains("\u{0000}"),
+      text.hasPrefix(prefix), query(in: prefix) != nil
+    else { return text }
+    let leadingSpaces = String(prefix.prefix(while: { $0 == " " || $0 == "\t" }))
+    let suffix = String(text.dropFirst(prefix.count))
+    let gap = suffix.first?.isWhitespace == true ? "" : " "
+    return leadingSpaces + "/" + clean + gap + suffix
+  }
+}
+
 enum PermissionMemory {
   static let storageKey = "nativePermissionModes"
   static let modes = ["ask", "auto-edit", "full"]

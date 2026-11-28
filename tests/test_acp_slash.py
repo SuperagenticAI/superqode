@@ -365,3 +365,83 @@ async def test_builtin_status_end_to_end():
     reg = builtin_registry()
     out = await reg.dispatch(_FakeClient(), "/status")
     assert "ACP session: running" in out
+
+
+@pytest.mark.asyncio
+async def test_acp_idle_prompt_timeout_resets_on_activity():
+    import asyncio
+    import time
+    from pathlib import Path
+
+    from superqode.acp.client import ACPClient
+
+    client = ACPClient(project_root=Path.cwd(), command="echo", prompt_timeout=0.12)
+
+    async def fake_send(_data):
+        return None
+
+    client._send_json = fake_send  # type: ignore[method-assign]
+
+    async def drive_activity_then_resolve():
+        # Stream heartbeats beyond the 0.12s window so wall-clock exceeds prompt_timeout,
+        # while idle time between heartbeats stays below 0.12s.
+        for _ in range(4):
+            await asyncio.sleep(0.05)
+            client._last_activity_at = time.monotonic()
+        future = next(iter(client._pending_requests.values()))
+        future.set_result({"stopReason": "end_turn"})
+
+    driver = asyncio.create_task(drive_activity_then_resolve())
+    result = await client._call_method("session/prompt", timeout=0.12, idle_timeout=True)
+    await driver
+    assert result["stopReason"] == "end_turn"
+
+    # Truly silent agent still triggers TimeoutError.
+    with pytest.raises(TimeoutError, match="session/prompt"):
+        await client._call_method("session/prompt", timeout=0.05, idle_timeout=True)
+
+
+@pytest.mark.asyncio
+async def test_acp_slash_handles_async_get_current_model_and_v1_session_list():
+    from pathlib import Path
+    from unittest.mock import AsyncMock
+
+    from superqode.acp.client import ACPClient
+
+    class AsyncModelClient(_FakeClient):
+        async def get_current_model(self):
+            return "gemini-4-neon"
+
+    client = AsyncModelClient()
+    assert await handle_model(client, "") == "current model: gemini-4-neon"
+    status_out = await handle_status(client, "")
+    assert "model: gemini-4-neon" in status_out
+    assert "coroutine" not in status_out
+
+    acp = ACPClient(project_root=Path("/tmp"), command="agy acp")
+    acp.negotiated_version = 1
+    acp._agent_capabilities = {"sessionCapabilities": {"list": {}, "additionalDirectories": {}}}
+    acp._call_method = AsyncMock(
+        return_value={"sessions": [{"sessionId": "conv-1", "cwd": "/tmp", "title": "Fix tests"}]}
+    )
+    listed = await acp.list_sessions(cwd="/tmp")
+    assert listed["sessions"][0]["sessionId"] == "conv-1"
+    persisted = await acp.list_persisted_sessions(cwd_only=True)
+    assert len(persisted) == 1
+    assert persisted[0].session_id == "conv-1"
+
+    captured_tool = {}
+
+    async def on_perm(options, tool_call):
+        captured_tool.update(tool_call)
+        return options[0]["optionId"]
+
+    acp.on_permission_request = on_perm
+    decision = await acp._handle_permission_request(
+        {
+            "options": [{"optionId": "allow", "kind": "allow_once"}],
+            "toolCall": {"title": "echo hi", "name": "run_command"},
+        }
+    )
+    assert decision["outcome"]["optionId"] == "allow"
+    assert captured_tool["acp_permission"] is True
