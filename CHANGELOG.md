@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.34.1] - 2026-11-28
+
+### Added
+
+- **ACP agent editor MCP server passthrough (`session.mcp`):** `superqode serve acp` now advertises `capabilities.session.mcp` (`stdio` and `http`) in ACP v2, validates and passes client-supplied `mcpServers` into the harness session on both `session/new` and `session/resume` without expanding `${VAR}` in literal editor credentials or persisting them to the session ledger, and clears omitted `mcpServers` on resume per the ACP v2 specification. Also passes `mcp_servers` into the harness spec on ACP v1 `session/new`.
+- **ACP v2 `session/list` cursor pagination:** Added deterministic keyset cursor pagination (`updatedAt DESC, sessionId ASC`) with `nextCursor` continuation tokens, `cwd` filter binding, child-session exclusion, and `-32602` validation on invalid or mismatched cursors.
+
+### Fixed
+
+- Guarded ACP v2 `initialize` fallback checks in `ACPv2ClientMixin._initialize_v2` against non-object JSON-RPC responses so malformed results raise a clean `-32602` `ProtocolError` instead of an `AttributeError`.
+
 ## [2.34.0] - 2026-11-28
 
 ### Added

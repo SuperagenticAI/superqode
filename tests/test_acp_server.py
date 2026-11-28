@@ -249,6 +249,35 @@ def test_load_spec_benchmark_template_via_env(monkeypatch, tmp_path):
     assert spec.name == "benchmark-coding"
 
 
+async def test_new_session_passes_mcp_servers_into_harness_spec(tmp_path):
+    import sys
+    import yaml
+    from superqode.harness.loader import harness_spec_to_dict
+    from superqode.harness.templates import coding_template
+
+    spec_dict = harness_spec_to_dict(coding_template())
+    spec_dict["runtime"] = {"backend": "builtin", "fallback_backends": []}
+    spec_dict["model_policy"]["primary"] = "synthetic/passthrough"
+    spec_path = tmp_path / "harness.yaml"
+    spec_path.write_text(yaml.safe_dump(spec_dict))
+
+    agent = SuperQodeAcpAgent(spec_path=spec_path)
+    resp = await agent.new_session(
+        cwd=str(tmp_path),
+        mcp_servers=[
+            {
+                "name": "editor-tool",
+                "command": sys.executable,
+                "args": ["-c", "print('ok')"],
+                "env": [{"name": "TOKEN", "value": "val"}],
+            }
+        ],
+    )
+    state = agent._sessions[resp.session_id]
+    assert "editor-tool" in state.spec.runtime.config["acp_mcp_servers"]
+    assert "acp_mcp_servers" not in state.base_spec.runtime.config
+
+
 async def test_prompt_streams_events_as_session_updates():
     session = FakeSession(
         events=[

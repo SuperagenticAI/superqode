@@ -12,10 +12,12 @@ connections to v1, or `--protocol-version 2` for a v2-only deployment. See
 [validation results](acp-v2-validation.md) for scope and rollout limits.
 
 On v2, a prompt response acknowledges user-message insertion. Foreground
-completion is a separate state update. Session listing, durable resume, replay,
-submission deduplication and task cancellation are implemented. The server does
-not advertise client-supplied MCP transports, additional workspace roots or
-custom system prompts; those require harness integration before advertisement.
+completion is a separate state update. Session listing (with cursor pagination),
+durable resume, replay, submission deduplication, task cancellation, and
+client-supplied `stdio` and `http` MCP servers (`session.mcp`) are implemented.
+Client-supplied MCP servers are applied per session without persisting
+credentials to the session ledger. The server does not advertise additional
+workspace roots or custom system prompts.
 
 ```bash
 superqode serve acp                       # stdio, auto-discovered harness

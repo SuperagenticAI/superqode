@@ -284,3 +284,194 @@ async def test_nested_children_replay_and_close_preserve_immediate_ownership(tmp
                 await agent.handle(method, params)
     finally:
         await agent.shutdown()
+
+
+async def test_session_list_cursor_pagination_and_validation(tmp_path):
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    root_dir = tmp_path.resolve()
+    other_resolved = other_dir.resolve()
+    agent = SuperQodeAcpV2Agent(
+        ledger_path=tmp_path / "ledger.sqlite",
+        session_list_page_size=2,
+    )
+    try:
+        rows = [
+            ("s-1", str(root_dir), {}, "2026-04-01T10:00:00Z"),
+            ("s-2", str(root_dir), {}, "2026-04-01T10:01:00Z"),
+            ("s-3a", str(root_dir), {}, "2026-04-01T10:02:00Z"),
+            ("s-3b", str(root_dir), {}, "2026-04-01T10:02:00Z"),
+            ("s-4", str(root_dir), {}, "2026-04-01T10:03:00Z"),
+            ("child-1", str(root_dir), {"parent": "s-4"}, "2026-04-01T10:04:00Z"),
+            ("s-other", str(other_resolved), {}, "2026-04-01T10:05:00Z"),
+        ]
+        with agent.ledger.db:
+            for sid, cwd, meta, updated in rows:
+                agent.ledger.db.execute(
+                    "INSERT INTO sessions VALUES (?,?,?,?)",
+                    (sid, cwd, __import__("json").dumps(meta), updated),
+                )
+
+        # Unfiltered walk across 3 pages of 2 (6 root sessions, child excluded)
+        seen: list[str] = []
+        cursor = None
+        pages = 0
+        while True:
+            params = {"cursor": cursor} if cursor is not None else {}
+            res = await agent.handle("session/list", params)
+            pages += 1
+            seen.extend(item["sessionId"] for item in res["sessions"])
+            cursor = res.get("nextCursor")
+            if cursor is None:
+                break
+        assert pages == 3
+        assert seen == ["s-other", "s-4", "s-3a", "s-3b", "s-2", "s-1"]
+
+        # Filtered by cwd across 3 pages (2, 2, 1)
+        filtered: list[str] = []
+        cursor = None
+        first_filtered_cursor = None
+        while True:
+            params = {"cwd": str(tmp_path)}
+            if cursor is not None:
+                params["cursor"] = cursor
+            res = await agent.handle("session/list", params)
+            filtered.extend(item["sessionId"] for item in res["sessions"])
+            cursor = res.get("nextCursor")
+            if first_filtered_cursor is None:
+                first_filtered_cursor = cursor
+            if cursor is None:
+                break
+        assert filtered == ["s-4", "s-3a", "s-3b", "s-2", "s-1"]
+        assert first_filtered_cursor is not None
+
+        # Invalid cursors and mismatched cwd filter are rejected with -32602
+        for bad_params in [
+            {"cursor": ""},
+            {"cursor": "not-a-valid-cursor"},
+            {"cursor": first_filtered_cursor},  # missing cwd filter
+            {"cwd": str(other_dir), "cursor": first_filtered_cursor},  # different cwd
+        ]:
+            with pytest.raises(ProtocolError) as error:
+                await agent.handle("session/list", bad_params)
+            assert error.value.code == -32602
+    finally:
+        await agent.shutdown()
+
+
+async def test_mcp_servers_passthrough_and_redacted_persistence(tmp_path, monkeypatch):
+    import sys
+    import yaml
+    from superqode.mcp.config import MCPHttpConfig, MCPStdioConfig, resolve_mcp_config
+
+    monkeypatch.setenv("HOME", "/should-not-expand")
+    spec = harness_spec_to_dict(coding_template())
+    spec["runtime"] = {"backend": "builtin", "fallback_backends": []}
+    spec["model_policy"]["primary"] = "synthetic/passthrough"
+    spec_path = tmp_path / "harness.yaml"
+    spec_path.write_text(yaml.safe_dump(spec))
+
+    agent = SuperQodeAcpV2Agent(ledger_path=tmp_path / "ledger.sqlite", spec_path=spec_path)
+    agent.connection = Connection()
+    try:
+        init = agent.initialization()
+        assert init["capabilities"]["session"]["mcp"] == {"stdio": {}, "http": {}}
+
+        mcp_servers = [
+            {
+                "type": "stdio",
+                "name": "editor-fs",
+                "command": sys.executable,
+                "args": ["-m", "example_mcp"],
+                "env": [{"name": "API_TOKEN", "value": "literal-${HOME}"}],
+            },
+            {
+                "type": "http",
+                "name": "editor-bridge",
+                "url": "http://127.0.0.1:43210/mcp",
+                "headers": [{"name": "Authorization", "value": "Bearer tok-${HOME}"}],
+            },
+        ]
+        created = await agent.handle(
+            "session/new", {"cwd": str(tmp_path), "mcpServers": mcp_servers}
+        )
+        sid = created["sessionId"]
+
+        # Harness spec and kernel receive literal MCP configs without ${VAR} expansion
+        live_state = agent.live[sid].harness
+        resolved = resolve_mcp_config(
+            {"mcp_config": False, **live_state.spec.runtime.config}, cwd=tmp_path
+        )
+        assert set(resolved.servers) == {"editor-fs", "editor-bridge"}
+        assert isinstance(resolved.servers["editor-fs"].config, MCPStdioConfig)
+        assert resolved.servers["editor-fs"].config.command == sys.executable
+        assert resolved.servers["editor-fs"].config.args == ["-m", "example_mcp"]
+        assert resolved.servers["editor-fs"].config.env == {"API_TOKEN": "literal-${HOME}"}
+        assert isinstance(resolved.servers["editor-bridge"].config, MCPHttpConfig)
+        assert resolved.servers["editor-bridge"].config.url == "http://127.0.0.1:43210/mcp"
+        assert resolved.servers["editor-bridge"].config.headers == {
+            "Authorization": "Bearer tok-${HOME}"
+        }
+        assert (
+            live_state.session.kernel.spec.runtime.config["acp_mcp_servers"]
+            == (live_state.spec.runtime.config["acp_mcp_servers"])
+        )
+
+        # Secrets and ephemeral editor MCP configs are never persisted to the SQLite ledger
+        stored_spec = agent.ledger.get(sid)["metadata"]["spec"]
+        assert "acp_mcp_servers" not in stored_spec.get("runtime", {}).get("config", {})
+        assert "tok-" not in str(stored_spec)
+
+        # Live resume updates MCP servers immediately
+        updated_mcp = [
+            {
+                "type": "http",
+                "name": "editor-bridge",
+                "url": "http://127.0.0.1:49999/mcp",
+                "headers": [{"name": "Authorization", "value": "Bearer rotated"}],
+            }
+        ]
+        await agent.handle(
+            "session/resume", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": updated_mcp}
+        )
+        assert set(agent.live[sid].harness.spec.runtime.config["acp_mcp_servers"]) == {
+            "editor-bridge"
+        }
+        assert (
+            agent.live[sid].harness.session.kernel.spec.runtime.config["acp_mcp_servers"][
+                "editor-bridge"
+            ]["headers"]["Authorization"]
+            == "Bearer rotated"
+        )
+
+        # Resume with omitted mcpServers clears earlier client-provided servers per ACP v2 spec
+        await agent.handle("session/resume", {"sessionId": sid, "cwd": str(tmp_path)})
+        assert "acp_mcp_servers" not in agent.live[sid].harness.spec.runtime.config
+        assert "acp_mcp_servers" not in agent.live[sid].harness.session.kernel.spec.runtime.config
+
+        # Cold resume after restart applies newly supplied mcpServers cleanly
+        agent.live.clear()
+        await agent.handle(
+            "session/resume", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": updated_mcp}
+        )
+        assert (
+            agent.live[sid].harness.spec.runtime.config["acp_mcp_servers"]["editor-bridge"]["url"]
+            == "http://127.0.0.1:49999/mcp"
+        )
+
+        # Validation rejects relative stdio command, duplicate names, unsupported transports, bad URLs
+        invalid_sets = [
+            [{"type": "stdio", "name": "rel", "command": "npx"}],
+            [
+                {"type": "http", "name": "dup", "url": "http://127.0.0.1:1/a"},
+                {"type": "http", "name": "dup", "url": "http://127.0.0.1:2/b"},
+            ],
+            [{"type": "sse", "name": "old", "url": "http://127.0.0.1:1/sse"}],
+            [{"type": "http", "name": "bad-url", "url": "ftp://example.com/mcp"}],
+        ]
+        for bad_servers in invalid_sets:
+            with pytest.raises(ProtocolError) as error:
+                await agent.handle("session/new", {"cwd": str(tmp_path), "mcpServers": bad_servers})
+            assert error.value.code == -32602
+    finally:
+        await agent.shutdown()

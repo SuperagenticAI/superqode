@@ -25,11 +25,13 @@ experimental v2 types do not match this Preview baseline.
 
 The older inline handshakes and `AgentStreamClient` stay explicitly v1. The SDK
 connection manager uses the primary client when the v2 opt-in is selected.
-Optional agent-side client-supplied MCP transports, additional roots, custom
-system prompts, remote transports, forks, steering and draft extensions are not
-advertised. The generic background-task API advertises cancellation only when
-the server owns an actual task handle. Normalized delegated-agent events are
-exposed as children; unsupported child cancellation is not advertised.
+Client-supplied `stdio` and `http` MCP servers (`session.mcp`) are advertised
+and applied per session without persisting credentials to the session ledger.
+Additional roots, custom system prompts, remote transports, forks, steering and
+draft extensions are not advertised. The generic background-task API advertises
+cancellation only when the server owns an actual task handle. Normalized
+delegated-agent events are exposed as children; unsupported child cancellation
+is not advertised.
 
 ## Executed checks
 

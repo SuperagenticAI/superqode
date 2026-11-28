@@ -58,15 +58,36 @@ class SessionLedger:
             "updatedAt": row[2],
         }
 
-    def list(self, cwd: str | None = None):
+    def list(
+        self,
+        cwd: str | None = None,
+        *,
+        include_children: bool = True,
+        after: tuple[str, str] | None = None,
+        limit: int | None = None,
+    ):
+        clauses = []
+        params: list[str] = []
+        if cwd is not None:
+            clauses.append("cwd=?")
+            params.append(cwd)
+        if after is not None:
+            clauses.append("(updated_at<? OR (updated_at=? AND session_id>?))")
+            params.extend([after[0], after[0], after[1]])
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = self.db.execute(
-            "SELECT session_id,cwd,updated_at FROM sessions ORDER BY updated_at DESC,session_id"
+            f"SELECT session_id,cwd,metadata,updated_at FROM sessions{where} "
+            "ORDER BY updated_at DESC,session_id",
+            params,
         ).fetchall()
-        return [
-            {"sessionId": sid, "cwd": root, "updatedAt": updated}
-            for sid, root, updated in rows
-            if cwd is None or cwd == root
-        ]
+        result = []
+        for sid, root, metadata_raw, updated in rows:
+            if not include_children and json.loads(metadata_raw).get("parent"):
+                continue
+            result.append({"sessionId": sid, "cwd": root, "updatedAt": updated})
+            if limit is not None and len(result) >= limit:
+                break
+        return result
 
     def lookup(self, session_id: str, key: str):
         row = self.db.execute(

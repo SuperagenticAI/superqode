@@ -518,3 +518,15 @@ async def test_interactive_manager_permission_can_be_dismissed(tmp_path, monkeyp
         }
     )
     assert response == {"outcome": {"outcome": "cancelled"}}
+
+
+@pytest.mark.parametrize("bad_response", [None, [], "ok", 42])
+@pytest.mark.parametrize("policy", ["auto", "v2"])
+async def test_v2_initialize_rejects_non_object_response_without_crashing(
+    tmp_path, bad_response, policy
+):
+    instance = ACPClient(tmp_path, "unused", protocol_policy=policy)
+    instance._call_method = AsyncMock(return_value=bad_response)
+    with pytest.raises(ProtocolError) as error:
+        await instance._initialize_v2()
+    assert error.value.code == -32602

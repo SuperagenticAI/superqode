@@ -22,10 +22,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from copy import deepcopy
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from acp import (
     PROTOCOL_VERSION,
@@ -280,6 +282,80 @@ def resolve_provider_model(spec: Any, provider: str = "", model: str = "") -> tu
     return provider, model
 
 
+def _with_acp_mcp_servers(spec: Any, mcp_servers: dict[str, dict[str, Any]] | None) -> Any:
+    """Return a copy of ``spec`` with session-scoped ACP MCP server overrides."""
+    config = dict(spec.runtime.config)
+    if mcp_servers:
+        config["acp_mcp_servers"] = deepcopy(mcp_servers)
+    else:
+        config.pop("acp_mcp_servers", None)
+    return replace(spec, runtime=replace(spec.runtime, config=config))
+
+
+def _kv_list_to_dict(items: Any) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for item in items or ():
+        if isinstance(item, dict):
+            name, value = item.get("name"), item.get("value")
+        else:
+            name, value = getattr(item, "name", None), getattr(item, "value", None)
+        if isinstance(name, str) and isinstance(value, str):
+            result[name] = value
+    return result
+
+
+def _normalize_v1_mcp_servers(
+    mcp_servers: list[Any] | dict[str, dict[str, Any]] | None,
+) -> dict[str, dict[str, Any]]:
+    """Convert ACP v1 or pre-validated v2 MCP server specs to runtime declarations."""
+    if not mcp_servers:
+        return {}
+    if isinstance(mcp_servers, dict):
+        return deepcopy(mcp_servers)
+    parsed: dict[str, dict[str, Any]] = {}
+    for entry in mcp_servers:
+        if hasattr(entry, "model_dump"):
+            raw = entry.model_dump(by_alias=True, exclude_none=True)
+        elif isinstance(entry, dict):
+            raw = entry
+        else:
+            continue
+        name = raw.get("name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        transport = raw.get("type")
+        if not transport:
+            transport = "http" if "url" in raw else "stdio"
+        if transport == "stdio":
+            command = raw.get("command")
+            if not isinstance(command, str) or not command.strip():
+                continue
+            args = [str(arg) for arg in (raw.get("args") or ())]
+            parsed[name] = {
+                "name": name,
+                "transport": "stdio",
+                "command": command,
+                "args": args,
+                "env": _kv_list_to_dict(raw.get("env")),
+            }
+        elif transport == "http":
+            url = raw.get("url")
+            parsed_url = urlparse(url) if isinstance(url, str) else None
+            if (
+                not parsed_url
+                or parsed_url.scheme not in {"http", "https"}
+                or not parsed_url.netloc
+            ):
+                continue
+            parsed[name] = {
+                "name": name,
+                "transport": "http",
+                "url": url,
+                "headers": _kv_list_to_dict(raw.get("headers")),
+            }
+    return parsed
+
+
 @dataclass
 class _AcpSessionState:
     """Live state for one ACP session backed by a HarnessSession."""
@@ -291,6 +367,7 @@ class _AcpSessionState:
     cwd: Path
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     active_task: asyncio.Task | None = None
+    base_spec: Any = None
 
 
 class SuperQodeAcpAgent:
@@ -378,7 +455,9 @@ class SuperQodeAcpAgent:
         from superqode.harness import FileHarnessStore, init_harness
 
         working_dir = Path(cwd).expanduser() if cwd else Path.cwd()
-        spec = self._load_spec(working_dir)
+        base_spec = self._load_spec(working_dir)
+        parsed_mcp = _normalize_v1_mcp_servers(mcp_servers)
+        spec = _with_acp_mcp_servers(base_spec, parsed_mcp)
         provider, model = resolve_provider_model(spec, self._provider, self._model)
         if not provider or not model:
             raise RequestError.invalid_params(
@@ -402,6 +481,7 @@ class SuperQodeAcpAgent:
             provider=provider,
             model=model,
             cwd=working_dir,
+            base_spec=base_spec,
         )
         return NewSessionResponse(session_id=session.session_id)
 

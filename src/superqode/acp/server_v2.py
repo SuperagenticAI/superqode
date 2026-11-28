@@ -8,8 +8,10 @@ from collections import deque
 from copy import deepcopy
 from dataclasses import dataclass, field
 import hashlib
+import json
 import os
 from pathlib import Path
+from urllib.parse import urlparse
 import uuid
 
 from .ledger import SessionLedger
@@ -22,7 +24,10 @@ from .server import (
     _clip,
     _tool_kind,
     _tool_title,
+    _with_acp_mcp_servers,
 )
+
+DEFAULT_SESSION_LIST_PAGE_SIZE = 50
 
 
 @dataclass
@@ -48,13 +53,22 @@ class LiveSession:
 
 
 class SuperQodeAcpV2Agent:
-    def __init__(self, *, ledger_path: Path | None = None, **harness_options):
+    def __init__(
+        self,
+        *,
+        ledger_path: Path | None = None,
+        session_list_page_size: int = DEFAULT_SESSION_LIST_PAGE_SIZE,
+        **harness_options,
+    ):
+        if session_list_page_size < 1:
+            raise ValueError("session_list_page_size must be at least 1")
         self.core = SuperQodeAcpAgent(**harness_options)
         self.connection = None
         self.registry = SessionRegistry()
         self.live: dict[str, LiveSession] = {}
         self.child_ids: dict[tuple[str, str], str] = {}
         self.client_capabilities = {}
+        self.session_list_page_size = session_list_page_size
         root = Path(os.environ.get("SUPERQODE_HOME", str(Path.home() / ".superqode")))
         self.ledger = SessionLedger(ledger_path or root / "acp-v2" / "sessions.sqlite3")
 
@@ -76,7 +90,12 @@ class SuperQodeAcpV2Agent:
         result = {
             "protocolVersion": 2,
             "info": {"name": "superqode", "title": "SuperQode", "version": __version__},
-            "capabilities": {"session": {"prompt": {"embeddedContext": {}}}},
+            "capabilities": {
+                "session": {
+                    "prompt": {"embeddedContext": {}},
+                    "mcp": {"stdio": {}, "http": {}},
+                }
+            },
             "authMethods": [
                 {
                     "type": "terminal",
@@ -90,6 +109,33 @@ class SuperQodeAcpV2Agent:
             result["authMethods"] = []
         validate_v2("InitializeResponse", result)
         return result
+
+    @staticmethod
+    def _encode_session_cursor(updated_at: str, session_id: str, cwd: str | None) -> str:
+        payload = json.dumps(
+            {"v": 1, "u": updated_at, "s": session_id, "cwd": cwd},
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+    @staticmethod
+    def _decode_session_cursor(cursor: str, cwd: str | None) -> tuple[str, str]:
+        if not isinstance(cursor, str) or not cursor:
+            raise ProtocolError(-32602, "Invalid session-list cursor")
+        try:
+            padded = cursor + "=" * (-len(cursor) % 4)
+            data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        except Exception as exc:
+            raise ProtocolError(-32602, "Invalid session-list cursor") from exc
+        if (
+            not isinstance(data, dict)
+            or data.get("v") != 1
+            or not isinstance(data.get("u"), str)
+            or not isinstance(data.get("s"), str)
+            or data.get("cwd") != cwd
+        ):
+            raise ProtocolError(-32602, "Invalid session-list cursor")
+        return data["u"], data["s"]
 
     def _session(self, identity):
         session = self.live.get(identity)
@@ -126,17 +172,31 @@ class SuperQodeAcpV2Agent:
         if method == "session/new":
             return await self.new_session(params)
         if method == "session/list":
+            raw_cwd = params.get("cwd")
+            cwd_filter = None
+            if raw_cwd is not None:
+                cwd_path = Path(raw_cwd)
+                if not cwd_path.is_absolute():
+                    raise ProtocolError(-32602, "cwd filter must be absolute")
+                cwd_filter = str(cwd_path.resolve())
+            after = None
             if params.get("cursor") is not None:
-                raise ProtocolError(-32602, "Unknown session-list cursor")
-            if params.get("cwd") is not None and not Path(params["cwd"]).is_absolute():
-                raise ProtocolError(-32602, "cwd filter must be absolute")
-            rows = self.ledger.list(params.get("cwd"))
-            rows = [
-                row
-                for row in rows
-                if not self.ledger.get(row["sessionId"])["metadata"].get("parent")
-            ]
-            return {"sessions": rows}
+                after = self._decode_session_cursor(params["cursor"], cwd_filter)
+            rows = self.ledger.list(
+                cwd_filter,
+                include_children=False,
+                after=after,
+                limit=self.session_list_page_size + 1,
+            )
+            has_more = len(rows) > self.session_list_page_size
+            page = rows[: self.session_list_page_size]
+            result = {"sessions": page}
+            if has_more and page:
+                result["nextCursor"] = self._encode_session_cursor(
+                    page[-1]["updatedAt"], page[-1]["sessionId"], cwd_filter
+                )
+            validate_v2("ListSessionsResponse", result)
+            return result
         if method == "session/resume":
             return await self.resume(params)
         identity = params["sessionId"]
@@ -168,22 +228,67 @@ class SuperQodeAcpV2Agent:
             return await self.configure(identity, session, params)
 
     @staticmethod
-    def _check_setup(params):
-        if params.get("mcpServers"):
-            raise ProtocolError(-32602, "This harness does not advertise MCP transports")
+    def _parse_mcp_servers(servers) -> dict[str, dict]:
+        if not servers:
+            return {}
+        parsed: dict[str, dict] = {}
+        for entry in servers:
+            if not isinstance(entry, dict):
+                raise ProtocolError(-32602, "MCP server entry must be an object")
+            transport = entry.get("type")
+            if transport not in {"stdio", "http"}:
+                raise ProtocolError(-32602, f"Unsupported MCP transport: {transport}")
+            name = entry.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise ProtocolError(-32602, "MCP server name must be a non-empty string")
+            if name in parsed:
+                raise ProtocolError(-32602, f"Duplicate MCP server name: {name}")
+            if transport == "stdio":
+                command = entry.get("command")
+                if not isinstance(command, str) or not command or not Path(command).is_absolute():
+                    raise ProtocolError(-32602, "MCP stdio command must be an absolute path")
+                parsed[name] = {
+                    "name": name,
+                    "transport": "stdio",
+                    "command": command,
+                    "args": list(entry.get("args") or []),
+                    "env": {item["name"]: item["value"] for item in (entry.get("env") or [])},
+                }
+            else:
+                url = entry.get("url")
+                parsed_url = urlparse(url) if isinstance(url, str) else None
+                if (
+                    not parsed_url
+                    or parsed_url.scheme not in {"http", "https"}
+                    or not parsed_url.netloc
+                ):
+                    raise ProtocolError(-32602, "MCP HTTP url must be an http or https URI")
+                parsed[name] = {
+                    "name": name,
+                    "transport": "http",
+                    "url": url,
+                    "headers": {
+                        item["name"]: item["value"] for item in (entry.get("headers") or [])
+                    },
+                }
+        return parsed
+
+    @classmethod
+    def _check_setup(cls, params):
         if params.get("systemPrompt"):
             raise ProtocolError(-32602, "This harness does not advertise system prompts")
+        mcp_servers = cls._parse_mcp_servers(params.get("mcpServers"))
         cwd = Path(params["cwd"])
         if not cwd.is_absolute() or not cwd.is_dir():
             raise ProtocolError(-32602, "cwd must name an existing absolute directory")
-        return cwd.resolve()
+        return cwd.resolve(), mcp_servers
 
     async def new_session(self, params):
         from superqode.harness.loader import harness_spec_to_dict
 
-        cwd = self._check_setup(params)
+        cwd, mcp_servers = self._check_setup(params)
         try:
-            response = await self.core.new_session(cwd=str(cwd))
+            response = await self.core.new_session(cwd=str(cwd), mcp_servers=mcp_servers)
         except Exception as exc:
             raise ProtocolError(
                 -32602, "Unable to create harness session; configure its provider and model"
@@ -196,7 +301,7 @@ class SuperQodeAcpV2Agent:
             identity,
             str(cwd),
             {
-                "spec": harness_spec_to_dict(state.spec),
+                "spec": harness_spec_to_dict(state.base_spec or state.spec),
                 "provider": state.provider,
                 "model": state.model,
             },
@@ -243,7 +348,7 @@ class SuperQodeAcpV2Agent:
         from superqode.harness.loader import harness_spec_from_dict
 
         identity = params["sessionId"]
-        cwd = self._check_setup(params)
+        cwd, mcp_servers = self._check_setup(params)
         record = self.ledger.get(identity)
         if record["metadata"].get("parent"):
             raise ProtocolError(-32602, "A child cannot be resumed directly")
@@ -251,18 +356,33 @@ class SuperQodeAcpV2Agent:
             raise ProtocolError(
                 -32002, "Session is not available in this workspace", {"sessionId": identity}
             )
+        meta = record["metadata"]
+        base_spec = harness_spec_from_dict(meta["spec"])
+        effective_spec = _with_acp_mcp_servers(base_spec, mcp_servers)
         if identity not in self.live:
-            meta = record["metadata"]
-            spec = harness_spec_from_dict(meta["spec"])
-            storage = Path(spec.context.session_storage)
+            storage = Path(effective_spec.context.session_storage)
             kernel = await init_harness(
-                spec, store=FileHarnessStore(storage if storage.is_absolute() else cwd / storage)
+                effective_spec,
+                store=FileHarnessStore(storage if storage.is_absolute() else cwd / storage),
             )
             harness_session = await kernel.session(identity)
             self.live[identity] = LiveSession(
-                _AcpSessionState(harness_session, spec, meta["provider"], meta["model"], cwd),
+                _AcpSessionState(
+                    harness_session,
+                    effective_spec,
+                    meta["provider"],
+                    meta["model"],
+                    cwd,
+                    base_spec=base_spec,
+                ),
                 thoughts=meta.get("thoughts", True),
             )
+        else:
+            live_state = self.live[identity].harness
+            live_state.base_spec = base_spec
+            live_state.spec = effective_spec
+            if getattr(live_state.session, "kernel", None) is not None:
+                live_state.session.kernel.spec = effective_spec
         session = self.live[identity]
         session.active = True
         if params.get("replayFrom") not in (None, {"type": "start"}):
