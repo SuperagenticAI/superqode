@@ -222,10 +222,14 @@ jobs:
         run: uv publish --check-url https://pypi.org/simple/
       - name: Create GitHub release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SUPERAGENTIC_RELEASE_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::SUPERAGENTIC_RELEASE_TOKEN secret is missing or empty."
+            exit 1
+          fi
           tag="${{ needs.resolve.outputs.tag }}"
           version="${tag#v}"
           python scripts/changelog_notes.py "$tag" > "${RUNNER_TEMP}/notes.md"
