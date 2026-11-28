@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Never resubmit an accepted ACP v2 task after an empty OpenCode answer. Local busy guards preserve the existing connection and background work; explicit session close stops owned background work.
+- Terminal v1 connections and v1 fallback retain scoped file access and explicit approval for file writes and terminal execution.
 
 ## [2.34.1] - 2026-11-28
 

@@ -92,6 +92,8 @@ response runs.
 Both terminal clients provide the scoped, approval-preserving loopback HTTP MCP
 host bridge when a v2 agent advertises HTTP MCP. Display-terminal commands are
 never executed merely because an agent includes them in an update.
+V1 connections and v1 fallback also enforce project scope and request approval
+for client-hosted file writes and terminal execution.
 
 ## Serve SuperQode to an editor
 

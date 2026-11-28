@@ -1,14 +1,18 @@
 """Terminal ACP client with the same scoped, approved host MCP tools as Desktop."""
 
-from .client import ACPClient
+from superqode.desktop_service.acp_worker import DesktopACPClient, DesktopTerminals
 from .protocol import capability
 
 
-class TerminalACPClient(ACPClient):
+class TerminalACPClient(DesktopACPClient):
     def __post_init__(self):
         super().__post_init__()
         self._terminal_host_bridge = None
         self._terminal_host_processes = None
+        self._terminal_legacy_processes = DesktopTerminals(
+            self.project_root.resolve(), self._host_permission, lambda *_: None
+        )
+        self.terminal_service = self._terminal_legacy_processes
         self.on_v2_ready = self._prepare_terminal_host
 
     async def _host_permission(self, options, subject):
@@ -34,10 +38,11 @@ class TerminalACPClient(ACPClient):
 
     async def _prepare_terminal_host(self, client):
         await self._close_terminal_host()
-        if not capability(self.get_agent_capabilities(), "session", "mcp", "http"):
+        if not self.allow_host_tools or not capability(
+            self.get_agent_capabilities(), "session", "mcp", "http"
+        ):
             return
         from superqode.desktop_service.acp_mcp import HostMcpBridge
-        from superqode.desktop_service.acp_worker import DesktopTerminals
 
         self._terminal_host_processes = DesktopTerminals(
             self.project_root.resolve(), self._host_permission, lambda *_: None
@@ -64,4 +69,7 @@ class TerminalACPClient(ACPClient):
         try:
             await super().stop()
         finally:
-            await self._close_terminal_host()
+            try:
+                await self._close_terminal_host()
+            finally:
+                await self._terminal_legacy_processes.close()

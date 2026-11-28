@@ -76,6 +76,13 @@ async def test_terminal_client_negotiates_without_lying_about_fallback(
         text = status_text(client)
         if success:
             require_idle(client)
+            if version == 1:
+                assert client.terminal_service is client._terminal_legacy_processes
+                with pytest.raises(PermissionError):
+                    await client._handle_agent_request(
+                        "terminal/create",
+                        {"command": sys.executable, "args": ["-c", "raise SystemExit(99)"]},
+                    )
             assert f"ACP v{version}" in text
             assert await client.send_prompt("hello") == "end_turn"
             assert client.get_message_buffer() == "answer:hello"
@@ -363,3 +370,122 @@ async def test_terminal_host_tools_preserve_scope_and_permission(tmp_path, monke
         await bridge.write_text_file("../escape.txt", "blocked")
     await client.stop()
     assert client.host_mcp_servers == [] and client._terminal_host_bridge is None
+
+
+async def test_v1_and_fallback_host_requests_require_scope_and_approval(tmp_path, monkeypatch):
+    client = TerminalACPClient(tmp_path, "unused", protocol_policy="auto")
+    client.negotiated_version = 1
+    client._v1_fallback = True
+    permission = AsyncMock(return_value="deny")
+    client.on_permission_request = permission
+    launch = AsyncMock()
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+    try:
+        with pytest.raises(PermissionError):
+            await client._handle_agent_request(
+                "terminal/create", {"command": "touch", "args": ["never"], "cwd": str(tmp_path)}
+            )
+        launch.assert_not_awaited()
+        assert permission.await_args.args[1]["acp_permission"] is True
+        with pytest.raises(PermissionError):
+            await client._handle_agent_request(
+                "fs/write_text_file", {"path": "denied.txt", "content": "no"}
+            )
+        assert not (tmp_path / "denied.txt").exists()
+        for path in ["../escape", ".env", ".git/config"]:
+            with pytest.raises(PermissionError):
+                await client._handle_agent_request("fs/read_text_file", {"path": path})
+        permission.return_value = "allow"
+        await client._handle_agent_request(
+            "fs/write_text_file", {"path": "allowed.txt", "content": "approved"}
+        )
+        assert (tmp_path / "allowed.txt").read_text() == "approved"
+    finally:
+        await client.stop()
+
+
+async def test_v1_file_scope_is_rechecked_after_permission(tmp_path):
+    client = TerminalACPClient(tmp_path / "root", "unused", protocol_policy="v1")
+    client.project_root.mkdir()
+    link = client.project_root / "link"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    async def permission(*_):
+        link.symlink_to(outside, target_is_directory=True)
+        return "allow"
+
+    client.on_permission_request = permission
+    try:
+        with pytest.raises(PermissionError):
+            await client._handle_agent_request(
+                "fs/write_text_file", {"path": "link/file", "content": "blocked"}
+            )
+        assert not (outside / "file").exists()
+    finally:
+        await client.stop()
+
+
+async def test_v1_approved_terminal_runs_and_is_cleaned_up(tmp_path):
+    client = TerminalACPClient(tmp_path, "unused", protocol_policy="v1")
+    client.on_permission_request = AsyncMock(return_value="allow")
+    try:
+        created = await client._handle_agent_request(
+            "terminal/create",
+            {
+                "command": sys.executable,
+                "args": ["-c", "print('approved terminal')"],
+                "cwd": str(tmp_path),
+            },
+        )
+        terminal_id = created["terminalId"]
+        await client._handle_agent_request("terminal/wait_for_exit", {"terminalId": terminal_id})
+        result = await client._handle_agent_request("terminal/output", {"terminalId": terminal_id})
+        assert "approved terminal" in result["output"]
+        client.on_permission_request.assert_awaited_once()
+    finally:
+        await client.stop()
+    assert client._terminal_legacy_processes.terminals == {}
+
+
+async def test_terminal_client_can_disable_host_tools_for_all_versions(tmp_path):
+    client = TerminalACPClient(tmp_path, "unused", protocol_policy="auto", allow_host_tools=False)
+    client.on_permission_request = AsyncMock(return_value="allow")
+    client._agent_capabilities = {"session": {"mcp": {"http": {}}}}
+    try:
+        await client._prepare_terminal_host(client)
+        assert client.host_mcp_servers == []
+        client.negotiated_version = 1
+        with pytest.raises(PermissionError):
+            await client._handle_agent_request(
+                "terminal/create", {"command": sys.executable, "args": ["-c", "print('blocked')"]}
+            )
+        client.on_permission_request.assert_not_awaited()
+    finally:
+        await client.stop()
+
+
+async def test_v1_terminal_scope_is_rechecked_after_permission(tmp_path, monkeypatch):
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    cwd = root / "working"
+    cwd.mkdir()
+    client = TerminalACPClient(root, "unused", protocol_policy="v1")
+    launch = AsyncMock()
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+
+    async def permission(*_):
+        cwd.rmdir()
+        cwd.symlink_to(outside, target_is_directory=True)
+        return "allow"
+
+    client.on_permission_request = permission
+    try:
+        with pytest.raises(PermissionError):
+            await client._handle_agent_request(
+                "terminal/create", {"command": sys.executable, "cwd": str(cwd)}
+            )
+        launch.assert_not_awaited()
+    finally:
+        await client.stop()
