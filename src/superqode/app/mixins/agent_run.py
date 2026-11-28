@@ -2001,7 +2001,8 @@ class AgentRunMixin:
         import time
         from pathlib import Path
 
-        from superqode.acp.client import ACPClient
+        from superqode.acp.terminal_client import TerminalACPClient as ACPClient
+        from superqode.acp.terminal import TerminalACPBusy
 
         images = getattr(self, "_current_images", [])
         self._current_images = []
@@ -2268,6 +2269,35 @@ class AgentRunMixin:
             kind = update.get("sessionUpdate")
             acp_client = getattr(self, "_acp_client", None)
             state = acp_client.sessions.get(identity) if acp_client else None
+            if acp_client and kind in {
+                "state_update",
+                "subagent_update",
+                "tool_call_update",
+                "tool_call_content_chunk",
+                "terminal_update",
+                "terminal_output_chunk",
+            }:
+                from superqode.acp.terminal import activity_text
+
+                self._call_ui(
+                    log.set_acp_entity_snapshot,
+                    ("acp", "activity", "current"),
+                    activity_text(acp_client, include_transcript=False),
+                )
+            if (
+                state
+                and kind in {"tool_call_update", "tool_call_content_chunk"}
+                and identity != getattr(acp_client, "_session_id", "")
+            ):
+                from superqode.acp.state import content_text
+
+                tool_id = update["toolCallId"]
+                tool = state.tools[tool_id]
+                self._call_ui(
+                    log.set_acp_entity_snapshot,
+                    (identity, "tool", tool_id),
+                    f"[{identity}] {tool.get('title') or tool_id} · {tool.get('status', 'pending')}\n{content_text(tool.get('content'))}",
+                )
             if kind == "subagent_update":
                 self._call_ui(
                     log.add_meta,
@@ -2778,6 +2808,9 @@ class AgentRunMixin:
             model_id = self._normalize_acp_model_id(agent_type, model)
 
             project_root = Path.cwd()
+            from superqode.acp.terminal import effective_policy
+
+            selected_policy = effective_policy(project_root, agent_type)
             # Environment is part of the identity: a startup-only setting would
             # otherwise keep serving from a process launched with the old value.
             client_key = (
@@ -2785,6 +2818,7 @@ class AgentRunMixin:
                 command,
                 model_id or "",
                 tuple(sorted((acp_extra_env or {}).items())),
+                selected_policy,
             )
             ui_terminals = getattr(self, "_acp_ui_terminals", None)
             if ui_terminals is None:
@@ -2825,12 +2859,20 @@ class AgentRunMixin:
                     return await self._run("terminal/wait_for_exit", params)
 
             client = getattr(self, "_acp_client", None)
+            if client is not None and client.is_running():
+                from superqode.acp.terminal import require_idle
+
+                require_idle(client)
             if (
                 client is None
                 or getattr(self, "_acp_client_key", None) != client_key
                 or not client.is_running()
             ):
                 if client is not None:
+                    if client.is_running():
+                        from superqode.acp.terminal import require_idle
+
+                        require_idle(client)
                     try:
                         await client.stop()
                     except Exception:
@@ -2839,6 +2881,7 @@ class AgentRunMixin:
                     project_root=project_root,
                     command=command,
                     model=model_id,
+                    protocol_policy=selected_policy,
                     extra_env=acp_extra_env or None,
                     startup_timeout=float(os.getenv("SUPERQODE_ACP_STARTUP_TIMEOUT", "15")),
                     request_timeout=float(os.getenv("SUPERQODE_ACP_REQUEST_TIMEOUT", "12")),
@@ -2937,6 +2980,20 @@ class AgentRunMixin:
 
                 # Store for cancellation cleanup (deduped)
                 self._bind_acp_client(client, client_key)
+                from superqode.acp.terminal import status_text
+
+                self._call_ui(
+                    self._set_acp_status,
+                    getattr(client, "_current_model_id", None) or model_id or "",
+                )
+                announced = (id(client), client.get_session_id(), selected_policy)
+                if getattr(self, "_acp_status_announced", None) != announced:
+                    self._call_ui(
+                        log.add_info,
+                        status_text(client)
+                        + "\n:acp protocol · :acp activity · :acp auth · :acp config · :acp sessions",
+                    )
+                    self._acp_status_announced = announced
                 if getattr(client, "_process", None) is not None:
                     self._agent_process = client._process  # type: ignore[attr-defined]
 
@@ -2953,6 +3010,9 @@ class AgentRunMixin:
                         self._call_ui(log.add_meta, "ACP session ready. Sending prompt...", "⚡")
 
                 async def send_and_wait() -> str | None:
+                    from superqode.acp.terminal import require_idle
+
+                    require_idle(client)
                     image_kwargs = {"images": images} if images else {}
                     prompt_task = asyncio.create_task(client.send_prompt(message, **image_kwargs))
                     prompt_started_at = time.monotonic()
@@ -2988,9 +3048,11 @@ class AgentRunMixin:
                 # OpenCode free endpoints can occasionally close a turn with
                 # end_turn after an upstream streaming failure, without an ACP
                 # error or agent message. A single retry on a fresh session is
-                # safe here because no text or tool action was emitted.
+                # retained only for the legacy v1 path. V2 acceptance is not
+                # undone by an empty answer, so never resubmit it as a new task.
                 if (
                     agent_type == "opencode"
+                    and client.negotiated_version == 1
                     and stop_reason == "end_turn"
                     and not text_parts
                     and not tool_actions
@@ -3006,6 +3068,8 @@ class AgentRunMixin:
                 stats = client.get_stats().__dict__
                 stats["duration"] = time.monotonic() - total_start
                 return stop_reason, stats
+            except TerminalACPBusy:
+                raise
             except Exception:
                 try:
                     await client.stop()
@@ -3057,6 +3121,14 @@ class AgentRunMixin:
                 self.is_busy = False
                 return
             if not response_text.strip() and not tool_actions:
+                if self._acp_client is not None and self._acp_client.negotiated_version == 2:
+                    self._call_ui(
+                        log.end_agent_session,
+                        True,
+                        "ACP v2 foreground work finished without visible answer text. The task was not resent. Use :acp activity to inspect tools and background work.",
+                    )
+                    self.is_busy = False
+                    return
                 if agent_type == "opencode":
                     active_model = (
                         getattr(self._acp_client, "_current_model_id", None)
@@ -3110,6 +3182,16 @@ class AgentRunMixin:
                     self._show_final_outcome, response_text, display_name, action_summary, log
                 )
 
+        except TerminalACPBusy as exc:
+            self._call_ui(self._restore_image_input, images)
+            self._call_ui(self._stop_thinking)
+            self._call_ui(self._stop_stream_animation)
+            self._call_ui(
+                log.end_agent_session,
+                False,
+                str(exc) + " No prompt was sent; the existing session remains connected.",
+            )
+            self.is_busy = False
         except FileNotFoundError:
             self._agent_process = None
             self._acp_client = None

@@ -44,6 +44,11 @@ async def select_session_model(client, model: str) -> bool:
 
 
 class DesktopACPClient(ACPClient):
+    async def _host_permission(self, options, subject):
+        if self.on_permission_request is None:
+            return ""
+        return await self.on_permission_request(options, subject)
+
     async def _handle_agent_request(self, method, params):
         if self.negotiated_version == 2:
             # Reject removed v1 host methods before *any* host side effect.
@@ -63,7 +68,7 @@ class DesktopACPClient(ACPClient):
                     {"kind": "allow_once", "optionId": "allow"},
                     {"kind": "reject_once", "optionId": "deny"},
                 ]
-                choice = await self.on_permission_request(
+                choice = await self._host_permission(
                     options,
                     {
                         "title": "Write " + str(path.relative_to(self.project_root)),
@@ -73,6 +78,7 @@ class DesktopACPClient(ACPClient):
                 )
                 if choice != "allow":
                     raise PermissionError("File write denied in the native app")
+                scoped_path(self.project_root, str(params.get("path") or ""))
         return await super()._handle_agent_request(method, params)
 
 
@@ -100,6 +106,7 @@ class DesktopTerminals:
         )
         if choice != "allow":
             raise PermissionError("Terminal command denied in the native app")
+        cwd = scoped_path(self.root, str(cwd))
         import os
 
         env = dict(os.environ)

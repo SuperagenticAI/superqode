@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.35.0] - 2026-11-28
+
+### Added
+
+- ACP terminal controls: saved project/agent protocol policies, explicit CLI policy flags, negotiated-version and fallback status, foreground/background and child-session activity, typed configuration, session paging/resume/close, and capability-gated cancellation in both the TUI and interactive CLI.
+- Terminal clients advertise `auth.terminal` and offer `:acp auth` or `/auth`, which lists sign-in methods and prints the exact terminal command for terminal methods. Session lists are readable with a next-page hint, and activity and status show when v2 replay is in progress or complete. Terminal and macOS protocol policies are stored separately and this is documented.
+- Scoped HTTP MCP host tools and coordinated permission prompts for terminal clients; ACP terminal contracts now also gate publication.
+
+### Fixed
+
+- The saved terminal protocol policy store closes its SQLite connections.
+- Never resubmit an accepted ACP v2 task after an empty OpenCode answer. Local busy guards preserve the existing connection and background work; explicit session close stops owned background work.
+- Terminal v1 connections and v1 fallback retain scoped file access and explicit approval for file writes and terminal execution.
+
 ## [2.34.1] - 2026-11-28
 
 ### Added

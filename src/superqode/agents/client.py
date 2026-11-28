@@ -171,7 +171,13 @@ class ACPAgentManager:
         self._primary = None
 
     async def connect_to_agent(
-        self, command: str, cwd: str | None = None, *, extra_env: dict[str, str] | None = None
+        self,
+        command: str,
+        cwd: str | None = None,
+        *,
+        extra_env: dict[str, str] | None = None,
+        protocol_policy: str | None = None,
+        permission_callback=None,
     ) -> bool:
         """Connect to an ACP agent.
 
@@ -183,10 +189,11 @@ class ACPAgentManager:
             True if connection successful, False otherwise
         """
         try:
-            from superqode.acp.protocol import requested_version
+            from superqode.acp.protocol import protocol_policy as resolve_policy
 
-            if requested_version() == 2:
-                from superqode.acp.client import ACPClient
+            selected_policy, version = resolve_policy(protocol_policy)
+            if protocol_policy is not None or version == 2:
+                from superqode.acp.terminal_client import TerminalACPClient as ACPClient
                 from prompt_toolkit import PromptSession
 
                 approval_lock = asyncio.Lock()
@@ -195,7 +202,7 @@ class ACPAgentManager:
                     import json
 
                     async with approval_lock:
-                        details = subject.get("subject") or {}
+                        details = subject.get("subject") or subject.get("rawInput") or {}
                         message = subject.get("title", "Allow operation?")
                         if subject.get("description"):
                             message += "\n" + str(subject["description"])
@@ -211,9 +218,9 @@ class ACPAgentManager:
                 self._primary = ACPClient(
                     Path(cwd or os.getcwd()),
                     command,
-                    protocol_version=2,
+                    protocol_policy=selected_policy,
                     extra_env=extra_env,
-                    on_permission_request=permission,
+                    on_permission_request=permission_callback or permission,
                 )
                 return await self._primary.start()
             # Parse command

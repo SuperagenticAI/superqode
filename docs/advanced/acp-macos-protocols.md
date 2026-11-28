@@ -2,7 +2,8 @@
 
 New macOS ACP connections default to **Auto · Prefer v2**. The choice is saved
 separately for each agent and project. The CLI/TUI retain their existing v1
-default and explicit v2 opt-in. `superqode serve acp` continues to negotiate
+default and explicit v2 opt-in. Terminal and macOS policies are stored
+separately, so a choice made in one does not change the other. `superqode serve acp` continues to negotiate
 either version on its existing stdio entry point.
 
 ## Select and check a protocol

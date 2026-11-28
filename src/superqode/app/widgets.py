@@ -200,6 +200,7 @@ class ColorfulStatusBar(Static):
     # Active runtime + model (e.g. self-contained runtimes like codex-sdk). Shown
     # in full (no shortening) so the user can see exactly what's selected.
     active_runtime: reactive[str] = reactive("")
+    acp_protocol: reactive[str] = reactive("")
     active_model: reactive[str] = reactive("")
     # Empty on a fresh launch and after a disconnect. `_refresh_harness_panel`
     # can set "core", which `_disconnect_everything` clears again, so "core" and
@@ -353,7 +354,12 @@ class ColorfulStatusBar(Static):
             result.append("● ", style=THEME["success"])
             append_auth()
             result.append(
-                self._truncate_status_value(self.active_runtime, model_limit),
+                self._truncate_status_value(
+                    self.acp_protocol
+                    if self.active_runtime == "acp" and self.acp_protocol
+                    else self.active_runtime,
+                    model_limit,
+                ),
                 style=f"bold {THEME['success']}",
             )
         else:
@@ -367,6 +373,8 @@ class ColorfulStatusBar(Static):
             # A specialized runtime is useful when a model is also named. The
             # default built-in runtime is intentionally omitted as visual noise.
             runtime = (self.active_runtime or "").strip()
+            if runtime == "acp" and self.acp_protocol:
+                runtime = self.acp_protocol
             if runtime and self.active_model:
                 separator()
                 result.append("rt ", style=THEME["dim"])

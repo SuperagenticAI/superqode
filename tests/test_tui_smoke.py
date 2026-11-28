@@ -1443,7 +1443,7 @@ def test_opencode_acp_model_selection_updates_mounted_status_bar(monkeypatch):
     assert status.active_model == "opencode/nemotron-3-ultra-free"
     rendered = status._render_for_width(120).plain
     assert "opencode/nemotron-3-ultra-free" in rendered
-    assert "rt acp" in rendered
+    assert "rt ACP?" in rendered  # Selection alone has not negotiated a version.
     assert "Model: not connected" not in rendered
     assert len(notifications) == 1
     assert notifications[0][1]["title"] == "Model ready"
@@ -6289,8 +6289,10 @@ def test_smart_cancel_prioritizes_active_acp_client_over_stale_byok_session():
     assert any("ACP agent operation" in str(item) for item in log.items)
 
 
-def test_opencode_acp_empty_turn_retries_once_in_fresh_session(monkeypatch):
-    """A transient OpenCode provider stream failure should recover once."""
+@pytest.mark.parametrize("version", [1, 2])
+def test_opencode_acp_empty_turn_retries_once_in_fresh_session(monkeypatch, version):
+    """Legacy v1 can recover; an accepted v2 task must never be resubmitted."""
+    monkeypatch.setenv("SUPERQODE_ACP_PROTOCOL_VERSION", str(version))
 
     class SessionLog(FakeLog):
         def start_agent_session(self, *args):
@@ -6314,6 +6316,17 @@ def test_opencode_acp_empty_turn_retries_once_in_fresh_session(monkeypatch):
             self._message_buffer = ""
             self.send_calls = 0
             self.reset_calls = 0
+            self.negotiated_version = version
+            from superqode.acp.state import SessionRegistry
+
+            self.sessions = SessionRegistry()
+            self.sessions.get("fixture").background = []
+
+        def get_session_id(self):
+            return "fixture"
+
+        def get_initialization_info(self):
+            return {"requested_protocol_version": version, "negotiated_protocol_version": version}
 
         def is_running(self):
             return self._running
@@ -6364,7 +6377,7 @@ def test_opencode_acp_empty_turn_retries_once_in_fresh_session(monkeypatch):
     app._start_stream_animation = lambda *_args: None
     app._stop_stream_animation = lambda: None
     app._show_final_outcome = lambda text, *_args: outcomes.append(text)
-    monkeypatch.setattr("superqode.acp.client.ACPClient", EmptyThenSuccessClient)
+    monkeypatch.setattr("superqode.acp.terminal_client.TerminalACPClient", EmptyThenSuccessClient)
 
     app._run_acp_jsonrpc_client(
         "identify the model",
@@ -6376,12 +6389,15 @@ def test_opencode_acp_empty_turn_retries_once_in_fresh_session(monkeypatch):
 
     client = EmptyThenSuccessClient.instance
     assert client is not None
-    assert client.send_calls == 2
-    assert client.reset_calls == 1
-    assert outcomes == ["retry succeeded"]
+    assert client.send_calls == (2 if version == 1 else 1)
+    assert client.reset_calls == (1 if version == 1 else 0)
     rendered = " ".join(str(item) for item in log.items)
     assert "ACP session ready with opencode/nemotron-3-ultra-free" in rendered
-    assert "Retrying once in a fresh ACP session" in rendered
+    if version == 1:
+        assert outcomes == ["retry succeeded"]
+        assert "Retrying once in a fresh ACP session" in rendered
+    else:
+        assert "Retrying once in a fresh ACP session" not in rendered
 
 
 def test_opencode_acp_startup_failure_preserves_error_without_prompt_or_retry(monkeypatch):
@@ -6422,7 +6438,7 @@ def test_opencode_acp_startup_failure_preserves_error_without_prompt_or_retry(mo
     app._stop_thinking = lambda: None
     app._start_stream_animation = lambda *_args: None
     app._stop_stream_animation = lambda: None
-    monkeypatch.setattr("superqode.acp.client.ACPClient", FailedClient)
+    monkeypatch.setattr("superqode.acp.terminal_client.TerminalACPClient", FailedClient)
 
     app._run_acp_jsonrpc_client(
         "hello", "opencode", "muse-spark-1.3-contributor-free", "OpenCode", log
@@ -8968,7 +8984,11 @@ def test_sdk_connection_status_does_not_require_unrelated_api_key(monkeypatch):
     assert "credential missing" not in rendered
 
 
-def test_fresh_acp_switch_resets_warm_session_before_sending(monkeypatch):
+@pytest.mark.parametrize("background", [False, True])
+def test_fresh_acp_switch_resets_warm_session_before_sending(monkeypatch, background):
+    version = 2 if background else 1
+    monkeypatch.setenv("SUPERQODE_ACP_PROTOCOL_VERSION", str(version))
+
     class SessionLog(FakeLog):
         def start_agent_session(self, *args):
             pass
@@ -8980,11 +9000,24 @@ def test_fresh_acp_switch_resets_warm_session_before_sending(monkeypatch):
             pass
 
     class WarmClient:
+        def get_session_id(self):
+            return "warm"
+
+        def get_initialization_info(self):
+            return {"requested_protocol_version": version, "negotiated_protocol_version": version}
+
         def __init__(self):
             self._process = None
             self._current_model_id = "opencode/model"
             self._message_buffer = ""
             self.events = []
+            self.negotiated_version = version
+            from superqode.acp.state import SessionRegistry
+
+            self.sessions = SessionRegistry()
+            self.sessions.get("warm").background = (
+                [{"type": "tool_call", "toolCallId": "pending"}] if background else []
+            )
 
         def is_running(self):
             return True
@@ -8992,6 +9025,9 @@ def test_fresh_acp_switch_resets_warm_session_before_sending(monkeypatch):
         async def reset_session(self):
             self.events.append("new_session")
             return True
+
+        async def stop(self):
+            self.events.append("stop")
 
         async def send_prompt(self, message):
             self.events.append("prompt")
@@ -9017,7 +9053,13 @@ def test_fresh_acp_switch_resets_warm_session_before_sending(monkeypatch):
     app = make_app()
     client = WarmClient()
     app._acp_client = client
-    app._acp_client_key = (str(Path.cwd()), "opencode acp", "opencode/model", ())
+    app._acp_client_key = (
+        str(Path.cwd()),
+        "opencode acp",
+        "opencode/model",
+        (),
+        "auto" if background else "v1",
+    )
     app._pending_acp_fresh_target = "opencode"
     app._acp_loop_runner = FakeACPLoopRunner()
     app._call_ui = lambda fn, *args, **kwargs: fn(*args, **kwargs)
@@ -9026,8 +9068,13 @@ def test_fresh_acp_switch_resets_warm_session_before_sending(monkeypatch):
     app._stop_stream_animation = lambda: None
     app._show_final_outcome = lambda *args: None
     app._run_acp_jsonrpc_client("New task", "opencode", "model", "OpenCode", SessionLog())
-    assert client.events == ["new_session", "prompt"]
-    assert app._pending_acp_fresh_target is None
+    if background:
+        assert client.events == []
+        assert app._acp_client is client
+        assert app._pending_acp_fresh_target == "opencode"
+    else:
+        assert client.events == ["new_session", "prompt"]
+        assert app._pending_acp_fresh_target is None
 
 
 @pytest.mark.parametrize("command", ["eval", "promote"])

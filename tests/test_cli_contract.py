@@ -12,7 +12,7 @@ import click
 from superqode.main import cli_main
 
 
-EXPECTED_COMMAND_COUNT = 426
+EXPECTED_COMMAND_COUNT = 427
 # Rebaselined for `superqode update` (261 -> 262: exactly one command added),
 # and again for the `copilot-cli` / `grok-cli` subscription runtimes, which
 # widen the --runtime choice list without adding a Click command. The same work
@@ -200,11 +200,13 @@ EXPECTED_COMMAND_COUNT = 426
 # ACP v2 Preview adds `acp` and `acp doctor` (+2 routes: 424 -> 426) plus
 # `--protocol-version` on `agents doctor` and `serve acp`. Both Click 8.1.8
 # and Click 8.5.1 digests were regenerated for this tree.
-EXPECTED_HELP_TREE_SHA256 = "252025d4bcc029e182492075287d3e2d205cd07e663c832b9818851774d9e6b5"
+# Terminal parity adds `acp protocol` and explicit --protocol policy options.
+# Both Click renders below were regenerated and inspected.
+EXPECTED_HELP_TREE_SHA256 = "65666b97c60e4b50fc6a3422990689748cad2b58d52a1ac4c59ced67f27c6eef"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "5d4f823e58b010a25121043542216f4a2b7ecc28ba7d744b7f438ecc7a32489a"
+    "030b91fc84a747f3b39c8b0c1910f63309c26998660ed9026435821bf92334db"
 )
 
 

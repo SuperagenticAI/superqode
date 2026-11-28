@@ -14,6 +14,21 @@
   },
   "entries": [
     {
+      "id": "acp:pydantic-coder",
+      "harness": "Pydantic Coder (Experimental)",
+      "group": "ACP registry",
+      "verdict": "Unofficial or workaround only",
+      "mechanism": "The connector forwards OPENAI_BASE_URL or OPENAI_API_BASE to its isolated SDK runtime. Local model compatibility is unverified and no Advanced launcher adapter is wired.",
+      "tool_calling": "Coder file, shell and MCP tools require approval. Local model tool-calling quality has not been qualified.",
+      "version_requirement": "The optional pinned Python 3.13 runtime is installed by superqode pydantic-coder setup; no qualified local-capable release floor.",
+      "source_urls": [
+        "https://github.com/SuperagenticAI/superqode/blob/main/src/superqode/pydantic_coder/launcher.py",
+        "https://github.com/SuperagenticAI/superqode/blob/main/docs/cli-reference/pydantic-coder-commands.md"
+      ],
+      "advanced_adapter": "",
+      "notes": "Coverage entry added on 2026-11-28 from the bundled connector source. This does not add an Advanced local-model option or qualify a local model."
+    },
+    {
       "id": "acp:minimax",
       "harness": "MiniMax Code",
       "group": "ACP registry",

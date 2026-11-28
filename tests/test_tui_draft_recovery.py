@@ -1,6 +1,7 @@
 """Restart, disk-failure and cursor checks for unsent workspace drafts."""
 
 import base64
+import asyncio
 import json
 from pathlib import Path
 
@@ -36,6 +37,14 @@ def draft(text="unsent\nexact layout", cursor=7, refs=None, images=None):
         "images": images or {},
         "prefill": "",
     }
+
+
+async def wait_for_saved_draft(pilot, store, **expected):
+    # Persistence runs in a worker thread after a debounce. On a loaded runner,
+    # the timer firing does not imply the disk write has finished yet.
+    async with asyncio.timeout(5):
+        while any(store.load().get(key) != value for key, value in expected.items()):
+            await pilot.pause(0.05)
 
 
 def test_store_is_private_bounded_and_workspace_scoped(tmp_path):
@@ -74,7 +83,7 @@ async def test_restart_restores_exact_text_cursor_and_lazy_image_refs(tmp_path):
         app._staged_images = {"@diagram.png": load_image(image_path)}
         app._attachment_prefill = "@source.py "
         app._refresh_attachment_bar()
-        await pilot.pause(0.65)
+        await wait_for_saved_draft(pilot, store, text=text)
         assert store.load()["text"] == text
         assert "base64" not in store.path.read_text()
     restarted = SuperQodeApp()
@@ -91,7 +100,7 @@ async def test_restart_restores_exact_text_cursor_and_lazy_image_refs(tmp_path):
         images = restarted._prepare_image_input(restarted.query_one("#log", ConversationLog))
         assert images[0].data == load_image(image_path).data
         await pilot.press("left")
-        await pilot.pause(0.65)
+        await wait_for_saved_draft(pilot, restarted._draft_store, cursor=prompt.cursor_position)
         assert restarted._draft_store.load()["cursor"] == prompt.cursor_position
 
 

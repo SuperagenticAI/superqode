@@ -3321,22 +3321,28 @@ class CommandImplMixin:
 
     async def _copilot_acp_client_on_loop(self):
         """Return a warm authenticated Copilot ACP client on its owning loop."""
-        from superqode.acp.client import ACPClient
+        from superqode.acp.terminal_client import TerminalACPClient as ACPClient
+        from superqode.acp.terminal import effective_policy, require_idle
 
         binary = shutil.which("copilot")
         if not binary:
             raise RuntimeError("GitHub Copilot CLI was not found on PATH")
         command = "copilot --acp --stdio"
         model = str(getattr(self, "current_model", "") or "").strip()
-        key = (str(Path.cwd()), command, model)
+        policy = effective_policy(Path.cwd(), "copilot")
+        legacy_key = (str(Path.cwd()), command, model)
+        key = (*legacy_key, (), policy)
         client = getattr(self, "_acp_client", None)
         if (
             client is not None
-            and getattr(self, "_acp_client_key", None) == key
+            and getattr(self, "_acp_client_key", None) in (key, legacy_key)
+            and getattr(client, "protocol_policy", "v1") == policy
             and client.is_running()
         ):
             return client
         if client is not None:
+            if client.is_running():
+                require_idle(client)
             try:
                 await client.stop()
             except Exception:
@@ -3352,6 +3358,7 @@ class CommandImplMixin:
             project_root=Path.cwd(),
             command=command,
             model=model or None,
+            protocol_policy=policy,
             startup_timeout=float(os.getenv("SUPERQODE_ACP_STARTUP_TIMEOUT", "15")),
             request_timeout=float(os.getenv("SUPERQODE_ACP_REQUEST_TIMEOUT", "12")),
             prompt_timeout=float(os.getenv("SUPERQODE_ACP_PROMPT_TIMEOUT", "180")),
@@ -7915,6 +7922,19 @@ class CommandImplMixin:
                 self._set_model(subargs, log)
             else:
                 log.add_info("Usage: :acp model <model_id>")
+        elif sub in {
+            "protocol",
+            "status",
+            "activity",
+            "auth",
+            "sessions",
+            "config",
+            "new",
+            "resume",
+            "close",
+            "cancel",
+        }:
+            self._terminal_acp_cmd(sub, subargs, log)
         elif sub in ("doctor", "check"):
             self.run_worker(self._acp_doctor_cmd(subargs, log))
         elif sub in ("refresh", "sync"):
@@ -7929,32 +7949,19 @@ class CommandImplMixin:
         sub = parts[0].lower() if parts else "list"
         subargs = parts[1] if len(parts) > 1 else ""
 
-        if sub == "cancel":
-            client = getattr(self, "_acp_client", None)
-            fields = subargs.split()
-            if client is None or client.negotiated_version != 2 or len(fields) not in {2, 3}:
-                log.add_error(
-                    "Use :agents cancel <session> session or :agents cancel <session> tool|terminal <id> on a v2 connection"
-                )
-                return
-
-            async def cancel_item():
-                if fields[1] == "session" and len(fields) == 2:
-                    return await client.cancel(fields[0])
-                if fields[1] not in {"tool", "terminal"} or len(fields) != 3:
-                    raise ValueError("Choose session, tool or terminal")
-                return await client.cancel_item(
-                    fields[0], fields[2], terminal=fields[1] == "terminal"
-                )
-
-            def execute():
-                try:
-                    self._acp_loop_runner.run(cancel_item())
-                    self._call_ui(log.add_info, "ACP cancellation delivered")
-                except Exception as exc:
-                    self._call_ui(log.add_error, str(exc))
-
-            self.run_worker(execute, thread=True)
+        if sub in {
+            "protocol",
+            "status",
+            "activity",
+            "auth",
+            "sessions",
+            "config",
+            "new",
+            "resume",
+            "close",
+            "cancel",
+        }:
+            self._terminal_acp_cmd(sub, subargs, log)
         elif sub in ("list", ""):
             self._show_agents(log, include_all=False, catalog_tier="featured")
         elif sub in ("doctor", "check"):
@@ -7971,13 +7978,101 @@ class CommandImplMixin:
         else:
             self._run_cli_group("agents", args, log, "Agents command")
 
+    def _terminal_acp_cmd(self, action: str, args: str, log: ConversationLog):
+        from superqode.acp.terminal import (
+            control,
+            effective_policy,
+            require_idle,
+            save_policy,
+            status_text,
+        )
+
+        try:
+            fields = shlex.split(args)
+        except ValueError as exc:
+            log.add_error(str(exc))
+            return
+        client = getattr(self, "_acp_client", None)
+        agent = str(getattr(self, "current_agent", "") or "")
+        project = Path.cwd()
+        if (
+            action in {"new", "resume", "close"} or action in {"protocol", "config"} and fields
+        ) and getattr(self, "is_busy", False):
+            log.add_error("Finish or cancel the current response before changing ACP settings")
+            return
+
+        async def operate():
+            if action == "protocol":
+                if len(fields) > 1:
+                    raise ValueError("Use :acp protocol [auto|v1|v2]")
+                if fields:
+                    if client and client.is_running():
+                        require_idle(client)
+                    save_policy(project, agent, fields[0])
+                    return f"ACP policy {fields[0]} saved for {agent} in {project}. Applies to the next agent session; the visible transcript stays, and remote context starts fresh."
+                policy = effective_policy(project, agent)
+                return (
+                    f"ACP policy for {agent or 'selected agent'}: {policy}\nUse :acp protocol auto|v1|v2. Auto prefers v2 with negotiation-only fallback; v2 requires Preview.\n"
+                    + (
+                        status_text(client)
+                        if client and client.is_running()
+                        else "ACP · not negotiated"
+                    )
+                )
+            if client is None or not client.is_running():
+                raise ValueError(
+                    "Connect to an ACP agent and start a session first. Use :acp protocol to choose the next connection's version."
+                )
+            result = await control(client, action, fields)
+            if action in {"resume", "new", "close"}:
+                self._call_ui(self._set_acp_status, client.get_current_model() or "")
+            return result
+
+        def execute():
+            try:
+                from superqode.app.async_utils import _AsyncLoopThread
+
+                if getattr(self, "_acp_loop_runner", None) is None:
+                    self._acp_loop_runner = _AsyncLoopThread()
+                result = self._acp_loop_runner.run(operate())
+                self._call_ui(log.add_info, result)
+            except Exception as exc:
+                self._call_ui(log.add_error, str(exc))
+
+        self.run_worker(execute, thread=True)
+
     async def _acp_doctor_cmd(self, args: str, log: ConversationLog):
         """Run ACP agent diagnostics from the TUI."""
         from superqode.acp.doctor import acp_doctor
 
-        tokens = (args or "").split()
+        try:
+            tokens = shlex.split(args or "")
+        except ValueError as exc:
+            log.add_error(str(exc))
+            return
         live = any(token in ("--live", "live") for token in tokens)
         protocol_version = None
+        timeout = 10.0
+        json_output = "--json" in tokens
+        tokens = [token for token in tokens if token != "--json"]
+        if "--timeout" in tokens:
+            index = tokens.index("--timeout")
+            try:
+                timeout = float(tokens[index + 1])
+                if not 0 < timeout <= 3600:
+                    raise ValueError
+            except (IndexError, ValueError):
+                log.add_error("Use --timeout with a positive number of seconds (up to 3600)")
+                return
+            del tokens[index : index + 2]
+        policy = None
+        if "--protocol" in tokens:
+            index = tokens.index("--protocol")
+            if index + 1 >= len(tokens) or tokens[index + 1] not in {"auto", "v1", "v2"}:
+                log.add_error("Use --protocol auto, v1 or v2")
+                return
+            policy = tokens[index + 1]
+            del tokens[index : index + 2]
         if "--protocol-version" in tokens:
             index = tokens.index("--protocol-version")
             if index + 1 >= len(tokens) or tokens[index + 1] not in {"1", "2"}:
@@ -7993,12 +8088,25 @@ class CommandImplMixin:
         else:
             log.add_info("Checking ACP agents...")
 
-        results = await acp_doctor(agent, live=live, protocol_version=protocol_version)
+        try:
+            results = await acp_doctor(
+                agent,
+                live=live,
+                timeout=timeout,
+                protocol_version=protocol_version,
+                protocol_policy=policy,
+            )
+        except ValueError as exc:
+            log.add_error(str(exc))
+            return
         if agent and not results:
             log.add_error(f"ACP agent not found: {agent}")
             return
 
-        self._show_command_output(log, self._format_acp_doctor_results(results, live=live))
+        if json_output:
+            log.add_info(json.dumps(results, indent=2))
+        else:
+            self._show_command_output(log, self._format_acp_doctor_results(results, live=live))
 
     async def _a2a_cmd(self, args: str, log: ConversationLog):
         """Handle :a2a commands."""
