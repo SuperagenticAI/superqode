@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.35.0] - 2026-11-28
+
 ### Added
 
 - ACP terminal controls: saved project/agent protocol policies, explicit CLI policy flags, negotiated-version and fallback status, foreground/background and child-session activity, typed configuration, session paging/resume/close, and capability-gated cancellation in both the TUI and interactive CLI.

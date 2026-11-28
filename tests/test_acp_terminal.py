@@ -150,7 +150,7 @@ async def test_inflight_config_prevents_a_new_prompt_or_session_switch(tmp_path)
 
     client.set_config_option = configure
     operation = asyncio.create_task(control(client, "config", ["enabled", "true"]))
-    await entered.wait()
+    await asyncio.wait_for(entered.wait(), timeout=5)
     try:
         with pytest.raises(ValueError, match="configuration change"):
             require_idle(client)
@@ -266,7 +266,7 @@ async def test_permission_preempts_cli_input_and_dismissal_denies(tmp_path, monk
 
     monkeypatch.setattr(ui.prompt, "prompt_async", prompt)
     ui.input_task = asyncio.create_task(ui._readline())
-    await reading.wait()
+    await asyncio.wait_for(reading.wait(), timeout=5)
     selected = await asyncio.wait_for(
         ui.permission(
             [{"kind": "allow_once", "optionId": "yes"}, {"kind": "reject_once", "optionId": "no"}],
