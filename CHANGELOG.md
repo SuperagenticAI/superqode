@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- ACP terminal controls: saved project/agent protocol policies, explicit CLI policy flags, negotiated-version and fallback status, foreground/background and child-session activity, typed configuration, session paging/resume/close, and capability-gated cancellation in both the TUI and interactive CLI.
+- Scoped HTTP MCP host tools and coordinated permission prompts for terminal clients; ACP terminal contracts now also gate publication.
+
+### Fixed
+
+- Never resubmit an accepted ACP v2 task after an empty OpenCode answer. Local busy guards preserve the existing connection and background work; explicit session close stops owned background work.
+
 ## [2.34.1] - 2026-11-28
 
 ### Added

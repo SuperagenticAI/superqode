@@ -1071,6 +1071,14 @@ class ModelCatalogMixin:
             # A new ACP connection supersedes any prior local or BYOK display.
             status.update_byok_status()
             status.active_runtime = "acp"
+            from superqode.acp.terminal import protocol_label
+
+            client = getattr(self, "_acp_client", None)
+            status.acp_protocol = (
+                protocol_label(client.get_initialization_info(), compact=True)
+                if client and client.is_running()
+                else "ACP?"
+            )
             status.connection_auth = getattr(self, "_connection_auth_for_status", lambda: "")()
             status.active_model = model or ""
             # The agent owns its loop, tools and prompt, so it is the active

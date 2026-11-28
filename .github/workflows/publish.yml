@@ -74,6 +74,15 @@ jobs:
         run: uv run ruff format --check .
       - name: Public documentation style
         run: uv run python scripts/check_public_docs_style.py
+      - name: ACP terminal and dual-version release contracts
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        run: >-
+          uv run --frozen pytest -p pytest_asyncio.plugin
+          tests/test_acp_terminal.py tests/test_acp_v2_tui.py
+          tests/test_acp_protocol_policy.py tests/test_acp_v2.py
+          tests/test_acp_v2_server.py
+          tests/test_tui_smoke.py::test_opencode_acp_empty_turn_retries_once_in_fresh_session -q
       - name: Factory onboarding and replay release contracts
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"

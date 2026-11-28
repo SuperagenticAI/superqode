@@ -17,11 +17,17 @@ def connect():
 @connect.command("acp")
 @click.argument("agent", metavar="AGENT")
 @click.option("--project-dir", "-d", metavar="DIR", help="Project directory to work in")
-def connect_acp(agent, project_dir):
+@click.option(
+    "--protocol",
+    type=click.Choice(["auto", "v1", "v2"]),
+    default=None,
+    help="Auto prefers v2 with v1 fallback; v2 requires Preview. Overrides saved policy.",
+)
+def connect_acp(agent, project_dir, protocol=None):
     """Launch a coding agent over ACP using its own sign-in or model credentials."""
     from superqode.commands.acp import connect_agent
 
-    exit(connect_agent(agent, project_dir))
+    exit(connect_agent(agent, project_dir, protocol_policy=protocol))
 
 
 @connect.command("byok")

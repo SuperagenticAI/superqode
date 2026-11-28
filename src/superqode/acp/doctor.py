@@ -54,6 +54,7 @@ async def _run_live_protocol_check(
     project_root: Path,
     timeout: float,
     protocol_version: int | None = None,
+    protocol_policy: str | None = None,
 ) -> dict[str, Any]:
     from superqode.acp.client import ACPClient
 
@@ -61,6 +62,7 @@ async def _run_live_protocol_check(
         project_root=project_root,
         command=command,
         protocol_version=protocol_version,
+        protocol_policy=protocol_policy,
         allow_host_tools=False,
     )
     payload: dict[str, Any] = {
@@ -79,6 +81,8 @@ async def _run_live_protocol_check(
         if not started:
             payload["error"] = client.last_startup_error
         negotiated = client.get_initialization_info().get("negotiated_protocol_version")
+        payload["protocol_policy"] = client.protocol_policy
+        payload["fallback_reason"] = client.get_initialization_info().get("fallback_reason")
         payload["requested_protocol_version"] = client.protocol_version
         payload["negotiated_protocol_version"] = negotiated
         payload["protocol_compatible"] = bool(started) and negotiated == client.protocol_version
@@ -113,6 +117,7 @@ async def acp_doctor(
     timeout: float = 10.0,
     project_root: Path | None = None,
     protocol_version: int | None = None,
+    protocol_policy: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return structured diagnostics for ACP agents."""
     from superqode.agents.registry import get_all_acp_agents
@@ -156,11 +161,21 @@ async def acp_doctor(
             elif not installed:
                 result["live"] = {"started": False, "error": f"Command not found: {command_name}"}
             else:
+                from superqode.acp.terminal import effective_policy
+
+                selected_policy = protocol_policy
+                if protocol_version is None:
+                    selected_policy = effective_policy(
+                        project_root or Path.cwd(),
+                        agent.get("short_name") or identity,
+                        protocol_policy,
+                    )
                 result["live"] = await _run_live_protocol_check(
                     command,
                     project_root=project_root or Path.cwd(),
                     timeout=timeout,
                     protocol_version=protocol_version,
+                    protocol_policy=selected_policy,
                 )
 
         results.append(result)

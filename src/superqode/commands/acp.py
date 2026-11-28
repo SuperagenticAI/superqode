@@ -570,7 +570,9 @@ def diagnose_agent_issues(agent: "Agent", issues: list[str]) -> None:
     _console.print()
 
 
-async def connect_to_agent(agent_identifier: str, project_dir: str | None = None) -> int:
+async def connect_to_agent(
+    agent_identifier: str, project_dir: str | None = None, *, protocol_policy: str | None = None
+) -> int:
     """Connect to an ACP coding agent.
 
     Args:
@@ -598,7 +600,13 @@ async def connect_to_agent(agent_identifier: str, project_dir: str | None = None
     # Perform comprehensive health check
     from superqode.pydantic_coder import is_bundled_agent
 
-    if is_bundled_agent(agent):
+    from pathlib import Path
+    from superqode.acp.terminal import effective_policy
+
+    cwd = project_dir or os.getcwd()
+    agent_name = agent.get("short_name") or agent_identifier
+    selected_policy = effective_policy(Path(cwd), agent_name, protocol_policy)
+    if is_bundled_agent(agent) and selected_policy == "v1" and protocol_policy is None:
         from superqode.commands.pydantic_coder import connect_interactive
 
         return await connect_interactive(project_dir)
@@ -633,22 +641,37 @@ async def connect_to_agent(agent_identifier: str, project_dir: str | None = None
 
     # Create agent manager
     manager = ACPAgentManager()
+    from superqode.acp.interactive import InteractiveACP
+
+    terminal = InteractiveACP(_console, Path(cwd), agent_name)
 
     try:
         # Connect to the agent
-        cwd = project_dir or os.getcwd()
         launch_env = agent.get("launch_env") or {}
-        success = (
-            await manager.connect_to_agent(run_command, cwd, extra_env=launch_env)
-            if launch_env
-            else await manager.connect_to_agent(run_command, cwd)
-        )
+
+        async def reconnect(policy):
+            await manager.disconnect()
+            return await manager.connect_to_agent(
+                run_command,
+                cwd,
+                extra_env=launch_env or None,
+                protocol_policy=policy,
+                permission_callback=terminal.permission,
+            )
+
+        success = await reconnect(selected_policy)
 
         if not success:
             _console.print(f"[red]Failed to connect to {agent['name']}.[/red]")
+            detail = getattr(manager._primary, "last_startup_error", "")
+            if detail:
+                _console.print(detail, markup=False)
             return 1
 
         _console.print(f"[green]✓ Connected to {agent['name']}![/green]")
+        if manager._primary:
+            await terminal.run(manager, reconnect)
+            return 0
         _console.print(
             "[dim]Type your messages and press Enter. Type 'exit' or 'quit' to disconnect.[/dim]"
         )
@@ -1018,17 +1041,23 @@ def show_agent(agent_identifier: str) -> None:
     show_agent_details(agent)
 
 
-def connect_agent(agent_identifier: str, project_dir: str | None = None) -> int:
+def connect_agent(
+    agent_identifier: str, project_dir: str | None = None, *, protocol_policy: str | None = None
+) -> int:
     """Connect to an ACP agent (synchronous wrapper)."""
     try:
-        return asyncio.run(connect_to_agent(agent_identifier, project_dir))
+        return asyncio.run(
+            connect_to_agent(agent_identifier, project_dir, protocol_policy=protocol_policy)
+        )
     except RuntimeError as e:
         if "asyncio.run() cannot be called from a running event loop" in str(e):
             # We're already in an async context, create a new task
             import nest_asyncio
 
             nest_asyncio.apply()
-            return asyncio.run(connect_to_agent(agent_identifier, project_dir))
+            return asyncio.run(
+                connect_to_agent(agent_identifier, project_dir, protocol_policy=protocol_policy)
+            )
         else:
             raise
 
