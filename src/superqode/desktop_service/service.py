@@ -778,12 +778,17 @@ class DesktopService:
                 if params.get("image_ids"):
                     from .images import resolve_images
 
-                    if params.get("_desktop_connection"):
+                    connection = params.get("_desktop_connection") or {}
+                    if connection and connection.get("runtime") not in {
+                        "codex-cli",
+                        "antigravity-cli",
+                        "grok-cli",
+                    }:
                         raise ValueError(
                             "This connection does not accept image attachments; choose a vision-capable ACP agent or a supported native harness"
                         )
                     if (
-                        not params.get("_desktop_route")
+                        not (params.get("_desktop_route") or connection)
                         and params.get("interaction_mode") != "chat"
                     ):
                         from superqode.harness.catalog import resolve_harness

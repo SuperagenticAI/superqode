@@ -12,7 +12,7 @@ import click
 from superqode.main import cli_main
 
 
-EXPECTED_COMMAND_COUNT = 427
+EXPECTED_COMMAND_COUNT = 428
 # Rebaselined for `superqode update` (261 -> 262: exactly one command added),
 # and again for the `copilot-cli` / `grok-cli` subscription runtimes, which
 # widen the --runtime choice list without adding a Click command. The same work
@@ -202,11 +202,12 @@ EXPECTED_COMMAND_COUNT = 427
 # and Click 8.5.1 digests were regenerated for this tree.
 # Terminal parity adds `acp protocol` and explicit --protocol policy options.
 # Both Click renders below were regenerated and inspected.
-EXPECTED_HELP_TREE_SHA256 = "65666b97c60e4b50fc6a3422990689748cad2b58d52a1ac4c59ced67f27c6eef"
+# The Codex passthrough adds one route. Codex owns the forwarded help at runtime.
+EXPECTED_HELP_TREE_SHA256 = "a9c2785517912d36a52729a2ccee20defc1dc007c9c143f70108760f25273afc"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "030b91fc84a747f3b39c8b0c1910f63309c26998660ed9026435821bf92334db"
+    "b88f97ba81bd42541c6751ba2d31dcd8f6af90f02354aac9ea262996d86d9d08"
 )
 
 
@@ -244,6 +245,27 @@ def test_cli_help_tree_matches_refactor_baseline():
 
     assert command_count == EXPECTED_COMMAND_COUNT
     assert help_digest in {EXPECTED_HELP_TREE_SHA256, EXPECTED_MODERN_CLICK_HELP_TREE_SHA256}
+
+
+def test_codex_passthrough_preserves_arguments_and_exit_code(monkeypatch):
+    from types import SimpleNamespace
+
+    from click.testing import CliRunner
+    from superqode.commands import codex as codex_command
+
+    binary = "/fixture/codex"
+    arguments = ["sandbox", "macos", "--", "tool", "--mode=json", "--help", "", "a b", "$HOME"]
+    monkeypatch.setattr("superqode.runtime.codex_cli.codex_binary", lambda: binary)
+
+    def execv(executable, argv):
+        assert executable == binary
+        assert argv == [binary, *arguments]
+        raise SystemExit(23)
+
+    monkeypatch.setattr(codex_command, "os", SimpleNamespace(name="posix", execv=execv))
+    result = CliRunner().invoke(cli_main, ["codex", *arguments])
+    assert result.exit_code == 23
+    assert not result.output
 
 
 class TestHeadlessStdinNeverBlocks:

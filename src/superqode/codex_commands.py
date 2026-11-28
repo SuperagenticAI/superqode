@@ -1,5 +1,36 @@
 """The supported Codex controls shared by help and both completion surfaces."""
 
+import shlex
+
+
+def codex_options(args, *, flags=(), values=()):
+    words = iter(shlex.split(args))
+    options = {}
+    for word in words:
+        if word in flags:
+            options[word] = True
+        elif word in values:
+            value = next(words, None)
+            if value is None or value.startswith("--"):
+                raise ValueError(f"{word} requires a value")
+            options[word] = value
+        else:
+            raise ValueError(f"Unknown option: {word}")
+    return options
+
+
+def review_arguments(text):
+    if not text.startswith("--"):
+        return text, None, None, False
+    options = codex_options(
+        text, flags=("--uncommitted", "--detached"), values=("--base", "--commit")
+    )
+    detached = options.pop("--detached", False)
+    if len(options) > 1:
+        raise ValueError("Choose --base <branch>, --commit <sha>, or --uncommitted")
+    return "", options.get("--base"), options.get("--commit"), detached
+
+
 CODEX_COMMANDS = (
     ("help", "Show Codex commands and integration limits"),
     ("native", "Open the installed Codex CLI or pass it arguments"),

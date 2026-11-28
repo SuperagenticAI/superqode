@@ -236,7 +236,7 @@ struct CodexManagementCard: View {
         Text("Plugins").font(.caption.weight(.semibold)).frame(width: 100, alignment: .leading)
         TextField("plugin[@marketplace]", text: $pluginTarget).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "plugin", action: "list") }.controlSize(.small).disabled(busyAction)
-        Button("Install") { runAction(category: "plugin", action: "install", arguments: splitArgs(pluginTarget)) }
+        Button("Install") { runAction(category: "plugin", action: "add", arguments: splitArgs(pluginTarget)) }
           .controlSize(.small).disabled(busyAction || pluginTarget.trimmingCharacters(in: .whitespaces).isEmpty)
         Button("Remove") { runAction(category: "plugin", action: "remove", arguments: splitArgs(pluginTarget)) }
           .controlSize(.small).disabled(busyAction || pluginTarget.trimmingCharacters(in: .whitespaces).isEmpty)

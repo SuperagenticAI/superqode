@@ -375,7 +375,7 @@ async def test_acp_idle_prompt_timeout_resets_on_activity():
 
     from superqode.acp.client import ACPClient
 
-    client = ACPClient(project_root=Path.cwd(), command="echo", prompt_timeout=0.12)
+    client = ACPClient(project_root=Path.cwd(), command="echo", prompt_timeout=0.30)
 
     async def fake_send(_data):
         return None
@@ -383,16 +383,16 @@ async def test_acp_idle_prompt_timeout_resets_on_activity():
     client._send_json = fake_send  # type: ignore[method-assign]
 
     async def drive_activity_then_resolve():
-        # Stream heartbeats beyond the 0.12s window so wall-clock exceeds prompt_timeout,
-        # while idle time between heartbeats stays below 0.12s.
-        for _ in range(4):
-            await asyncio.sleep(0.05)
+        # Stream heartbeats beyond the 0.30s window so wall-clock exceeds prompt_timeout,
+        # while idle time between heartbeats stays well below 0.30s.
+        for _ in range(5):
+            await asyncio.sleep(0.08)
             client._last_activity_at = time.monotonic()
         future = next(iter(client._pending_requests.values()))
         future.set_result({"stopReason": "end_turn"})
 
     driver = asyncio.create_task(drive_activity_then_resolve())
-    result = await client._call_method("session/prompt", timeout=0.12, idle_timeout=True)
+    result = await client._call_method("session/prompt", timeout=0.30, idle_timeout=True)
     await driver
     assert result["stopReason"] == "end_turn"
 

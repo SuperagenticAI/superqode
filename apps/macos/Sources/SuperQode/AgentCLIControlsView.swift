@@ -42,9 +42,9 @@ struct AgentCLIControlsView: View {
         nativeButton("agent-controls.close", action: { dismiss() }, title: "Close agent controls") { Text("Done") }
       }
       if cliOpen {
-        Text("Full vendor CLI · separate from this SuperQode conversation")
+        Text("\(vendorName) terminal")
           .font(.headline)
-        Text("Use the CLI’s own slash commands, plugins, sessions and account controls here. Settings changed here follow the vendor’s persistence rules; they do not change this thread’s model override. Closing stops this CLI process.")
+        Text("Type / to browse session commands. The CLI manages its own conversation and settings. Closing stops the process.")
           .font(.caption).foregroundStyle(.secondary)
         AgentCLITerminal(terminals: app.terminals, identity: identity)
         Button("Close CLI") { app.terminals.stop(identity); cliOpen = false }
@@ -290,7 +290,7 @@ struct AgentCLIControlsView: View {
         }.disabled(!canRun)
       }
       if !string(cli, "family").isEmpty {
-        Text("Interactive startup uses the selected model and effort. Type /help in the CLI to see its session commands.")
+        Text("Interactive startup uses the selected model and effort. Type / in the CLI to browse session commands.")
           .font(.caption).foregroundStyle(.secondary)
         HStack {
           if !helpPath.isEmpty {
@@ -326,6 +326,8 @@ struct AgentCLIControlsView: View {
           DisclosureGroup("Usage and flags", isExpanded: $showHelp) {
             Text(string(helpOutput, "text")).font(.caption.monospaced()).textSelection(.enabled)
           }
+        }
+        if !helpOutput.isEmpty || !string(cli, "family").isEmpty {
           HStack {
             TextField(helpPath.isEmpty ? "Command or startup flags" : "Command arguments", text: $extraArguments)
               .textFieldStyle(.roundedBorder)
@@ -422,7 +424,7 @@ struct AgentCLIControlsView: View {
       defer { launching = false }
       do {
         var plan = cli
-        if !path.isEmpty || !arguments.isEmpty || !model.isEmpty || !effort.isEmpty {
+        if !string(cli, "family").isEmpty {
           plan = try await app.engine.call("connect.cli.arguments", [
             "project": app.projectID, "reference": app.harness, "expected_digest": string(catalog, "digest"),
             "path": path, "arguments": arguments, "model": model, "effort": effort,
@@ -446,7 +448,9 @@ private struct AgentCLITerminal: View {
   let identity: String
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if let terminal = terminals.view(identity) { ProjectTerminalHost(terminal: terminal) }
+      if let terminal = terminals.view(identity) {
+        ProjectTerminalHost(terminal: terminal, focusOnMount: true)
+      }
       if let code = terminals.exitCodes[identity] {
         Text(code == 0 ? "CLI closed." : "CLI exited with status \(code). Review the terminal output, then check installation or sign-in in Connect.")
           .font(.caption).foregroundStyle(code == 0 ? Color.secondary : Color.orange)

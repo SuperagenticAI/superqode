@@ -606,7 +606,11 @@ async def run_codex_action(
     arguments: list[str] | None = None,
 ) -> dict[str, Any]:
     """Execute a validated Codex CLI management action (no shell)."""
-    binary = _require_binary("codex", "Install Codex CLI and run `codex login`.")
+    from superqode.runtime.codex_cli import codex_binary
+
+    binary = codex_binary()
+    if not binary:
+        raise ValueError("Install Codex CLI and run `codex login`.")
     args = _validate_args(arguments)
     cat = str(category or "").strip().lower()
     act = str(action or "").strip().lower()
@@ -643,7 +647,9 @@ async def run_codex_action(
         return {"text": text or f"Codex MCP {act} completed."}
 
     if cat == "plugin":
-        if act not in {"list", "install", "remove", "marketplace"}:
+        if act == "install":
+            act = "add"
+        if act not in {"list", "add", "remove", "marketplace"}:
             raise ValueError("Unsupported Codex plugin action.")
         text = await cli_output(
             root, [binary, "plugin", act, *args], vendor="codex", timeout=180, include_stderr=True

@@ -3777,7 +3777,12 @@ class CommandImplMixin:
         """Hand the terminal to the vendor without interpreting shell syntax."""
         from superqode.desktop_service.connection_controls import cli_plan
         from superqode.herdr import child_env
-        from superqode.vendor_command_help import FAMILIES, cli_arguments, command_path
+        from superqode.vendor_command_help import (
+            FAMILIES,
+            cli_arguments,
+            command_path,
+            startup_arguments,
+        )
 
         binary = FAMILIES[family]
         route = {"runtime": family + "-cli", "subscription_vendor": family}
@@ -3790,7 +3795,7 @@ class CommandImplMixin:
             log.add_error(f"Install the {binary} CLI first.")
             return
         path = None
-        if args and (args[0] == "help" or args[-1] == "--help"):
+        if family != "codex" and args and (args[0] == "help" or args[-1] == "--help"):
             try:
                 path = command_path(args[1:] if args[0] == "help" else args[:-1])
             except ValueError:
@@ -3815,6 +3820,19 @@ class CommandImplMixin:
         for key in plan["unset_env"]:
             env.pop(key, None)
         try:
+            if not args and family in {"codex", "antigravity", "grok"}:
+                runtime = getattr(getattr(self, "_pure_mode", None), "_runtime", None)
+                expected_runtime = f"{family}-cli"
+                if getattr(runtime, "name", None) == expected_runtime:
+                    model = getattr(runtime, "model", None) or getattr(
+                        getattr(runtime, "config", None), "model", ""
+                    )
+                    effort = (
+                        getattr(runtime, "reasoning_effort", None)
+                        or getattr(runtime, "_reasoning_effort", None)
+                        or ""
+                    )
+                    args = startup_arguments(family, str(model or ""), str(effort or ""))
             with self.app.suspend():
                 result = subprocess.run([*plan["argv"], *args], env=env, check=False)
             if result.returncode:

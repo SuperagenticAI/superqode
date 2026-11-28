@@ -187,10 +187,10 @@ class PureMode:
         raw = str(effort or "").strip().lower()
         normalized = None if raw in {"", "auto", "default"} else raw
         allowed = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+        if self.runtime_name == "codex-cli":
+            allowed.update({"none", "ultra"})
         if normalized is not None and normalized not in allowed:
-            raise ValueError(
-                "Reasoning effort must be auto, off, minimal, low, medium, high, xhigh, or max"
-            )
+            raise ValueError(f"Unsupported reasoning effort: {normalized}")
         if self._runtime is not None and hasattr(self._runtime, "set_reasoning_effort"):
             self._runtime.set_reasoning_effort(normalized)
             self._reasoning_effort = getattr(self._runtime, "reasoning_effort", normalized)

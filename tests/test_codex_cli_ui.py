@@ -24,6 +24,45 @@ class Log:
     add_system = write
 
 
+def test_codex_tui_routes_model_flags_without_submitting_a_prompt(monkeypatch):
+    app = SuperQodeApp()
+    app.set_reactive(SuperQodeApp.is_busy, False)
+    seen = []
+    monkeypatch.setattr(
+        app, "_connected_agent_slash_commands", lambda: ("codex-loop", [{"name": "model"}])
+    )
+    monkeypatch.setattr(app, "_codex_model_cmd", lambda model, _: seen.append(("model", model)))
+    monkeypatch.setattr(app, "_codex_effort_cmd", lambda effort, _: seen.append(("effort", effort)))
+    assert app._try_forward_agent_slash_command("/model selected --reasoning=ultra", "model", Log())
+    assert seen == [("model", "selected"), ("effort", "ultra")]
+
+
+def test_codex_tui_native_launch_uses_terminal_and_keeps_explicit_arguments(monkeypatch):
+    import subprocess
+    from contextlib import nullcontext
+
+    fake = SimpleNamespace(
+        is_busy=False,
+        app=SimpleNamespace(suspend=nullcontext),
+        _pure_mode=SimpleNamespace(
+            _runtime=SimpleNamespace(name="codex-cli", model="selected", reasoning_effort="ultra")
+        ),
+    )
+    seen = []
+    monkeypatch.setattr("superqode.runtime.codex_cli.codex_binary", lambda: "/custom/codex")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda argv, **kwargs: seen.append(argv) or SimpleNamespace(returncode=0),
+    )
+    SuperQodeApp._vendor_native_cli(fake, "codex", "", Log())
+    SuperQodeApp._vendor_native_cli(fake, "codex", 'exec -- "literal $HOME"', Log())
+    assert seen == [
+        ["/custom/codex", "--model=selected", "-c", 'model_reasoning_effort="ultra"'],
+        ["/custom/codex", "exec", "--", "literal $HOME"],
+    ]
+
+
 def test_empty_codex_history_displays_a_message_without_raw_protocol_data():
     from superqode.app.mixins.codex_controls import CodexControlsMixin
 
@@ -203,7 +242,7 @@ async def test_picker_rpc_yields_and_empty_catalog_does_not_refetch(native_app, 
         await release.wait()
         return {"data": []}
 
-    runtime.models = models
+    runtime.model_catalog = models
     log = Log()
     getattr(app, f"_show_codex_{picker}_picker")(log)
     assert not log.items
@@ -228,7 +267,7 @@ async def test_metadata_commands_await_native_rpc(native_app, command):
         await release.wait()
         return {"data": [], "thread": {"id": "t1"}, "account": {"type": "chatgpt"}}
 
-    runtime.models = runtime.read_thread = runtime.list_threads = runtime.account = read
+    runtime.model_catalog = runtime.read_thread = runtime.list_threads = runtime.account = read
     log = Log()
     if command == "sessions":
         app._codex_sessions_cmd("", log)
@@ -345,7 +384,7 @@ async def test_mounted_native_picker_keeps_input_responsive(monkeypatch, tmp_pat
             ]
         }
 
-    runtime = SimpleNamespace(name="codex-cli", models=models, model="")
+    runtime = SimpleNamespace(name="codex-cli", model_catalog=models, model="")
     async with app.run_test(size=(120, 40)) as pilot:
         pure = PureMode()
         pure.runtime_name = "codex-cli"

@@ -77,21 +77,24 @@ def snapshot_spec(request: dict, output: Path):
 async def task(request, directory):
     from .conversations import with_handoff
 
+    connection = request.get("_desktop_connection")
+    if (
+        request.get("interaction_mode") != "chat"
+        and connection
+        and connection.get("runtime") != "prime-agent"
+    ):
+        from .connection_worker import run_connection
+
+        return await run_connection(request, directory, emit, SECRETS)
     request = with_handoff(request)
     if request.get("interaction_mode") == "chat":
         from .chat import run_chat
 
         return await run_chat(request, emit)
 
-    connection = request.get("_desktop_connection")
     if connection:
-        if connection.get("runtime") == "prime-agent":
-            request = {**request, "harness": "prime-agent-python"}
-            request.pop("_desktop_connection", None)
-        else:
-            from .connection_worker import run_connection
-
-            return await run_connection(request, directory, emit, SECRETS)
+        request = {**request, "harness": "prime-agent-python"}
+        request.pop("_desktop_connection", None)
     if request.get("_desktop_route"):
         from .acp_worker import run_acp
 

@@ -456,6 +456,8 @@ async def run_headless(
     try:
         if backend_fork_from:
             await runtime_obj.fork_thread(backend_fork_from)
+        if runtime_name == "codex-cli" and profile.name == "plan":
+            await runtime_obj.set_plan_mode(True)
         if on_event:
             on_event(
                 "runtime_start",

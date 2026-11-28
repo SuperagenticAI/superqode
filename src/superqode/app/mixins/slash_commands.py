@@ -640,6 +640,21 @@ class SlashCommandMixin:
         matches_agent = name in advertised or (":" in name) or (name not in COMMAND_ROUTES)
         if not matches_agent:
             return False
+        if source_tag == "codex-loop":
+            parts = raw_cmd.split(maxsplit=1)
+            rest = parts[1].strip() if len(parts) == 2 else ""
+            command = next((item for item in commands if item.get("name") == name), {})
+            if command.get("category") == "Codex Skill":
+                self._handle_message(f"${name} {rest}".rstrip(), log)
+            elif name == "plan" and rest not in {"on", "off"}:
+                self._codex_plan_slash(rest, log)
+            elif name == "model" and rest:
+                self._codex_model_slash(rest, log)
+            elif name in advertised:
+                self._codex_cmd(f"{name} {rest}".rstrip(), log)
+            else:
+                log.add_info(f"Use :codex native to run /{name} in Codex.")
+            return True
 
         # Mid-turn `/btw` delivery onto an active persistent Antigravity CLI stream-json session.
         if getattr(self, "is_busy", False) and source_tag == "agy-loop":

@@ -26,4 +26,34 @@ final class ACPOnboardingTests: XCTestCase {
       terminals.stop(id)
     }
   }
+
+  @MainActor func testInstalledCodexRunsInNativeTerminal() async throws {
+    guard let binary = ProcessInfo.processInfo.environment["SUPERQODE_TEST_CODEX_BIN"] else {
+      throw XCTSkip("Set SUPERQODE_TEST_CODEX_BIN to exercise the installed Codex CLI.")
+    }
+    let terminals = ProjectTerminals()
+    let id = UUID().uuidString
+    defer { terminals.stop(id) }
+    terminals.start(id, path: NSTemporaryDirectory(), arguments: [binary, "plugin", "add", "--help"])
+    for _ in 0..<200 where terminals.running.contains(id) {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    XCTAssertEqual(terminals.exitCodes[id], 0)
+    XCTAssertTrue(terminals.output(id).contains("codex plugin add"))
+
+    terminals.start(id, path: NSTemporaryDirectory(), arguments: [binary, "--no-daemon", "--sandbox", "read-only"])
+    let terminal = try XCTUnwrap(terminals.view(id))
+    for _ in 0..<300 where !terminals.output(id).contains("OpenAI Codex") {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    for character in "/model\r" {
+      terminal.send(txt: String(character))
+      try await Task.sleep(for: .milliseconds(80))
+    }
+    for _ in 0..<300 where !terminals.output(id).localizedCaseInsensitiveContains("select model") {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    XCTAssertTrue(terminals.output(id).localizedCaseInsensitiveContains("select model"),
+      String(terminals.output(id).suffix(1500)))
+  }
 }

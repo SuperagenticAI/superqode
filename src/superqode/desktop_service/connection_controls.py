@@ -235,7 +235,18 @@ def cli_plan(route):
         return None
     from superqode.providers.subscription_login import get_login_spec, binary_path
 
-    if route.get("runtime") == "antigravity-cli":
+    is_codex = (
+        route.get("runtime") == "codex-cli"
+        or route.get("subscription_vendor") == "codex"
+        or route.get("agent_id") in {"codex", "codex-cli"}
+    )
+    if is_codex:
+        from superqode.runtime.codex_cli import codex_binary
+
+        binary = codex_binary()
+        if binary is None:
+            return None
+    elif route.get("runtime") == "antigravity-cli":
         binary = shutil.which("agy")
     elif route.get("subscription_vendor"):
         try:

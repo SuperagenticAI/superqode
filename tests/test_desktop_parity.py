@@ -70,7 +70,7 @@ def test_native_task_checkpoint_restores_without_overwriting_later_edits(desktop
     assert subprocess.check_output(["git", "-C", str(root), "diff", "--cached"]) == staged_before
 
 
-def test_real_vendor_live_steering_is_acknowledged(desktop, monkeypatch, tmp_path):
+def test_codex_desktop_keeps_native_thread_when_switching_models(desktop, monkeypatch, tmp_path):
     import sys
     from test_runtime_codex_cli import SERVER
 
@@ -80,14 +80,39 @@ def test_real_vendor_live_steering_is_acknowledged(desktop, monkeypatch, tmp_pat
         "#!"
         + sys.executable
         + "\nimport sys\nif 'generate-json-schema' in sys.argv: sys.exit(1)\nif '--version' in sys.argv: print('codex 0.160.0'); sys.exit(0)\n"
-        + SERVER
+        + SERVER.replace(
+            'elif method == "model/list":',
+            """elif method == "config/read":
+        result(rid, config={"model": "configured-default"})
+    elif method == "model/list":""",
+        )
+        .replace(
+            'result(rid, thread={"id": "thread-1"}, modelProvider="openai", model="test-model")',
+            """thread_model = msg["params"].get("model", "test-model")
+        result(rid, thread={"id": "thread-1"}, modelProvider="openai", model=thread_model)""",
+        )
+        .replace(
+            'if prompt == "eof":',
+            """if prompt == "next":
+            assert msg["params"]["model"] == "next-model"
+            assert msg["params"]["input"][1]["type"] == "localImage"
+            assert msg["params"]["input"][1]["path"].endswith(".png")
+        if prompt == "default":
+            assert thread_model == "configured-default"
+        if prompt == "eof":""",
+        )
     )
     executable.chmod(0o700)
     monkeypatch.setenv("SUPERQODE_CODEX_BIN", str(executable))
     monkeypatch.delenv("SUPERQODE_CODEX_SERVER", raising=False)
     job = service.dispatch(
         "tasks.start",
-        {"project": project["id"], "harness": "connection:codex", "prompt": "wait", "model": ""},
+        {
+            "project": project["id"],
+            "harness": "connection:codex",
+            "prompt": "wait",
+            "model": "initial-model",
+        },
     )
     identity = job["id"]
     for _ in range(200):
@@ -105,6 +130,39 @@ def test_real_vendor_live_steering_is_acknowledged(desktop, monkeypatch, tmp_pat
         for event in result["events"]
     )
     assert "steered" in json.dumps(result["events"])
+
+    source = tmp_path / "still.png"
+    source.write_bytes(PNG)
+    staged = service.dispatch("images.stage", {"path": str(source)})
+    continuation = service.dispatch(
+        "tasks.start",
+        {
+            "project": project["id"],
+            "harness": "connection:codex",
+            "prompt": "next",
+            "model": "next-model",
+            "parent_id": identity,
+            "image_ids": [staged["id"]],
+        },
+    )
+    continued = drive_acp(service, continuation["id"])
+    assert continued["status"] == "completed", continued
+    assert continued["result"]["session_id"] == result["result"]["session_id"]
+    assert continued["request"]["_continuity"]["mode"] == "resume"
+
+    default = service.dispatch(
+        "tasks.start",
+        {
+            "project": project["id"],
+            "harness": "connection:codex",
+            "prompt": "default",
+            "model": "",
+            "parent_id": continuation["id"],
+        },
+    )
+    restored = drive_acp(service, default["id"])
+    assert restored["status"] == "completed", restored
+    assert restored["result"]["session_id"] == result["result"]["session_id"]
 
 
 def test_workorder_board_is_read_only_and_uses_shared_cockpit(desktop):

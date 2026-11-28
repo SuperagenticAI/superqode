@@ -265,8 +265,9 @@ def history(service, identity, before=None):
     }
 
 
-def route_key(request):
-    return tuple(request.get(field) for field in ("harness", "provider", "model")) + (
+def route_key(request, *, include_model=True):
+    fields = ("harness", "provider", "model") if include_model else ("harness", "provider")
+    return tuple(request.get(field) for field in fields) + (
         request.get("interaction_mode", "code"),
     )
 
@@ -288,9 +289,14 @@ def prepare_continuation(service, params, project, root):
         digest = resolve_harness(params.get("harness") or "core", root=root).digest
     binding = None
     protocol_switched = False
+    include_model = not (
+        route and route.get("runtime") in {"codex-cli", "antigravity-cli", "grok-cli"}
+    )
     for node in reversed(nodes):
         result = node["result"]
-        if route_key(node["request"]) != route_key(params):
+        if route_key(node["request"], include_model=include_model) != route_key(
+            params, include_model=include_model
+        ):
             continue
         if route and route.get("desktop_kind") == "acp":
             from superqode.acp.protocol import protocol_policy
@@ -347,6 +353,14 @@ def prepare_continuation(service, params, project, root):
         "conversation_id": nodes[0]["id"],
         **({"protocol_switch": True} if protocol_switched else {}),
     }
+    if (
+        route
+        and route.get("runtime") == "codex-cli"
+        and binding
+        and binding["request"].get("model")
+        and not params.get("model")
+    ):
+        params["_continuity"]["use_configured_model"] = True
     if not intervening:
         return
     messages = []

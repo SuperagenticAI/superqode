@@ -202,6 +202,7 @@ def test_grok_runtime_controls_and_images_build_command(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_vendor_actions_reject_dangerous_flags_and_dispatch(tmp_path, monkeypatch):
     monkeypatch.setattr(vhub, "_require_binary", lambda name, hint: f"/usr/bin/{name}")
+    monkeypatch.setattr("superqode.runtime.codex_cli.codex_binary", lambda: "/custom/codex")
     calls: list[list[str]] = []
 
     async def fake_cli_output(root, argv, *, vendor="", timeout=0, include_stderr=False):
@@ -214,7 +215,10 @@ async def test_vendor_actions_reject_dangerous_flags_and_dispatch(tmp_path, monk
         "codex", tmp_path, "features", "enable", ["web_search"]
     )
     assert res_codex["text"] == "ok"
-    assert calls[-1] == ["/usr/bin/codex", "features", "enable", "web_search"]
+    assert calls[-1] == ["/custom/codex", "features", "enable", "web_search"]
+
+    await vhub.run_codex_action(tmp_path, "plugin", "install", ["example@marketplace"])
+    assert calls[-1] == ["/custom/codex", "plugin", "add", "example@marketplace"]
 
     res_grok = await vhub.run_vendor_action("grok", tmp_path, "worktree", "list", [])
     assert res_grok["text"] == "ok"
@@ -255,3 +259,194 @@ def test_desktop_service_vendor_permissions_rpcs(desktop, tmp_path, monkeypatch)
     )
     assert grok_updated["settings"]["permission_mode"] == "plan"
     assert grok_updated["settings"]["allow"] == ["Read"]
+
+
+@pytest.mark.parametrize(
+    ("runtime_name", "harness_id"),
+    [("antigravity-cli", "connection:antigravity"), ("grok-cli", "connection:grok")],
+)
+def test_desktop_continuity_keeps_session_on_model_switch_for_agy_and_grok(
+    desktop, runtime_name, harness_id
+):
+    import json
+    import time
+    from superqode.desktop_service.conversations import prepare_continuation
+
+    service, project, root = desktop
+    parent_id = f"job-{runtime_name}"
+    now = time.time()
+    parent_request = {
+        "project": project["id"],
+        "harness": harness_id,
+        "provider": "",
+        "model": "model-a",
+        "interaction_mode": "code",
+        "prompt": "first",
+    }
+    parent_result = {
+        "status": "completed",
+        "session_id": "sess-123",
+        "vendor_continuity": True,
+        "harness_digest": "digest-1",
+    }
+    service._write(
+        "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?)",
+        (
+            parent_id,
+            project["id"],
+            "task",
+            "first",
+            "completed",
+            json.dumps(parent_request),
+            json.dumps(parent_result),
+            now,
+            now,
+        ),
+    )
+
+    params = {
+        "project": project["id"],
+        "harness": harness_id,
+        "provider": "",
+        "model": "model-b",
+        "interaction_mode": "code",
+        "prompt": "second",
+        "parent_id": parent_id,
+        "_desktop_connection": {
+            "id": harness_id,
+            "runtime": runtime_name,
+            "digest": "digest-1",
+            "desktop_kind": "connection",
+        },
+    }
+    prepare_continuation(service, params, project["id"], root)
+    assert params["session_id"] == "sess-123"
+    assert params["_continuity"]["mode"] == "resume"
+    assert "use_configured_model" not in params["_continuity"]
+
+
+def test_vendor_native_cli_forwards_model_and_effort_for_agy_and_grok(monkeypatch):
+    import subprocess
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from superqode.app_main import SuperQodeApp
+
+    seen = []
+    monkeypatch.setattr(
+        "superqode.desktop_service.connection_controls.cli_plan",
+        lambda route: {"argv": ["/usr/bin/" + route["subscription_vendor"]], "unset_env": []},
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda argv, **kwargs: seen.append(argv) or SimpleNamespace(returncode=0),
+    )
+
+    class _Log:
+        def add_info(self, *_a, **_k):
+            pass
+
+        def add_error(self, *_a, **_k):
+            pass
+
+    fake_agy = SimpleNamespace(
+        is_busy=False,
+        app=SimpleNamespace(suspend=nullcontext),
+        _pure_mode=SimpleNamespace(
+            _runtime=SimpleNamespace(
+                name="antigravity-cli",
+                config=SimpleNamespace(model="gemini-4-neon"),
+                reasoning_effort="high",
+            )
+        ),
+    )
+    SuperQodeApp._vendor_native_cli(fake_agy, "antigravity", "", _Log())
+
+    fake_grok = SimpleNamespace(
+        is_busy=False,
+        app=SimpleNamespace(suspend=nullcontext),
+        _pure_mode=SimpleNamespace(
+            _runtime=SimpleNamespace(
+                name="grok-cli",
+                config=SimpleNamespace(model="grok-4.7"),
+                _reasoning_effort="xhigh",
+            )
+        ),
+    )
+    SuperQodeApp._vendor_native_cli(fake_grok, "grok", "", _Log())
+
+    assert seen == [
+        ["/usr/bin/antigravity", "--model=gemini-4-neon", "--effort", "high"],
+        ["/usr/bin/grok", "--model=grok-4.7", "--reasoning-effort", "xhigh"],
+    ]
+
+
+@pytest.mark.parametrize("vendor_harness", ["connection:antigravity", "connection:grok"])
+def test_desktop_service_allows_image_attachments_for_agy_and_grok(
+    desktop, tmp_path, monkeypatch, vendor_harness
+):
+    import json
+    from superqode.desktop_service.connect_workflow import profile_route
+
+    service, project, _ = desktop
+    png = tmp_path / "shot.png"
+    png.write_bytes(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02"
+        b"\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01"
+        b"\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    staged = service.dispatch("images.stage", {"path": str(png)})
+    vendor = vendor_harness.removeprefix("connection:")
+    fake_route = {
+        "id": vendor_harness,
+        "kind": "runtime",
+        "desktop_kind": "connection",
+        "runtime": f"{vendor}-cli",
+        "subscription_vendor": vendor,
+        "available": True,
+        "digest": f"digest-{vendor}",
+    }
+    monkeypatch.setattr(
+        "superqode.desktop_service.connect_workflow.profile_route",
+        lambda _root, name: fake_route if name == vendor else profile_route(_root, name),
+    )
+
+    class _FakeProc:
+        pid = 99999
+
+        def __init__(self):
+            import io
+
+            self.stdin = io.StringIO()
+            self.stdout = io.StringIO()
+            self.stderr = io.StringIO()
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(
+        "superqode.desktop_service.service.subprocess.Popen", lambda *a, **k: _FakeProc()
+    )
+    monkeypatch.setattr(service, "_background", lambda *a, **k: None)
+
+    job = service.dispatch(
+        "tasks.start",
+        {
+            "project": project["id"],
+            "harness": vendor_harness,
+            "prompt": "inspect image",
+            "image_ids": [staged["id"]],
+        },
+    )
+    assert job["id"]
+    rows = service._all("SELECT request FROM jobs WHERE id=?", (job["id"],))
+    saved_req = json.loads(rows[0]["request"])
+    assert saved_req["image_snapshots"]
+    assert saved_req["_desktop_connection"]["runtime"] == f"{vendor}-cli"
+    service.processes.pop(job["id"], None)
+    lease = service._project_leases.pop(job["id"], None)
+    if lease is not None:
+        lease.close()

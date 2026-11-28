@@ -3,7 +3,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from test_desktop_service import desktop
 
@@ -76,6 +76,53 @@ async def test_vendor_stream_failure_cannot_be_reported_completed(tmp_path, monk
         )
     assert not any(name == "result" for name, _ in emitted)
     close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("draft", "prompt"),
+    [
+        ("/plan inspect the repo", "inspect the repo"),
+        ("/review --base main", "/review --base main"),
+    ],
+)
+async def test_codex_desktop_composer_routes_commands_to_harness(
+    tmp_path, monkeypatch, draft, prompt
+):
+    from superqode.desktop_service.connection_worker import run_connection
+    from superqode.harness.events import HarnessEvent
+
+    async def stream(actual_prompt):
+        assert actual_prompt == prompt
+        if draft.startswith("/plan"):
+            runtime.set_plan_mode.assert_awaited_once_with(True)
+        else:
+            runtime.set_review.assert_called_once_with("", base="main", commit=None, detached=False)
+        yield HarnessEvent(type="turn_complete", data={"status": "completed"})
+
+    runtime = SimpleNamespace(
+        run_harness_events=stream, aclose=AsyncMock(), set_plan_mode=AsyncMock(), set_review=Mock()
+    )
+    monkeypatch.setattr("superqode.runtime.registry.create_runtime", lambda *a, **k: runtime)
+    monkeypatch.setattr(
+        "superqode.desktop_service.controls.inbox", lambda _: SimpleNamespace(bind=lambda _: None)
+    )
+    await run_connection(
+        {
+            "_desktop_connection": {
+                "kind": "runtime",
+                "id": "codex",
+                "runtime": "codex-cli",
+                "digest": "fixture",
+            },
+            "cwd": str(tmp_path),
+            "state_root": str(tmp_path),
+            "prompt": draft,
+        },
+        tmp_path,
+        lambda *_: None,
+        (),
+    )
 
 
 def test_answered_turn_is_reported_before_the_worker_exits(desktop):

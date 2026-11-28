@@ -85,7 +85,7 @@ def test_codex_probe_only_returns_account_identity_and_models(tmp_path, monkeypa
                 "accessToken": "never-return-this",
             }
 
-        async def models(self):
+        async def model_catalog(self):
             return {
                 "data": [
                     {

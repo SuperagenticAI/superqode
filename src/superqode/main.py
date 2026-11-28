@@ -615,6 +615,8 @@ class SuperQodeGroup(click.Group):
 
     def main(self, args=None, **kwargs):
         argv = list(args if args is not None else sys.argv[1:])
+        if argv[:1] == ["codex"]:
+            return super().main(args=argv, **kwargs)
         machine_mode = None
         for index, arg in enumerate(argv):
             if arg.startswith("--mode="):
@@ -763,7 +765,9 @@ class SuperQodeGroup(click.Group):
     "--effort",
     "reasoning_effort",
     envvar="SUPERQODE_REASONING_EFFORT",
-    type=click.Choice(["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"]),
+    type=click.Choice(
+        ["auto", "off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+    ),
     default=None,
     help="Reasoning/thinking effort for supported models (e.g. low/medium/high/xhigh for Gemini 4 Neon)",
 )
@@ -905,6 +909,8 @@ def cli_main(
     debug=False,
     log_file=None,
 ):
+    if ctx.invoked_subcommand == "codex":
+        return
     # Tool-output verbosity propagates through env so the TUI widget
     # picks it up at construction time without us threading another
     # argument through every Textual subclass. The env-first design
@@ -2354,6 +2360,13 @@ cli_main.register_lazy(
     "Manage the agent runtime backend.",
     short_help=None,
     hidden=False,
+)
+
+cli_main.register_lazy(
+    "codex",
+    "superqode.commands.codex",
+    "codex",
+    "Run the installed Codex CLI with its native commands and options.",
 )
 
 # Add local stack commands (superqode local doctor, superqode local bench)

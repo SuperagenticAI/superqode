@@ -242,11 +242,10 @@ async def probe_route(
             data = await runtime.account()
             account = data.get("account") or {}
             try:
-                models = (await runtime.models()).get("data", [])
+                models = (await runtime.model_catalog()).get("data", [])
             except Exception:
                 models = []
             from .connection_controls import runtime_settings
-            from superqode.runtime.vendor_hub import discover_codex_slash_commands
 
             public_models = [
                 {
@@ -257,6 +256,7 @@ async def probe_route(
                         for e in m.get("supportedReasoningEfforts", [])
                         if isinstance(e, dict) and e.get("reasoningEffort")
                     ],
+                    "current_reasoning_effort": m.get("defaultReasoningEffort") or "",
                 }
                 for m in models
                 if m.get("model") or m.get("id")
@@ -281,7 +281,18 @@ async def probe_route(
                 "session": {
                     "models": {"availableModels": public_models, "currentModelId": default_model},
                     "config_options": runtime_settings("codex-cli"),
-                    "commands": discover_codex_slash_commands(root),
+                    "commands": [
+                        {
+                            "name": "plan",
+                            "description": "Run a Codex Plan turn",
+                            "input": {"hint": "<task>"},
+                        },
+                        {
+                            "name": "review",
+                            "description": "Review changes with Codex",
+                            "input": {"hint": "[--uncommitted|--base <branch>|--commit <sha>]"},
+                        },
+                    ],
                 },
             }
         finally:

@@ -120,7 +120,9 @@ class CodexCLIRuntime(CodexFeatures, CodexHostTools, CodexInteractions):
         }
         self._active_turn: str | None = None
         self._active_model = ""
-        self._reasoning_effort: str | None = config.reasoning_effort
+        self._reset_model_on_turn = False
+        self._reasoning_effort: str | None = None
+        self.set_reasoning_effort(config.reasoning_effort)
         self._collaboration_mode: str | None = None
         self._approval_policy: str | None = None
         self._login_id: str | None = None
@@ -165,11 +167,16 @@ class CodexCLIRuntime(CodexFeatures, CodexHostTools, CodexInteractions):
         return str(Path(os.getenv("CODEX_HOME") or Path.home() / ".codex") / "sessions")
 
     def set_model(self, model: str):
-        self.config.model = model.strip()
-        self._active_model = self.config.model
+        model = model.strip()
+        self._reset_model_on_turn = not model and bool(self._thread_id or self._resume_thread_id)
+        self.config.model = model
+        if model:
+            self._active_model = model
 
-    def set_reasoning_effort(self, effort: str):
-        effort = effort.strip().lower()
+    def set_reasoning_effort(self, effort: str | None):
+        effort = (effort or "").strip().lower()
+        if effort == "off":
+            effort = "none"
         if effort in {"", "default", "auto"}:
             self._reasoning_effort = None
         elif effort in {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}:
@@ -579,6 +586,32 @@ class CodexCLIRuntime(CodexFeatures, CodexHostTools, CodexInteractions):
             params["cursor"] = cursor
         return await self._timed_request("model/list", params)
 
+    async def model_catalog(self, *, include_hidden=False):
+        data = []
+        cursors = set()
+        cursor = None
+        while True:
+            page = await self.models(include_hidden=include_hidden, cursor=cursor)
+            data.extend(page.get("data") or [])
+            cursor = page.get("nextCursor")
+            if not cursor:
+                return {"data": data}
+            if cursor in cursors:
+                raise RuntimeError("Codex returned a repeated model catalog cursor")
+            cursors.add(cursor)
+
+    async def _configured_model(self):
+        result = await self._timed_request(
+            "config/read", {"cwd": str(self.config.working_directory)}
+        )
+        if model := (result.get("config") or {}).get("model"):
+            return model
+        catalog = await self.model_catalog()
+        for entry in catalog["data"]:
+            if entry.get("isDefault"):
+                return entry.get("model") or entry["id"]
+        raise RuntimeError("Codex did not report its default model")
+
     async def list_threads(
         self, *, limit=20, archived=False, cursor=None, all_cwds=False, descendants=False
     ):
@@ -603,13 +636,15 @@ class CodexCLIRuntime(CodexFeatures, CodexHostTools, CodexInteractions):
             ]
         return await self._timed_request("thread/list", params)
 
-    async def _load_thread(self, method, thread_id):
+    async def _load_thread(self, method, thread_id, *, use_configured_model=False):
         self._preflight_policy()
         async with self._turn_lock:
             await self._ensure_started()
             async with self._thread_lock:
                 await self.verify_account()
                 params = {**self._thread_params(), "threadId": thread_id}
+                if use_configured_model and not self.config.model:
+                    params["model"] = await self._configured_model()
                 await self._check_resume_goal(thread_id)
                 params.pop("developerInstructions", None)
                 result = await self._timed_request(method, params)
@@ -618,8 +653,10 @@ class CodexCLIRuntime(CodexFeatures, CodexHostTools, CodexInteractions):
                 self._usage_baseline_known = False
                 return result
 
-    async def resume_thread(self, thread_id):
-        return await self._load_thread("thread/resume", thread_id)
+    async def resume_thread(self, thread_id, *, use_configured_model=False):
+        return await self._load_thread(
+            "thread/resume", thread_id, use_configured_model=use_configured_model
+        )
 
     async def fork_thread(self, thread_id):
         return await self._load_thread("thread/fork", thread_id)
@@ -899,8 +936,11 @@ class CodexCLIRuntime(CodexFeatures, CodexHostTools, CodexInteractions):
                     params["input"].append(
                         {"type": "localImage", "path": str(image.path.resolve())}
                     )
-                if self.config.model:
-                    params["model"] = self.config.model
+                model = self.config.model
+                if self._reset_model_on_turn and not self._review:
+                    model = await self._configured_model()
+                if model:
+                    params["model"] = model
                 if self._permission_profile and self.config.tools_enabled:
                     params["permissions"] = self._permission_profile
                 if self._reasoning_effort:
@@ -913,7 +953,7 @@ class CodexCLIRuntime(CodexFeatures, CodexHostTools, CodexInteractions):
                     params["collaborationMode"] = {
                         "mode": self._collaboration_mode,
                         "settings": {
-                            "model": self.config.model or self._active_model,
+                            "model": model or self._active_model,
                             "reasoning_effort": self._reasoning_effort,
                             "developer_instructions": None,
                         },
@@ -956,6 +996,9 @@ class CodexCLIRuntime(CodexFeatures, CodexHostTools, CodexInteractions):
                     params.update(self._next_turn_options)
                     self._next_turn_options = {}
                     result = await self._timed_request("turn/start", params)
+                    if model:
+                        self._active_model = model
+                    self._reset_model_on_turn = False
                 self._active_turn = result.get("turn", {}).get("id")
                 if not self._active_turn:
                     raise RuntimeError("Codex turn/start did not include a turn id")
