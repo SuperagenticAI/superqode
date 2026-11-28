@@ -34,6 +34,13 @@ preferences are scoped to the project and agent. An explicit `--protocol`
 overrides the saved policy; otherwise the saved policy precedes the existing
 environment setting. Active sessions keep their negotiated version.
 
+Terminal and macOS protocol policies are stored separately. The terminal saves
+its choice in `acp-protocols.sqlite3` under `~/.superqode` (or `SUPERQODE_HOME`),
+while the macOS app saves its choice in the app's own preferences. Changing one
+does not change the other. The terminal also advertises `auth.terminal`, so an
+agent may offer terminal sign-in methods; SuperQode prints the exact command and
+does not run it for you.
+
 The environment opt-in also remains available:
 
 ```bash
@@ -61,7 +68,8 @@ Use these inside the TUI after choosing an ACP agent:
 | `:acp protocol [auto|v1|v2]` | Inspect or save this agent/project's policy for its next session. |
 | `:acp status` | Show the actual negotiated version, requested version, session ID and fallback reason. |
 | `:acp activity` | Inspect foreground/background state, child sessions, tools and display terminals. |
-| `:acp sessions [cursor]` | List retained v2 sessions, including pagination information. |
+| `:acp sessions [cursor]` | List retained v2 sessions as readable rows; a `More sessions` line gives the next cursor. |
+| `:acp auth [method-id]` | List the agent's sign-in methods. Agent methods run directly; terminal methods print the exact command to run in your terminal. |
 | `:acp config [id value]` | List config options or set a value; boolean values use `true` or `false`. |
 | `:acp new` | Open a fresh v2 session. |
 | `:acp resume <session-id>` | Resume a root session with replay and current-state synchronization. |
@@ -83,7 +91,7 @@ uncertain work is never retried automatically.
 ### Interactive CLI controls
 
 `superqode connect acp AGENT` accepts the same controls using `/` instead of
-`:acp`, for example `/status`, `/protocol auto`, `/activity` and
+`:acp`, for example `/status`, `/protocol auto`, `/activity`, `/auth` and
 `/cancel root session`. `Ctrl+C` stops the current foreground response; `exit`
 disconnects. Permission questions temporarily take over the prompt and default
 to rejection when dismissed. Status and cancellation remain available while a

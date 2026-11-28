@@ -2991,7 +2991,7 @@ class AgentRunMixin:
                     self._call_ui(
                         log.add_info,
                         status_text(client)
-                        + "\n:acp protocol · :acp activity · :acp config · :acp sessions",
+                        + "\n:acp protocol · :acp activity · :acp auth · :acp config · :acp sessions",
                     )
                     self._acp_status_announced = announced
                 if getattr(client, "_process", None) is not None:

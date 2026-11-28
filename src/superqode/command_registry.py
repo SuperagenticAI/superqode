@@ -896,6 +896,7 @@ TUI_COMMAND_ALIASES = [
     ":acp protocol v2",
     ":acp status",
     ":acp activity",
+    ":acp auth",
     ":acp sessions",
     ":acp config",
     ":acp new",
@@ -1008,6 +1009,11 @@ DEFAULT_COMMANDS: list[SlashCommand] = [
     SlashCommand(
         ":acp activity",
         "Inspect foreground, background and child-session activity",
+        category="agents",
+    ),
+    SlashCommand(
+        ":acp auth",
+        "List ACP sign-in methods or show a terminal sign-in command",
         category="agents",
     ),
     SlashCommand(":acp sessions", "List resumable ACP v2 sessions", category="agents"),

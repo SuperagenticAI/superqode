@@ -5,9 +5,11 @@ Settings apply to future connections only. Controls never submit or retry a prom
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 
 from .protocol import capability, protocol_policy
@@ -28,7 +30,7 @@ def saved_policy(project: Path, agent: str) -> str | None:
     path = _settings_path()
     if not path.exists():
         return None
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='policies'").fetchone():
             return None
         row = db.execute(
@@ -51,7 +53,7 @@ def save_policy(project: Path, agent: str, policy: str) -> None:
     descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     os.close(descriptor)
     os.chmod(path, 0o600)
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute(
             "CREATE TABLE IF NOT EXISTS policies (project TEXT, agent TEXT, policy TEXT, PRIMARY KEY(project,agent))"
         )
@@ -87,6 +89,14 @@ def status_text(client) -> str:
         )
     if client.get_session_id():
         lines.append("Session: " + client.get_session_id())
+        if info.get("negotiated_protocol_version") == 2:
+            state = client.sessions.sessions.get(client.get_session_id())
+            if state is not None and (state.replaying or state.replay_complete):
+                lines.append(
+                    "Replay: in progress; prompts wait until replay completes"
+                    if state.replaying
+                    else "Replay: complete; session history is synchronized"
+                )
     return "\n".join(lines)
 
 
@@ -107,7 +117,13 @@ def activity_text(client, *, include_transcript: bool = True) -> str:
             f"Session {identity}"
             + (f" · child of {state.parent_id}" if state.parent_id else " · root")
             + f" · foreground {state.state} · background {background}"
-            + (" · replaying" if state.replaying else "")
+            + (
+                " · replaying"
+                if state.replaying
+                else " · replay complete"
+                if state.replay_complete
+                else ""
+            )
             + (" · outcome uncertain; no automatic retry" if state.uncertain else "")
         )
         if state.error:
@@ -131,6 +147,70 @@ def activity_text(client, *, include_transcript: bool = True) -> str:
             if capability(child, "capabilities", "cancel"):
                 lines.append(f"  Child {child_id} · cancellable")
     return "\n".join(lines)
+
+
+def sessions_text(page) -> str:
+    rows = page.get("sessions") if isinstance(page, dict) else None
+    if not isinstance(rows, list):
+        return json.dumps(page, ensure_ascii=False, indent=2)
+    lines = [f"{len(rows)} session(s)" if rows else "No retained sessions"]
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        lines.append(
+            "  "
+            + str(row.get("sessionId") or row.get("id") or "?")
+            + " · "
+            + str(row.get("title") or "Untitled")
+            + (f" · {row['cwd']}" if row.get("cwd") else "")
+            + (f" · updated {row['updatedAt']}" if row.get("updatedAt") else "")
+        )
+    cursor = page.get("nextCursor")
+    if cursor:
+        lines.append(
+            f"More sessions: :acp sessions {cursor} (TUI) or /sessions {cursor} (interactive CLI)"
+        )
+    return "\n".join(lines)
+
+
+def auth_text(client, method_id: str | None = None) -> str:
+    methods = [m for m in client.get_auth_methods() if isinstance(m, dict)]
+    if method_id is None:
+        if not methods:
+            return "This agent did not advertise sign-in methods. Use `auth <method-id>` after it does."
+        return "\n".join(
+            ["Agent sign-in methods (use `auth <id>`):"]
+            + [
+                f"  {m.get('id') or '?'} · {m.get('name') or m.get('title') or ''} · {m.get('type', 'agent')}"
+                for m in methods
+            ]
+        )
+    method = next((m for m in methods if m.get("id") == method_id), None)
+    if method is None:
+        raise ValueError("Choose an advertised sign-in method; run auth to list them")
+    if method.get("type") != "terminal":
+        return ""
+    from superqode.desktop_service.connection_probe import terminal_auth_plan
+
+    argv = client.launch_argv or shlex.split(client.command)
+    plan = terminal_auth_plan(
+        {
+            "id": client.command,
+            "digest": "",
+            "command": client.command,
+            "command_argv": argv,
+            "extra_env": client.extra_env,
+        },
+        methods,
+        method_id,
+    )
+    env = " ".join(f"{k}={shlex.quote(v)}" for k, v in plan["env"].items())
+    command = " ".join(shlex.quote(part) for part in plan["argv"])
+    return (
+        "Run this sign-in command in your own terminal, then use new to open a fresh session:\n  "
+        + (env + " " if env else "")
+        + command
+    )
 
 
 def require_idle(client, *, allow_background: bool = False) -> None:
@@ -187,11 +267,19 @@ async def _control(client, action: str, args: list[str]) -> str:
         if not await client.set_config_option(args[0], value):
             raise ValueError("Agent rejected the configuration change")
         return "ACP configuration updated"
+    if action == "auth" and len(args) <= 1:
+        if args:
+            text = auth_text(client, args[0])
+            if not text:
+                await client.authenticate(args[0])
+                return "Agent sign-in completed; use new if the agent asks for a fresh session"
+            return text
+        return auth_text(client)
     if client.negotiated_version != 2:
         raise ValueError("This control requires a negotiated ACP v2 connection")
     if action == "sessions" and len(args) <= 1:
         page = await client.list_sessions(**({"cursor": args[0]} if args else {}))
-        return json.dumps(page, ensure_ascii=False, indent=2)
+        return sessions_text(page)
     if action == "cancel" and len(args) in {2, 3}:
         identity = client.get_session_id() if args[0] == "root" else args[0]
         if args[1] == "session" and len(args) == 2:
@@ -229,5 +317,5 @@ async def _control(client, action: str, args: list[str]) -> str:
             + client.get_session_id()
         )
     raise ValueError(
-        "Use status, activity, sessions [cursor], config [id value], new, resume <id>, close, or cancel <session|root> session|tool|terminal [id]"
+        "Use status, activity, auth [id], sessions [cursor], config [id value], new, resume <id>, close, or cancel <session|root> session|tool|terminal [id]"
     )

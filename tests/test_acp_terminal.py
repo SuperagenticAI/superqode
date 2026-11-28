@@ -140,8 +140,15 @@ async def test_configuration_preserves_boolean_values_and_session_cursor(tmp_pat
     client.set_config_option.assert_awaited_once_with("enabled", True)
     with pytest.raises(ValueError, match="true or false"):
         await control(client, "config", ["enabled", "yes"])
-    client.list_sessions = AsyncMock(return_value={"sessions": [], "nextCursor": "next"})
-    assert '"nextCursor": "next"' in await control(client, "sessions", ["page-2"])
+    client.list_sessions = AsyncMock(
+        return_value={
+            "sessions": [{"sessionId": "s1", "title": "Fix bug", "cwd": "/repo"}],
+            "nextCursor": "next",
+        }
+    )
+    text = await control(client, "sessions", ["page-2"])
+    assert "s1 · Fix bug · /repo" in text
+    assert ":acp sessions next" in text and "/sessions next" in text
     client.list_sessions.assert_awaited_once_with(cursor="page-2")
 
 
@@ -333,7 +340,7 @@ async def test_interactive_cli_keeps_status_and_cancel_available_during_response
             while ui.pending and not ui.pending.done():
                 await asyncio.sleep(0.01)
         await inputs.put("/sessions")
-        await visible('"sessions"')
+        await visible("1 session(s)")
         await inputs.put("exit")
         await asyncio.wait_for(running, 5)
         state = manager._primary.sessions.get(manager._primary.get_session_id())
@@ -489,3 +496,48 @@ async def test_v1_terminal_scope_is_rechecked_after_permission(tmp_path, monkeyp
         launch.assert_not_awaited()
     finally:
         await client.stop()
+
+
+async def test_terminal_client_advertises_auth_terminal_and_prints_command(tmp_path, monkeypatch):
+    client = TerminalACPClient(tmp_path, "agent", launch_argv=[sys.executable, "acp"])
+    assert client.terminal_auth_supported
+    assert not TerminalACPClient(
+        tmp_path, "sh -c x", launch_argv=["sh", "-c", "x"]
+    ).terminal_auth_supported
+    seen = {}
+
+    async def fake_call(method, **params):
+        seen.update(params)
+        raise RuntimeError("stop")
+
+    client._call_method = fake_call
+    with pytest.raises(RuntimeError):
+        await client._initialize_v2()
+    assert seen["capabilities"] == {"auth": {"terminal": {}}}
+    client.negotiated_version = 2
+    client._auth_methods = [
+        {"methodId": "login", "name": "Log in", "type": "terminal", "args": ["login"]},
+        {"methodId": "key", "name": "Key", "type": "agent"},
+    ]
+    assert "login · Log in · terminal" in await control(client, "auth", [])
+    text = await control(client, "auth", ["login"])
+    assert "own terminal" in text and "acp login" in text
+    client.authenticate = AsyncMock()
+    assert "completed" in await control(client, "auth", ["key"])
+    client.authenticate.assert_awaited_once_with("key")
+    with pytest.raises(ValueError, match="advertised"):
+        await control(client, "auth", ["other"])
+
+
+def test_status_shows_replay_state_and_policy_store_is_closed(tmp_path):
+    client = stateful_client(tmp_path)
+    client._initialization_info = {"protocol_version": 2}
+    state = client.sessions.get("root")
+    state.replaying = True
+    assert "Replay: in progress" in status_text(client)
+    assert "replaying" in activity_text(client)
+    state.replaying, state.replay_complete = False, True
+    assert "Replay: complete" in status_text(client)
+    assert "replay complete" in activity_text(client)
+    save_policy(tmp_path, "claude", "v2")
+    assert effective_policy(tmp_path, "claude") == "v2"

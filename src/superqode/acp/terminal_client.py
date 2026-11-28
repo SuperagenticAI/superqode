@@ -1,5 +1,8 @@
 """Terminal ACP client with the same scoped, approved host MCP tools as Desktop."""
 
+from pathlib import Path
+import shlex
+
 from superqode.desktop_service.acp_worker import DesktopACPClient, DesktopTerminals
 from .protocol import capability
 
@@ -7,6 +10,17 @@ from .protocol import capability
 class TerminalACPClient(DesktopACPClient):
     def __post_init__(self):
         super().__post_init__()
+        argv = self.launch_argv or shlex.split(self.command)
+        # Terminal clients show the agent's own sign-in command, so advertise auth.terminal
+        # unless the launch command is a generic shell wrapper.
+        self.terminal_auth_supported = bool(argv) and Path(argv[0]).name not in {
+            "sh",
+            "bash",
+            "zsh",
+            "fish",
+            "ssh",
+            "env",
+        }
         self._terminal_host_bridge = None
         self._terminal_host_processes = None
         self._terminal_legacy_processes = DesktopTerminals(

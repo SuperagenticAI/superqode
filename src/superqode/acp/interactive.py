@@ -79,7 +79,7 @@ class InteractiveACP:
         self.attach(manager._primary)
         self.write(status_text(manager._primary))
         self.write(
-            "/protocol [auto|v1|v2], /status, /activity, /sessions [cursor], /config [id value], /new, /resume <id>, /close, /cancel <session|root> session|tool|terminal [id]. Ctrl+C stops the foreground response; exit disconnects."
+            "/protocol [auto|v1|v2], /status, /activity, /auth [id], /sessions [cursor], /config [id value], /new, /resume <id>, /close, /cancel <session|root> session|tool|terminal [id]. Ctrl+C stops the foreground response; exit disconnects."
         )
 
         async def send(message):
@@ -145,6 +145,7 @@ class InteractiveACP:
                             if action in {
                                 "status",
                                 "activity",
+                                "auth",
                                 "sessions",
                                 "config",
                                 "new",

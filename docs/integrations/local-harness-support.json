@@ -15,7 +15,7 @@
   "entries": [
     {
       "id": "acp:pydantic-coder",
-      "harness": "Pydantic Coder — Experimental",
+      "harness": "Pydantic Coder (Experimental)",
       "group": "ACP registry",
       "verdict": "Unofficial or workaround only",
       "mechanism": "The connector forwards OPENAI_BASE_URL or OPENAI_API_BASE to its isolated SDK runtime. Local model compatibility is unverified and no Advanced launcher adapter is wired.",

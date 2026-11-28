@@ -43,6 +43,7 @@ COMMAND_DESCRIPTIONS = {
     ":acp protocol v2": "Require ACP v2 Preview without fallback",
     ":acp status": "Show actual ACP negotiation and explain any v1 fallback",
     ":acp activity": "Inspect foreground/background work, children and cancellable item IDs",
+    ":acp auth": "List agent sign-in methods; terminal methods show the exact command to run",
     ":acp sessions": "List resumable ACP v2 sessions; pass a returned cursor for the next page",
     ":acp config": "List agent config options or set one with its typed value",
     ":acp new": "Open a fresh ACP v2 session once current work is idle",
