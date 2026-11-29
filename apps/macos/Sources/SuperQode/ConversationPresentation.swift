@@ -169,7 +169,9 @@ func currentAgentActivity(_ events: [[String: Any]]) -> String {
       pending.removeValue(forKey: id); order.removeValue(forKey: id)
       let action = agentToolAction(merged)
       let failed = ["failed", "error"].contains(status) || payload["success"] as? Bool == false
-      if !action.isEmpty { fallback = (failed ? "Failed · " : ["cancelled", "canceled", "interrupted"].contains(status) ? "Stopped · " : "Finished · ") + action }
+      let provider = string(activityObject(merged["metadata"]), "provider")
+      let via = string(merged, "tool_name") == "web_search" && !provider.isEmpty ? " · via " + webSearchProviderLabel(provider) : ""
+      if !action.isEmpty { fallback = (failed ? "Failed · " : ["cancelled", "canceled", "interrupted"].contains(status) ? "Stopped · " : "Finished · ") + action + via }
     } else {
       pending[id] = merged
       if order[id] == nil { order[id] = index }

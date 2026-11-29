@@ -2189,7 +2189,7 @@ struct EventRow: View {
               .frame(maxWidth: .infinity, alignment: .leading)
           } label: {
             Label(
-              string(payload, "tool_name", "Tool result"),
+              toolResultTitle(payload),
               systemImage: ok ? "checkmark.circle" : "xmark.circle"
             )
             .font(.caption.monospaced())

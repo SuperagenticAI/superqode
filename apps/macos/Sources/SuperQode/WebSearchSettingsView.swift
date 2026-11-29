@@ -1,0 +1,230 @@
+import SwiftUI
+
+/// Readable name for a web search provider id returned by the engine.
+func webSearchProviderLabel(_ id: String) -> String {
+  switch id {
+  case "exa": return "Exa"
+  case "parallel": return "Parallel"
+  case "duckduckgo": return "DuckDuckGo"
+  case "auto": return "Auto"
+  default: return id
+  }
+}
+
+/// Tool result title. Web search results name the provider that answered.
+func toolResultTitle(_ payload: [String: Any]) -> String {
+  let name = string(payload, "tool_name", "Tool result")
+  guard name == "web_search" else { return name }
+  let provider = string(payload["metadata"] as? [String: Any] ?? [:], "provider")
+  return provider.isEmpty ? name : name + " · via " + webSearchProviderLabel(provider)
+}
+
+extension Workspace {
+  /// Hand web search keys saved in Keychain to the local engine for this session.
+  func restoreWebSearchKeys() async {
+    for provider in UserDefaults.standard.stringArray(forKey: "nativeWebSearchKeys") ?? [] {
+      guard ["exa", "parallel"].contains(provider) else { continue }
+      if let key = try? credentialStore.read("websearch:" + provider, prompt: false) {
+        _ = try? await engine.call("connect.websearch.key", ["provider": provider, "key": key])
+      }
+    }
+  }
+}
+
+/// Settings row for the web_search tool: provider, readiness, your own keys, test.
+struct WebSearchSettingsView: View {
+  @EnvironmentObject var app: Workspace
+  @State private var report: [String: Any] = [:]
+  @State private var choice = "auto"
+  @State private var keyProvider = "exa"
+  @State private var key = ""
+  @State private var busy = false
+  @State private var failure = ""
+  @State private var notice = ""
+  @State private var testSummary = ""
+  @State private var testNotes: [String] = []
+  @State private var testResults: [[String: Any]] = []
+
+  private var rows: [[String: Any]] { report["providers"] as? [[String: Any]] ?? [] }
+  private var install: [String: Any] { report["install"] as? [String: Any] ?? [:] }
+  private var exaRow: [String: Any] { rows.first { string($0, "id") == "exa" } ?? [:] }
+  private var installing: Bool { string(install, "status") == "installing" }
+  private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Picker("Provider", selection: $choice) {
+        Text("Auto").tag("auto")
+        Text("Exa").tag("exa")
+        Text("Parallel").tag("parallel")
+        Text("DuckDuckGo").tag("duckduckgo")
+      }
+      .onChange(of: choice) { _, value in
+        if value != string(report, "selected", "auto") { saveChoice(value) }
+      }
+      .disabled(busy || !app.connected)
+      .accessibilityIdentifier("websearch.provider")
+      Text("Auto uses Exa when its key is set, then Parallel, then DuckDuckGo.")
+        .font(.caption).foregroundStyle(.secondary)
+      if !report.isEmpty {
+        LabeledContent("Active", value: webSearchProviderLabel(string(report, "effective", "duckduckgo")))
+      }
+      ForEach(rows.indices, id: \.self) { index in
+        let row = rows[index]
+        let ready = row["ready"] as? Bool == true
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Image(systemName: ready ? "checkmark.circle.fill" : "circle")
+            .font(.callout).foregroundStyle(ready ? Color.qAccent : Color.secondary)
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(string(row, "label") + (ready ? " · Ready" : " · Not ready"))
+              .font(.callout.weight(.semibold))
+            Text(string(row, "detail")).font(.caption).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("websearch.status." + string(row, "id"))
+      }
+      if !string(report, "warning").isEmpty {
+        Text(string(report, "warning")).font(.caption).foregroundStyle(.orange)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      HStack(spacing: 8) {
+        Picker("API key", selection: $keyProvider) {
+          Text("Exa").tag("exa")
+          Text("Parallel").tag("parallel")
+        }
+        .frame(maxWidth: 180)
+        SecureField(keyProvider == "exa" ? "Paste your Exa API key" : "Paste your Parallel API key", text: $key)
+          .textFieldStyle(.roundedBorder)
+          .accessibilityIdentifier("websearch.key")
+      }
+      HStack(spacing: 8) {
+        Button("Save key") { saveKey() }
+          .disabled(busy || trimmedKey.isEmpty || !app.connected)
+        Button("Remove key") { removeKey() }
+          .disabled(busy || !app.connected)
+        Button("Test search") { testSearch() }
+          .disabled(busy || !app.connected)
+          .accessibilityIdentifier("websearch.test")
+      }
+      if !exaRow.isEmpty && exaRow["package_installed"] as? Bool == false {
+        HStack(spacing: 8) {
+          Button(installing ? "Installing Exa package…" : "Install Exa package") { installExa() }
+            .disabled(busy || installing || !app.connected)
+          Text("Optional. Exa works without it through its REST API.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      if string(install, "status") == "failed" {
+        Text(string(install, "error")).font(.caption).foregroundStyle(.orange)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      if !testSummary.isEmpty {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(testSummary).font(.caption.weight(.semibold))
+          ForEach(testNotes.indices, id: \.self) { index in
+            Text("Note: " + testNotes[index]).font(.caption).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          ForEach(testResults.indices, id: \.self) { index in
+            let result = testResults[index]
+            Text("\(index + 1). " + string(result, "title", string(result, "url")))
+              .font(.caption).lineLimit(1)
+            Text(string(result, "url")).font(.caption2.monospaced()).foregroundStyle(.secondary)
+              .lineLimit(1).textSelection(.enabled)
+          }
+        }
+        .padding(8).outlinedSurface(radius: 6)
+      }
+      if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.green) }
+      if !failure.isEmpty { Text(failure).font(.caption).foregroundStyle(.orange) }
+      Text(
+        "Exa and Parallel use your own API key, stored in macOS Keychain and passed only to the local engine. Workbench and SystemOne can search the web, and each result shows which provider answered."
+      ).font(.caption).foregroundStyle(.secondary)
+    }
+    .task { await load() }
+  }
+
+  private func apply(_ value: Any) {
+    guard let next = value as? [String: Any] else { return }
+    report = next
+    choice = string(next, "selected", "auto")
+  }
+
+  private func load() async {
+    guard app.connected else { return }
+    await app.restoreWebSearchKeys()
+    do {
+      apply(try await app.engine.call("connect.websearch.status"))
+    } catch { failure = error.localizedDescription }
+  }
+
+  private func run(_ work: @escaping () async throws -> Void) {
+    busy = true; failure = ""; notice = ""
+    Task {
+      defer { busy = false }
+      do { try await work() } catch { failure = error.localizedDescription }
+    }
+  }
+
+  private func saveChoice(_ value: String) {
+    run {
+      apply(try await app.engine.call("connect.websearch.provider", ["provider": value]))
+      notice = "Web search uses " + webSearchProviderLabel(value) + " for new runs."
+    }
+  }
+
+  private func saveKey() {
+    let provider = keyProvider
+    let value = trimmedKey
+    guard !value.isEmpty else { return }
+    run {
+      // Hand the key to the engine first so a rejected key is never saved.
+      apply(try await app.engine.call("connect.websearch.key", ["provider": provider, "key": value]))
+      try app.credentialStore.save("websearch:" + provider, key: value)
+      var saved = UserDefaults.standard.stringArray(forKey: "nativeWebSearchKeys") ?? []
+      if !saved.contains(provider) { saved.append(provider) }
+      UserDefaults.standard.set(saved, forKey: "nativeWebSearchKeys")
+      key = ""
+      notice = "Saved your " + webSearchProviderLabel(provider) + " key in Keychain."
+    }
+  }
+
+  private func removeKey() {
+    let provider = keyProvider
+    run {
+      try app.credentialStore.remove("websearch:" + provider)
+      let saved = (UserDefaults.standard.stringArray(forKey: "nativeWebSearchKeys") ?? []).filter { $0 != provider }
+      UserDefaults.standard.set(saved, forKey: "nativeWebSearchKeys")
+      apply(try await app.engine.call("connect.websearch.key", ["provider": provider]))
+      notice = "Removed the " + webSearchProviderLabel(provider) + " key."
+    }
+  }
+
+  private func testSearch() {
+    guard app.confirm("Run a test web search?",
+      "This sends one search to the selected provider and may use API credits on your own account.",
+      button: "Test search") else { return }
+    testSummary = ""; testNotes = []; testResults = []
+    run {
+      let result = try await app.engine.call("connect.websearch.test", ["query": "latest Python release notes"]) as? [String: Any] ?? [:]
+      testSummary = "Search results via " + webSearchProviderLabel(string(result, "provider"))
+      testNotes = result["notes"] as? [String] ?? []
+      testResults = result["results"] as? [[String: Any]] ?? []
+    }
+  }
+
+  private func installExa() {
+    run {
+      _ = try await app.engine.call("connect.websearch.install")
+      for _ in 0..<300 {
+        apply(try await app.engine.call("connect.websearch.status"))
+        if !installing { break }
+        try await Task.sleep(for: .seconds(2))
+      }
+      if string(install, "status") == "completed" { notice = "Installed the Exa package." }
+    }
+  }
+}
