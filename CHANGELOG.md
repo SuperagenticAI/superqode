@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.36.1] - 2026-11-29
+
+### Added
+
+- **macOS public beta 0.7.1 (build 69)** bundling Python engine 2.36.1.
+
+### Fixed
+
+- Vendor CLI managers now reject `--always-approve`, `--dangerously-skip-permissions`, and `--dangerously-bypass-approvals-and-sandbox`, including `--flag=value` forms and abbreviations of those flag names. Codex manager arguments also reject `-c` and `--config` before `--`. Arguments after `--` still belong to the wrapped command.
+- `SUPERQODE_GROK_BIN` and `SUPERQODE_AGY_BIN` now resolve the Grok and Antigravity CLIs the same way `SUPERQODE_CODEX_BIN` does, including absolute paths that are not on `PATH`. An invalid explicit path no longer falls back to another binary on `PATH`.
+- Background action pool messages no longer say sign-in when the busy or missing action was a vendor CLI job.
+- Grok session list parsing now splits columns on two or more spaces, so timestamps that contain spaces no longer shift later fields.
+- Replaced remaining user-facing em dashes in the Antigravity permissions editor, artifact summaries, and attached-image notices.
+
 ## [2.36.0] - 2026-11-29
 
 ### Added

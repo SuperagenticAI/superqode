@@ -1,4 +1,11 @@
-# SuperQode for macOS public beta 0.7.0
+# SuperQode for macOS public beta 0.7.1
+
+Version 0.7.1 (build 69) bundles Python engine 2.36.1.
+
+- Bundled engine includes vendor CLI manager argument hardening, `SUPERQODE_GROK_BIN` and `SUPERQODE_AGY_BIN` binary overrides, clearer background action messages, and Grok session list parsing that keeps spaced timestamps in the date column.
+- Antigravity permissions editor copy no longer uses an em dash.
+
+## 0.7.0 (build 68)
 
 Version 0.7.0 (build 68) bundles Python engine 2.36.0.
 
