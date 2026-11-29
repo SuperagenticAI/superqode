@@ -119,8 +119,19 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_CODEX_PREFER_LOCAL_CLI` | `0`/`1` | on | Prefer a compatible installed Codex CLI app-server over the SDK-pinned server. |
 | `SUPERQODE_CODEX_BIN` | executable path or name | `codex` on PATH | Select the executable for the native Codex CLI runtime. An invalid explicit selection reports an error. |
 | `SUPERQODE_CODEX_SERVER` | loopback WebSocket URL | unset | Attach the native Codex runtime to a user-owned local app-server, such as `ws://127.0.0.1:4500`. Its version must match the selected CLI. Unset launches a private stdio app-server. |
+| `SUPERQODE_ANTIGRAVITY_BRAIN_DIR` | path | `~/.gemini/antigravity-cli/brain` | Override the Antigravity CLI brain directory used to read conversation artifacts and history. |
+| `SUPERQODE_ANTIGRAVITY_SETTINGS_PATH` | path | `~/.gemini/antigravity-cli/settings.json` | Override the global Antigravity settings JSON file edited by SuperQode's permissions and policy editor. |
+| `SUPERQODE_ANTIGRAVITY_CLI_PROJECT` | project id | workspace default | Override the project identifier passed to `agy` CLI turns. |
 | `SUPERQODE_ANTIGRAVITY_CLI_AGENT` | custom agent name | CLI default | Pass a custom agent to signed-in `agy --agent`. |
 | `SUPERQODE_ANTIGRAVITY_CLI_EFFORT` | `low`/`medium`/`high` | CLI default | Pass a thinking level to `agy --effort`; requires agy 1.1.5 or newer. |
+| `SUPERQODE_ANTIGRAVITY_CLI_MODE` | `default`/`auto`/`accept-edits`/`plan` | CLI default or `plan` in plan mode | Override the `agy` agent mode passed on CLI turns. |
+| `SUPERQODE_ANTIGRAVITY_CLI_SANDBOX` | `0`/`1` | unset (CLI default) | Explicitly enable or disable the `agy` terminal sandbox flag. |
+| `SUPERQODE_ANTIGRAVITY_CLI_ADD_DIRS` | paths (`:`-sep or `,`-sep) | unset | Additional workspace directories forwarded via `agy --add-dir`. |
+| `SUPERQODE_ANTIGRAVITY_CLI_REMOTE_AGENT` | `0`/`1` | off | Enable remote agent execution flags for `agy` CLI turns. |
+| `SUPERQODE_ANTIGRAVITY_CLI_REMOTE_CONTROL` | `0`/`1` | off | Enable remote control flags for `agy` CLI turns. |
+| `SUPERQODE_ANTIGRAVITY_CLI_SETTINGS` | path or JSON string | unset | Forward an explicit `--settings` override to `agy`. |
+| `SUPERQODE_ANTIGRAVITY_CLI_JSON_SCHEMA` | path or JSON schema string | unset | Forward a `--json-schema` constraint for structured `agy` print output. |
+| `SUPERQODE_ANTIGRAVITY_CLI_PRINT_TIMEOUT` | seconds | runtime default | Override the per-turn timeout for headless `agy --print` invocations. |
 | `SUPERQODE_ANTIGRAVITY_SKILLS` | paths (`:`-sep) | unset | Add skill directories to the local Antigravity SDK runtime. |
 | `SUPERQODE_ANTIGRAVITY_AGENT` | agent id | `antigravity-preview-05-2026` | Override the Google-hosted Antigravity managed agent ID. |
 | `SUPERQODE_ANTIGRAVITY_MODEL` | model id | agent default | Choose a model supported by the managed Antigravity agent. |

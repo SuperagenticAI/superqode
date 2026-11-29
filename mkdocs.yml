@@ -318,6 +318,7 @@ nav:
         - 🧩 Plugin Authoring: advanced/plugin-authoring.md
     - 💻 CLI:
       - cli-reference/index.md
+      - 🤖 Codex: cli-reference/codex-command.md
       - ⚙️ Config: cli-reference/config-commands.md
       - 🎬 Init: cli-reference/init-commands.md
       - 🔌 Providers: cli-reference/provider-commands.md

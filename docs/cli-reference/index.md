@@ -31,6 +31,7 @@ superqode [OPTIONS] COMMAND [ARGS]...
 | `a2a-keys` | [A2A Keys Commands](a2a-keys-commands.md) |
 | `auth` | [Auth Commands](auth-commands.md) |
 | `benchmark` | [Benchmark Commands](benchmark-commands.md) |
+| `codex` | [Codex Command](codex-command.md) |
 | `config` | [Config Commands](config-commands.md) |
 | `connect` | [Connect Commands](connect-commands.md) |
 | `daemon` | [Daemon Command](daemon-command.md) |

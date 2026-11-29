@@ -285,7 +285,8 @@ Access via Command Palette (`Ctrl+K`) or Command Mode (`:`) in TUI:
 - `:plugins` - List, validate, install, enable, or disable plugins
 - `:codex` - Connect to and manage the Codex SDK runtime
 - `:claude` - Connect to and manage the Claude Agent SDK runtime
-- `:antigravity` - Show Antigravity CLI handoff, status, and migration help
+- `:antigravity` - Manage Antigravity CLI sessions, permissions, quota, artifacts, MCP, plugins, and native handoff
+- `:gemini` - Manage Gemini CLI ACP sessions (`gemini --acp`), models, slash commands, MCP servers, extensions, skills, hooks, and native CLI access
 - `:muse` (alias `:muse-code`) - Show Muse Code readiness; `:muse login` runs Meta's own browser sign-in (see [Meta Muse Code](../providers/muse-code.md))
 - `:fx` - Show fx readiness; `:fx login` runs Vercel's own `fx login`; `:fx connect` attaches over ACP (see [fx](../providers/fx.md))
 - `:grok` - Grok Build (xAI's agent) on your subscription; `:grok api` runs SuperQode's harness on the same plan; also status/login/models
@@ -321,7 +322,7 @@ show status, or display its local help where supported.
 | General operation | `:help`, `:keys`, `:status`, `:health`, `:doctor`, `:doctor-current`, `:diagnostics`, `:usage`, `:summary`, `:clear`, `:update`, `:demo`, `:exit`, `:quit`, `:q` |
 | Discovery | `:explore`, `:capabilities`, `:tour` |
 | Connections and authentication | `:connect`, `:free`, `:connect a2a`, `:connect uhp`, `:disconnect`, `:agents`, `:agent`, `:acp`, `:providers`, `:provider`, `:profiles`, `:auth`, `:models`, `:model`, `:catalog`, `:model-guide`, `:recommend`, `:hf` |
-| Vendor runtimes | `:codex`, `:copilot`, `:claude`, `:antigravity`, `:agy`, `:muse`, `:muse-code`, `:fx`, `:grok`, `:xai-grok`, `:runtime`, `:pydantic-coder` |
+| Vendor runtimes | `:codex`, `:copilot`, `:claude`, `:antigravity`, `:agy`, `:gemini`, `:muse`, `:muse-code`, `:fx`, `:grok`, `:xai-grok`, `:runtime`, `:pydantic-coder` |
 | Agent modes and context | `:chat`, `:build`, `:mode`, `:context`, `:thinking`, `:effort`, `:toggle_thinking`, `:compact`, `:retry`, `:redo`, `:compare`, `:prompt`, `:log` |
 | Files and repositories | `:files`, `:find`, `:open`, `:view`, `:search`, `:workspace`, `:sidebar`, `:home`, `:attach`, `:image`, `:img`, `:paste`, `:copy`, `:select` |
 | Harness and delivery | `:hub`, `:harness`, `:tau`, `:pipy`, `:rlm`, `:workflow`, `:workflows`, `:factory`, `:work`, `:policy`, `:eval`, `:evals`, `:gauge`, `:benchmark`, `:benchmarks`, `:systemone`, `:discovery` |
@@ -710,6 +711,24 @@ Antigravity CLI handoff:
 :antigravity status
 :antigravity migrate
 :agy status
+```
+
+Gemini CLI (ACP):
+
+```text
+:gemini
+:gemini connect [model]
+:gemini status
+:gemini doctor
+:gemini model [name]
+:gemini slash
+:gemini mcp [args]
+:gemini extensions [args]
+:gemini skills [args]
+:gemini hooks [args]
+:gemini version
+:gemini update
+:gemini native [args]
 ```
 
 fx (Vercel login over ACP):
