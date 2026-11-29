@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.36.0] - 2026-11-29
+
+### Added
+
+- **Google Antigravity CLI (`agy 1.5.x`) and Antigravity ACP (`agy acp`) daily-driver parity:**
+  - Separated Path A (`antigravity-cli` subscription loop via `--input-format stream-json --output-format stream-json`, `--mode`, `--add-dir`, `--sandbox`, `--remote-agent`, `--remote-control`, `--project`, `--continue`, `--conversation`, `--settings`, `--json-schema`, `--disable-slash-commands`, `--print-timeout`, mid-turn `/btw` steering, and automatic one-shot routing for CLI-local slash commands like `/help`, `/usage`, `/config`, `/permissions`, `/skills`, `/hooks`, `/credits`) from Path B (`antigravity-acp` / `gemini-cli` official ACP servers with idle-aware prompt timeouts, `additionalDirectories`, live `available_commands_update`, live v1 `session/list` fallback, and interactive `session/request_permission` cards).
+  - Full `:agy` and `:gemini` TUI command trees, universal `/` forwarding & live autocomplete (keeping `:` SuperQode-local), native Antigravity permissions editor (`~/.gemini/antigravity-cli/settings.json` and `<workspace>/.agents/settings.json`), live zero-token quota pill, Antigravity Artifacts viewer (macOS Inspector tab and `:agy artifacts view`), Antigravity brain session discovery/preview in external sessions, and interactive macOS management card (Update & refresh models, Remote Control, MCP, Plugins, Conversations).
+- **Codex CLI (`codex 0.172.0`) and Grok CLI (`grok 1.0.92`) daily-driver parity:**
+  - Direct `superqode codex [args…]` / `sq codex [args…]` passthrough alongside `:codex native` and macOS embedded terminal auto-focus; live ChatGPT/Codex quota pill, native `~/.codex/config.toml` / `.codex/config.toml` policy editor, managed `/plan` and `/review` routing, and interactive Codex ecosystem manager (Update & refresh models, Remote Control, MCP, Plugins using `codex plugin add`, Features, Cloud, Doctor, Apply diff).
+  - Full Grok 1.0.92 runtime controls (`--reasoning-effort`, all 6 `--permission-mode` values including `bypassPermissions` and `plan`, `--sandbox`, `--add-dir`, `--agent`, `--worktree`, `--disable-web-search`, `--no-memory`, `--max-turns`), native `~/.grok/config.toml` / `.grok/config.toml` permissions editor (`[ui] permission_mode`, `[models] default_reasoning_effort`, `[permission] allow/deny/ask`), live Grok status/skills pill, native Grok slash commands (`/mcps`, `/plugins`, `/always-approve`, `/auto-review`, `/dashboard`, `/settings`, bundled skills), `:grok model` routing to the active native Grok runtime, updated `grok-4.7` fallback catalog, and interactive macOS Grok manager (MCP, Plugins, Sessions, Worktrees, Memory, Inspect, Doctor, Disk usage).
+  - Multimodal image attachments and model-switching session continuity across `codex-cli`, `antigravity-cli`, and `grok-cli`.
+- **macOS public beta 0.7.0 (build 68)** bundling Python engine 2.36.0: wider conversation canvas (`1260` pt), smoothly collapsing prompt composer into a compact working bar while an agent is running (with one-click **Reply / /btw** expansion and **Stop**), unified live quota/status pill for Antigravity, Codex, and Grok, native **Artifacts** inspector tab, and dual-path subscription cards with native permissions editors and ecosystem managers for Antigravity, Codex, and Grok.
+
+### Fixed
+
+- Fixed async `get_current_model()` coroutine handling in `acp/slash.py`, `StoredSession` field construction for v1 `session/list` fallback, and ACP probe capture of asynchronous `available_commands_update`.
+- Fixed macOS model switching and restoring default model to preserve the same native thread/session across Codex, Antigravity, and Grok.
+
 ## [2.35.0] - 2026-11-28
 
 ### Added

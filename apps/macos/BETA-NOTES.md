@@ -1,4 +1,13 @@
-# SuperQode for macOS public beta 0.6.0
+# SuperQode for macOS public beta 0.7.0
+
+Version 0.7.0 (build 68) bundles Python engine 2.36.0.
+
+- **Wider conversation area & collapsing prompt composer:** Expanded the coding transcript column to 1260 pt and smoothly collapsed the prompt box into a compact working bar while an agent is actively running (with live quota pill, one-click **Reply / /btw** expand, and **Stop**), gliding smoothly back open when the turn completes.
+- **Google Antigravity daily-driver parity:** Unified Google Subscription card switching cleanly between Antigravity CLI Loop (`agy` stream-json) and Antigravity ACP (`agy acp`), native `~/.gemini/antigravity-cli/settings.json` / `.agents/settings.json` permissions editor, live zero-token quota pill, native **Artifacts** inspector tab (Markdown & image previews), inline `/` slash-command autocomplete, multimodal image attachments, and an interactive CLI & Ecosystem Manager (Update & refresh models, Remote Control, MCP, Plugins, Conversations).
+- **Codex 0.172 and Grok 1.0.92 daily-driver parity:** Dual-path subscription cards (CLI Loop vs ACP), live ChatGPT/Codex quota pill and Grok status/skills pill, native `config.toml` permissions & policy editors (`~/.codex/config.toml` and `~/.grok/config.toml`), interactive ecosystem managers (Update & refresh models, Remote Control, MCP, Plugins, Features, Cloud, Sessions, Worktrees, Memory, Inspect, Doctor), multimodal image attachments, and preserved threads when switching models or restoring default.
+- **Embedded vendor terminal polish:** Auto-focuses the embedded terminal on launch, forwards selected model and effort, and exposes the command/flag runner for all vendor CLIs.
+
+## 0.6.0 (build 67)
 
 Version 0.6.0 (build 67) bundles Python engine 2.34.0.
 
