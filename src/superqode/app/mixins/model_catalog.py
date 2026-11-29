@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 import asyncio
-import shutil
+import shutil  # noqa: F401 (tests patch module.shutil.which)
 from typing import Any, Dict, List, Optional
 from rich.text import Text
 from superqode.providers.model_specs import (
@@ -33,6 +33,7 @@ from superqode.providers.models import (
 # --- helpers extracted from app_main (A1) ---
 from superqode.app.recipes import PromptCompletionCandidate
 from superqode.app.session_state import get_session
+from superqode.runtime.cli_binaries import grok_binary
 
 
 class ModelCatalogMixin:
@@ -1132,7 +1133,7 @@ class ModelCatalogMixin:
         models = get_models_for_provider("grok-cli")
         if not models:
             log.add_error("No Grok subscription models available.")
-            if shutil.which("grok") is None:
+            if grok_binary() is None:
                 log.add_info("  Install: curl -fsSL https://x.ai/cli/install.sh | bash")
             else:
                 log.add_info("  Log in first: run `grok login`, then :grok models.")
@@ -1141,7 +1142,7 @@ class ModelCatalogMixin:
         entries = [(info.id, self._grok_model_label(info)) for info in models.values()]
         title = "Select Grok Subscription Model"
         if not live:
-            if shutil.which("grok") is None:
+            if grok_binary() is None:
                 title += "  (builtin; install Grok CLI)"
             else:
                 title += "  (builtin; run grok login)"
@@ -1174,7 +1175,7 @@ class ModelCatalogMixin:
         from superqode.providers import grok_cli_auth
 
         if grok_cli_auth.read_cli_token() is None:
-            if shutil.which("grok") is None:
+            if grok_binary() is None:
                 log.add_error("Grok CLI is not installed.")
                 log.add_info("  Install: curl -fsSL https://x.ai/cli/install.sh | bash")
                 return

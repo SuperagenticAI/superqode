@@ -35,6 +35,7 @@ from superqode.design_system import (
 from superqode.app.inputs import SelectionAwareInput
 from superqode.app.welcome import render_welcome
 from superqode.app.recipes import LocalRecipe
+from superqode.runtime.cli_binaries import agy_binary, grok_binary
 
 
 #: How long the ACP picker serves a catalogue snapshot before a redraw
@@ -485,7 +486,7 @@ class DialogsMixin:
         self._show_command_output(log, t)
 
     def _show_antigravity_status(self, log) -> None:
-        agy_path = shutil.which("agy")
+        agy_path = agy_binary()
         settings = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
         version = self._antigravity_version()
         t = Text()
@@ -1089,7 +1090,7 @@ class DialogsMixin:
 
     def _show_grok_status(self, log) -> None:
         """Show local Grok CLI readiness. Cheap: no catalog probe, no token import."""
-        grok_path = shutil.which("grok")
+        grok_path = grok_binary()
         auth_path = Path.home() / ".grok" / "auth.json"
         has_api_key = bool(os.environ.get("XAI_API_KEY"))
         t = Text()

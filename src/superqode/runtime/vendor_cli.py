@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from superqode.harness.events import HarnessEvent
+from superqode.runtime.cli_binaries import grok_binary
 from superqode.runtime.errors import RuntimeNotInstalledError
 
 _DEFAULT_TURN_TIMEOUT = 900.0
@@ -321,6 +322,13 @@ class VendorCLISpec:
         return len({tuple(v) for v in self.permission_flags.values()}) > 1
 
 
+def _spec_binary(spec: VendorCLISpec) -> str | None:
+    """Resolve a vendor executable, honoring SUPERQODE_GROK_BIN for Grok."""
+    if spec.vendor == "grok":
+        return grok_binary()
+    return shutil.which(spec.binary)
+
+
 VENDOR_CLI_SPECS: dict[str, VendorCLISpec] = {
     "grok": VendorCLISpec(
         name="grok-cli",
@@ -469,7 +477,7 @@ class VendorCLIRuntime:
         the harness backend) should pass it so Grok ``--allow``/``--deny``
         can project SuperQode patterns. The factory does not invent one.
         """
-        if shutil.which(spec.binary) is None:
+        if _spec_binary(spec) is None:
             raise RuntimeNotInstalledError(
                 f"{spec.label} CLI was not found on PATH. To use it: {spec.install_hint}."
             )
@@ -634,7 +642,7 @@ class VendorCLIRuntime:
 
     def build_command(self, prompt: str) -> list[str]:
         """Argv for one non-interactive turn."""
-        binary = shutil.which(self.spec.binary) or self.spec.binary
+        binary = _spec_binary(self.spec) or self.spec.binary
         argv: list[str] = [binary, *self.spec.subcommand]
         argv.extend(self.spec.output_format)
 
@@ -773,7 +781,7 @@ class VendorCLIRuntime:
         if not paths:
             return prompt
         lines = "\n".join(f"- {path}" for path in paths)
-        return f"{prompt}\n\n[Attached images — inspect if needed:\n{lines}\n]"
+        return f"{prompt}\n\n[Attached images (inspect if needed):\n{lines}\n]"
 
     async def run_harness_events(
         self, prompt: str, *, images: Any = None

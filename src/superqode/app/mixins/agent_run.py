@@ -44,6 +44,7 @@ from superqode.app.async_utils import _AsyncLoopThread
 from superqode.app.session_state import get_session
 
 from superqode.herdr import child_env
+from superqode.runtime.cli_binaries import grok_binary
 
 _ACP_AGENT_SHORT_NAMES: frozenset[str] | None = None
 
@@ -2051,7 +2052,7 @@ class AgentRunMixin:
         elif agent_type == "grok":
             command = "grok agent stdio"
             model_display = f"grok/{model}" if model and model != "auto" else "grok/grok-4.6"
-            if shutil.which("grok") is None:
+            if grok_binary() is None:
                 self._call_ui(self._stop_thinking)
                 self._call_ui(log.add_error, "Grok CLI not found. Install it before connecting.")
                 self._call_ui(log.add_info, "  curl -fsSL https://x.ai/cli/install.sh | bash")

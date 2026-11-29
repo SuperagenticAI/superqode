@@ -24,6 +24,7 @@ from superqode.app.widgets import (
 # --- helpers extracted from app_main (A1) ---
 from superqode.app.welcome import _harness_display_name
 from superqode.app.recipes import PromptCompletionCandidate, LocalRecipe
+from superqode.runtime.cli_binaries import agy_binary
 
 
 class InstallCancelled(Exception):
@@ -3844,7 +3845,7 @@ class CommandImplMixin:
         """List selectable Antigravity models, with raw output as a fallback."""
         from superqode.runtime.antigravity_status import parse_agy_models
 
-        agy = shutil.which("agy")
+        agy = agy_binary()
         if not agy:
             log.add_error(
                 "Antigravity CLI was not found. Install it from "
@@ -3896,7 +3897,7 @@ class CommandImplMixin:
     ) -> None:
         """Run an explicitly selected agy subcommand without blocking the TUI."""
 
-        agy = shutil.which("agy")
+        agy = agy_binary()
         if not agy:
             log.add_error(
                 "Antigravity CLI was not found. Install it from "
@@ -4639,10 +4640,10 @@ class CommandImplMixin:
         return f"cd {shlex.quote(str(Path.cwd()))} && agy"
 
     def _antigravity_version(self) -> str:
-        agy = shutil.which("agy")
+        agy = agy_binary()
         if not agy:
             return ""
-        for args in (["agy", "--version"], ["agy", "version"]):
+        for args in ([agy, "--version"], [agy, "version"]):
             try:
                 result = subprocess.run(args, capture_output=True, text=True, timeout=5)
             except Exception:

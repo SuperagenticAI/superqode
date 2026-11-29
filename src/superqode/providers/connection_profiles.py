@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from .env_introspect import missing_extra_hint
+from superqode.runtime.cli_binaries import grok_binary
 
 
 #: The ``:connect`` screens. ``root`` is what opens by default.
@@ -466,7 +467,7 @@ def _kiro_cli_ready() -> bool:
 
 def _grok_cli_ready() -> bool:
     """Official Grok CLI installed with a locally managed subscription login."""
-    return shutil.which("grok") is not None and (Path.home() / ".grok" / "auth.json").exists()
+    return grok_binary() is not None and (Path.home() / ".grok" / "auth.json").exists()
 
 
 def _fx_cli_ready() -> bool:

@@ -12,10 +12,12 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 from typing import Any
 
 from superqode.desktop_service.connection_controls import cli_output
+from superqode.runtime.cli_binaries import agy_binary, grok_binary
 
 
 # ---------------------------------------------------------------------------
@@ -536,7 +538,7 @@ def summarize_grok_inspect_payload(
 
 async def fetch_grok_quota(root: Path) -> dict[str, Any]:
     """Fetch live Grok CLI version, models, skills, and usage summary."""
-    binary = shutil.which("grok")
+    binary = grok_binary()
     if not binary:
         raise ValueError("Install Grok CLI: https://x.ai/cli")
     inspect_data: dict[str, Any] = {}
@@ -583,18 +585,60 @@ _FORBIDDEN_FLAGS = frozenset(
 )
 
 
-def _validate_args(arguments: list[str] | None) -> list[str]:
+# Shortest abbreviation of a forbidden long flag that counts as that flag.
+_MIN_FLAG_ABBREVIATION = 5
+
+
+def _forbidden_flag(args: list[str], forbidden: frozenset[str] | set[str]) -> str | None:
+    """Return the forbidden flag an argument names, in exact, ``--flag=``, or abbreviated form."""
+    for item in args:
+        if not item.startswith("--"):
+            continue
+        name = item.split("=", 1)[0]
+        for flag in forbidden:
+            if name == flag:
+                return flag
+            if len(name) >= _MIN_FLAG_ABBREVIATION and flag.startswith(name):
+                return flag
+    return None
+
+
+def _codex_config_override(args: list[str]) -> str | None:
+    """Return a Codex ``-c`` / ``--config`` override before any ``--`` separator.
+
+    Arguments after ``--`` belong to the wrapped program (for example the
+    command of ``codex mcp add NAME -- CMD ...``), so they stay untouched.
+    """
+    for item in args:
+        if item == "--":
+            return None
+        if item in {"-c", "--config"} or item.startswith("--config="):
+            return item.split("=", 1)[0]
+        if item.startswith("-c") and not item.startswith("--") and len(item) > 2:
+            return "-c"
+    return None
+
+
+def _validate_args(arguments: list[str] | None, *, vendor: str | None = None) -> list[str]:
     args = [str(item) for item in (arguments or []) if str(item).strip()]
     if any(any(ord(c) < 32 for c in item) for item in args):
         raise ValueError("Invalid control character in CLI arguments.")
-    for flag in _FORBIDDEN_FLAGS:
-        if flag in args:
-            raise ValueError(f"SuperQode does not invoke vendor CLIs with {flag}.")
+    flag = _forbidden_flag(args, _FORBIDDEN_FLAGS)
+    if flag:
+        raise ValueError(f"SuperQode does not invoke vendor CLIs with {flag}.")
+    if vendor == "codex":
+        override = _codex_config_override(args)
+        if override:
+            raise ValueError(
+                f"SuperQode does not pass Codex config overrides ({override}) to management "
+                "actions. Edit config.toml with the Codex policy editor instead."
+            )
     return args
 
 
 def _require_binary(name: str, hint: str) -> str:
-    binary = shutil.which(name)
+    resolvers = {"grok": grok_binary, "agy": agy_binary}
+    binary = resolvers[name]() if name in resolvers else shutil.which(name)
     if not binary:
         raise ValueError(hint)
     return binary
@@ -612,7 +656,12 @@ def parse_grok_sessions_list(output: str) -> list[dict[str, str]]:
             or line.startswith("---")
         ):
             continue
-        parts = line.split(None, 4)
+        # Columns are padded with runs of spaces, so split on two or more to
+        # keep values that contain a single space (such as "date time")
+        # together. Fall back to plain whitespace for single-spaced output.
+        parts = [part for part in re.split(r"\s{2,}", line, maxsplit=4) if part]
+        if len(parts) < 2:
+            parts = line.split(None, 4)
         if len(parts) < 2:
             continue
         session_id = parts[0]
@@ -646,7 +695,7 @@ async def run_codex_action(
     binary = codex_binary()
     if not binary:
         raise ValueError("Install Codex CLI and run `codex login`.")
-    args = _validate_args(arguments)
+    args = _validate_args(arguments, vendor="codex")
     cat = str(category or "").strip().lower()
     act = str(action or "").strip().lower()
 

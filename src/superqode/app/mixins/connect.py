@@ -35,6 +35,7 @@ from superqode.app.widgets import (
 from superqode.app.recipes import PromptCompletionCandidate
 from superqode.app.session_state import get_session
 from superqode.providers.harness_catalog import HarnessAuthSpec
+from superqode.runtime.cli_binaries import agy_binary
 
 _CONNECT_LOG = logging.getLogger("superqode.connect")
 
@@ -3142,7 +3143,7 @@ class ConnectMixin:
             self.run_worker(self._resolve_codex_active_model(log), exclusive=False)
 
     def _show_antigravity_connect(self, log) -> None:
-        agy_path = shutil.which("agy")
+        agy_path = agy_binary()
         command = self._antigravity_command_line()
         status_style = THEME["success"] if agy_path else THEME["warning"]
         t = Text()

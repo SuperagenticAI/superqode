@@ -298,13 +298,13 @@ async def probe_route(
         finally:
             await runtime.aclose()
     if route.get("runtime") == "antigravity-cli":
-        import shutil
         from superqode.runtime.antigravity_cli import discover_antigravity_slash_commands
+        from superqode.runtime.cli_binaries import agy_binary
         from superqode.runtime.antigravity_status import parse_agy_models, probe_antigravity_cli
         from superqode.vendor_command_help import antigravity_efforts, antigravity_modes
         from .connection_controls import cli_output, runtime_settings
 
-        binary = shutil.which("agy")
+        binary = agy_binary()
         if not binary:
             raise ValueError("Install Antigravity CLI: https://antigravity.google/docs/cli-install")
         output = await cli_output(root, [binary, "models"], route.get("subscription_vendor"))

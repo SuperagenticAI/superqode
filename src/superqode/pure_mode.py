@@ -1063,7 +1063,7 @@ class PureMode:
             summary = str(event.data.get("summary") or "")
             label = f"Artifact: {title}" + (f" ({path})" if path else "")
             if summary:
-                label = f"{label} — {summary}"
+                label = f"{label}: {summary}"
             if self.on_thinking:
                 result = self.on_thinking(label)
                 if inspect.isawaitable(result):
@@ -1077,10 +1077,11 @@ class PureMode:
             parts = [f"[{kind}] {title}"]
             if state:
                 parts.append(f"({state.lower()})")
+            text = " ".join(parts)
             if detail:
-                parts.append(f"— {detail}")
+                text = f"{text}: {detail}"
             if self.on_thinking:
-                result = self.on_thinking(" ".join(parts))
+                result = self.on_thinking(text)
                 if inspect.isawaitable(result):
                     asyncio.create_task(result)
             return ""

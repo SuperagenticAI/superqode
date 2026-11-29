@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
+import shutil  # noqa: F401 (tests patch module.shutil.which)
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -21,6 +21,7 @@ from .errors import RuntimeNotInstalledError
 
 from superqode.herdr import child_env
 from superqode.vendor_command_help import antigravity_model_for_effort
+from superqode.runtime.cli_binaries import agy_binary
 
 _MINIMUM_VERSION = MINIMUM_ANTIGRAVITY_CLI_VERSION
 _STREAM_JSON_VERSION = (1, 5, 0)
@@ -396,7 +397,7 @@ class AntigravityCLIRuntime:
         if config is None:
             raise ValueError("AntigravityCLIRuntime requires 'config'")
         self.config = config
-        self._agy = shutil.which("agy")
+        self._agy = agy_binary()
         if not self._agy:
             raise RuntimeNotInstalledError(
                 "Antigravity CLI was not found. Install it from "
@@ -1093,7 +1094,7 @@ class AntigravityCLIRuntime:
         if not paths:
             return prompt
         lines = "\n".join(f"- {path}" for path in paths)
-        return f"{prompt}\n\n[Attached images — inspect with view_file if needed:\n{lines}\n]"
+        return f"{prompt}\n\n[Attached images (inspect with view_file if needed):\n{lines}\n]"
 
     async def run_harness_events(
         self, prompt: str, *, images: Any = None

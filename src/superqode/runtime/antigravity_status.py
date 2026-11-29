@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
-import shutil
+import shutil  # noqa: F401 (tests patch module.shutil.which)
 import subprocess
 import time
 from dataclasses import dataclass
+from superqode.runtime.cli_binaries import agy_binary
 
 MINIMUM_ANTIGRAVITY_CLI_VERSION = (1, 1, 1)
 
@@ -98,7 +99,7 @@ def probe_antigravity_cli(*, timeout: float = 3.0, refresh: bool = False) -> Ant
 
 
 def _probe_antigravity_cli(*, timeout: float) -> AntigravityCLIStatus:
-    binary = shutil.which("agy")
+    binary = agy_binary()
     if not binary:
         return AntigravityCLIStatus(
             binary=None,
