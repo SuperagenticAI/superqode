@@ -16,6 +16,8 @@ struct PromptEditor: NSViewRepresentable {
   var focusRequest = 0
   /// Increment to release keyboard focus if the editor holds it.
   var blurRequest = 0
+  /// Increment to focus this editor and invoke macOS Dictation.
+  var dictationRequest = 0
   /// Prose is set in the system font for comfortable reading while writing.
   var fontSize: CGFloat = 15
   let submit: () -> Void
@@ -24,16 +26,21 @@ struct PromptEditor: NSViewRepresentable {
     var interactionEnabled = true
     private var focusGeneration = 0
     func cancelPendingFocus() { focusGeneration += 1 }
-    func requestKeyboardFocus() {
+    func requestKeyboardFocus(startDictation: Bool = false) {
       focusGeneration += 1
       let generation = focusGeneration
       DispatchQueue.main.async { [weak self] in
         guard let self, self.focusGeneration == generation, self.interactionEnabled,
           self.isEditable, !self.isHiddenOrHasHiddenAncestor,
-          let window = self.window, window.firstResponder !== self,
-          window.attachedSheet == nil else { return }
-        if let current = window.firstResponder as? NSTextView, current.isEditable { return }
-        window.makeFirstResponder(self)
+          let window = self.window, window.attachedSheet == nil else { return }
+        if window.firstResponder !== self {
+          if !startDictation, let current = window.firstResponder as? NSTextView, current.isEditable { return }
+          guard window.makeFirstResponder(self) else { return }
+        }
+        if startDictation, window.isKeyWindow, window.firstResponder === self {
+          // Route the same AppKit action as Edit > Start Dictation.
+          NSApp.sendAction(NSSelectorFromString("startDictation:"), to: nil, from: self)
+        }
       }
     }
     var submit: () -> Void = {}
@@ -82,12 +89,14 @@ struct PromptEditor: NSViewRepresentable {
     var parent: PromptEditor
     var appliedFocusRequest = 0
     var appliedBlurRequest = 0
+    var appliedDictationRequest = 0
     /// Set when the editor held focus as it became read-only, so focus returns afterwards.
     var restoreFocusWhenEditable = false
     init(_ parent: PromptEditor) {
       self.parent = parent
       appliedFocusRequest = parent.focusRequest
       appliedBlurRequest = parent.blurRequest
+      appliedDictationRequest = parent.dictationRequest
     }
     func textDidChange(_ notification: Notification) {
       guard let editor = notification.object as? NSTextView else { return }
@@ -162,6 +171,10 @@ struct PromptEditor: NSViewRepresentable {
       coordinator.restoreFocusWhenEditable = false
       coordinator.appliedBlurRequest = blurRequest
       if editor.window?.firstResponder === editor { editor.window?.makeFirstResponder(nil) }
+    }
+    if dictationRequest != coordinator.appliedDictationRequest {
+      coordinator.appliedDictationRequest = dictationRequest
+      if enabled { editor.requestKeyboardFocus(startDictation: true) }
     }
   }
   /// AppKit focus for the text view itself, deferred until it is in a window.

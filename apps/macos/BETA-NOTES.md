@@ -1,4 +1,16 @@
-# SuperQode for macOS public beta 0.7.1
+# SuperQode for macOS public beta 0.7.2
+
+Version 0.7.2 (build 70) bundles Python engine 2.36.1.
+
+- ACP agents have Ask, Auto-edit, and Full in the prompt box. Full allows edits and commands for that conversation without a prompt. Destructive commands still ask. An open approval can allow the rest of the conversation.
+- A follow-up stays in the open conversation instead of blanking the transcript.
+- A file edit in a reply shows once as a colored diff, with a break around the tool call.
+- A shell line packed into one string starts as a program and arguments.
+- The prompt box can start macOS Dictation, and the thread list can be hidden.
+- Grok usage shows plan limits, or the latest session usage when plan limits are absent.
+- An ACP agent must pass Check connection before it can be used. The app looks for Grok CLI and Antigravity CLI in their usual install directories.
+
+## 0.7.1 (build 69)
 
 Version 0.7.1 (build 69) bundles Python engine 2.36.1.
 

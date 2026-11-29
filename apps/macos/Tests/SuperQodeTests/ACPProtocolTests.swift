@@ -68,6 +68,86 @@ final class ACPProtocolTests: XCTestCase {
     XCTAssertEqual(ACPProtocolPolicy.recorded(in: ["protocol_version": 2]), .automatic)
   }
 
+  func testSavedReplayDeltasAreExcludedFromTheTranscript() {
+    func event(_ name: String, text: String = "") -> [String: Any] {
+      ["type": "harness_event", "data": ["event": name, "payload": ["text": text]]]
+    }
+    let rows = conversationEvents([
+      event("delta", text: "Earlier answer"),
+      event("acp_session"),
+      event("delta", text: "Current answer"),
+    ], includeDetails: false)
+    let output = rows.filter { string($0, "type") == "output" }
+    XCTAssertEqual(output.compactMap { ($0["data"] as? [String: Any])?["text"] as? String },
+      ["Current answer"])
+  }
+
+  func testResponseCopyKeepsProgressAndFinalReplyInSeparateParagraphs() {
+    let events: [[String: Any]] = [
+      ["type": "harness_event", "data": ["event": "delta", "payload": ["text": "I’ll edit the file."]]],
+      ["type": "approval", "data": ["request_id": "edit"]],
+      ["type": "harness_event", "data": ["event": "delta", "payload": ["text": "`example.py`"]]],
+      ["type": "harness_event", "data": ["event": "delta", "payload": ["text": " now prints 15."]]],
+    ]
+    XCTAssertEqual(RunStats.responseText(events), "I’ll edit the file.\n\n`example.py` now prints 15.")
+  }
+
+  func testResponseCopyShowsTheFileEditBetweenTheProgressAndTheReply() {
+    let events: [[String: Any]] = [
+      ["type": "harness_event", "data": ["event": "acp_session"]],
+      ["type": "harness_event", "data": ["event": "delta", "payload": ["text": "The example calls multiply."]]],
+      ["type": "harness_event", "data": ["event": "tool_update", "payload": [
+        "toolCallId": "edit-1",
+        "content": [[
+          "type": "diff", "path": "/tmp/additional_program.py",
+          "oldText": "result = calculate_advanced(10, 5, 'multiply')",
+          "newText": "result = calculate_advanced(10, 5, 'add')",
+        ]],
+      ]]],
+      ["type": "harness_event", "data": ["event": "tool_update", "payload": [
+        "toolCallId": "edit-1", "status": "completed",
+        "content": [[
+          "type": "diff", "path": "/tmp/additional_program.py",
+          "oldText": "result = calculate_advanced(10, 5, 'multiply')",
+          "newText": "result = calculate_advanced(10, 5, 'add')",
+        ]],
+      ]]],
+      ["type": "harness_event", "data": ["event": "delta", "payload": ["text": "`additional_program.py` now calls `add`."]]],
+    ]
+    let text = RunStats.responseText(events)
+    XCTAssertTrue(text.hasPrefix("The example calls multiply.\n\n```diff\n"))
+    XCTAssertTrue(text.contains("- result = calculate_advanced(10, 5, 'multiply')"))
+    XCTAssertTrue(text.contains("+ result = calculate_advanced(10, 5, 'add')"))
+    XCTAssertTrue(text.hasSuffix("\n\n`additional_program.py` now calls `add`."))
+    XCTAssertEqual(text.components(separatedBy: "```diff").count, 2)
+  }
+
+  @MainActor func testOnlyPendingPermissionsAppearOutsideActivity() {
+    let suite = "ACPProtocolTests." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let app = workspace(defaults)
+    let approval = ["type": "approval", "data": ["request_id": "first"]] as [String: Any]
+    app.events = [approval]
+    app.detail = ["status": "needs_approval"]
+    XCTAssertEqual(app.pendingApprovalRequestID, "first")
+
+    app.detail = ["status": "running"]
+    XCTAssertNil(app.pendingApprovalRequestID)
+    app.events.append(["type": "answer", "data": ["text": "Final answer"]])
+    app.detail = ["status": "completed"]
+    XCTAssertNil(app.pendingApprovalRequestID)
+    let rows = conversationEvents(app.events, includeDetails: false)
+    XCTAssertEqual(rows.map { string($0, "type") }, ["output", "activity_group"])
+    let detail = rows.last?["data"] as? [String: Any]
+    let activity = detail?["events"] as? [[String: Any]]
+    XCTAssertEqual(activity?.map { string($0, "type") }, ["approval"])
+
+    app.events.append(["type": "approval", "data": ["request_id": "second"]])
+    app.detail = ["status": "needs_approval"]
+    XCTAssertEqual(app.pendingApprovalRequestID, "second")
+  }
+
   @MainActor func testForegroundIdleKeepsBackgroundSessionAndDraft() {
     let suite = "ACPProtocolTests." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!

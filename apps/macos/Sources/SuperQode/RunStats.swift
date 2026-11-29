@@ -120,20 +120,11 @@ struct RunStats: Equatable {
 
   /// Response text as recorded in events, matching the engine's history view.
   static func responseText(_ events: [[String: Any]]) -> String {
-    var text = ""
-    for event in events {
-      let data = event["data"] as? [String: Any] ?? [:]
-      switch string(event, "type") {
-      case "answer": text += string(data, "text")
-      case "harness_event":
-        if ["delta", "model_delta", "message.delta"].contains(string(data, "event")) {
-          let payload = data["payload"] as? [String: Any] ?? [:]
-          text += string(payload, "text", string(payload, "content"))
-        }
-      default: break
-      }
-    }
-    return text
+    displayEvents(events).compactMap { row in
+      guard row["coalesced"] as? Bool == true,
+        let data = row["data"] as? [String: Any] else { return nil }
+      return string(data, "text")
+    }.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n\n")
   }
 }
 

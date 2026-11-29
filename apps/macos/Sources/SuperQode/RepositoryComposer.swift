@@ -118,6 +118,22 @@ enum PermissionMemory {
   }
 }
 
+/// Prompt-box copy for an ACP agent. The same three modes as a native harness,
+/// applied to this conversation: Ask confirms, Auto-edit allows project file
+/// edits, and Full allows edits and commands. Destructive commands still ask.
+enum ACPPermissionCopy {
+  static func caption(_ mode: String) -> String {
+    switch mode {
+    case "auto-edit":
+      return "Auto-edit allows file edits in this project. Commands still ask."
+    case "full":
+      return "Full allows edits and commands in this conversation without a prompt. Destructive commands still ask. This app is not an OS sandbox."
+    default:
+      return "Ask confirms each edit and command."
+    }
+  }
+}
+
 enum RepositoryLayout {
   static let panels = [
     "Workspace", "Review", "Files", "Terminal", "Threads", "Tools",

@@ -13,6 +13,78 @@ final class ACPOnboardingTests: XCTestCase {
     XCTAssertFalse(verifiedACPConnection(route: ["digest": "current", "available": false], metadata: ["connected": true, "route_digest": "current"]))
   }
 
+  func testAlreadyActiveACPConnectionEnablesUseByDefaultUnlessPolicyOrErrorRequiresCheck() {
+    let route: [String: Any] = ["id": "acp:grok", "digest": "current", "available": true]
+    XCTAssertTrue(
+      acpConnectionAlreadyActive(
+        route: route,
+        metadata: [:],
+        policy: .automatic,
+        project: "proj-1",
+        activeHarness: "acp:grok",
+        disconnected: false,
+        routeStatus: ["state": "connected"],
+        activeProject: "proj-1"
+      )
+    )
+    // Changing protocol policy or recording a check error requires re-checking.
+    XCTAssertFalse(
+      acpConnectionAlreadyActive(
+        route: route,
+        metadata: ["connected": false, "last_check_error": "Protocol selection changed."],
+        policy: .v2,
+        project: "proj-1",
+        activeHarness: "acp:grok",
+        disconnected: false,
+        routeStatus: ["state": "check-required"],
+        activeProject: "proj-1"
+      )
+    )
+    // A disconnected or different harness does not bypass Check connection.
+    XCTAssertFalse(
+      acpConnectionAlreadyActive(
+        route: route,
+        metadata: [:],
+        policy: .automatic,
+        project: "proj-1",
+        activeHarness: "acp:codex",
+        disconnected: false,
+        routeStatus: ["state": "connected"],
+        activeProject: "proj-1"
+      )
+    )
+    XCTAssertFalse(
+      acpConnectionAlreadyActive(
+        route: route,
+        metadata: [:],
+        policy: .automatic,
+        project: "proj-1",
+        activeHarness: "acp:grok",
+        disconnected: true,
+        routeStatus: ["state": "connected"],
+        activeProject: "proj-1"
+      )
+    )
+  }
+
+  func testQuotaBadgeVendorRecognizesGrokCodexAndAntigravityRoutes() {
+    XCTAssertEqual(quotaBadgeVendor(harness: "acp:grok", provider: "", routes: []), "grok")
+    XCTAssertEqual(quotaBadgeVendor(harness: "grok", provider: "", routes: []), "grok")
+    XCTAssertEqual(quotaBadgeVendor(harness: "connection:grok", provider: "", routes: []), "grok")
+    XCTAssertEqual(quotaBadgeVendor(harness: "core", provider: "grok-cli", routes: []), "grok")
+    XCTAssertEqual(
+      quotaBadgeVendor(
+        harness: "acp:x.ai",
+        provider: "",
+        routes: [["id": "acp:x.ai", "agent_id": "grok-build", "name": "Grok Build"]]
+      ),
+      "grok"
+    )
+    XCTAssertEqual(quotaBadgeVendor(harness: "acp:codex", provider: "", routes: []), "codex")
+    XCTAssertEqual(quotaBadgeVendor(harness: "antigravity-acp", provider: "", routes: []), "antigravity")
+    XCTAssertEqual(quotaBadgeVendor(harness: "core", provider: "openai", routes: []), "")
+  }
+
   @MainActor func testTerminalExitCodesDistinguishSuccessfulAndFailedSignIn() async throws {
     let terminals = ProjectTerminals()
     for code: Int32 in [0, 7] {

@@ -10,6 +10,63 @@ func verifiedACPConnection(route: [String: Any], metadata: [String: Any], policy
     && (project == nil || string(metadata, "project_id") == project)
 }
 
+/// Detect when the selected ACP connection is already active and healthy in the
+/// current workspace, so the user does not have to re-run Check connection just
+/// to confirm or keep using it.
+func acpConnectionAlreadyActive(
+  route: [String: Any],
+  metadata: [String: Any],
+  policy: ACPProtocolPolicy,
+  project: String,
+  activeHarness: String,
+  disconnected: Bool,
+  routeStatus: [String: Any],
+  activeProject: String
+) -> Bool {
+  let id = string(route, "id")
+  guard route["available"] as? Bool == true,
+    !id.isEmpty,
+    !disconnected,
+    activeHarness == id,
+    activeProject == project,
+    string(metadata, "last_check_error").isEmpty
+  else { return false }
+  let state = string(routeStatus, "state")
+  if ["check-required", "connection-failed", "authentication-required", "check-cancelled"].contains(state) {
+    return false
+  }
+  if routeStatus["ready"] as? Bool == false { return false }
+  let recordedPolicy = string(metadata, "protocol_policy")
+  if !recordedPolicy.isEmpty && recordedPolicy != policy.rawValue { return false }
+  let recordedDigest = string(metadata, "route_digest")
+  let digest = string(route, "digest")
+  if !recordedDigest.isEmpty && !digest.isEmpty && recordedDigest != digest { return false }
+  return state == "connected" || metadata["connected"] as? Bool == true
+}
+
+func canUseACPConnection(
+  route: [String: Any],
+  metadata: [String: Any],
+  policy: ACPProtocolPolicy,
+  project: String,
+  activeHarness: String,
+  disconnected: Bool,
+  routeStatus: [String: Any],
+  activeProject: String
+) -> Bool {
+  verifiedACPConnection(route: route, metadata: metadata, policy: policy, project: project)
+    || acpConnectionAlreadyActive(
+      route: route,
+      metadata: metadata,
+      policy: policy,
+      project: project,
+      activeHarness: activeHarness,
+      disconnected: disconnected,
+      routeStatus: routeStatus,
+      activeProject: activeProject
+    )
+}
+
 struct ACPSetupView: View {
   @EnvironmentObject var app: Workspace
   let initialRoute: [String: Any]
@@ -34,6 +91,19 @@ struct ACPSetupView: View {
   private var identity: String { string(route, "id") }
   private var policy: ACPProtocolPolicy { app.acpPolicy(for: identity, project: project) }
   private var ready: Bool { verifiedACPConnection(route: route, metadata: metadata, policy: policy, project: project) }
+  private var alreadyActive: Bool {
+    acpConnectionAlreadyActive(
+      route: route,
+      metadata: metadata,
+      policy: policy,
+      project: project,
+      activeHarness: app.harness,
+      disconnected: app.connectionDisconnected,
+      routeStatus: app.routeStatus,
+      activeProject: app.projectID
+    )
+  }
+  private var canUseConnection: Bool { ready || alreadyActive }
   private var credentialGuidance: String {
     if !setupGuidance.isEmpty { return setupGuidance }
     if string(route, "agent_id") == "pydantic-coder" {
@@ -104,18 +174,87 @@ struct ACPSetupView: View {
           Text(string(route, "setup_note")).font(.callout).textSelection(.enabled).padding(.top, 8)
         }
       }
-      Button(ready ? "Check again" : "Check connection") { begin("probe") }
-        .disabled(route["available"] as? Bool != true || app.hasActiveWork(project: project) || app.busy)
-      Text("Starts the agent and checks that it can open a session.")
-        .font(.caption).foregroundStyle(.secondary)
-      if ready {
-        Label(string(route, "agent_id") == "amp" ? "Adapter ready" : "ACP session ready",
-          systemImage: "checkmark.circle").font(.callout)
-        Text("Account and model access unverified").font(.caption).foregroundStyle(.secondary)
-      } else if !string(metadata, "message").isEmpty {
-        Label(string(metadata, "message"), systemImage: "person.crop.circle.badge.questionmark")
-          .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+      let available = route["available"] as? Bool == true
+      let checkDisabled = !available || app.hasActiveWork(project: project) || app.busy
+      let useDisabled = !available || !canUseConnection || app.active || app.busy || app.projectID != project
+      VStack(alignment: .leading, spacing: 12) {
+        if canUseConnection {
+          HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(alreadyActive && !ready
+                ? "Active connection detected"
+                : (string(route, "agent_id") == "amp" ? "Adapter ready" : "ACP session ready"))
+                .font(.callout.weight(.semibold))
+              Text(alreadyActive && !ready
+                ? "This connection is already active in this project. You can use it right away or check it again."
+                : "Verified and ready to use. Account and model access are confirmed when you send a task.")
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }
+        } else if available {
+          HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "bolt.horizontal.circle.fill").foregroundStyle(Brand.orange).font(.body)
+            VStack(alignment: .leading, spacing: 3) {
+              Text("Step 1: Check connection before using").font(.callout.weight(.semibold))
+              Text("Press Check connection to verify this agent can start a session. Once verified, Use this connection will be enabled.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }
+          if !string(metadata, "message").isEmpty {
+            Label(string(metadata, "message"), systemImage: "person.crop.circle.badge.questionmark")
+              .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+          }
+        }
+        HStack(spacing: 12) {
+          if canUseConnection {
+            nativeButton("connect.use", action: { use(route, metadata) }, title: "Use this connection", highlighted: !useDisabled) {
+              Label("Use this connection", systemImage: "checkmark.circle.fill")
+            }
+            .disabled(useDisabled)
+            Button("Check again") { begin("probe") }
+              .disabled(checkDisabled)
+              .accessibilityIdentifier("connect.acp.check")
+          } else {
+            Button {
+              begin("probe")
+            } label: {
+              Label("Check connection", systemImage: "bolt.horizontal.circle")
+            }
+            .buttonStyle(BrandButtonStyle())
+            .disabled(checkDisabled)
+            .accessibilityIdentifier("connect.acp.check")
+            nativeButton("connect.use", action: { use(route, metadata) }, title: "Use this connection") {
+              Text("Use this connection")
+            }
+            .disabled(useDisabled)
+            .help("Press Check connection first to verify this agent before using it.")
+            if available {
+              Text("Check connection first")
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }
+        }
       }
+      .padding(14)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(
+        canUseConnection
+          ? Color.green.opacity(0.08)
+          : (available ? Brand.orange.opacity(0.08) : Color.qPanel),
+        in: RoundedRectangle(cornerRadius: 10)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 10)
+          .strokeBorder(
+            canUseConnection
+              ? Color.green.opacity(0.35)
+              : (available ? Brand.orange.opacity(0.45) : Color.primary.opacity(0.12)),
+            lineWidth: 1
+          )
+          .allowsHitTesting(false)
+      )
       ForEach(metadata["auth_methods"] as? [[String: Any]] ?? [], id: \.projectRowID) { method in
         let manualFastAgent = string(route, "agent_id") == "fast-agent"
           && string(method, "id") == "fast-agent-ai-secrets"
@@ -141,9 +280,6 @@ struct ACPSetupView: View {
         }.disabled(route["available"] as? Bool != true || app.anyActive || app.busy)
       }
       if !failure.isEmpty { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
-      nativeButton("connect.use", action: { use(route, metadata) }, title: "Use this connection") {
-        Text("Use this connection")
-      }.disabled(route["available"] as? Bool != true || !ready || app.active || app.busy || app.projectID != project)
     }
     .task(id: identity) { metadata = app.connectionMetadata[identity] ?? [:]; await loadInstall() }
     .onChange(of: policy) { _, _ in metadata = app.connectionMetadata[identity] ?? [:] }

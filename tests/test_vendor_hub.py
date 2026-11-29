@@ -70,6 +70,95 @@ def test_summarize_grok_inspect_payload_and_sessions_parser():
     assert parsed[0]["summary"] == "ACPv2 plan"
 
 
+def test_grok_quota_summarizes_json_plan_limits_and_session_usage_fallback():
+    plan_summary = vhub.summarize_grok_inspect_payload(
+        {"grokVersion": "1.0.92", "channel": "stable"},
+        models_data={"default": "grok-4.6", "models": ["grok-4.6", "grok-4.7"]},
+        plan_usage={
+            "plan": "SuperGrok",
+            "rateLimits": {
+                "primary": {
+                    "usedPercent": 20,
+                    "windowDurationMins": 300,
+                    "resetsAt": 4_102_444_800,
+                },
+                "secondary": {
+                    "usedPercent": 55,
+                    "windowDurationMins": 10080,
+                    "resetsAt": 4_102_444_800,
+                },
+            },
+        },
+    )
+    assert "Grok 5h 80%" in plan_summary["compact"]
+    assert "wk 45%" in plan_summary["compact"]
+    assert "Plan: SuperGrok" in plan_summary["response"]
+    assert "80% remaining (20% used)" in plan_summary["response"]
+
+    session_summary = vhub.summarize_grok_inspect_payload(
+        {"grokVersion": "1.0.92", "channel": "stable"},
+        models_data={"default": "grok-4.6", "models": ["grok-4.6"]},
+        session_usage={
+            "sessionId": "01a2247e-4144-7463-8ee2-f66d16ab5701",
+            "session": {
+                "inputTokens": 6_064_392,
+                "outputTokens": 46_649,
+                "cachedReadTokens": 5_688_064,
+                "reasoningTokens": 29_278,
+                "totalTokens": 6_111_041,
+                "modelCalls": 59,
+                "turnCount": 1,
+                "primaryModelId": "grok-4.7-build",
+            },
+        },
+    )
+    assert session_summary["compact"] == "Grok · grok-4.6 · 6.1M tok"
+    assert "Latest session (01a2247e): 6.1M tokens" in session_summary["response"]
+    assert "59 calls · 1 turn · grok-4.7-build" in session_summary["response"]
+
+
+@pytest.mark.asyncio
+async def test_fetch_grok_quota_falls_back_to_latest_session_usage(tmp_path, monkeypatch):
+    import json as _json
+
+    monkeypatch.setattr(vhub, "grok_binary", lambda: "/usr/bin/grok")
+
+    async def fake_cli_output(root, argv, *, vendor="", timeout=0, include_stderr=False):
+        args = argv[1:]
+        if args == ["inspect", "--json"]:
+            return _json.dumps({"grokVersion": "1.0.92", "channel": "stable", "skills": []})
+        if args == ["models"]:
+            return "Default model: grok-4.6\nAvailable models:\n  grok-4.6\n"
+        if args in (["usage", "--json"], ["usage"]):
+            raise ValueError("`grok usage` can't show your plan's usage here yet.")
+        if args == ["sessions", "list"]:
+            return (
+                "SESSION ID                            CREATED     UPDATED     SOURCE      SUMMARY\n"
+                "01a2247e-4144-7463-8ee2-f66d16ab5701  2026-11-28  2026-11-29  local       Review\n"
+            )
+        if args == ["usage", "01a2247e-4144-7463-8ee2-f66d16ab5701"]:
+            return _json.dumps(
+                {
+                    "sessionId": "01a2247e-4144-7463-8ee2-f66d16ab5701",
+                    "session": {
+                        "totalTokens": 125_000,
+                        "inputTokens": 120_000,
+                        "outputTokens": 5_000,
+                        "modelCalls": 4,
+                        "turnCount": 2,
+                        "primaryModelId": "grok-4.6",
+                    },
+                }
+            )
+        raise AssertionError(f"Unexpected args: {args}")
+
+    monkeypatch.setattr(vhub, "cli_output", fake_cli_output)
+    result = await vhub.fetch_grok_quota(tmp_path)
+    assert result["compact"] == "Grok · grok-4.6 · 125.0k tok"
+    assert "Latest session (01a2247e): 125.0k tokens" in result["response"]
+    assert "run /usage inside a Grok session" in result["response"]
+
+
 def test_discover_codex_and_grok_skills(tmp_path, monkeypatch):
     codex_home = tmp_path / "codex_home"
     (codex_home / "skills" / "my-codex-skill").mkdir(parents=True)

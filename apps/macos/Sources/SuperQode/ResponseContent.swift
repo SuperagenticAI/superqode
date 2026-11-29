@@ -138,6 +138,25 @@ func highlightedSource(_ code: String, language: String, dark: Bool, highContras
   let value = NSMutableAttributedString(string: code, attributes: [.foregroundColor: dark ? NSColor(srgbRed: 0.93, green: 0.95, blue: 0.98, alpha: 1) : NSColor.labelColor])
   guard !highContrast else { return AttributedString(value) }
   let name = language.lowercased().components(separatedBy: CharacterSet(charactersIn: " \t")).first ?? ""
+  if name == "diff" {
+    let red = dark ? NSColor(srgbRed: 1, green: 0.55, blue: 0.52, alpha: 1) : NSColor.systemRed
+    let green = dark ? NSColor(srgbRed: 0.62, green: 0.86, blue: 0.64, alpha: 1) : NSColor(srgbRed: 0.13, green: 0.38, blue: 0.19, alpha: 1)
+    let comment = dark ? NSColor(srgbRed: 0.65, green: 0.70, blue: 0.76, alpha: 1) : NSColor.secondaryLabelColor
+    let source = code as NSString
+    var index = 0
+    while index < source.length {
+      let range = source.lineRange(for: NSRange(location: index, length: 0))
+      let line = source.substring(with: range)
+      let color: NSColor? = line.hasPrefix("+") && !line.hasPrefix("+++") ? green
+        : line.hasPrefix("-") && !line.hasPrefix("---") ? red
+        : (line.hasPrefix("@@") || line.hasPrefix("---") || line.hasPrefix("+++")) ? comment : nil
+      if let color { value.addAttribute(.foregroundColor, value: color, range: range) }
+      let next = range.location + range.length
+      if next <= index { break }
+      index = next
+    }
+    return AttributedString(value)
+  }
   let supported = ["swift", "python", "py", "javascript", "js", "typescript", "ts", "tsx", "jsx", "json", "bash", "sh", "zsh", "shell", "ruby", "rb", "go", "rust", "rs", "java", "kotlin", "c", "cpp", "c++", "cs", "csharp", "sql", "yaml", "yml", "toml", "css", "html", "xml", "md", "mdx", "markdown"]
   // Untagged fences still receive conservative lexical colouring; explicit prose stays plain.
   guard name.isEmpty || supported.contains(name) else { return AttributedString(value) }

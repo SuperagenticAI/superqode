@@ -697,7 +697,9 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         permissionMode = "ask"
         return
       }
+      guard permissionMode != oldValue else { return }
       PermissionMemory.store(permissionMode, composerKey: composerKey, defaults: preferences)
+      pushACPSessionPermission()
     }
   }
   @Published var repositoryPanels: [String] = []
@@ -780,6 +782,9 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         restoreSessionDestination()
       }
       let turns = result["turns"] as? [[String: Any]] ?? []
+      // A follow-up already has the previous turns on screen. An empty page
+      // must not replace them, or the conversation disappears until the next load.
+      if !earlier && turns.isEmpty && !conversationHistory.isEmpty { return }
       conversationHistory = earlier ? turns + conversationHistory : turns
       earlierHistory = string(result, "earlier")
     } catch {
@@ -1580,7 +1585,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   }
   /// Mark threads unread when a run finishes or needs approval out of view.
   func noteUnreadThreads(_ alerts: [String: Any]) {
-    let viewing = NSApp.isActive && !showWelcome && WorkspaceNavigationGroup.usesCodingWorkspace(section)
+    let viewing = (NSApp?.isActive == true) && !showWelcome && WorkspaceNavigationGroup.usesCodingWorkspace(section)
     var next = unreadThreads
     if viewing { next.remove(selectedConversationID) }
     for item in alerts["items"] as? [[String: Any]] ?? [] {
@@ -1648,13 +1653,23 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     detailGeneration += 1
     restoreSelectedConnection = restoreConnection && !adoptPhone
     adoptPhoneConnection = adoptPhone
-    conversationHistory = []
-    earlierHistory = ""
-    loadingHistory = false
-    selectedJob = id
-    followConversationTip = openedConversationTip(id)
     let summary = projectJobs.first { string($0, "id") == id }
     let identity = conversationID ?? summary.map { string($0, "conversation_id", id) }
+    // A follow-up is a new turn in the conversation already on screen. Parking
+    // the visible turn keeps the transcript mounted while the new turn loads.
+    let continuingConversation = !id.isEmpty && id != selectedJob
+      && identity == composerConversationID && !composerConversationID.isEmpty
+      && !loadingConversationDraft
+    if continuingConversation {
+      retainVisibleTurn()
+      conversationHistory.removeAll { string($0, "id") == id }
+    } else {
+      conversationHistory = []
+      earlierHistory = ""
+      loadingHistory = false
+    }
+    selectedJob = id
+    followConversationTip = openedConversationTip(id)
     markThreadRead(identity ?? id)
     let wasLoadingDraft = loadingConversationDraft
     loadingConversationDraft = !id.isEmpty && identity == nil
@@ -1679,6 +1694,46 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
     if !id.isEmpty && connected { perform { await self.refreshDetail() } }
   }
+
+  /// Keep the turn that is on screen when a later turn in the same conversation opens.
+  private func retainVisibleTurn() {
+    let id = selectedJob
+    guard !id.isEmpty, !conversationHistory.contains(where: { string($0, "id") == id }) else { return }
+    let request = detail["request"] as? [String: Any] ?? [:]
+    let prompt = string(request, "prompt")
+    let response = RunStats.responseText(events)
+    guard !prompt.isEmpty || !response.isEmpty else { return }
+    var turn: [String: Any] = [
+      "id": id,
+      "prompt": prompt,
+      "response": response,
+      "harness": string(request, "harness", harness),
+      "status": string(detail, "status"),
+      "model": RunStats.model(request),
+    ]
+    if let started = detail["started_at"] ?? detail["created"] { turn["started_at"] = started }
+    if let finished = detail["finished_at"] { turn["finished_at"] = finished }
+    if let usage = (detail["result"] as? [String: Any])?["usage_summary"] { turn["usage"] = usage }
+    conversationHistory.append(turn)
+  }
+
+  /// Show the message that was just accepted before its run record arrives.
+  func stageFollowUpTurn(id: String, prompt: String) {
+    guard selectedJob == id, detail.isEmpty, !prompt.isEmpty else { return }
+    detail = [
+      "id": id,
+      "kind": "task",
+      "status": "running",
+      "project": projectID,
+      "request": [
+        "prompt": prompt,
+        "harness": harness,
+        "provider": provider,
+        "model": model,
+      ],
+    ]
+  }
+
   func refreshDetail() async {
     guard !selectedJob.isEmpty else { return }
     let id = selectedJob
@@ -2028,11 +2083,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       extra["reasoning_effort"] = effectiveNativeReasoningEffort
     }
     if isManaged {
-      extra["acp_options"] = [
-        "model": agentModel, "mode": agentMode, "config": acpConfigPayload,
-        "protocol_version": acpProtocolVersion,
-        "protocol_policy": acpProtocolPolicy.rawValue,
-      ]
+      extra["acp_options"] = sessionACPOptions(permission: submittedPermission)
     }
     if continueSession {
       extra["parent_id"] =
@@ -2093,7 +2144,11 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         return
       }
       self.selectJob(id, restoreConnection: false, conversationID: continueSession ? submittedConversation : id)
+      if continueSession { self.stageFollowUpTurn(id: id, prompt: submittedDraft) }
       await self.refreshDetail()
+      // The staged prompt keeps this from looking like the first load, so pull
+      // the settled earlier turns without clearing what is already on screen.
+      if continueSession && self.selectedJob == id { await self.loadConversationHistory() }
       await self.refreshJobs()
       self.savePreferences()
     }
@@ -2127,7 +2182,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       "context_files": contextFiles, "image_ids": imageAttachments.map { string($0, "id") },
       "context_window": contextWindow.isEmpty ? 0 : Int(contextWindow) ?? -1,
       "enable_summarization": summarizeContext,
-      "acp_options": ["model": agentModel, "mode": agentMode, "config": acpConfigPayload, "protocol_version": acpProtocolVersion, "protocol_policy": acpProtocolPolicy.rawValue],
+      "acp_options": sessionACPOptions(permission: permissionMode),
     ]
     if enforcesSessionControls { extra["permission_mode"] = permissionMode }
     if !isManaged, !effectiveNativeReasoningEffort.isEmpty {
@@ -2250,12 +2305,50 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       self.notice = "Steering instruction sent. Check the stream for runtime acknowledgement."
     }
   }
-  func approve(_ requestID: String, allow: Bool, always: Bool = false) {
+  /// Options sent with an ACP or managed task. `session_permission` is how an
+  /// ACP agent gets Ask, Auto-edit, or Full; the server rejects a top-level
+  /// `permission_mode` for agents that enforce their own policy.
+  func sessionACPOptions(permission: String) -> [String: Any] {
+    var options: [String: Any] = [
+      "model": agentModel, "mode": agentMode, "config": acpConfigPayload,
+      "protocol_version": acpProtocolVersion,
+      "protocol_policy": acpProtocolPolicy.rawValue,
+    ]
+    if isACP {
+      options["session_permission"] = permission
+      options["auto_edit_project_files"] = permission == "auto-edit" || permission == "full"
+    }
+    return options
+  }
+  /// Tell a live ACP turn about a picker change. The next tool in that turn
+  /// uses the new mode. A card that is already on screen stays until it is answered.
+  func pushACPSessionPermission() {
+    guard isACP else { return }
     let id = selectedJob
+    guard !id.isEmpty, string(detail, "id") == id else { return }
+    let status = string(detail, "status")
+    guard status == "running" || status == "needs_approval" else { return }
+    let conversation = string(detail, "conversation_id")
+    guard !conversation.isEmpty, conversation == composerConversationID else { return }
+    let mode = permissionMode
+    perform {
+      do {
+        _ = try await self.engine.call("jobs.session_permission", ["id": id, "mode": mode])
+      } catch {
+        let message = error.localizedDescription
+        if message.contains("not waiting") || message.contains("already stopped") { return }
+        throw error
+      }
+    }
+  }
+  func approve(_ requestID: String, allow: Bool, always: Bool = false, conversation: Bool = false) {
+    let id = selectedJob
+    let scope = conversation ? "conversation" : (always ? "always" : "once")
+    if conversation && allow && permissionMode != "full" { permissionMode = "full" }
     perform {
       _ = try await self.engine.call(
         "jobs.approve",
-        ["id": id, "request_id": requestID, "allow": allow, "scope": always ? "always" : "once"])
+        ["id": id, "request_id": requestID, "allow": allow, "scope": scope])
       await self.refreshDetail()
     }
   }
@@ -2600,10 +2693,10 @@ private func jobStamp(_ row: [String: Any]) -> Double {
           ["type": "future_event"],
           ["type": "output", "data": ["text": "command stdout"]],
         ], includeDetails: false)
-      guard visible.map({ string($0, "type") }) == ["approval", "error", "activity_group"],
+      guard visible.map({ string($0, "type") }) == ["error", "activity_group"],
         let activity = (visible.last?["data"] as? [String: Any])?["events"] as? [[String: Any]],
-        activity.count == 5
-      else { throw EngineError(message: "Conversation activity grouping lost events or hid an approval/error") }
+        activity.count == 6, activity.contains(where: { string($0, "type") == "approval" })
+      else { throw EngineError(message: "Conversation activity grouping lost events or showed permission history inline") }
       let coloured = NSAttributedString(highlightedSource("def greet():\n    return 'hello' # note", language: "python", dark: true, highContrast: false))
       var syntaxColours = Set<String>()
       coloured.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: coloured.length)) { value, _, _ in

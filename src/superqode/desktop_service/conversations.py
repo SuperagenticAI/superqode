@@ -188,6 +188,40 @@ def lineage(service, identity):
     return list(reversed(nodes))
 
 
+def edit_diff_markdown(payload) -> str:
+    """A fenced diff for one completed ACP edit, bounded so a huge rewrite stays readable."""
+    content = payload.get("content")
+    items = content if isinstance(content, list) else [content] if isinstance(content, dict) else []
+    blocks = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("type") != "diff":
+            continue
+        old = item.get("oldText")
+        new = item.get("newText")
+        if not isinstance(old, str) or not isinstance(new, str) or old == new:
+            continue
+        path = str(item.get("path") or "file")
+        name = path.rsplit("/", 1)[-1] or path
+        body = "\n".join(
+            [f"--- {name}", f"+++ {name}"]
+            + [f"- {line}" for line in old.splitlines()]
+            + [f"+ {line}" for line in new.splitlines()]
+        )
+        if len(body) > 4_000:
+            body = body[:4_000].rstrip() + "\n…"
+        fence = "```"
+        while fence in body:
+            fence += "`"
+        blocks.append(f"{fence}diff\n{body}\n{fence}")
+    return "\n\n".join(blocks)
+
+
+def _append_paragraph(parts: list[str], text: str) -> None:
+    if parts and not "".join(parts).endswith("\n\n"):
+        parts.append("\n\n")
+    parts.append(text)
+
+
 def visible_answer(events) -> str:
     """Join the text a person should see, once.
 
@@ -195,19 +229,50 @@ def visible_answer(events) -> str:
     DeepSeek 0.1.5 sends only the committed message, which has to count too.
     """
     parts: list[str] = []
-    for event in events:
+    # Older ACP workers recorded replay deltas before announcing the session.
+    acp_start = next(
+        (
+            i
+            for i, event in enumerate(events)
+            if (event.get("data") or {}).get("event") == "acp_session"
+        ),
+        -1,
+    )
+    paragraph_break = False
+    seen_edits: set[str] = set()
+    for index, event in enumerate(events):
         data = event.get("data") or {}
+        if acp_start >= 0 and event.get("type") == "approval":
+            paragraph_break = True
         if event.get("type") == "answer":
             parts.append(str(data.get("text") or ""))
             continue
         if event.get("type") != "harness_event":
             continue
         payload = data.get("payload") or {}
-        text = str(payload.get("text") or payload.get("content") or "")
+        raw_content = payload.get("content")
+        text = str(
+            payload.get("text") or (raw_content if isinstance(raw_content, str) else "") or ""
+        )
         name = data.get("event")
+        if name == "delta" and index < acp_start:
+            continue
+        if name == "tool_update" and (acp_start < 0 or index >= acp_start):
+            diff = edit_diff_markdown(payload)
+            tool_id = str(payload.get("toolCallId") or payload.get("tool_call_id") or diff)
+            if diff and tool_id not in seen_edits:
+                seen_edits.add(tool_id)
+                _append_paragraph(parts, diff)
+                paragraph_break = True
+        elif acp_start >= 0 and index >= acp_start and name in {"tool_call", "tool_update"}:
+            paragraph_break = True
         if name == "acp_message":
             parts = [str(payload.get("text") or "")]
         elif name in {"delta", "model_delta", "message.delta"}:
+            if name == "delta" and text and paragraph_break:
+                if parts and not "".join(parts).endswith("\n\n"):
+                    parts.append("\n\n")
+                paragraph_break = False
             parts.append(text)
         elif name == "message" and text:
             joined = "".join(parts)

@@ -172,6 +172,14 @@ final class RepositoryComposerTests: XCTestCase {
     XCTAssertEqual(moved.dropped, ["notes.txt", "/tmp/outside", "../escape"])
   }
 
+  func testACPPermissionCopyNamesTheThreeConversationModes() {
+    XCTAssertTrue(ACPPermissionCopy.caption("ask").contains("Ask confirms"))
+    XCTAssertTrue(ACPPermissionCopy.caption("auto-edit").contains("Commands still ask"))
+    XCTAssertTrue(ACPPermissionCopy.caption("full").contains("without a prompt"))
+    XCTAssertTrue(ACPPermissionCopy.caption("full").contains("Destructive commands still ask"))
+    XCTAssertEqual(ACPPermissionCopy.caption("anything-else"), ACPPermissionCopy.caption("ask"))
+  }
+
   func testPermissionMemoryStaysAskUntilAConversationChoosesOtherwise() {
     let suite = "superqode.permission.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!

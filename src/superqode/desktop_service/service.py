@@ -2028,12 +2028,15 @@ class DesktopService:
                 process = self.processes.get(job_id)
                 if not process or not process.stdin:
                     raise ValueError("Run is no longer active")
+                scope = str(params.get("scope") or "once")
+                if scope not in {"once", "always", "conversation"}:
+                    scope = "once"
                 process.stdin.write(
                     json.dumps(
                         {
                             "request_id": params["request_id"],
                             "allow": params.get("allow") is True,
-                            "scope": "always" if params.get("scope") == "always" else "once",
+                            "scope": scope,
                         }
                     )
                     + "\n"
@@ -2042,6 +2045,23 @@ class DesktopService:
                 self.pending.pop(job_id, None)
                 self._status(job_id, "running")
                 return {"ok": True}
+        if method == "jobs.session_permission":
+            with self.lock:
+                mode = str(params.get("mode") or "")
+                if mode not in {"ask", "auto-edit", "full"}:
+                    raise ValueError("Choose Ask, Auto-edit, or Full")
+                job_id = params.get("id")
+                row = self._all("SELECT status FROM jobs WHERE id=?", (job_id,))
+                if not row or row[0]["status"] not in {"running", "needs_approval"}:
+                    raise ValueError("This conversation is not waiting on a running agent")
+                process = self.processes.get(job_id)
+                if not process or not process.stdin:
+                    raise ValueError("The run has already stopped")
+                process.stdin.write(
+                    json.dumps({"operation": "session_permission", "mode": mode}) + "\n"
+                )
+                process.stdin.flush()
+                return {"ok": True, "mode": mode}
         if method == "tools.catalog":
             from .tools import command_catalog
 

@@ -95,7 +95,7 @@ import UserNotifications
           BetaGuideView()
         }
     }
-    .defaultSize(width: 1440, height: 900)
+    .defaultSize(width: 1560, height: 960)
     .windowStyle(.hiddenTitleBar)
     .commands {
       WorkspaceWindowCommands(delegate: delegate)
@@ -350,9 +350,9 @@ struct RootView: View {
       } label: {
         Image(systemName: "folder")
       }.help("Reveal project in Finder").disabled(app.project.isEmpty)
-    }.padding(.horizontal, 14).padding(.vertical, 7).modifier(NavigationGlass()).padding(
-      .horizontal, 10
-    ).padding(.vertical, 4)
+    }.padding(.horizontal, 12).padding(.vertical, 6).modifier(NavigationGlass()).padding(
+      .horizontal, 8
+    ).padding(.vertical, 3)
   }
   @ViewBuilder private var footerBanners: some View {
     ExecutionRecoveryView()
@@ -395,8 +395,8 @@ struct RootView: View {
             GettingStartedView(draftStore: app.draftStore)
           } else {
             GeometryReader { geometry in
-              let panelWidth = max(0, geometry.size.width - 20)
-              let panelHeight = max(0, geometry.size.height - 10)
+              let panelWidth = max(0, geometry.size.width - 16)
+              let panelHeight = max(0, geometry.size.height - 8)
               ZStack(alignment: .topLeading) {
                 if !app.projectID.isEmpty {
                   let codingVisible = WorkspaceNavigationGroup.usesCodingWorkspace(app.section)
@@ -408,7 +408,7 @@ struct RootView: View {
                       .background(Color.qPanel)
                       .clipShape(RoundedRectangle(cornerRadius: 12))
                       .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
-                      .padding(.horizontal, 10).padding(.bottom, 10)
+                      .padding(.horizontal, 8).padding(.bottom, 8)
                   }
                   .frame(width: geometry.size.width, height: geometry.size.height)
                   .opacity(codingVisible ? 1 : 0)
@@ -423,7 +423,7 @@ struct RootView: View {
                     .background(Color.qPanel)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
-                    .padding(.horizontal, 10).padding(.bottom, 10)
+                    .padding(.horizontal, 8).padding(.bottom, 8)
                     .opacity(app.section == "Harness Studio" ? 1 : 0)
                     .disabled(app.section != "Harness Studio")
                     .allowsHitTesting(app.section == "Harness Studio")
@@ -435,7 +435,7 @@ struct RootView: View {
                     .background(Color.qPanel)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
-                    .padding(.horizontal, 10).padding(.bottom, 10)
+                    .padding(.horizontal, 8).padding(.bottom, 8)
                     .opacity(app.section == "Models" ? 1 : 0)
                     .disabled(app.section != "Models")
                     .allowsHitTesting(app.section == "Models")
@@ -447,7 +447,7 @@ struct RootView: View {
                     .background(Color.qPanel)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
-                    .padding(.horizontal, 10).padding(.bottom, 10)
+                    .padding(.horizontal, 8).padding(.bottom, 8)
                     .opacity(app.section == "Tools" ? 1 : 0)
                     .disabled(app.section != "Tools")
                     .allowsHitTesting(app.section == "Tools")
@@ -462,7 +462,7 @@ struct RootView: View {
                     .background(Color.qPanel)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
-                    .padding(.horizontal, 10).padding(.bottom, 10)
+                    .padding(.horizontal, 8).padding(.bottom, 8)
                 }
               }.disabled(app.openingProject || app.restoringNavigation).frame(
                 width: geometry.size.width, height: geometry.size.height, alignment: .topLeading
@@ -578,9 +578,8 @@ struct CodingView: View {
           HStack { Label("Archived thread", systemImage: "archivebox"); Spacer(); Button("Restore thread") { app.restoreSelectedThread() } }
             .font(.caption).padding(10)
         }
-        if app.connected && string(app.detail, "status") == "needs_approval",
-          let approval = app.events.last(where: { string($0, "type") == "approval" }) {
-          EventRow(event: approval, embeddedResponse: true).padding(10)
+        if let approval = app.pendingApprovalData {
+          EventRow(event: ["type": "approval", "data": approval]).padding(10)
         }
         GeometryReader { pane in workbenchContent(size: pane.size) }
     }
@@ -642,9 +641,10 @@ struct CodingView: View {
       if let approval = app.pendingApprovalData {
         PendingApprovalBanner(data: approval)
           .padding(.horizontal, 18)
-          .padding(.bottom, 6)
+          .padding(.vertical, 6)
           .transition(.move(edge: .bottom).combined(with: .opacity))
       }
+      if !app.showsWorking { Divider() }
       CodingComposer(draftStore: app.draftStore, availableHeight: conversationHeight)
     }
     .frame(height: conversationHeight, alignment: .bottom)
@@ -705,14 +705,21 @@ struct CodingView: View {
         EventStream(
           suspended: !WorkspaceNavigationGroup.usesCodingWorkspace(app.section),
           covered: app.drawerExpanded
-        ).id(app.projectID + "\n" + app.selectedJob)
+        ).id(app.projectID + "\n" + app.selectedConversationID)
       }
     }
   }
   private var workbenchToolbar: some View {
     HStack(spacing: 12) {
       if !app.selectedJob.isEmpty {
-        if app.showsWorking { BrandActivityIndicator(status: app.activityStatus) }
+        if app.showsWorking {
+          BrandActivityIndicator(status: app.activityStatus)
+          AntigravityQuotaBadge()
+          Button(app.acpProtocolStatus.negotiated == 2 ? "Stop response" : "Stop",
+            systemImage: "stop.fill", action: app.cancel)
+            .buttonStyle(.borderless)
+            .help("Stop the current run")
+        }
         else {
           let shownStatus = app.turnAnswered ? "completed" : string(app.detail, "status")
           ThreadStatusIndicator(status: shownStatus)
@@ -865,6 +872,11 @@ struct PendingApprovalBanner: View {
             }
             .disabled(app.busy)
           }
+          Button("Allow for this conversation") {
+            app.approve(requestID, allow: true, conversation: true)
+          }
+          .disabled(app.busy)
+          .help("Allow this action, then edits and commands for the rest of this conversation. Destructive commands still ask.")
           Button {
             app.approve(requestID, allow: true)
           } label: {
@@ -962,11 +974,15 @@ struct CodingComposer: View {
   @State private var setupAfterCLI: String?
   @State private var isolatePlan: [String: Any]?
   @State private var requestedFiles = false
-  @State private var expandWhileWorking = false
+  @State private var showPrompt = false
+  @State private var replyFieldHovered = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   // Keyboard focus is driven through AppKit so the text view itself, not its
   // scroll container, becomes first responder.
   @State private var focusRequest = 0
   @State private var blurRequest = 0
+  @State private var dictationRequest = 0
+  @State private var editorFocused = false
   /// Height of the workbench column, used to cap the message box.
   var availableHeight: CGFloat = 800
   /// Height chosen with the drag handle. 0 means grow with the text.
@@ -977,10 +993,11 @@ struct CodingComposer: View {
   private static let minEditorHeight: CGFloat = lineHeight + 12
   /// Give the transcript generous breathing room and cap the editor cleanly.
   private var maxEditorHeight: CGFloat {
-    let transcriptReserve = min(520, availableHeight * 0.66)
-    return max(Self.minEditorHeight, min(132, availableHeight * 0.22, availableHeight - transcriptReserve - 108))
+    let transcriptReserve = min(560, availableHeight * 0.68)
+    return max(Self.minEditorHeight, min(96, availableHeight * 0.18, availableHeight - transcriptReserve - 100))
   }
   private var composerHeight: CGFloat {
+    if draftStore.text.isEmpty { return Self.minEditorHeight }
     if savedEditorHeight > 0 {
       return min(maxEditorHeight, max(Self.minEditorHeight, CGFloat(savedEditorHeight)))
     }
@@ -1041,7 +1058,9 @@ struct CodingComposer: View {
       app.scheduleDraftSave()
     }
     .onChange(of: app.selectedJob) { _, _ in
-      if WorkspaceNavigationGroup.usesCodingWorkspace(app.section) && !app.drawerExpanded { focusRequest += 1 }
+      showPrompt = false
+      if !composerCollapsed && WorkspaceNavigationGroup.usesCodingWorkspace(app.section)
+        && !app.drawerExpanded { focusRequest += 1 }
     }
     .onChange(of: WorkspaceNavigationGroup.usesCodingWorkspace(app.section)) { _, visible in
       if !visible {
@@ -1070,34 +1089,77 @@ struct CodingComposer: View {
     app.connected && app.connectionDisconnected && app.selectedJob.isEmpty
       && draftStore.text.isEmpty && app.imageAttachments.isEmpty && app.contextFiles.isEmpty
   }
-  /// Hide the prompt box while the agent is actively working so the conversation
-  /// gets maximum readable space; smoothly re-appears when the turn completes.
-  private var collapsedWhileWorking: Bool {
-    app.showsWorking && !expandWhileWorking
-      && draftStore.text.isEmpty && app.imageAttachments.isEmpty && app.contextFiles.isEmpty
+  private var hasDraft: Bool {
+    !draftStore.text.isEmpty || !app.imageAttachments.isEmpty || !app.contextFiles.isEmpty
+  }
+  private var showsReplyBar: Bool {
+    !app.showsWorking && !awaitingConnection && !showPrompt
+      && (!app.selectedJob.isEmpty || (app.busy && !hasDraft))
+  }
+  private var editorHiddenWhileWorking: Bool {
+    app.showsWorking && !(app.canSteer && showPrompt)
   }
   private var composerCollapsed: Bool {
-    awaitingConnection || collapsedWhileWorking
+    awaitingConnection || showsReplyBar || editorHiddenWhileWorking
+  }
+  private var showsComposerSurface: Bool {
+    !editorHiddenWhileWorking || app.canSteer
+  }
+  private var dictationButton: some View {
+    Button {
+      showPrompt = true
+      dictationRequest += 1
+    } label: {
+      Image(systemName: "mic").font(.system(size: 15)).frame(width: 28, height: 28)
+    }
+    .buttonStyle(.borderless)
+    .accessibilityLabel("Start macOS Dictation")
+    .help("Start macOS Dictation")
+    .disabled(app.detail["archived"] as? Bool == true)
   }
   private var composer: some View {
     VStack(alignment: .leading, spacing: composerCollapsed ? 0 : 8) {
       if !composerCollapsed { resizeHandle.padding(.top, -8).padding(.bottom, -4) }
-      if collapsedWhileWorking {
-        HStack(spacing: 10) {
-          ProgressView().controlSize(.small)
-          Text(app.activityStatus.isEmpty ? "Agent working…" : app.activityStatus.capitalized + "…")
-            .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-          AntigravityQuotaBadge()
-          Spacer(minLength: 0)
-          Button("Reply / /btw") {
-            withAnimation(.easeInOut(duration: 0.26)) {
-              expandWhileWorking = true
-              focusRequest += 1
-            }
+      if editorHiddenWhileWorking {
+        if app.canSteer {
+          Button("Steer run…") {
+            showPrompt = true
+            focusRequest += 1
           }.buttonStyle(.borderless).font(.caption)
-          Button(app.acpProtocolStatus.negotiated == 2 ? "Stop response" : "Stop", systemImage: "stop.fill", action: app.cancel)
-            .controlSize(.small)
-            .help("Stop the current run; wait for the agent to acknowledge cancellation")
+        }
+      } else if showsReplyBar {
+        HStack(spacing: 10) {
+          Button {
+            showPrompt = true
+            focusRequest += 1
+          } label: {
+            HStack(spacing: 10) {
+              Text("Continue conversation…")
+                .font(.system(size: 14))
+              Spacer(minLength: 0)
+              if hasDraft { Text("Draft").font(.caption) }
+              Image(systemName: "chevron.up")
+                .font(.system(size: 11, weight: .semibold))
+                .accessibilityHidden(true)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .background(Color.primary.opacity(replyFieldHovered ? 0.08 : 0.025),
+              in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+              RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(replyFieldHovered ? Color.qAccent.opacity(0.55) : Color.secondary.opacity(0.27))
+                .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .onHover { replyFieldHovered = $0 }
+          .disabled(app.detail["archived"] as? Bool == true)
+          .accessibilityIdentifier("composer.reply")
+          dictationButton
+          AntigravityQuotaBadge()
         }
         .transition(.opacity)
       } else {
@@ -1146,9 +1208,9 @@ struct CodingComposer: View {
         }
         AntigravityQuotaBadge()
         Spacer(minLength: 0)
-        if app.showsWorking && expandWhileWorking {
-          Button("Hide prompt") {
-            withAnimation(.easeInOut(duration: 0.24)) { expandWhileWorking = false }
+        if showPrompt {
+          Button("Hide prompt", systemImage: "chevron.down") {
+            showPrompt = false
           }.buttonStyle(.borderless).font(.caption)
         }
         if awaitingConnection {
@@ -1157,6 +1219,10 @@ struct CodingComposer: View {
       }
       }
       VStack(alignment: .leading, spacing: 6) {
+      let routeState = string(app.routeStatus, "state")
+      let showRouteNotice = app.checkingConnection
+        || app.routeStatus["ready"] as? Bool == false
+        || ["connection-failed", "check-required"].contains(routeState)
       if app.needsSavedProviderKey {
         HStack {
           Text("Use your saved API key to continue with this model.")
@@ -1170,13 +1236,13 @@ struct CodingComposer: View {
             }
           }.font(.caption).disabled(app.busy || app.active)
         }
-      } else if app.isManaged || app.routeStatus["ready"] as? Bool == false {
+      } else if showRouteNotice {
         HStack {
           if app.checkingConnection { ProgressView().controlSize(.small) }
           Text(string(app.routeStatus, "message", "The agent owns sign-in and model access."))
             .font(.caption).foregroundStyle(app.routeStatus["ready"] as? Bool == false ? Color.orange : Color.secondary)
             .lineLimit(2).textSelection(.enabled)
-          if ["connection-failed", "check-required"].contains(string(app.routeStatus, "state")) {
+          if ["connection-failed", "check-required"].contains(routeState) {
             Button("Check protocol") { app.perform { await app.checkManagedConnection() } }
               .font(.caption).disabled(app.hasActiveWork(project: app.projectID))
           }
@@ -1185,31 +1251,17 @@ struct CodingComposer: View {
           }
         }
       }
-      if app.isManaged {
-        if app.isACP {
-          HStack(spacing: 10) {
-            ACPProtocolMenu()
-            ACPProtocolStatusView(status: app.acpProtocolStatus)
-          }
-          ACPProtocolFallbackNotice().id(app.selectedJob + ":" + app.harness)
-          if app.acpForegroundIdle {
-            Text(app.acpBackgroundPending
-              ? "The response is finished. Background activity is still attached; use the activity panel to stop tasks or close the session."
-              : "The response is finished. Finalizing this turn…")
-              .font(.caption).foregroundStyle(.secondary)
-          }
-          if app.acpProtocolWillSwitch {
-            Text("The next message starts a new agent session. This conversation stays visible and its recent context is handed over.")
-              .font(.caption).foregroundStyle(.secondary)
-          }
+      if app.isACP {
+        ACPProtocolFallbackNotice().id(app.selectedJob + ":" + app.harness)
+        if app.acpForegroundIdle {
+          Text(app.acpBackgroundPending
+            ? "The response is finished. Background activity is still attached; use the activity panel to stop tasks or close the session."
+            : "The response is finished. Finalizing this turn…")
+            .font(.caption).foregroundStyle(.secondary)
         }
-        HStack(spacing: 12) {
-          if !app.agentModels.isEmpty {
-            AgentModelPicker().frame(maxWidth: 320, alignment: .leading)
-          } else if !app.checkingConnection {
-            Button("Load agent models") { app.perform { await app.checkManagedConnection() } }
-          }
-          AgentEffortPicker()
+        if app.acpProtocolWillSwitch {
+          Text("The next message starts a new agent session. This conversation stays visible and its recent context is handed over.")
+            .font(.caption).foregroundStyle(.secondary)
         }
       }
       PendingCommentsTray(store: app.pendingComments)
@@ -1221,17 +1273,23 @@ struct CodingComposer: View {
         onImagePaste: app.pasteImage,
         onInterceptReturn: app.acceptTopMentionIfNeeded,
         onRecallPrevious: app.recallLastPrompt,
-        onFocusChange: { app.composerHasFocus = $0 },
+        onFocusChange: { focused in
+          app.composerHasFocus = focused
+          // Focus can change while AppKit is applying a SwiftUI update.
+          DispatchQueue.main.async { editorFocused = focused }
+        },
         focusRequest: focusRequest,
-        blurRequest: blurRequest
+        blurRequest: blurRequest,
+        dictationRequest: dictationRequest
       ) { app.send(continueSession: continuesConversation) }
-        .frame(height: composerHeight).padding(8)
+        .frame(height: composerHeight).padding(.horizontal, 8).padding(.vertical, 3)
         .outlinedSurface(radius: 8)
         .onDrop(of: [.fileURL], isTargeted: nil) { app.consumeFileDrop($0) }
         .overlay(alignment: .topLeading) {
-          if app.draft.isEmpty {
-            Text(app.showsWorking ? "Draft your next message…" : continuesConversation ? "Ask a follow-up or describe the next change…" : "Describe the change you want to make…")
-              .font(.system(size: 15)).foregroundStyle(.secondary).padding(13).allowsHitTesting(false)
+          if draftStore.text.isEmpty && !editorFocused {
+            Text(app.showsWorking ? "Enter a steering instruction…" : continuesConversation ? "Ask a follow-up or describe the next change…" : "Describe the change you want to make…")
+              .font(.system(size: 15)).foregroundStyle(.secondary)
+              .padding(.horizontal, 13).padding(.top, 8).allowsHitTesting(false)
           }
         }
         .accessibilityLabel("Message your coding agent")
@@ -1245,11 +1303,32 @@ struct CodingComposer: View {
         Text("Full runs writes and shell without a prompt. Network still asks. This app is not an OS sandbox.")
           .font(.caption).foregroundStyle(.orange)
       }
+      if app.isACP {
+        Text(ACPPermissionCopy.caption(app.permissionMode))
+          .font(.caption)
+          .foregroundStyle(app.permissionMode == "full" ? Color.orange : Color.secondary)
+      }
       if app.connected && !app.connectionDisconnected && !route.isEmpty && !app.isManaged && !app.enforcesSessionControls && app.interactionMode != "chat" {
         Text("This harness runs its own tools and permissions. SuperQode Ask and Plan do not apply.")
           .font(.caption).foregroundStyle(.secondary)
       }
       HStack(spacing: 12) {
+        if app.isACP {
+          HStack(spacing: 4) {
+            Image(systemName: "lock.shield")
+              .font(.system(size: 12))
+              .foregroundStyle(.secondary)
+            Picker("Permissions", selection: $app.permissionMode) {
+              Text("Ask").tag("ask")
+              Text("Auto-edit").tag("auto-edit")
+              Text("Full").tag("full")
+            }
+            .pickerStyle(.menu).labelsHidden().fixedSize()
+            .disabled(app.busy)
+            .accessibilityLabel("Permissions")
+          }
+          .help(ACPPermissionCopy.caption(app.permissionMode))
+        }
         if !app.isManaged {
           Picker("Mode", selection: $app.interactionMode) {
             Text("Code").tag("code")
@@ -1316,10 +1395,7 @@ struct CodingComposer: View {
         if app.canSteer {
           Button("Steer run", action: app.steerDraft).disabled(app.draft.isEmpty)
         }
-        if app.showsWorking {
-          Button(app.acpProtocolStatus.negotiated == 2 ? "Stop response" : "Stop", systemImage: "stop.fill", action: app.cancel)
-            .help("Stop the current run; wait for the agent to acknowledge cancellation")
-        }
+        dictationButton
         Button {
           app.send(continueSession: continuesConversation)
         } label: {
@@ -1336,14 +1412,12 @@ struct CodingComposer: View {
       .disabled(composerCollapsed).allowsHitTesting(!composerCollapsed)
       .accessibilityHidden(composerCollapsed)
     }
-    .animation(.easeInOut(duration: 0.30), value: composerCollapsed)
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: composerCollapsed)
     .onChange(of: composerCollapsed) { _, collapsed in
       if collapsed { blurRequest += 1 }
     }
-    .onChange(of: app.showsWorking) { _, working in
-      if !working {
-        withAnimation(.easeOut(duration: 0.34)) { expandWhileWorking = false }
-      }
+    .onChange(of: app.showsWorking) { _, _ in
+      showPrompt = false
     }
     .onAppear {
       if !app.enforcesSessionControls && app.interactionMode == "plan" { app.interactionMode = "code" }
@@ -1351,10 +1425,14 @@ struct CodingComposer: View {
     .onChange(of: app.enforcesSessionControls) { _, enforced in
       if !enforced && app.interactionMode == "plan" { app.interactionMode = "code" }
     }
-    .padding(.horizontal, 12).padding(.vertical, composerCollapsed ? 8 : 7).brandSurface()
-    // Same generous readable column as the conversation, centred in wide windows.
-    .frame(maxWidth: 1260).frame(maxWidth: .infinity)
-    .padding(.horizontal, 14).padding(.bottom, 6).padding(.top, 2)
+    .padding(.horizontal, 12).padding(.vertical, showsComposerSurface ? 5 : 0)
+    .background {
+      if !editorHiddenWhileWorking { Color.clear.brandSurface() }
+    }
+    // Same generous readable column as the conversation, centred in wide windows,
+    // with clear breathing room separating the prompt area from the output surface above.
+    .frame(maxWidth: 1440).frame(maxWidth: .infinity)
+    .padding(.horizontal, 14).padding(.vertical, showsComposerSurface ? 4 : 0)
     .sheet(isPresented: $showCLIControls, onDismiss: {
       if let page = setupAfterCLI { setupAfterCLI = nil; app.openConnections(page) }
     }) {
@@ -1373,7 +1451,22 @@ struct CodingComposer: View {
       let identity = string(app.connectionMetadata[app.harness] ?? [:], "identity")
       if !identity.isEmpty { PrivateAccountDetails(identity: identity).id(app.harness) }
       if app.isManaged {
-        AgentControlsView()
+        HStack(spacing: 10) {
+          if !app.agentModels.isEmpty {
+            AgentModelPicker().frame(maxWidth: 320, alignment: .leading)
+          } else if !app.checkingConnection {
+            Button("Load agent models") { app.perform { await app.checkManagedConnection() } }
+              .font(.caption).disabled(app.active)
+          }
+          AgentEffortPicker()
+        }
+        if app.isACP {
+          HStack(spacing: 10) {
+            ACPProtocolMenu()
+            ACPProtocolStatusView(status: app.acpProtocolStatus)
+          }
+        }
+        AgentControlsView(showModelAndEffort: false)
         Text("The selected agent owns sign-in, models and tools. Its supported settings appear after the first connection.")
           .font(.caption).foregroundStyle(.secondary)
       } else if !app.isManaged {
@@ -1518,10 +1611,38 @@ struct CodingComposer: View {
   }
 }
 
+/// A fenced diff for one ACP edit. Repeated updates of the same tool stay one block.
+func editDiffMarkdown(_ payload: [String: Any]) -> String {
+  let content = payload["content"] as? [[String: Any]]
+    ?? (payload["content"] as? [String: Any]).map { [$0] }
+    ?? []
+  var blocks: [String] = []
+  for item in content where string(item, "type") == "diff" {
+    let old = item["oldText"] as? String
+    let new = item["newText"] as? String
+    guard let old, let new, old != new else { continue }
+    let path = string(item, "path", "file")
+    let name = (path as NSString).lastPathComponent
+    func lines(_ text: String, _ prefix: String) -> [String] {
+      if text.isEmpty { return [] }
+      var rows = text.components(separatedBy: "\n")
+      if text.hasSuffix("\n") { rows.removeLast() }
+      return rows.map { prefix + $0 }
+    }
+    var body = (["--- " + name, "+++ " + name] + lines(old, "- ") + lines(new, "+ ")).joined(separator: "\n")
+    if body.count > 4_000 { body = String(body.prefix(4_000)).trimmingCharacters(in: .whitespacesAndNewlines) + "\n…" }
+    var fence = "```"
+    while body.contains(fence) { fence += "`" }
+    blocks.append(fence + "diff\n" + body + "\n" + fence)
+  }
+  return blocks.joined(separator: "\n\n")
+}
+
 /// Coalesce consecutive model deltas for readable paragraphs while retaining raw evidence.
 func displayEvents(_ events: [[String: Any]]) -> [[String: Any]] {
   var rows: [[String: Any]] = []
   var parts: [String] = []
+  var seenEdits = Set<String>()
   func flush() {
     guard !parts.isEmpty else { return }
     rows.append(["type": "output", "data": ["text": parts.joined()], "coalesced": true])
@@ -1530,6 +1651,10 @@ func displayEvents(_ events: [[String: Any]]) -> [[String: Any]] {
   let lastSnapshot = events.lastIndex { event in
     string(event["data"] as? [String: Any] ?? [:], "event") == "acp_message"
   }
+  // Older ACP workers recorded replay deltas before announcing the session.
+  let acpStart = events.firstIndex { event in
+    string(event["data"] as? [String: Any] ?? [:], "event") == "acp_session"
+  } ?? 0
   let lastACP = events.lastIndex { event in
     string(event["data"] as? [String: Any] ?? [:], "event") == "acp_update"
   }
@@ -1537,6 +1662,7 @@ func displayEvents(_ events: [[String: Any]]) -> [[String: Any]] {
     let data = event["data"] as? [String: Any] ?? [:]
     let payload = data["payload"] as? [String: Any] ?? [:]
     let name = string(data, "event")
+    if name == "delta" && index < acpStart { continue }
     if name == "acp_message" && index != lastSnapshot { continue }
     if name == "acp_update" {
       if index == lastACP {
@@ -1566,6 +1692,15 @@ func displayEvents(_ events: [[String: Any]]) -> [[String: Any]] {
         parts.append(text)
       }
     } else {
+      if index >= acpStart && (name == "tool_update" || name == "tool_call_update") {
+        let diff = editDiffMarkdown(payload)
+        let toolID = string(payload, "toolCallId", string(payload, "tool_call_id", diff))
+        if !diff.isEmpty, seenEdits.insert(toolID).inserted {
+          flush()
+          parts = [diff]
+          flush()
+        }
+      }
       flush()
       rows.append(event)
     }
@@ -1573,8 +1708,8 @@ func displayEvents(_ events: [[String: Any]]) -> [[String: Any]] {
   flush()
   return rows
 }
-/// Keep approvals, tool work, errors and unknown events visible. Routine engine
-/// bookkeeping stays available through Activity details and full evidence export.
+/// Show answers and errors inline. Keep permission history and other run events
+/// in Activity details and the evidence export.
 func conversationEvents(_ events: [[String: Any]], includeDetails: Bool) -> [[String: Any]] {
   let rows = displayEvents(events)
   guard !includeDetails else { return rows }
@@ -1584,7 +1719,7 @@ func conversationEvents(_ events: [[String: Any]], includeDetails: Bool) -> [[St
     let type = string(row, "type")
     let data = row["data"] as? [String: Any] ?? [:]
     let name = string(data, "event")
-    if ["approval", "error"].contains(type)
+    if type == "error"
       || (type == "output" && row["coalesced"] as? Bool == true)
       || (type == "harness_event" && ["error", "failure", "failed"].contains(name)) {
       visible.append(row)
@@ -1700,7 +1835,7 @@ struct EventStream: View {
           }.font(.caption)
         }
         Button("Export…", action: app.exportEvidence).font(.caption)
-      }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 2)
+      }.padding(.horizontal, 16).padding(.vertical, 4)
       if !app.activityLoadError.isEmpty {
         HStack {
           Label("Couldn’t load run activity.", systemImage: "exclamationmark.triangle")
@@ -1797,10 +1932,10 @@ struct EventStream: View {
                 Text("Inspect agent activity or export the recorded evidence. This is not a verification result.").font(.caption).foregroundStyle(.secondary)
               }.padding(16)
             }
-            Color.clear.frame(height: 1).id("bottom")
-          }.scrollTargetLayout().padding(.horizontal, 20).padding(.vertical, 14)
+            Color.clear.frame(height: 16).id("bottom")
+          }.scrollTargetLayout().padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 12)
             // Generous readable column, centred in wide windows.
-            .frame(maxWidth: 1260, alignment: .leading).frame(maxWidth: .infinity)
+            .frame(maxWidth: 1440, alignment: .leading).frame(maxWidth: .infinity)
         }.scrollPosition(id: $visibleAnchor, anchor: follow && app.active ? .bottom : .top)
         .environmentObject(turnChanges)
         .environment(\.turnChangesWorkspace, app)
@@ -1816,6 +1951,20 @@ struct EventStream: View {
           follow = saved.follow
           pendingAnchor = saved.anchor
           initialized = true
+          restorePosition(proxy)
+        }
+        .onChange(of: app.selectedJob) { _, job in
+          // The stream stays mounted across turns in one conversation. Retarget
+          // its saved place so the new turn follows without rebuilding history.
+          guard initialized, savedJob != job else { return }
+          savePosition()
+          savedJob = job
+          savedProject = app.projectID
+          restorePages = 0
+          positionNotice = ""
+          let saved = app.transcriptPosition(for: job)
+          follow = saved.follow
+          pendingAnchor = saved.anchor
           restorePosition(proxy)
         }
         .onChange(of: availableAnchors) { _, _ in restorePosition(proxy) }
@@ -1861,8 +2010,8 @@ struct EventStream: View {
               .id(app.selectedJob)
           }
         }
-        .frame(maxWidth: 1080).frame(maxWidth: .infinity)
-        .padding(.horizontal, 14).padding(.vertical, 4)
+        .frame(maxWidth: 1440).frame(maxWidth: .infinity)
+        .padding(.horizontal, 14).padding(.vertical, 6)
       }
     }
     .background(TurnChangesSheets(store: turnChanges))
@@ -1943,10 +2092,7 @@ struct EventRow: View {
               "This request preview is truncated. Deny it if you need complete details before allowing the action."
             ).font(.caption).foregroundStyle(.orange)
           }
-          if string(app.detail, "status") == "needs_approval",
-            let latest = app.events.last(where: { string($0, "type") == "approval" }),
-            (latest["sequence"] as? Int) == (event["sequence"] as? Int)
-          {
+          if app.pendingApprovalRequestID == string(data, "request_id") {
             HStack {
               Button { app.approve(string(data, "request_id"), allow: false) } label: {
                 HStack(spacing: 4) { Text("Deny"); KeycapPill(text: "⎋") }
@@ -1955,6 +2101,10 @@ struct EventRow: View {
                 HStack(spacing: 5) { Text("Allow once"); KeycapPill(text: "⏎") }
               }
                 .buttonStyle(BrandButtonStyle())
+              Button("Allow for this conversation") {
+                app.approve(string(data, "request_id"), allow: true, conversation: true)
+              }
+              .help("Allow this action, then edits and commands for the rest of this conversation. Destructive commands still ask.")
               if (data["options"] as? [[String: Any]] ?? []).contains(where: {
                 string($0, "kind") == "allow_always"
               }) {
@@ -1969,7 +2119,7 @@ struct EventRow: View {
                   app.approve(string(data, "request_id"), allow: false, always: true)
                 }
               }
-            }
+            }.disabled(app.busy)
           }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(
           Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))

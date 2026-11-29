@@ -313,7 +313,8 @@ final class EngineFrames {
     paths += inherited.components(separatedBy: ":").filter { !$0.isEmpty }
     paths += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
     paths += [
-      ".local/bin", ".opencode/bin", ".bun/bin", ".volta/bin", ".asdf/shims",
+      ".local/bin", ".grok/bin", ".gemini/antigravity-cli/bin", ".opencode/bin",
+      ".bun/bin", ".volta/bin", ".asdf/shims",
       ".local/share/mise/shims", ".local/share/fnm/aliases/default/bin",
     ].map {
       home.appendingPathComponent($0).path

@@ -96,7 +96,29 @@ struct SidebarView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 14) {
-        BrandWordmark().padding(.top, 8)
+        HStack(alignment: .center, spacing: 8) {
+          BrandWordmark()
+          Spacer(minLength: 4)
+          Button(action: app.toggleThreadsSidebar) {
+            HStack(spacing: 4) {
+              Image(systemName: "sidebar.left").font(.system(size: 11, weight: .semibold))
+              Text("Hide").font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(
+              RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                .allowsHitTesting(false)
+            )
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .help("Hide threads sidebar (⌃⌘S) for more workspace")
+          .accessibilityLabel("Hide threads sidebar")
+          .accessibilityIdentifier("sidebar.hide")
+        }.padding(.top, 8)
         if app.project.isEmpty {
           Button(action: app.chooseProject) {
             Label("Open project", systemImage: "folder")
@@ -312,26 +334,50 @@ struct ThreadSidebarRow: View {
   }
 }
 
-/// Header button that shows or hides the threads column. While hidden, a dot
-/// keeps approvals, unread updates and running agents noticeable.
+/// Header button that shows or hides the threads column. Clearly labeled and
+/// highlighted so users can collapse or restore the sidebar at a glance.
 struct ThreadsSidebarToggle: View {
   @EnvironmentObject var app: Workspace
   var body: some View {
-    let attention = app.threadsSidebarCollapsed ? app.threadsAttention : .none
+    let collapsed = app.threadsSidebarCollapsed
+    let attention = collapsed ? app.threadsAttention : .none
     Button(action: app.toggleThreadsSidebar) {
-      Image(systemName: "sidebar.left")
-        .overlay(alignment: .topTrailing) {
-          if attention != .none {
-            Circle().fill(color(attention)).frame(width: 7, height: 7)
-              .overlay(Circle().stroke(Color.qPanel, lineWidth: 1))
-              .offset(x: 4, y: -3)
+      HStack(spacing: 5) {
+        Image(systemName: "sidebar.left")
+          .font(.system(size: 11.5, weight: .semibold))
+          .overlay(alignment: .topTrailing) {
+            if attention != .none {
+              Circle().fill(color(attention)).frame(width: 7, height: 7)
+                .overlay(Circle().stroke(Color.qPanel, lineWidth: 1))
+                .offset(x: 4, y: -3)
+            }
           }
-        }
+        Text(collapsed ? "Show threads" : "Hide threads")
+          .font(.system(size: 11.5, weight: .semibold))
+          .lineLimit(1)
+      }
+      .foregroundStyle(collapsed ? Color.qAccent : Color.primary)
+      .padding(.horizontal, 9).padding(.vertical, 4)
+      .background(
+        collapsed ? Color.qAccent.opacity(0.13) : Color.primary.opacity(0.07),
+        in: RoundedRectangle(cornerRadius: 7)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 7)
+          .strokeBorder(
+            collapsed ? Color.qAccent.opacity(0.45) : Color.primary.opacity(0.18),
+            lineWidth: 1
+          )
+          .allowsHitTesting(false)
+      )
+      .contentShape(Rectangle())
     }
-    .help((app.threadsSidebarCollapsed ? "Show Threads (⌃⌘S)" : "Hide Threads (⌃⌘S)")
+    .buttonStyle(.plain)
+    .help((collapsed ? "Show Threads sidebar (⌃⌘S)" : "Hide Threads sidebar (⌃⌘S)")
       + (attention == .none ? "" : "\n" + attention.label))
-    .accessibilityLabel(app.threadsSidebarCollapsed ? "Show threads" : "Hide threads")
+    .accessibilityLabel(collapsed ? "Show threads" : "Hide threads")
     .accessibilityValue(attention.label)
+    .accessibilityIdentifier("toolbar.toggleThreadsSidebar")
   }
   private func color(_ attention: ThreadsAttention) -> Color {
     switch attention {

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **macOS public beta 0.7.2 (build 70)** bundling Python engine 2.36.1.
+  - ACP prompt-box permissions: Ask, Auto-edit, and Full for the conversation. Full allows project edits, commands, and other agent permission requests. Destructive commands still ask. Allow for this conversation approves the current action and selects Full.
+  - macOS Dictation in the prompt box, a hideable thread sidebar, and Grok usage that reads plan limits or falls back to the latest session usage.
+  - ACP connect requires a successful connection check before Use this connection. The app searches the usual Grok CLI and Antigravity CLI install directories, and the Grok CLI uses the Grok mark.
+
+### Fixed
+
+- A follow-up in the open conversation keeps the transcript on screen.
+- ACP replies keep a paragraph break around tool calls and show each file edit once as a diff.
+- An ACP terminal command sent as one packed string runs as an executable plus arguments.
+- The approval bar stays hidden unless the engine is connected and the latest events are loaded.
+
 ## [2.36.1] - 2026-11-29
 
 ### Added

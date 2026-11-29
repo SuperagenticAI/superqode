@@ -483,11 +483,167 @@ async def fetch_codex_quota(root: Path) -> dict[str, Any]:
         await runtime.aclose()
 
 
+def _format_compact_tokens(count: Any) -> str:
+    if not isinstance(count, (int, float)) or count < 0:
+        return ""
+    value = int(count)
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.1f}M"
+    if value >= 1_000:
+        return f"{value / 1_000:.1f}k"
+    return str(value)
+
+
+def _format_reset_value(raw: Any) -> str:
+    if isinstance(raw, (int, float)):
+        return _format_epoch_countdown(raw)
+    if isinstance(raw, str) and raw.strip():
+        text = raw.strip()
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return _format_epoch_countdown(dt.timestamp())
+        except ValueError:
+            return text
+    return ""
+
+
+def summarize_grok_plan_usage_json(payload: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Extract compact pill parts and readable detail lines from ``grok usage --json``."""
+    if not isinstance(payload, dict) or not payload:
+        return [], []
+    # Session usage JSON has a top-level ``session`` object with token counts, not plan limits.
+    if isinstance(payload.get("session"), dict) and "sessionId" in payload:
+        return [], []
+
+    compact_parts: list[str] = []
+    lines: list[str] = []
+    plan_name = str(
+        payload.get("plan") or payload.get("planType") or payload.get("tier") or ""
+    ).strip()
+    if plan_name:
+        lines.append(f"Plan: {plan_name}")
+
+    container = payload.get("rateLimits") or payload.get("rate_limits") or payload
+    entries: list[tuple[str, dict[str, Any]]] = []
+    for list_key in ("windows", "limits", "buckets"):
+        raw_list = container.get(list_key) if isinstance(container, dict) else None
+        if isinstance(raw_list, list):
+            for idx, item in enumerate(raw_list):
+                if isinstance(item, dict):
+                    label = str(
+                        item.get("label")
+                        or item.get("name")
+                        or item.get("window")
+                        or item.get("id")
+                        or f"limit-{idx + 1}"
+                    )
+                    entries.append((label, item))
+    if not entries and isinstance(container, dict):
+        for key, fallback in (
+            ("primary", "5h"),
+            ("secondary", "wk"),
+            ("daily", "24h"),
+            ("weekly", "wk"),
+        ):
+            window = container.get(key)
+            if isinstance(window, dict):
+                label = _window_label(
+                    window.get("windowDurationMins") or window.get("window_duration_mins"),
+                    str(window.get("label") or window.get("window") or fallback),
+                )
+                entries.append((label, window))
+
+    for label, window in entries:
+        remaining_pct: int | None = None
+        used_pct: int | None = None
+        if isinstance(window.get("remainingPercent"), (int, float)):
+            remaining_pct = max(0, min(100, int(round(float(window["remainingPercent"])))))
+            used_pct = 100 - remaining_pct
+        elif isinstance(window.get("remaining_percent"), (int, float)):
+            remaining_pct = max(0, min(100, int(round(float(window["remaining_percent"])))))
+            used_pct = 100 - remaining_pct
+        elif isinstance(window.get("remainingFraction"), (int, float)):
+            remaining_pct = max(0, min(100, int(round(float(window["remainingFraction"]) * 100))))
+            used_pct = 100 - remaining_pct
+        elif isinstance(window.get("remaining_fraction"), (int, float)):
+            remaining_pct = max(0, min(100, int(round(float(window["remaining_fraction"]) * 100))))
+            used_pct = 100 - remaining_pct
+        elif isinstance(window.get("usedPercent"), (int, float)):
+            used_pct = max(0, min(100, int(round(float(window["usedPercent"])))))
+            remaining_pct = 100 - used_pct
+        elif isinstance(window.get("used_percent"), (int, float)):
+            used_pct = max(0, min(100, int(round(float(window["used_percent"])))))
+            remaining_pct = 100 - used_pct
+
+        if remaining_pct is None:
+            continue
+        countdown = _format_reset_value(
+            window.get("resetsAt")
+            or window.get("resets_at")
+            or window.get("resetTime")
+            or window.get("reset_time")
+        )
+        suffix = f" ({countdown})" if countdown and not compact_parts else ""
+        compact_parts.append(f"{label} {remaining_pct}%{suffix}")
+        reset_detail = f" · resets in {countdown}" if countdown else ""
+        lines.append(f"  {label}: {remaining_pct}% remaining ({used_pct}% used){reset_detail}")
+
+    return compact_parts, lines
+
+
+def summarize_grok_session_usage(payload: dict[str, Any]) -> tuple[str, list[str]]:
+    """Format persisted session token usage returned by ``grok usage <session_id>``."""
+    if not isinstance(payload, dict):
+        return "", []
+    session = payload.get("session")
+    if not isinstance(session, dict):
+        return "", []
+    total = session.get("totalTokens")
+    if not isinstance(total, (int, float)) or total <= 0:
+        return "", []
+
+    session_id = str(payload.get("sessionId") or "").strip()
+    short_id = session_id[:8] if session_id else "latest"
+    total_label = _format_compact_tokens(total)
+    parts: list[str] = []
+    if isinstance(session.get("inputTokens"), (int, float)):
+        parts.append(f"{_format_compact_tokens(session['inputTokens'])} in")
+    if (
+        isinstance(session.get("cachedReadTokens"), (int, float))
+        and session["cachedReadTokens"] > 0
+    ):
+        parts.append(f"{_format_compact_tokens(session['cachedReadTokens'])} cached")
+    if isinstance(session.get("outputTokens"), (int, float)):
+        parts.append(f"{_format_compact_tokens(session['outputTokens'])} out")
+    if isinstance(session.get("reasoningTokens"), (int, float)) and session["reasoningTokens"] > 0:
+        parts.append(f"{_format_compact_tokens(session['reasoningTokens'])} reasoning")
+
+    meta: list[str] = []
+    if isinstance(session.get("modelCalls"), (int, float)) and session["modelCalls"] > 0:
+        calls = int(session["modelCalls"])
+        meta.append(f"{calls} call" + ("s" if calls != 1 else ""))
+    if isinstance(session.get("turnCount"), (int, float)) and session["turnCount"] > 0:
+        turns = int(session["turnCount"])
+        meta.append(f"{turns} turn" + ("s" if turns != 1 else ""))
+    primary_model = str(session.get("primaryModelId") or "").strip()
+    if primary_model:
+        meta.append(primary_model)
+
+    breakdown = f" ({' · '.join(parts)})" if parts else ""
+    meta_suffix = f" · {' · '.join(meta)}" if meta else ""
+    lines = [f"Latest session ({short_id}): {total_label} tokens{breakdown}{meta_suffix}"]
+    return f"{total_label} tok", lines
+
+
 def summarize_grok_inspect_payload(
     inspect_data: dict[str, Any],
     *,
     models_data: dict[str, Any] | None = None,
     usage_text: str = "",
+    plan_usage: dict[str, Any] | None = None,
+    session_usage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a compact UI pill summary and detail text for Grok CLI."""
     version = str(inspect_data.get("grokVersion") or "").strip()
@@ -500,14 +656,25 @@ def summarize_grok_inspect_payload(
         inspect_data.get("permissions") if isinstance(inspect_data.get("permissions"), dict) else {}
     )
 
-    compact_parts = ["Grok"]
-    if default_model:
-        compact_parts.append(default_model)
-    if version:
-        compact_parts.append(f"v{version}")
-    compact = " · ".join(compact_parts) if len(compact_parts) > 1 else "Grok"
+    plan_compact_parts, plan_lines = summarize_grok_plan_usage_json(plan_usage or {})
+    session_compact, session_lines = summarize_grok_session_usage(session_usage or {})
+
+    if plan_compact_parts:
+        compact = "Grok " + " · ".join(plan_compact_parts)
+    else:
+        compact_parts = ["Grok"]
+        if default_model:
+            compact_parts.append(default_model)
+        if session_compact:
+            compact_parts.append(session_compact)
+        elif version:
+            compact_parts.append(f"v{version}")
+        compact = " · ".join(compact_parts) if len(compact_parts) > 1 else "Grok"
 
     lines: list[str] = []
+    if plan_lines:
+        lines.extend(plan_lines)
+        lines.append("")
     if version:
         lines.append(f"Grok CLI: {version}" + (f" ({channel})" if channel else ""))
     if default_model:
@@ -520,11 +687,17 @@ def summarize_grok_inspect_payload(
     if inspect_data.get("projectRoot"):
         trusted = "trusted" if inspect_data.get("projectTrusted") else "untrusted"
         lines.append(f"Project: {inspect_data['projectRoot']} ({trusted})")
-    if usage_text and "can't show your plan's usage" not in usage_text.lower():
+    if session_lines:
         lines.append("")
-        lines.append(usage_text.strip())
-    else:
-        lines.append("Plan usage: run /usage inside a Grok session for live SuperGrok plan limits.")
+        lines.extend(session_lines)
+    if not plan_lines:
+        if usage_text and "can't show your plan's usage" not in usage_text.lower():
+            lines.append("")
+            lines.append(usage_text.strip())
+        else:
+            lines.append(
+                "Plan usage: run /usage inside a Grok session for live SuperGrok plan limits."
+            )
 
     return {
         "vendor": "grok",
@@ -532,12 +705,14 @@ def summarize_grok_inspect_payload(
         "version": version,
         "default_model": default_model,
         "skills_count": len(skills),
+        "plan_usage": plan_usage or {},
+        "session_usage": session_usage or {},
         "response": "\n".join(lines).strip(),
     }
 
 
 async def fetch_grok_quota(root: Path) -> dict[str, Any]:
-    """Fetch live Grok CLI version, models, skills, and usage summary."""
+    """Fetch live Grok CLI plan usage, latest session usage, models, skills, and status."""
     binary = grok_binary()
     if not binary:
         raise ValueError("Install Grok CLI: https://x.ai/cli")
@@ -561,14 +736,45 @@ async def fetch_grok_quota(root: Path) -> dict[str, Any]:
     except (ValueError, OSError):
         pass
 
+    plan_usage: dict[str, Any] = {}
     usage_text = ""
     try:
-        usage_text = await cli_output(root, [binary, "usage"], vendor="grok", timeout=8)
+        raw_usage_json = await cli_output(
+            root, [binary, "usage", "--json"], vendor="grok", timeout=8
+        )
+        parsed_usage = json.loads(raw_usage_json)
+        if isinstance(parsed_usage, dict):
+            plan_usage = parsed_usage
     except (ValueError, OSError):
-        pass
+        try:
+            usage_text = await cli_output(root, [binary, "usage"], vendor="grok", timeout=8)
+        except (ValueError, OSError):
+            pass
+
+    session_usage: dict[str, Any] = {}
+    if not summarize_grok_plan_usage_json(plan_usage)[0]:
+        try:
+            raw_sessions = await cli_output(
+                root, [binary, "sessions", "list"], vendor="grok", timeout=8
+            )
+            sessions = parse_grok_sessions_list(raw_sessions)
+            latest_id = sessions[0]["id"] if sessions else ""
+            if latest_id:
+                raw_session_usage = await cli_output(
+                    root, [binary, "usage", latest_id], vendor="grok", timeout=8
+                )
+                parsed_session = json.loads(raw_session_usage)
+                if isinstance(parsed_session, dict):
+                    session_usage = parsed_session
+        except (ValueError, OSError):
+            pass
 
     return summarize_grok_inspect_payload(
-        inspect_data, models_data=models_data, usage_text=usage_text
+        inspect_data,
+        models_data=models_data,
+        usage_text=usage_text,
+        plan_usage=plan_usage,
+        session_usage=session_usage,
     )
 
 

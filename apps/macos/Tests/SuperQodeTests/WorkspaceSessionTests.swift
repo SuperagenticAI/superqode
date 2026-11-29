@@ -282,6 +282,47 @@ final class WorkspaceSessionTests: XCTestCase {
     XCTAssertEqual(app.draft, "Unsent follow-up")
   }
 
+  @MainActor func testFollowUpKeepsTheOpenConversationOnScreen() {
+    let app = workspace()
+    app.selectJob("a")
+    app.draft = "Unsent note"
+    app.harness = "acp:grok"
+    app.earlierHistory = "older"
+    app.detail = [
+      "id": "a", "kind": "task", "status": "completed", "project": "project",
+      "started_at": 100,
+      "request": ["prompt": "First question", "harness": "acp:grok", "model": "grok"],
+    ]
+    app.events = [["type": "output", "data": ["text": "First answer"], "coalesced": true]]
+    app.conversationHistory = [["id": "older", "prompt": "Older", "response": "Before"]]
+    app.selectJob("brand-new", restoreConnection: false, conversationID: "root-a")
+
+    XCTAssertEqual(app.selectedJob, "brand-new")
+    XCTAssertEqual(app.composerConversationID, "root-a")
+    XCTAssertEqual(app.draft, "Unsent note")
+    XCTAssertEqual(app.harness, "acp:grok")
+    XCTAssertEqual(app.earlierHistory, "older")
+    XCTAssertEqual(app.conversationHistory.map { string($0, "id") }, ["older", "a"])
+    XCTAssertEqual(string(app.conversationHistory[1], "prompt"), "First question")
+    XCTAssertEqual(string(app.conversationHistory[1], "response"), "First answer")
+    XCTAssertTrue(app.events.isEmpty)
+    XCTAssertTrue(app.detail.isEmpty)
+    app.stageFollowUpTurn(id: "brand-new", prompt: "Do the next step")
+    let request = app.detail["request"] as? [String: Any] ?? [:]
+    XCTAssertEqual(string(request, "prompt"), "Do the next step")
+    XCTAssertEqual(string(app.detail, "status"), "running")
+    XCTAssertEqual(app.conversationHistory.map { string($0, "id") }, ["older", "a"])
+
+    app.selectJob("a", conversationID: "root-a")
+    XCTAssertEqual(app.conversationHistory.map { string($0, "id") }, ["older", "brand-new"])
+    XCTAssertFalse(app.conversationHistory.contains { string($0, "id") == "a" })
+
+    app.selectJob("b")
+    XCTAssertTrue(app.conversationHistory.isEmpty)
+    XCTAssertEqual(app.earlierHistory, "")
+    XCTAssertEqual(app.composerConversationID, "root-b")
+  }
+
   @MainActor func testExplicitThreadRestorationAndNewThreadStillReset() {
     let app = workspace()
     app.selectJob("a")

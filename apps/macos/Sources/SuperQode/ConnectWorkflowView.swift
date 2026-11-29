@@ -5,13 +5,10 @@ import SwiftUI
 /// The SwiftUI label remains visual; the native button owns the whole hit area.
 func nativeButton<Label: View>(
   _ identifier: String, action: @escaping () -> Void, padded: Bool = true, title: String? = nil,
+  highlighted: Bool = false,
   @ViewBuilder label: () -> Label
 ) -> some View {
-  label()
-    .padding(.horizontal, padded ? 10 : 0)
-    .padding(.vertical, padded ? 7 : 0)
-    .background(padded ? Color.qPanel : .clear, in: RoundedRectangle(cornerRadius: 6))
-    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(padded ? 0.2 : 0), lineWidth: 1).allowsHitTesting(false))
+  NativeButtonLabel(padded: padded, highlighted: highlighted, content: label())
     .overlay {
       NativeConnectionAction(identifier: identifier, title: title ?? [
         "connect.back": "Back", "connect.root": "All connections", "connect.close": "Close",
@@ -19,6 +16,51 @@ func nativeButton<Label: View>(
         "connect.models": "Local model or API key", "connect.use": "Use this connection",
       ][identifier] ?? identifier, action: action)
     }
+}
+
+private struct NativeButtonLabel<Label: View>: View {
+  @Environment(\.isEnabled) private var enabled
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.colorSchemeContrast) private var contrast
+  let padded: Bool
+  let highlighted: Bool
+  let content: Label
+
+  var body: some View {
+    let emphasize = highlighted && enabled
+    content
+      .font(emphasize ? .body.weight(.semibold) : nil)
+      .foregroundStyle(
+        !enabled
+          ? AnyShapeStyle(Color.secondary)
+          : emphasize
+            ? (contrast == .increased ? AnyShapeStyle(Color.primary) : AnyShapeStyle(Brand.textGradient(scheme)))
+            : AnyShapeStyle(Color.primary)
+      )
+      .padding(.horizontal, padded ? (emphasize ? 14 : 10) : 0)
+      .padding(.vertical, padded ? (emphasize ? 8 : 7) : 0)
+      .background(
+        !padded
+          ? AnyShapeStyle(Color.clear)
+          : emphasize
+            ? AnyShapeStyle(Color.qAccent.opacity(0.14))
+            : AnyShapeStyle(Color.qPanel),
+        in: RoundedRectangle(cornerRadius: 7)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 7)
+          .stroke(
+            !padded
+              ? Color.clear
+              : emphasize
+                ? Color.qAccent.opacity(0.65)
+                : Color.primary.opacity(enabled ? 0.2 : 0.1),
+            lineWidth: emphasize ? 1.5 : 1
+          )
+          .allowsHitTesting(false)
+      )
+      .opacity(enabled ? 1 : 0.6)
+  }
 }
 
 private struct NativeConnectionAction: NSViewRepresentable {
@@ -775,11 +817,14 @@ struct ConnectionView: View {
               string(route, "issue", "Install and sign in to this agent in Terminal, then reconnect.")
             ).textSelection(.enabled)
           }
+          let useEnabled = route["available"] as? Bool == true && selected["setup_ready"] as? Bool != false && !loading && !app.busy && !app.anyActive
           nativeButton("connect.use", action: {
             app.chooseConnection(route)
             dismiss()
-          }) { Text("Use this connection") }
-            .disabled(route["available"] as? Bool != true || selected["setup_ready"] as? Bool == false || loading || app.busy || app.anyActive)
+          }, highlighted: useEnabled) {
+            Label("Use this connection", systemImage: "checkmark.circle.fill")
+          }
+            .disabled(!useEnabled)
         } else {
           let issue = string(selected, "issue")
           Text(

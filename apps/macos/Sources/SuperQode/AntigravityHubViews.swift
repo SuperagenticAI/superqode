@@ -1,27 +1,41 @@
 import AppKit
 import SwiftUI
 
+/// Identify which vendor quota/usage lookup applies to the active connection.
+func quotaBadgeVendor(harness: String, provider: String, routes: [[String: Any]]) -> String {
+  let route = routes.first { string($0, "id") == harness } ?? [:]
+  let fields = [
+    harness,
+    string(route, "agent_id"),
+    string(route, "runtime"),
+    string(route, "subscription_vendor"),
+    string(route, "name"),
+    provider,
+  ].map { $0.lowercased() }
+  if fields.contains(where: { $0.contains("antigravity") }) { return "antigravity" }
+  if fields.contains(where: { $0.contains("codex") }) { return "codex" }
+  if fields.contains(where: { $0.contains("grok") || $0 == "x.ai" }) { return "grok" }
+  return ""
+}
+
 /// Compact live quota & status pill for Antigravity, Codex, and Grok (zero token cost).
 struct AntigravityQuotaBadge: View {
   @EnvironmentObject var app: Workspace
   @State private var compact = ""
   @State private var responseText = ""
+  @State private var errorText = ""
   @State private var loading = false
   @State private var showPopover = false
   @State private var loadedKey = ""
 
   private var vendor: String {
-    let lower = app.harness.lowercased()
-    if lower.contains("antigravity") { return "antigravity" }
-    if lower.contains("codex") { return "codex" }
-    if lower.contains("grok") { return "grok" }
-    return ""
+    quotaBadgeVendor(harness: app.harness, provider: app.provider, routes: app.harnesses)
   }
 
   private var title: String {
     switch vendor {
     case "codex": return "Codex Quota"
-    case "grok": return "Grok Status & Usage"
+    case "grok": return "Grok Usage & Limits"
     default: return "Antigravity Quota"
     }
   }
@@ -29,7 +43,7 @@ struct AntigravityQuotaBadge: View {
   private var defaultBadgeText: String {
     switch vendor {
     case "codex": return "Codex Quota"
-    case "grok": return "Grok"
+    case "grok": return "Grok Usage"
     default: return "Quota"
     }
   }
@@ -37,7 +51,7 @@ struct AntigravityQuotaBadge: View {
   private var helpText: String {
     switch vendor {
     case "codex": return "Live ChatGPT/Codex rate limits from `codex app-server`"
-    case "grok": return "Live Grok CLI version, model, skills, and usage summary"
+    case "grok": return "Live Grok usage, limits, model, and CLI status"
     default: return "Live Antigravity model quota from `agy --print /usage`"
     }
   }
@@ -64,39 +78,62 @@ struct AntigravityQuotaBadge: View {
       .buttonStyle(.plain)
       .help(helpText)
       .popover(isPresented: $showPopover, arrowEdge: .top) {
-        VStack(alignment: .leading, spacing: 10) {
-          HStack {
-            Text(title).font(.headline)
-            Spacer()
-            Button(loading ? "Refreshing…" : "Refresh") { refresh() }
-              .disabled(loading)
-          }
-          if responseText.isEmpty {
-            Text(loading ? "Checking live quota…" : "Click Refresh to check live model quota.")
-              .font(.caption).foregroundStyle(.secondary)
-          } else {
-            Text(responseText)
-              .font(.caption.monospaced())
-              .textSelection(.enabled)
-              .frame(maxWidth: .infinity, alignment: .leading)
-          }
-        }.padding(14).frame(width: 400)
+        popoverContent
       }
-      .task(id: vendor + "\n" + app.harness + "\n" + app.projectID) {
-        let key = vendor + "\n" + app.harness + "\n" + app.projectID
+      .task(id: vendor + "\n" + app.harness + "\n" + app.provider + "\n" + app.projectID) {
+        let key = vendor + "\n" + app.harness + "\n" + app.provider + "\n" + app.projectID
         guard key != loadedKey else { return }
         loadedKey = key
         compact = ""
         responseText = ""
+        errorText = ""
         refresh()
       }
     }
+  }
+
+  private var popoverContent: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text(title).font(.headline)
+        Spacer()
+        Button(loading ? "Refreshing…" : "Refresh") { refresh() }
+          .disabled(loading)
+      }
+      if !errorText.isEmpty {
+        Text(errorText)
+          .font(.caption)
+          .foregroundStyle(.orange)
+          .textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      } else if responseText.isEmpty {
+        Text(loading ? "Checking live usage…" : "Click Refresh to check live usage and limits.")
+          .font(.caption).foregroundStyle(.secondary)
+      } else {
+        Text(responseText)
+          .font(.caption.monospaced())
+          .textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      if vendor == "grok" && !app.active && app.isManaged && responseText.contains("/usage") {
+        HStack {
+          Button("Stage /usage in prompt") {
+            if app.stageAgentCommand("usage") { showPopover = false }
+          }
+          .controlSize(.small)
+          Spacer()
+        }
+      }
+    }
+    .padding(14)
+    .frame(width: 420)
   }
 
   private func refresh() {
     let activeVendor = vendor
     guard !loading, !activeVendor.isEmpty else { return }
     loading = true
+    errorText = ""
     let project = app.projectID
     app.perform {
       defer { loading = false }
@@ -114,14 +151,26 @@ struct AntigravityQuotaBadge: View {
             if vendor == activeVendor {
               compact = string(result, "compact")
               responseText = string(result, "response")
+              errorText = ""
             }
             return
           }
-          if state != "running" { return }
+          if state != "running" {
+            if vendor == activeVendor {
+              let msg = (poll["messages"] as? [String] ?? []).last ?? "Could not load usage details."
+              errorText = msg
+            }
+            return
+          }
           try await Task.sleep(for: .milliseconds(250))
         }
+        if vendor == activeVendor {
+          errorText = "Usage check timed out. Click Refresh to try again."
+        }
       } catch {
-        // Keep the badge unobtrusive on offline/sandboxed machines.
+        if vendor == activeVendor {
+          errorText = error.localizedDescription
+        }
       }
     }
   }

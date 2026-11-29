@@ -474,6 +474,14 @@ async def run_command(root, route, command, status, cursor=None):
             )
         }
     if family == "grok":
+        if command == "usage":
+            from superqode.runtime.vendor_hub import fetch_grok_quota
+
+            result = await fetch_grok_quota(root)
+            return {
+                "text": result.get("response") or "Grok usage loaded.",
+                "data": result,
+            }
         binary = grok_binary()
         if not binary:
             raise ValueError("Install Grok CLI from https://x.ai/cli and run `grok login`.")

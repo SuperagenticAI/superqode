@@ -50,6 +50,9 @@ def login_agent(desktop):
                     print(json.dumps({"jsonrpc": "2.0", "id": data["id"], "error": {"code": -32000, "message": "Authentication required"}}), flush=True)
                     continue
                 result = {"sessionId": "fixture-session"}
+                if method == "session/load":
+                    for kind, text in [("user_message_chunk", "First fixture task"), ("agent_message_chunk", "Fixture complete")]:
+                        print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "fixture-session", "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}}}}), flush=True)
             elif method == "session/prompt":
                 calls = Path(".fixture-prompts")
                 calls.write_text(calls.read_text() + "prompt\\n" if calls.exists() else "prompt\\n")
@@ -108,6 +111,8 @@ def test_terminal_sign_in_plan_preserves_base_argv_and_verifies_after_exit(login
 
 
 def test_signed_in_custom_agent_resumes_after_restart_without_replaying(login_agent):
+    from superqode.desktop_service.conversations import answer
+
     (service, project, root), route = login_agent
     asyncio.run(probe_route(root, route, lambda _: None, method_id="browser"))
     request = {"project": project["id"], "harness": route["id"], "prompt": "First fixture task"}
@@ -131,6 +136,13 @@ def test_signed_in_custom_agent_resumes_after_restart_without_replaying(login_ag
         assert second["status"] == "completed", second
         assert second["request"]["_continuity"]["mode"] == "resume"
         assert second["result"]["session_id"] == "fixture-session"
+        assert second["request"]["prompt"] == "Continue fixture task"
+        assert answer(restored, second["id"]) == "Fixture complete"
+        assert [
+            event["data"]["payload"]["text"]
+            for event in second["events"]
+            if event["type"] == "harness_event" and event["data"]["event"] == "delta"
+        ] == ["Fixture complete"]
         assert len((root / ".fixture-prompts").read_text().splitlines()) == 2
     finally:
         restored.close()

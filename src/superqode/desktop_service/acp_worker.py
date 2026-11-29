@@ -7,6 +7,8 @@ from dataclasses import asdict
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import sys
 import time
 import uuid
@@ -45,6 +47,8 @@ async def select_session_model(client, model: str) -> bool:
 
 
 class DesktopACPClient(ACPClient):
+    host_edit_permission = None
+
     async def _host_permission(self, options, subject):
         if self.on_permission_request is None:
             return ""
@@ -69,7 +73,8 @@ class DesktopACPClient(ACPClient):
                     {"kind": "allow_once", "optionId": "allow"},
                     {"kind": "reject_once", "optionId": "deny"},
                 ]
-                choice = await self._host_permission(
+                approve = self.host_edit_permission or self._host_permission
+                choice = await approve(
                     options,
                     {
                         "title": "Write " + str(path.relative_to(self.project_root)),
@@ -83,6 +88,169 @@ class DesktopACPClient(ACPClient):
         return await super()._handle_agent_request(method, params)
 
 
+SESSION_PERMISSIONS = {"ask", "auto-edit", "full"}
+
+
+def session_permission(options: dict | None) -> str:
+    """Ask, Auto-edit, or Full for this conversation.
+
+    ``auto_edit_project_files`` remains the older switch and means Auto-edit.
+    """
+    mode = str((options or {}).get("session_permission") or "").strip()
+    if mode in SESSION_PERMISSIONS:
+        return mode
+    if (options or {}).get("auto_edit_project_files") is True:
+        return "auto-edit"
+    return "ask"
+
+
+def _mapping(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def tool_command(tool: dict) -> str:
+    raw = _mapping(tool.get("rawInput"))
+    arguments = _mapping(tool.get("arguments"))
+    command = tool.get("command") or raw.get("command") or arguments.get("command") or ""
+    args = tool.get("args")
+    if args is None:
+        args = raw.get("args", arguments.get("args", []))
+    if isinstance(args, list) and args and command:
+        return shlex.join([str(command), *[str(arg) for arg in args]])
+    return str(command or "")
+
+
+def tool_action(tool: dict) -> str:
+    """Classify a host or agent permission subject as edit, shell, or other."""
+    if not isinstance(tool, dict):
+        return "other"
+    kind = str(tool.get("kind") or "").lower()
+    raw = _mapping(tool.get("rawInput"))
+    arguments = _mapping(tool.get("arguments"))
+    name = str(
+        tool.get("tool_name")
+        or tool.get("name")
+        or tool.get("toolName")
+        or raw.get("tool_name")
+        or raw.get("name")
+        or arguments.get("tool_name")
+        or ""
+    ).lower()
+    title = str(tool.get("title") or "").lower()
+    shell_names = {"bash", "shell", "terminal", "execute", "exec", "run_command"}
+    edit_names = {
+        "write",
+        "edit",
+        "edit_file",
+        "write_file",
+        "apply_patch",
+        "strreplace",
+        "delete",
+        "fs/write_text_file",
+    }
+    if (
+        tool_command(tool)
+        or kind in {"execute", "terminal"}
+        or name in shell_names
+        or title.startswith("run command")
+    ):
+        return "shell"
+    if (
+        kind in {"edit", "write", "delete", "move"}
+        or name in edit_names
+        or title.startswith("write ")
+        or "path" in tool
+        or "content" in tool
+    ):
+        return "edit"
+    return "other"
+
+
+def project_scoped(root: Path, tool: dict) -> bool:
+    raw = _mapping(tool.get("rawInput"))
+    arguments = _mapping(tool.get("arguments"))
+    path = (
+        tool.get("path")
+        or raw.get("path")
+        or raw.get("file_path")
+        or arguments.get("path")
+        or arguments.get("file_path")
+    )
+    if not path:
+        return True
+    try:
+        scoped_path(root, str(path))
+    except (PermissionError, ValueError, OSError):
+        return False
+    return True
+
+
+def should_auto_allow(mode: str, tool: dict, root: Path) -> bool:
+    """Whether this conversation's permission mode covers the request.
+
+    Auto-edit covers project file edits. Full also covers commands. A
+    destructive command still asks, and a file outside the project still asks.
+    """
+    if mode not in {"auto-edit", "full"} or not isinstance(tool, dict):
+        return False
+    action = tool_action(tool)
+    if action == "shell":
+        if mode != "full":
+            return False
+        command = tool_command(tool)
+        if command:
+            from superqode.agent.command_safety import is_destructive
+
+            if is_destructive(command):
+                return False
+        return True
+    if action == "edit":
+        return project_scoped(root, tool)
+    if mode == "full":
+        command = tool_command(tool)
+        if command:
+            from superqode.agent.command_safety import is_destructive
+
+            if is_destructive(command):
+                return False
+        return True
+    return False
+
+
+def allow_choice(options) -> str:
+    """Pick an allow option the agent already offered, preferring this call only."""
+    for kind in ("allow_once", "allow_always"):
+        for option in options or []:
+            if option.get("kind") == kind and option.get("optionId"):
+                return str(option["optionId"])
+    return "allow"
+
+
+def command_argv(command: str, args: list[str]) -> tuple[str, list[str]]:
+    """Separate an executable from arguments when an agent packed them into one string.
+
+    Grok's terminal tool sends ``/bin/bash -lc 'python3 file.py'`` as ``command``
+    with an empty ``args`` list. Launching that whole string as a filename
+    fails with "No such file or directory".
+    """
+    if args or not command.strip():
+        return command, args
+    try:
+        argv = shlex.split(command, posix=os.name != "nt")
+    except ValueError:
+        return command, args
+    if len(argv) < 2:
+        return command, args
+    executable = argv[0]
+    if os.path.isabs(executable):
+        available = os.path.isfile(executable) and os.access(executable, os.X_OK)
+    else:
+        available = shutil.which(executable) is not None
+    if not available:
+        return command, args
+    return executable, argv[1:]
+
+
 class DesktopTerminals:
     def __init__(self, root, permission, emit):
         self.root, self.permission, self.emit = root, permission, emit
@@ -90,8 +258,10 @@ class DesktopTerminals:
 
     async def create(self, params):
         cwd = scoped_path(self.root, str(params.get("cwd") or "."))
-        command = str(params.get("command") or "")
-        args = [str(arg) for arg in params.get("args", [])]
+        command, args = command_argv(
+            str(params.get("command") or ""),
+            [str(arg) for arg in params.get("args", [])],
+        )
         choice = await self.permission(
             [
                 {"kind": "allow_once", "optionId": "allow"},
@@ -99,7 +269,7 @@ class DesktopTerminals:
             ],
             {
                 "title": "Run command",
-                "command": command,
+                "command": shlex.join([command, *args]),
                 "args": args,
                 "cwd": str(cwd),
                 "env": params.get("env", []),
@@ -108,8 +278,6 @@ class DesktopTerminals:
         if choice != "allow":
             raise PermissionError("Terminal command denied in the native app")
         cwd = scoped_path(self.root, str(cwd))
-        import os
-
         env = dict(os.environ)
         for entry in params.get("env", []):
             env[str(entry["name"])] = str(entry["value"])
@@ -182,6 +350,7 @@ class ACPInputRouter:
         self.closed = asyncio.Event()
         self.controller = None
         self.tasks = set()
+        self.session_mode = {"value": "ask"}
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
@@ -211,6 +380,10 @@ class ACPInputRouter:
             task = asyncio.create_task(self.controller(value))
             self.tasks.add(task)
             task.add_done_callback(self.tasks.discard)
+        elif value.get("operation") == "session_permission":
+            mode = str(value.get("mode") or "")
+            if mode in SESSION_PERMISSIONS:
+                self.session_mode["value"] = mode
         else:
             future = self.decisions.get(value.get("request_id"))
             if future and not future.done():
@@ -236,14 +409,42 @@ async def run_acp(request, directory, emit, secrets):
     if request.get("expected_digest") and request["expected_digest"] != route["digest"]:
         raise ValueError("The ACP launch route changed. Start a new task.")
 
+    prompt_started = False
+
     async def event(name, data):
+        # Session resume can replay messages already stored in earlier turns.
+        if not prompt_started and (
+            name == "delta"
+            or (
+                name == "acp_update"
+                and data.get("update", {}).get("sessionUpdate")
+                in {
+                    "agent_message",
+                    "agent_message_chunk",
+                    "user_message",
+                    "user_message_chunk",
+                    "session_message",
+                    "session_message_chunk",
+                }
+            )
+        ):
+            return
         emit("harness_event", {"event": name, "payload": data})
 
     inputs = ACPInputRouter()
+    session_mode = {"value": session_permission(request.get("acp_options") or {})}
+    inputs.session_mode = session_mode
     approval_lock = asyncio.Lock()
     session_end = asyncio.Event()
+    root = Path(request["cwd"]).resolve()
 
     async def permission(options, tool):
+        if should_auto_allow(session_mode["value"], tool, root):
+            await event(
+                "permission_auto_approved",
+                {"mode": session_mode["value"], "title": str(tool.get("title") or "")},
+            )
+            return allow_choice(options)
         async with approval_lock:
             token = uuid.uuid4().hex
             try:
@@ -252,6 +453,11 @@ async def run_acp(request, directory, emit, secrets):
             except (asyncio.CancelledError, ConnectionError):
                 emit("approval_cancelled", {"request_id": token})
                 return ""
+        if decision.get("allow") is True and decision.get("scope") == "conversation":
+            # This click allows the rest of the conversation. It does not require
+            # the agent to have offered an allow-always option.
+            session_mode["value"] = "full"
+            return allow_choice(options)
         duration = "always" if decision.get("scope") == "always" else "once"
         wanted = ("allow_" if decision.get("allow") is True else "reject_") + duration
         selected = next(
@@ -262,7 +468,9 @@ async def run_acp(request, directory, emit, secrets):
             raise PermissionError("The agent did not offer the requested one-time permission")
         return selected
 
-    root = Path(request["cwd"]).resolve()
+    async def host_edit_permission(options, tool):
+        return await permission(options, tool)
+
     terminals = DesktopTerminals(root, permission, emit)
     bridge = None
 
@@ -276,7 +484,7 @@ async def run_acp(request, directory, emit, secrets):
         if capability(client.get_agent_capabilities(), "session", "mcp", "http"):
             from .acp_mcp import HostMcpBridge
 
-            bridge = HostMcpBridge(root, permission, terminals)
+            bridge = HostMcpBridge(root, host_edit_permission, terminals)
             client.host_mcp_servers = [await bridge.start()]
             secrets.append(bridge.token)
         else:
@@ -303,7 +511,7 @@ async def run_acp(request, directory, emit, secrets):
     client = DesktopACPClient(
         root,
         route["command"],
-        launch_argv=route.get("command_argv") or __import__("shlex").split(route["command"]),
+        launch_argv=route.get("command_argv") or shlex.split(route["command"]),
         model=request.get("model") or None,
         subscription_vendor=route.get("subscription_vendor"),
         extra_env=route.get("extra_env"),
@@ -333,6 +541,7 @@ async def run_acp(request, directory, emit, secrets):
         ),
         on_session_info_update=lambda info: event("session_info", info),
     )
+    client.host_edit_permission = host_edit_permission
 
     async def control(value):
         try:
@@ -411,6 +620,7 @@ async def run_acp(request, directory, emit, secrets):
         )
         from .images import load_snapshots
 
+        prompt_started = True
         reason = await client.send_prompt(
             request["prompt"],
             images=load_snapshots(request),

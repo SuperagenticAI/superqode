@@ -9,7 +9,7 @@ import SwiftUI
 @MainActor extension Workspace {
   /// The latest pending approval event data shown above the composer, if any.
   var pendingApprovalData: [String: Any]? {
-    guard string(detail, "status") == "needs_approval",
+    guard connected, !hasMoreRunEvents, string(detail, "status") == "needs_approval",
       let latest = events.last(where: { string($0, "type") == "approval" })
     else { return nil }
     let data = latest["data"] as? [String: Any] ?? [:]

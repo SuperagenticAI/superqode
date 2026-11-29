@@ -79,7 +79,7 @@ struct GettingStartedView: View {
       Button("Getting started & learning") { app.showLearningGuide = true }
         .buttonStyle(.link).font(.caption)
     }
-    .padding(.horizontal, 28).padding(.top, app.connectionDisconnected ? 20 : 56).padding(.bottom, 20)
+    .padding(.horizontal, 28).padding(.top, app.connectionDisconnected ? 20 : 48).padding(.bottom, 32)
     .frame(maxWidth: .infinity)
   }
   private var guide: some View {
