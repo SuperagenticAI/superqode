@@ -39,6 +39,8 @@ EXTRAS: dict[str, tuple[str, ...]] = {
         "(sys_platform == 'linux' and platform_machine == 'aarch64')",
     ),
     "monty": ("pydantic-monty>=1.0.0,<2",),
+    # Optional Exa Python client for web search. Exa also works over REST.
+    "extras": ("exa-py>=1.0.0",),
 }
 
 _ACTIVE_EXTRAS = ""
@@ -53,6 +55,7 @@ _MODULES = {
     "tau": ("tau_coding",),
     "deepseek-harness": ("deepseek_harness", "deepseek_harness_runtime"),
     "monty": ("pydantic_monty",),
+    "extras": ("exa_py",),
 }
 
 

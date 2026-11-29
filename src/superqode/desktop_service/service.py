@@ -1023,6 +1023,24 @@ class DesktopService:
                         credential_env["SUPERQODE_UTILITY_PROVIDER"] = (
                             "apple-foundation/system-on-device"
                         )
+                if kind not in {"check", "local"}:
+                    # Web search provider and app-held Exa/Parallel keys.
+                    from .web_search import job_environment as web_search_environment
+
+                    search_env = web_search_environment(self)
+                    credential_env.update(search_env)
+                    secrets = tuple(
+                        sorted(
+                            set(secrets)
+                            | {
+                                value
+                                for name, value in search_env.items()
+                                if value and name != "SUPERQODE_WEB_SEARCH_PROVIDER"
+                            },
+                            key=len,
+                            reverse=True,
+                        )
+                    )
                 if kind == "check":
                     credential_env = {}
                     remote_config = {}
@@ -1034,6 +1052,10 @@ class DesktopService:
                     if (definition := resolve_provider_def(provider)) is not None
                     for name in (*definition.env_vars, *definition.optional_env)
                 }
+                if kind != "check":
+                    from .web_search import key_env_names
+
+                    allowed.update(key_env_names())
                 if decision_key_env:
                     allowed.add(decision_key_env)
                     allowed.add("SUPERQODE_SYSTEMONE_API_KEY")
@@ -2139,6 +2161,10 @@ class DesktopService:
             from .systemone import test_decision
 
             return test_decision(self, params)
+        if method.startswith("connect.websearch."):
+            from .web_search import handle as web_search_handle
+
+            return web_search_handle(self, method, params)
         if method == "connect.systemone.key":
             from superqode.systemone.providers import get_provider
 
