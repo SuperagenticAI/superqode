@@ -107,7 +107,7 @@ def runtime_settings(runtime, *, antigravity_efforts=None, antigravity_modes=Non
             select_option(
                 "permission_mode",
                 "Permission mode",
-                ["default", "acceptEdits", "auto", "dontAsk", "plan"],
+                ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"],
             ),
             {"id": "sandbox", "name": "Sandbox profile (--sandbox)", "type": "text"},
             {"id": "add_dirs", "name": "Extra workspace dirs (--add-dir)", "type": "text"},

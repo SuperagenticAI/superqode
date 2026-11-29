@@ -270,11 +270,10 @@ PROVIDERS: Dict[str, ProviderDef] = {
         default_base_url="https://cli-chat-proxy.grok.com/v1",
         docs_url="https://x.ai/cli",
         example_models=[
+            "grok-4.7",
+            "grok-4.7-build-fast",
             "grok-4.6",
             "grok-4.5",
-            "grok-4.3",
-            "grok-build",
-            "grok-build-0.1",
         ],
         notes=(
             "SuperQode harness on a `grok login` session via :grok api "

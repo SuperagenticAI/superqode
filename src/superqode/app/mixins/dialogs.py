@@ -1182,7 +1182,7 @@ class DialogsMixin:
         t.append("\n  Grok in SuperQode\n\n", style=f"bold {THEME['text']}")
         t.append("  :grok connect [model]      ", style=THEME["cyan"])
         t.append("Grok Build over official ACP (`grok agent stdio`)\n", style=THEME["muted"])
-        t.append("  :grok cli                  ", style=THEME["cyan"])
+        t.append("  :grok cli [model]          ", style=THEME["cyan"])
         t.append(
             "Grok CLI subscription loop (`grok -p --output-format streaming-json`)\n",
             style=THEME["muted"],
@@ -1190,12 +1190,13 @@ class DialogsMixin:
         t.append("  :grok api [model|off]      ", style=THEME["cyan"])
         t.append("SuperQode harness on your subscription (opt-in)\n", style=THEME["muted"])
         t.append("  :grok models / model [id]  ", style=THEME["cyan"])
-        t.append("pick or inspect subscription models\n", style=THEME["muted"])
+        t.append("pick or switch model on the active Grok session\n", style=THEME["muted"])
         t.append("  :grok effort [level]       ", style=THEME["cyan"])
         t.append("show or set reasoning effort (low|medium|high|xhigh)\n", style=THEME["muted"])
         t.append("  :grok permissions [...]    ", style=THEME["cyan"])
         t.append(
-            "read or edit native ~/.grok/settings.json permissions & rules\n", style=THEME["muted"]
+            "read or edit native ~/.grok/config.toml ([ui], [models], [permission] allow/deny/ask)\n",
+            style=THEME["muted"],
         )
         t.append("  :grok inspect / doctor     ", style=THEME["cyan"])
         t.append(
@@ -1205,11 +1206,14 @@ class DialogsMixin:
         t.append("show Grok usage info or ~/.grok disk usage\n", style=THEME["muted"])
         t.append("  :grok sessions [list|search|delete] ", style=THEME["cyan"])
         t.append("list, search, or delete saved Grok sessions\n", style=THEME["muted"])
-        t.append("  :grok mcp [list|doctor|enable|disable|remove] ", style=THEME["cyan"])
+        t.append("  :grok mcp [list|doctor|add|enable|disable|remove] ", style=THEME["cyan"])
         t.append("manage Grok MCP servers\n", style=THEME["muted"])
-        t.append("  :grok plugin [list|install|update|enable|disable] ", style=THEME["cyan"])
+        t.append(
+            "  :grok plugin [list|install|uninstall|update|enable|disable|details|validate|marketplace] ",
+            style=THEME["cyan"],
+        )
         t.append("manage Grok plugins and marketplaces\n", style=THEME["muted"])
-        t.append("  :grok worktree [list|gc|rm] ", style=THEME["cyan"])
+        t.append("  :grok worktree [list|show|gc|rm|clean-artifacts] ", style=THEME["cyan"])
         t.append("manage Grok git worktrees and Grove clones\n", style=THEME["muted"])
         t.append("  :grok memory clear         ", style=THEME["cyan"])
         t.append("clear Grok workspace cross-session memory\n", style=THEME["muted"])

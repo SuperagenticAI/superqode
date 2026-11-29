@@ -89,7 +89,10 @@ def test_discover_codex_and_grok_skills(tmp_path, monkeypatch):
     assert codex_cmds["my-codex-skill"]["description"] == "Custom Codex skill"
 
     grok_cmds = {item["name"]: item for item in vhub.discover_grok_slash_commands(tmp_path)}
-    assert "usage" in grok_cmds and "code-review" in grok_cmds
+    assert "usage" in grok_cmds and "mcps" in grok_cmds and "plugins" in grok_cmds
+    assert "always-approve" in grok_cmds and "auto-review" in grok_cmds and "dashboard" in grok_cmds
+    assert "permissions" not in grok_cmds
+    assert "code-review" in grok_cmds
     assert grok_cmds["code-review"]["description"] == "Strict code review"
 
 
@@ -123,33 +126,47 @@ def test_codex_toml_permissions_preserves_existing_tables(tmp_path, monkeypatch)
     assert parsed["approval_policy"] == "untrusted"
 
 
-def test_grok_json_permissions_roundtrip_and_validation(tmp_path, monkeypatch):
+def test_grok_toml_permissions_roundtrip_preserves_other_sections(tmp_path, monkeypatch):
     grok_home = tmp_path / "grok_home"
+    grok_home.mkdir()
+    cfg = grok_home / "config.toml"
+    cfg.write_text(
+        '[cli]\nchannel = "stable"\n\n[[marketplace.sources]]\nname = "xAI Official"\n\n'
+        "[ui]\nmax_thoughts_width = 120\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("GROK_HOME", str(grok_home))
 
     updated = vperm.update_grok_permissions(
         {
-            "permission_mode": "acceptEdits",
-            "sandbox": "strict",
+            "permission_mode": "bypassPermissions",
             "reasoning_effort": "xhigh",
-            "disable_web_search": True,
-            "no_memory": True,
             "allow": ["Bash(git status)", "Read"],
             "deny": ["Bash(rm -rf*)"],
+            "ask": ["Bash(git push*)"],
         },
         scope="global",
     )
     s = updated["settings"]
-    assert s["permission_mode"] == "acceptEdits"
-    assert s["sandbox"] == "strict"
+    assert updated["path"].endswith("config.toml")
+    assert s["permission_mode"] == "always-approve"
     assert s["reasoning_effort"] == "xhigh"
-    assert s["disable_web_search"] is True
-    assert s["no_memory"] is True
     assert s["allow"] == ["Bash(git status)", "Read"]
     assert s["deny"] == ["Bash(rm -rf*)"]
+    assert s["ask"] == ["Bash(git push*)"]
 
-    with pytest.raises(ValueError, match="Invalid Grok permission_mode"):
-        vperm.update_grok_permissions({"permission_mode": "bypassPermissions"}, scope="global")
+    parsed = tomllib.loads(cfg.read_text(encoding="utf-8"))
+    assert parsed["cli"]["channel"] == "stable"
+    assert parsed["marketplace"]["sources"][0]["name"] == "xAI Official"
+    assert parsed["ui"]["max_thoughts_width"] == 120
+    assert parsed["ui"]["permission_mode"] == "always-approve"
+    assert parsed["models"]["default_reasoning_effort"] == "xhigh"
+    assert parsed["permission"]["allow"] == ["Bash(git status)", "Read"]
+    assert parsed["permission"]["deny"] == ["Bash(rm -rf*)"]
+    assert parsed["permission"]["ask"] == ["Bash(git push*)"]
+
+    with pytest.raises(ValueError, match="Invalid Grok config permission_mode"):
+        vperm.update_grok_permissions({"permission_mode": "plan"}, scope="global")
 
 
 def test_grok_runtime_controls_and_images_build_command(tmp_path, monkeypatch):
@@ -165,14 +182,15 @@ def test_grok_runtime_controls_and_images_build_command(tmp_path, monkeypatch):
         spec=VENDOR_CLI_SPECS["grok"],
         config=AgentConfig(working_directory=ws, provider="grok", model="grok-4.7"),
     )
-    assert any(opt["id"] == "permission_mode" for opt in runtime_settings("grok-cli"))
+    perm_opt = next(opt for opt in runtime_settings("grok-cli") if opt["id"] == "permission_mode")
+    assert "bypassPermissions" in [o["value"] for o in perm_opt["options"]]
     apply_runtime_controls(
         rt,
         {"runtime": "grok-cli"},
         {
             "config": {
                 "effort": "high",
-                "permission_mode": "acceptEdits",
+                "permission_mode": "bypassPermissions",
                 "sandbox": "strict",
                 "add_dirs": str(tmp_path / "extra"),
                 "agent": "reviewer",
@@ -186,7 +204,7 @@ def test_grok_runtime_controls_and_images_build_command(tmp_path, monkeypatch):
     prompt = rt._prepare_prompt_with_images("Fix UI", [str(img)])
     argv = rt.build_command(prompt)
     assert "--reasoning-effort" in argv and "high" in argv
-    assert "--permission-mode" in argv and "acceptEdits" in argv
+    assert "--permission-mode" in argv and "bypassPermissions" in argv
     assert "--sandbox" in argv and "strict" in argv
     assert "--add-dir" in argv and str(img_dir.resolve()) in argv
     assert "--agent" in argv and "reviewer" in argv
@@ -254,11 +272,13 @@ def test_desktop_service_vendor_permissions_rpcs(desktop, tmp_path, monkeypatch)
             "vendor": "grok",
             "project": project["id"],
             "scope": "project",
-            "changes": {"permission_mode": "plan", "allow": ["Read"]},
+            "changes": {"permission_mode": "auto", "allow": ["Read"], "ask": ["Write"]},
         },
     )
-    assert grok_updated["settings"]["permission_mode"] == "plan"
+    assert grok_updated["path"].endswith(".grok/config.toml")
+    assert grok_updated["settings"]["permission_mode"] == "auto"
     assert grok_updated["settings"]["allow"] == ["Read"]
+    assert grok_updated["settings"]["ask"] == ["Write"]
 
 
 @pytest.mark.parametrize(
@@ -450,3 +470,51 @@ def test_desktop_service_allows_image_attachments_for_agy_and_grok(
     lease = service._project_leases.pop(job["id"], None)
     if lease is not None:
         lease.close()
+
+
+def test_grok_select_model_drives_native_runtime_without_chat_proxy():
+    from types import SimpleNamespace
+    from superqode.app_main import SuperQodeApp
+
+    events = []
+
+    class _Log:
+        def add_success(self, msg):
+            events.append(("ok", msg))
+
+    # 1. Connected to grok-cli loop -> sets model on runtime directly.
+    runtime = SimpleNamespace(
+        name="grok-cli", set_model=lambda m: events.append(("runtime_model", m))
+    )
+    stub_loop = SimpleNamespace(
+        _pure_mode=SimpleNamespace(_runtime=runtime),
+        _set_status_model=lambda m: events.append(("status_model", m)),
+        current_provider="",
+        _grok_api_cmd=lambda *a: events.append(("api", a)),
+        _connect_acp_cmd=lambda *a: events.append(("acp", a)),
+    )
+    SuperQodeApp._grok_select_model(stub_loop, "grok-4.7-build-fast", _Log())
+    assert ("runtime_model", "grok-4.7-build-fast") in events
+    assert not any(ev[0] == "api" for ev in events)
+
+    # 2. Disconnected -> routes to native Grok Build ACP, never chat-proxy token import.
+    events.clear()
+    stub_acp = SimpleNamespace(
+        _pure_mode=None,
+        current_provider="",
+        _grok_api_cmd=lambda *a: events.append(("api", a)),
+        _connect_acp_cmd=lambda args, _log: events.append(("acp", args)),
+    )
+    SuperQodeApp._grok_select_model(stub_acp, "grok-4.7", _Log())
+    assert events == [("acp", "grok grok-4.7")]
+
+    # 3. Already explicitly on :grok api -> stays on chat-proxy.
+    events.clear()
+    stub_api = SimpleNamespace(
+        _pure_mode=None,
+        current_provider="grok-cli",
+        _grok_api_cmd=lambda args, _log: events.append(("api", args)),
+        _connect_acp_cmd=lambda args, _log: events.append(("acp", args)),
+    )
+    SuperQodeApp._grok_select_model(stub_api, "grok-4.7", _Log())
+    assert events == [("api", "grok-4.7")]

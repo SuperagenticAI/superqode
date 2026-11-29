@@ -390,12 +390,10 @@ struct GrokPermissionsEditorView: View {
   @State private var scope = "global"
   @State private var filePath = ""
   @State private var permissionMode = "default"
-  @State private var sandboxProfile = ""
   @State private var effort = ""
-  @State private var disableWebSearch = false
-  @State private var noMemory = false
   @State private var allowRulesText = ""
   @State private var denyRulesText = ""
+  @State private var askRulesText = ""
   @State private var loading = false
   @State private var saving = false
   @State private var notice = ""
@@ -420,7 +418,7 @@ struct GrokPermissionsEditorView: View {
         GridRow {
           Text("Permission mode").font(.caption.weight(.semibold))
           Picker("", selection: $permissionMode) {
-            ForEach(["default", "acceptEdits", "auto", "dontAsk", "plan"], id: \.self) { mode in
+            ForEach(["default", "ask", "auto", "always-approve"], id: \.self) { mode in
               Text(mode).tag(mode)
             }
           }.labelsHidden()
@@ -435,10 +433,6 @@ struct GrokPermissionsEditorView: View {
           }.labelsHidden()
         }
         GridRow {
-          Text("Sandbox profile").font(.caption.weight(.semibold))
-          TextField("optional profile name", text: $sandboxProfile).textFieldStyle(.roundedBorder)
-        }
-        GridRow {
           Text("Allow rules").font(.caption.weight(.semibold))
           TextField("e.g. Bash(git status), Read", text: $allowRulesText).textFieldStyle(.roundedBorder)
         }
@@ -446,13 +440,13 @@ struct GrokPermissionsEditorView: View {
           Text("Deny rules").font(.caption.weight(.semibold))
           TextField("e.g. Bash(rm -rf*), WebFetch", text: $denyRulesText).textFieldStyle(.roundedBorder)
         }
+        GridRow {
+          Text("Ask rules").font(.caption.weight(.semibold))
+          TextField("e.g. Bash(git push*), Write", text: $askRulesText).textFieldStyle(.roundedBorder)
+        }
       }
-      HStack(spacing: 16) {
-        Toggle("Disable web search", isOn: $disableWebSearch).toggleStyle(.checkbox)
-        Toggle("Disable cross-session memory", isOn: $noMemory).toggleStyle(.checkbox)
-      }.font(.caption)
       HStack {
-        Button(saving ? "Saving…" : "Save to settings.json") { save() }
+        Button(saving ? "Saving…" : "Save to config.toml") { save() }
           .disabled(loading || saving || app.active)
         Button("Reload") { load() }.disabled(loading || saving)
         if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.green) }
@@ -481,12 +475,10 @@ struct GrokPermissionsEditorView: View {
         filePath = string(res, "path")
         let s = res["settings"] as? [String: Any] ?? [:]
         permissionMode = string(s, "permission_mode").isEmpty ? "default" : string(s, "permission_mode")
-        sandboxProfile = string(s, "sandbox")
         effort = string(s, "reasoning_effort")
-        disableWebSearch = s["disable_web_search"] as? Bool ?? false
-        noMemory = s["no_memory"] as? Bool ?? false
         allowRulesText = (s["allow"] as? [String] ?? []).joined(separator: ", ")
         denyRulesText = (s["deny"] as? [String] ?? []).joined(separator: ", ")
+        askRulesText = (s["ask"] as? [String] ?? []).joined(separator: ", ")
       } catch {
         failure = error.localizedDescription
       }
@@ -499,12 +491,10 @@ struct GrokPermissionsEditorView: View {
     let project = app.projectID
     let changes: [String: Any] = [
       "permission_mode": permissionMode,
-      "sandbox": sandboxProfile,
       "reasoning_effort": effort,
-      "disable_web_search": disableWebSearch,
-      "no_memory": noMemory,
       "allow": parseCSV(allowRulesText),
       "deny": parseCSV(denyRulesText),
+      "ask": parseCSV(askRulesText),
     ]
     app.perform {
       defer { saving = false }
@@ -528,6 +518,7 @@ struct GrokManagementCard: View {
   @State private var mcpTarget = ""
   @State private var pluginTarget = ""
   @State private var sessionSearch = ""
+  @State private var worktreeTarget = ""
   @State private var sessions: [[String: Any]] = []
 
   var body: some View {
@@ -548,9 +539,11 @@ struct GrokManagementCard: View {
 
       HStack(spacing: 6) {
         Text("MCP").font(.caption.weight(.semibold)).frame(width: 90, alignment: .leading)
-        TextField("server name or args", text: $mcpTarget).textFieldStyle(.roundedBorder)
+        TextField("server name or add args", text: $mcpTarget).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "mcp", action: "list") }.controlSize(.small).disabled(busyAction)
         Button("Doctor") { runAction(category: "mcp", action: "doctor") }.controlSize(.small).disabled(busyAction)
+        Button("Add") { runAction(category: "mcp", action: "add", arguments: splitArgs(mcpTarget)) }
+          .controlSize(.small).disabled(busyAction || mcpTarget.trimmingCharacters(in: .whitespaces).isEmpty)
         Button("Enable") { runAction(category: "mcp", action: "enable", arguments: splitArgs(mcpTarget)) }
           .controlSize(.small).disabled(busyAction || mcpTarget.trimmingCharacters(in: .whitespaces).isEmpty)
         Button("Disable") { runAction(category: "mcp", action: "disable", arguments: splitArgs(mcpTarget)) }
@@ -561,9 +554,11 @@ struct GrokManagementCard: View {
 
       HStack(spacing: 6) {
         Text("Plugins").font(.caption.weight(.semibold)).frame(width: 90, alignment: .leading)
-        TextField("plugin name or git URL", text: $pluginTarget).textFieldStyle(.roundedBorder)
+        TextField("plugin name, path, or git URL", text: $pluginTarget).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "plugin", action: "list") }.controlSize(.small).disabled(busyAction)
         Button("Install") { runAction(category: "plugin", action: "install", arguments: splitArgs(pluginTarget)) }
+          .controlSize(.small).disabled(busyAction || pluginTarget.trimmingCharacters(in: .whitespaces).isEmpty)
+        Button("Uninstall") { runAction(category: "plugin", action: "uninstall", arguments: splitArgs(pluginTarget)) }
           .controlSize(.small).disabled(busyAction || pluginTarget.trimmingCharacters(in: .whitespaces).isEmpty)
         Button("Update") { runAction(category: "plugin", action: "update", arguments: splitArgs(pluginTarget)) }
           .controlSize(.small).disabled(busyAction)
@@ -571,19 +566,42 @@ struct GrokManagementCard: View {
           .controlSize(.small).disabled(busyAction || pluginTarget.trimmingCharacters(in: .whitespaces).isEmpty)
         Button("Disable") { runAction(category: "plugin", action: "disable", arguments: splitArgs(pluginTarget)) }
           .controlSize(.small).disabled(busyAction || pluginTarget.trimmingCharacters(in: .whitespaces).isEmpty)
+        Button("Validate") { runAction(category: "plugin", action: "validate", arguments: splitArgs(pluginTarget)) }
+          .controlSize(.small).disabled(busyAction || pluginTarget.trimmingCharacters(in: .whitespaces).isEmpty)
       }
 
       HStack(spacing: 6) {
         Text("Sessions").font(.caption.weight(.semibold)).frame(width: 90, alignment: .leading)
-        TextField("optional keyword search", text: $sessionSearch).textFieldStyle(.roundedBorder)
+        TextField("keyword or session ID", text: $sessionSearch).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "sessions", action: "list") }.controlSize(.small).disabled(busyAction)
         Button("Search") { runAction(category: "sessions", action: "search", arguments: splitArgs(sessionSearch)) }
           .controlSize(.small).disabled(busyAction || sessionSearch.trimmingCharacters(in: .whitespaces).isEmpty)
+        Button("Delete…") {
+          let target = sessionSearch.trimmingCharacters(in: .whitespaces)
+          guard !target.isEmpty,
+                app.confirm("Delete Grok session \(target)?", "Runs `grok sessions delete \(target)`.", button: "Delete") else { return }
+          runAction(category: "sessions", action: "delete", arguments: splitArgs(target))
+        }.controlSize(.small).disabled(busyAction || sessionSearch.trimmingCharacters(in: .whitespaces).isEmpty)
+      }
+
+      HStack(spacing: 6) {
+        Text("Worktrees").font(.caption.weight(.semibold)).frame(width: 90, alignment: .leading)
+        TextField("worktree name or path", text: $worktreeTarget).textFieldStyle(.roundedBorder)
+        Button("List") { runAction(category: "worktree", action: "list") }.controlSize(.small).disabled(busyAction)
+        Button("Show") { runAction(category: "worktree", action: "show", arguments: splitArgs(worktreeTarget)) }
+          .controlSize(.small).disabled(busyAction || worktreeTarget.trimmingCharacters(in: .whitespaces).isEmpty)
+        Button("GC preview") { runAction(category: "worktree", action: "gc", arguments: ["--max-age", "7d", "--dry-run"]) }
+          .controlSize(.small).disabled(busyAction)
+        Button("Remove…") {
+          let target = worktreeTarget.trimmingCharacters(in: .whitespaces)
+          guard !target.isEmpty,
+                app.confirm("Remove Grok worktree \(target)?", "Runs `grok worktree rm \(target)`.", button: "Remove") else { return }
+          runAction(category: "worktree", action: "rm", arguments: splitArgs(target))
+        }.controlSize(.small).disabled(busyAction || worktreeTarget.trimmingCharacters(in: .whitespaces).isEmpty)
       }
 
       HStack(spacing: 8) {
-        Text("Workspace").font(.caption.weight(.semibold)).frame(width: 90, alignment: .leading)
-        Button("Worktrees") { runAction(category: "worktree", action: "list") }.controlSize(.small).disabled(busyAction)
+        Text("Diagnostics").font(.caption.weight(.semibold)).frame(width: 90, alignment: .leading)
         Button("Inspect") { runAction(category: "inspect", action: "inspect") }.controlSize(.small).disabled(busyAction)
         Button("Doctor") { runAction(category: "doctor", action: "doctor") }.controlSize(.small).disabled(busyAction)
         Button("Disk usage") { runAction(category: "du", action: "du") }.controlSize(.small).disabled(busyAction)
@@ -607,6 +625,10 @@ struct GrokManagementCard: View {
                 NSPasteboard.general.setString(id, forType: .string)
                 app.notice = "Copied Grok session ID \(id)"
               }.controlSize(.mini)
+              Button("Delete…") {
+                guard app.confirm("Delete Grok session \(id)?", "Runs `grok sessions delete \(id)`.", button: "Delete") else { return }
+                runAction(category: "sessions", action: "delete", arguments: [id])
+              }.controlSize(.mini).disabled(busyAction)
             }.padding(.vertical, 2)
           }
         }.padding(8).outlinedSurface(radius: 6)

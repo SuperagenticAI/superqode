@@ -1,11 +1,11 @@
 """Native permissions & policy editors for Codex CLI and Grok CLI.
 
-Edits each vendor's real configuration file atomically (preserving unrelated
-keys and never touching auth/credential files), so both the CLI loop and ACP
-paths honor changes natively:
+Edits each vendor's real TOML configuration file atomically (preserving unrelated
+sections, keys, and comments, and never touching auth/credential files), so both
+the CLI loop and ACP paths honor changes natively:
 
 - Codex: ``~/.codex/config.toml`` (global) and ``<workspace>/.codex/config.toml`` (project)
-- Grok:  ``~/.grok/settings.json`` (global) and ``<workspace>/.grok/settings.json`` (project)
+- Grok:  ``~/.grok/config.toml`` (global) and ``<workspace>/.grok/config.toml`` (project)
 """
 
 from __future__ import annotations
@@ -27,7 +27,17 @@ CODEX_WEB_SEARCH_MODES = ("", "disabled", "cached", "live")
 
 # --- Grok policy constants ----------------------------------------------------
 
-GROK_PERMISSION_MODES = ("default", "acceptEdits", "auto", "dontAsk", "plan")
+# Persisted [ui].permission_mode values supported by native grok 1.0.92 config.toml.
+GROK_CONFIG_PERMISSION_MODES = ("default", "ask", "auto", "always-approve")
+# Runtime --permission-mode CLI flag values accepted by native grok 1.0.92.
+GROK_PERMISSION_MODES = (
+    "default",
+    "acceptEdits",
+    "auto",
+    "dontAsk",
+    "bypassPermissions",
+    "plan",
+)
 GROK_EFFORT_LEVELS = ("", "low", "medium", "high", "xhigh")
 
 
@@ -59,18 +69,14 @@ def _normalize_string_list(value: Any) -> list[str]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# Codex config.toml top-level scalar editor (comment & table preserving)
-# ---------------------------------------------------------------------------
-
-
-def codex_config_path(workspace: Path | str | None = None, scope: str = "global") -> Path:
-    if scope == "project":
-        if not workspace:
-            raise ValueError("Project scope requires a workspace directory.")
-        return Path(workspace).expanduser().resolve() / ".codex" / "config.toml"
-    codex_home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")).expanduser()
-    return codex_home / "config.toml"
+def _toml_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(json.dumps(str(item)) for item in value) + "]"
+    raise ValueError(f"Unsupported TOML scalar/list type: {type(value).__name__}")
 
 
 def _set_toml_top_level_key(text: str, key: str, value: str | None) -> str:
@@ -104,6 +110,78 @@ def _set_toml_top_level_key(text: str, key: str, value: str | None) -> str:
     if insert_at + 1 < len(lines) and lines[insert_at + 1].strip().startswith("["):
         lines.insert(insert_at + 1, "")
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _set_toml_section_key(text: str, section: str, key: str, value: Any | None) -> str:
+    """Update, insert, or delete ``key`` inside ``[section]`` while preserving all other TOML."""
+    lines = text.splitlines()
+    header = f"[{section}]"
+    section_start = -1
+    section_end = len(lines)
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("["):
+            if section_start == -1:
+                if stripped == header:
+                    section_start = idx
+            else:
+                section_end = idx
+                break
+
+    key_re = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    formatted = f"{key} = {_toml_value(value)}" if value is not None else None
+
+    if section_start != -1:
+        # Handle single-line or multiline array assignments safely.
+        idx = section_start + 1
+        while idx < section_end:
+            if key_re.match(lines[idx]):
+                end_idx = idx
+                rhs = lines[idx].split("=", 1)[1].strip()
+                if rhs.startswith("[") and not rhs.endswith("]"):
+                    while end_idx + 1 < section_end:
+                        end_idx += 1
+                        if "]" in lines[end_idx]:
+                            break
+                if formatted is None:
+                    del lines[idx : end_idx + 1]
+                else:
+                    lines[idx : end_idx + 1] = [formatted]
+                return ("\n".join(lines).rstrip() + "\n") if lines else ""
+            idx += 1
+        if formatted is None:
+            return text
+        insert_at = section_end
+        while insert_at > section_start + 1 and not lines[insert_at - 1].strip():
+            insert_at -= 1
+        lines.insert(insert_at, formatted)
+        if insert_at + 1 < len(lines) and lines[insert_at + 1].strip().startswith("["):
+            lines.insert(insert_at + 1, "")
+        return "\n".join(lines).rstrip() + "\n"
+
+    if formatted is None:
+        return text
+
+    prefix = "\n".join(lines).rstrip()
+    if prefix:
+        return f"{prefix}\n\n{header}\n{formatted}\n"
+    return f"{header}\n{formatted}\n"
+
+
+# ---------------------------------------------------------------------------
+# Codex config.toml editor
+# ---------------------------------------------------------------------------
+
+
+def codex_config_path(workspace: Path | str | None = None, scope: str = "global") -> Path:
+    if scope == "project":
+        if not workspace:
+            raise ValueError("Project scope requires a workspace directory.")
+        return Path(workspace).expanduser().resolve() / ".codex" / "config.toml"
+    codex_home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")).expanduser()
+    return codex_home / "config.toml"
 
 
 def read_codex_permissions(
@@ -165,7 +243,6 @@ def update_codex_permissions(
             )
         text = _set_toml_top_level_key(text, key, value or None)
 
-    # Validate resulting TOML before writing atomically.
     if text.strip():
         tomllib.loads(text)
     _atomic_write_text(path, text)
@@ -173,57 +250,62 @@ def update_codex_permissions(
 
 
 # ---------------------------------------------------------------------------
-# Grok settings.json permissions & policy editor
+# Grok config.toml permissions & policy editor
 # ---------------------------------------------------------------------------
 
 
-def grok_settings_path(workspace: Path | str | None = None, scope: str = "global") -> Path:
+def grok_config_path(workspace: Path | str | None = None, scope: str = "global") -> Path:
     if scope == "project":
         if not workspace:
             raise ValueError("Project scope requires a workspace directory.")
-        return Path(workspace).expanduser().resolve() / ".grok" / "settings.json"
+        return Path(workspace).expanduser().resolve() / ".grok" / "config.toml"
     grok_home = Path(os.environ.get("GROK_HOME") or (Path.home() / ".grok")).expanduser()
-    return grok_home / "settings.json"
+    return grok_home / "config.toml"
 
 
-def _read_json_dict(path: Path) -> dict[str, Any]:
+# Backwards-compatible alias kept for callers importing the previous symbol name.
+grok_settings_path = grok_config_path
+
+
+def _read_toml_dict(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
     try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
+        loaded = tomllib.loads(path.read_text(encoding="utf-8"))
         return loaded if isinstance(loaded, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, tomllib.TOMLDecodeError):
         return {}
 
 
 def read_grok_permissions(
     workspace: Path | str | None = None, *, scope: str = "global"
 ) -> dict[str, Any]:
-    path = grok_settings_path(workspace=workspace, scope=scope)
-    data = _read_json_dict(path)
-    perms = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
+    path = grok_config_path(workspace=workspace, scope=scope)
+    data = _read_toml_dict(path)
+    ui = data.get("ui") if isinstance(data.get("ui"), dict) else {}
+    models = data.get("models") if isinstance(data.get("models"), dict) else {}
+    perms = data.get("permission") if isinstance(data.get("permission"), dict) else {}
+
+    raw_mode = str(ui.get("permission_mode") or "default").strip()
+    if raw_mode == "bypassPermissions":
+        raw_mode = "always-approve"
+    if raw_mode not in GROK_CONFIG_PERMISSION_MODES:
+        raw_mode = "default"
+
     return {
         "vendor": "grok",
         "scope": scope,
         "path": str(path),
         "exists": path.is_file(),
         "settings": {
-            "permission_mode": str(
-                data.get("permissionMode") or data.get("permission_mode") or "default"
-            ),
-            "sandbox": str(data.get("sandbox") or ""),
-            "reasoning_effort": str(
-                data.get("reasoningEffort") or data.get("reasoning_effort") or ""
-            ),
-            "disable_web_search": bool(
-                data.get("disableWebSearch") or data.get("disable_web_search")
-            ),
-            "no_memory": bool(data.get("noMemory") or data.get("no_memory")),
+            "permission_mode": raw_mode,
+            "reasoning_effort": str(models.get("default_reasoning_effort") or ""),
             "allow": _normalize_string_list(perms.get("allow")),
             "deny": _normalize_string_list(perms.get("deny")),
+            "ask": _normalize_string_list(perms.get("ask")),
         },
         "choices": {
-            "permission_mode": list(GROK_PERMISSION_MODES),
+            "permission_mode": list(GROK_CONFIG_PERMISSION_MODES),
             "reasoning_effort": list(GROK_EFFORT_LEVELS),
         },
     }
@@ -235,46 +317,37 @@ def update_grok_permissions(
     workspace: Path | str | None = None,
     scope: str = "global",
 ) -> dict[str, Any]:
-    path = grok_settings_path(workspace=workspace, scope=scope)
-    data = _read_json_dict(path)
-    perms = dict(data.get("permissions") or {}) if isinstance(data.get("permissions"), dict) else {}
+    path = grok_config_path(workspace=workspace, scope=scope)
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
 
     for key, value in changes.items():
         if key == "permission_mode":
             mode = str(value or "default").strip()
-            if mode not in GROK_PERMISSION_MODES:
+            if mode == "bypassPermissions":
+                mode = "always-approve"
+            if mode not in GROK_CONFIG_PERMISSION_MODES:
                 raise ValueError(
-                    f"Invalid Grok permission_mode '{mode}'. Allowed: {', '.join(GROK_PERMISSION_MODES)}"
+                    f"Invalid Grok config permission_mode '{mode}'. "
+                    f"Allowed: {', '.join(GROK_CONFIG_PERMISSION_MODES)}"
                 )
-            data["permissionMode"] = mode
-        elif key == "sandbox":
-            sb = str(value or "").strip()
-            if sb:
-                data["sandbox"] = sb
-            else:
-                data.pop("sandbox", None)
+            text = _set_toml_section_key(text, "ui", "permission_mode", mode)
         elif key == "reasoning_effort":
-            eff = str(value or "").strip()
+            eff = str(value or "").strip().lower()
             if eff not in GROK_EFFORT_LEVELS:
                 raise ValueError(
-                    f"Invalid Grok reasoning_effort '{eff}'. Allowed: {', '.join(v or '(default)' for v in GROK_EFFORT_LEVELS)}"
+                    f"Invalid Grok reasoning_effort '{eff}'. "
+                    f"Allowed: {', '.join(v or '(default)' for v in GROK_EFFORT_LEVELS)}"
                 )
-            if eff:
-                data["reasoningEffort"] = eff
-            else:
-                data.pop("reasoningEffort", None)
-        elif key == "disable_web_search":
-            data["disableWebSearch"] = bool(value)
-        elif key == "no_memory":
-            data["noMemory"] = bool(value)
-        elif key in {"allow", "deny"}:
-            perms[key] = _normalize_string_list(value)
+            text = _set_toml_section_key(text, "models", "default_reasoning_effort", eff or None)
+        elif key in {"allow", "deny", "ask"}:
+            rules = _normalize_string_list(value)
+            text = _set_toml_section_key(text, "permission", key, rules if rules else None)
         else:
             raise ValueError(f"Unsupported Grok policy setting: {key}")
 
-    if perms:
-        data["permissions"] = perms
-    _atomic_write_text(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+    if text.strip():
+        tomllib.loads(text)
+    _atomic_write_text(path, text)
     return read_grok_permissions(workspace=workspace, scope=scope)
 
 
@@ -317,9 +390,11 @@ __all__ = [
     "CODEX_EFFORT_LEVELS",
     "CODEX_SANDBOX_MODES",
     "CODEX_WEB_SEARCH_MODES",
+    "GROK_CONFIG_PERMISSION_MODES",
     "GROK_EFFORT_LEVELS",
     "GROK_PERMISSION_MODES",
     "codex_config_path",
+    "grok_config_path",
     "grok_settings_path",
     "read_codex_permissions",
     "read_grok_permissions",

@@ -149,7 +149,7 @@ def test_google_and_local_catalogs_stay_curated(monkeypatch):
     assert google[2][1] == "2026-10-13 · gemini-4-argon"
     assert catalog_examples("ollama")[0][0] != "gemini-4-carbon"
     assert catalog_examples("apple-foundation") == [("system-on-device", "system-on-device")]
-    assert catalog_examples("grok-cli")[0][0] == "grok-4.6"
+    assert catalog_examples("grok-cli")[0][0] == "grok-4.7"
 
 
 def test_missing_catalog_keeps_registry_examples(monkeypatch):

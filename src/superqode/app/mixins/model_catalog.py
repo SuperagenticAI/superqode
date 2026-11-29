@@ -1156,7 +1156,9 @@ class ModelCatalogMixin:
             log,
             title=title,
             entries=entries,
-            on_choose=lambda chosen: self._grok_api_cmd(chosen, log),
+            on_choose=lambda chosen: (
+                getattr(self, "_grok_select_model", None) or self._grok_api_cmd
+            )(chosen, log),
             current=current,
             retry_hint="Run :grok models to choose again.",
         )
@@ -1164,16 +1166,26 @@ class ModelCatalogMixin:
             log.add_error("No Grok subscription models to choose from.")
 
     def _show_grok_model_picker(self, log) -> None:
-        """Interactive picker over the subscription catalog; Enter connects.
+        """Interactive picker over the Grok subscription catalog.
 
-        Requires a usable Grok CLI session first (same as ``:grok api``), then
-        opens the shared vendor picker so arrows, Enter, and typed numbers work.
-        Selecting a model connects grok-cli/<model> on the subscription.
+        Checks for an existing ``grok login`` session without copying tokens
+        into SuperQode's auth store (token import stays on explicit ``:grok api``).
         """
-        if not self._import_grok_token(
-            log, on_login_success=lambda: self._show_grok_model_picker(log)
-        ):
-            return
+        from superqode.providers import grok_cli_auth
+
+        if grok_cli_auth.read_cli_token() is None:
+            if shutil.which("grok") is None:
+                log.add_error("Grok CLI is not installed.")
+                log.add_info("  Install: curl -fsSL https://x.ai/cli/install.sh | bash")
+                return
+            started = self._begin_subscription_login(
+                "grok",
+                log,
+                on_success=lambda: self._show_grok_model_picker(log),
+                reason="Sign in to Grok CLI first so SuperQode can list your subscription models.",
+            )
+            if started:
+                return
         self.run_worker(self._show_grok_model_picker_async(log), exclusive=False)
 
     async def _show_grok_model_picker_async(self, log) -> None:

@@ -63,7 +63,7 @@ TOKEN_STALE_SECONDS = 300
 MIN_CLI_VERSION = "0.1.202"
 
 # Builtin fallback when no live catalog is available.
-DEFAULT_SUBSCRIPTION_MODEL = "grok-4.6"
+DEFAULT_SUBSCRIPTION_MODEL = "grok-4.7"
 # Trust ``models_cache.json`` for this long before preferring a live fetch.
 MODELS_CACHE_MAX_AGE_SECONDS = 24 * 3600
 

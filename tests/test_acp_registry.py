@@ -66,11 +66,11 @@ def test_acp_discovery_grok_models_lead_with_account_default():
     models = asyncio.run(ACPDiscovery()._get_models(agent))
 
     ids = [m.id for m in models]
-    # Live consumer default first; grok-build remains an alias.
-    assert ids[0] == "grok-4.6"
-    assert "grok-build" in ids
+    # Live consumer default first; fallback leads with grok-4.7.
+    assert ids[0] == "grok-4.7"
+    assert "grok-4.7-build-fast" in ids
+    assert "grok-4.6" in ids
     assert "grok-4.5" in ids
-    assert "grok-build-0.1" in ids
 
 
 def test_fast_agent_registry_uses_documented_acp_entrypoint():

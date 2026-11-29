@@ -4665,6 +4665,14 @@ class CommandImplMixin:
             self._connect_acp_cmd(("grok " + rest).strip(), log)
         elif sub == "cli":
             self._runtime_cmd("grok-cli", log)
+            if rest:
+                pure = getattr(self, "_pure_mode", None)
+                runtime = getattr(pure, "_runtime", None) if pure is not None else None
+                if runtime is not None and getattr(runtime, "name", "") == "grok-cli":
+                    runtime.set_model(rest)
+                    if hasattr(self, "_set_status_model"):
+                        self._set_status_model(rest)
+                    log.add_success(f"Grok CLI loop model set to {rest}")
         elif sub == "api":
             self._grok_api_cmd(rest, log)
         elif sub == "native":
@@ -4692,7 +4700,7 @@ class CommandImplMixin:
             self._show_grok_models(log)
         elif sub == "model":
             if rest:
-                self._grok_api_cmd(rest, log)
+                self._grok_select_model(rest, log)
             else:
                 self._show_grok_model_picker(log)
         elif sub == "status":
@@ -4771,6 +4779,33 @@ class CommandImplMixin:
 
         self.run_worker(_execute(), exclusive=False)
 
+    def _grok_select_model(self, model_name: str, log) -> None:
+        """Select a Grok model on the active native Grok runtime without importing tokens.
+
+        - Connected to ``grok-cli`` loop → updates ``runtime.set_model(model_name)`` in place.
+        - Connected to ``grok-cli`` chat-proxy (explicit ``:grok api``) → switches chat-proxy model.
+        - Otherwise → connects native Grok Build ACP (``grok agent stdio``) with that model hint.
+        """
+        chosen = (model_name or "").strip()
+        if not chosen:
+            self._show_grok_model_picker(log)
+            return
+        pure = getattr(self, "_pure_mode", None)
+        runtime = getattr(pure, "_runtime", None) if pure is not None else None
+        if runtime is not None and getattr(runtime, "name", "") == "grok-cli":
+            target = "" if chosen.lower() in {"default", "auto"} else chosen
+            runtime.set_model(target)
+            if hasattr(self, "_set_status_model"):
+                self._set_status_model(target or "grok default")
+            log.add_success(
+                f"Grok CLI loop model set to {target or 'default (configured in ~/.grok/config.toml)'}"
+            )
+            return
+        if str(getattr(self, "current_provider", "") or "") == "grok-cli":
+            self._grok_api_cmd(chosen, log)
+            return
+        self._connect_acp_cmd(f"grok {chosen}", log)
+
     def _grok_permissions_cmd(self, rest: str, log) -> None:
         import json as _json
         from pathlib import Path
@@ -4801,33 +4836,22 @@ class CommandImplMixin:
                 updated = update_grok_permissions(
                     {"permission_mode": tokens[1]}, workspace=Path.cwd(), scope=scope
                 )
-            elif verb == "sandbox" and len(tokens) >= 2:
+            elif verb == "effort" and len(tokens) >= 2:
                 val = "" if tokens[1].lower() in {"default", "clear", "none"} else tokens[1]
                 updated = update_grok_permissions(
-                    {"sandbox": val}, workspace=Path.cwd(), scope=scope
+                    {"reasoning_effort": val}, workspace=Path.cwd(), scope=scope
                 )
-            elif verb in {"allow", "deny"} and len(tokens) >= 2:
+            elif verb in {"allow", "deny", "ask"} and len(tokens) >= 2:
                 cur = read_grok_permissions(workspace=Path.cwd(), scope=scope)["settings"]
                 rule = " ".join(tokens[1:])
                 rules = list(cur.get(verb) or [])
                 if rule not in rules:
                     rules.append(rule)
                 updated = update_grok_permissions({verb: rules}, workspace=Path.cwd(), scope=scope)
-            elif verb == "web-search" and len(tokens) >= 2:
-                disable = tokens[1].lower() in {"off", "false", "0", "disable"}
-                updated = update_grok_permissions(
-                    {"disable_web_search": disable}, workspace=Path.cwd(), scope=scope
-                )
-            elif verb == "memory" and len(tokens) >= 2:
-                disable = tokens[1].lower() in {"off", "false", "0", "disable"}
-                updated = update_grok_permissions(
-                    {"no_memory": disable}, workspace=Path.cwd(), scope=scope
-                )
             else:
                 log.add_error(
-                    "Usage: :grok permissions [show|mode <default|acceptEdits|auto|dontAsk|plan>|"
-                    "sandbox <profile|default>|allow <rule>|deny <rule>|web-search <on|off>|"
-                    "memory <on|off>] [--project]"
+                    "Usage: :grok permissions [show|mode <default|ask|auto|always-approve>|"
+                    "effort <low|medium|high|xhigh|default>|allow <rule>|deny <rule>|ask <rule>] [--project]"
                 )
                 return
             log.add_success(

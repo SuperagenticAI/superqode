@@ -338,8 +338,9 @@ VENDOR_CLI_SPECS: dict[str, VendorCLISpec] = {
             # escalates) rather than ``acceptEdits``, which silently accepts
             # every write. SuperQode still will not pop a permission card.
             "ask": ("--permission-mode", "auto"),
-            # ``plan`` is a documented no-op (same effects as default).
             # ``dontAsk`` restricts execution to pre-approved and read-only tools.
+            # (``--permission-mode plan`` holds plan mode and refuses non-plan edits
+            # on Grok 1.0.92; users can select it explicitly via permission_mode.)
             "deny": ("--permission-mode", "dontAsk"),
         },
         parser="grok",
@@ -531,9 +532,16 @@ class VendorCLIRuntime:
         if cleaned.lower() in {"", "auto-default"}:
             self._permission_mode_override = None
             return
-        if cleaned not in {"default", "acceptEdits", "auto", "dontAsk", "plan"}:
+        if cleaned not in {
+            "default",
+            "acceptEdits",
+            "auto",
+            "dontAsk",
+            "bypassPermissions",
+            "plan",
+        }:
             raise ValueError(
-                "Grok permission mode must be default, acceptEdits, auto, dontAsk, or plan"
+                "Grok permission mode must be default, acceptEdits, auto, dontAsk, bypassPermissions, or plan"
             )
         self._permission_mode_override = cleaned
 
