@@ -1118,6 +1118,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         _ = try? await engine.call("connect.systemone.key", ["provider": provider, "key": key])
       }
     }
+    await restoreWebSearchKeys()
     let settings = try await engine.call("settings.get") as? [String: Any] ?? [:]
     guard generation == projectGeneration else { return }
     if recordHistory { recordNavigation(previous) }

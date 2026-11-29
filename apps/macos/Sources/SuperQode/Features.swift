@@ -1142,6 +1142,9 @@ struct SettingsView: View {
             "Connect model stores optional provider keys in macOS Keychain. Desktop preferences contain provider IDs, not secrets. Existing terminal credentials remain supported."
           ).font(.caption).foregroundStyle(.secondary)
         }
+        Section("Web search") {
+          WebSearchSettingsView()
+        }
         Section("Private remote access") {
           PrivateRemoteAccessControls()
         }
