@@ -166,3 +166,61 @@ def test_job_pool_busy_message_is_neutral():
     finally:
         for identity in ids:
             manager.cancel(identity)
+
+
+@pytest.fixture
+def off_path_overrides(tmp_path, monkeypatch):
+    """Grok and agy executables reachable only through the SuperQode overrides."""
+    grok = _fake_executable(tmp_path / "my-grok")
+    agy = _fake_executable(tmp_path / "my-agy")
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setenv("SUPERQODE_GROK_BIN", grok)
+    monkeypatch.setenv("SUPERQODE_AGY_BIN", agy)
+    return {"grok": grok, "agy": agy}
+
+
+def test_subscription_binary_path_honors_grok_override(off_path_overrides):
+    from superqode.providers.subscription_login import binary_path, get_login_spec
+
+    assert binary_path(get_login_spec("grok")) == off_path_overrides["grok"]
+
+
+def test_runtime_listing_sees_overridden_grok_and_agy(off_path_overrides):
+    from superqode.runtime.registry import list_runtimes
+
+    runtimes = {info.name: info for info in list_runtimes()}
+    assert runtimes["grok-cli"].installed
+    assert runtimes["antigravity-cli"].installed
+
+
+def test_grok_model_probe_uses_override(tmp_path, monkeypatch, off_path_overrides):
+    from superqode.desktop_service import connection_controls
+    from superqode.desktop_service.connection_probe import probe_route
+
+    seen = []
+
+    async def fake_cli_output(root, argv, vendor=None, **kwargs):
+        seen.append(argv)
+        return ""
+
+    monkeypatch.setattr(connection_controls, "cli_output", fake_cli_output)
+    asyncio.run(probe_route(tmp_path, {"runtime": "grok-cli", "available": True}, lambda *_: None))
+    assert seen and seen[0][0] == off_path_overrides["grok"]
+
+
+@pytest.mark.parametrize(
+    ("route", "key"),
+    [
+        ({"runtime": "grok-cli"}, "grok"),
+        ({"runtime": "grok-cli", "subscription_vendor": "grok"}, "grok"),
+        ({"agent_id": "grok"}, "grok"),
+        ({"agent_id": "antigravity"}, "agy"),
+        ({"runtime": "antigravity-cli"}, "agy"),
+    ],
+)
+def test_cli_plan_honors_overrides(off_path_overrides, route, key):
+    from superqode.desktop_service.connection_controls import cli_plan
+
+    plan = cli_plan(route)
+    assert plan is not None
+    assert plan["argv"] == [off_path_overrides[key]]
