@@ -207,7 +207,7 @@ SEARCH:
 - grep: Search for patterns in files
 - glob: Find files matching patterns
 - code_search: Semantic code search for symbols, definitions, and references
-- web_search: Search the web (uses EXA neural search if EXA_API_KEY env var set, otherwise DuckDuckGo)
+- web_search: Search the web (uses the user's chosen provider: Exa or Parallel when a key is set, otherwise DuckDuckGo; results name the provider)
 
 WEB:
 - web_fetch: Fetch and summarize web pages (convert HTML to markdown)
@@ -262,7 +262,7 @@ When editing files:
 ### Network
 - `fetch(url, format?, timeout?)` - Fetch content from URLs. Supports HTML text extraction, JSON parsing.
 - `download(url, path, timeout?)` - Download files from URLs.
-- `web_search(query, num_results?, provider?)` - Search the web. Uses EXA neural search if EXA_API_KEY env var set, otherwise DuckDuckGo.
+- `web_search(query, num_results?, provider?, search_type?)` - Search the web. Uses the user's chosen provider (Exa or Parallel when a key is set, otherwise DuckDuckGo).
 - `web_fetch(url, format?)` - Fetch and summarize web pages. Converts HTML to markdown, extracts key information.
 
 ### Agent Tools

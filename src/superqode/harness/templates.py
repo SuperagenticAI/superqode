@@ -180,6 +180,12 @@ def workbench_template(*, name: str = "workbench", backend: str = "builtin") -> 
                     "parallel_tools": True,
                 },
             ),
+            "agents": (
+                replace(
+                    base.agents[0],
+                    tools=(*base.agents[0].tools, "web_search", "web_fetch"),
+                ),
+            ),
             "metadata": {"template": "workbench", "builtin_harness": True},
         }
     )

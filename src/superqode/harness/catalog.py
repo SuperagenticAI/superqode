@@ -62,7 +62,14 @@ class HarnessDefinition:
         if self.source == "built-in" and self.runtime == "builtin" and profile:
             from ..tools.base import ToolRegistry
 
-            return tuple(tool.name for tool in ToolRegistry.for_profile(profile).list())
+            names = tuple(tool.name for tool in ToolRegistry.for_profile(profile).list())
+            selected = self.spec.agents[0].tools if self.spec.agents else ()
+            if selected and selected != ("full",):
+                # The runtime filters the profile by the agent's tool list, so
+                # the catalogue must not advertise tools the run will not have.
+                allowed = set(selected)
+                return tuple(name for name in names if name in allowed)
+            return names
         return self.spec.agents[0].tools if self.spec.agents else ()
 
     @property
