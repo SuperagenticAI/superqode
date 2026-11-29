@@ -62,7 +62,7 @@ SuperQode provides a complete tool system for AI agents:
 |------|-------------|
 | `fetch` | HTTP GET request |
 | `download` | Download file from URL |
-| `web_search` | Web search capability |
+| `web_search` | Web search with Exa, Parallel or DuckDuckGo ([Web Search Commands](../cli-reference/websearch-commands.md)) |
 | `web_fetch` | Enhanced HTTP fetch |
 
 ### Diagnostics
@@ -220,7 +220,7 @@ Tools organized into groups:
 - **READ**: `read_file`, `list_directory`, `grep`, `glob`
 - **WRITE**: `write_file`, `edit_file`, `insert_text`, `patch`
 - **SHELL**: `bash`
-- **NETWORK**: `fetch`, `download`, `web_search`
+- **NETWORK**: `fetch`, `download` (`web_search` and `web_fetch` follow the default approval policy today)
 - **DIAGNOSTICS**: `diagnostics`
 - **SEARCH**: `code_search`
 - **AGENT**: `sub_agent`, `task_coordinator`

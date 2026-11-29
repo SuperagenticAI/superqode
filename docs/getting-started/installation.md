@@ -341,7 +341,7 @@ uv tool install --python 3.13 "superqode[<extra>]"
 | `mlx-vlm` | Optional MLX vision-language tooling |
 | `monty` | Sandboxed Monty Python REPL |
 | `semantic` | CocoIndex semantic code search |
-| `extras` | Optional Exa Python client for external search integrations |
+| `extras` | Optional Exa Python client for web search (Exa also works without it; see [Web Search Commands](../cli-reference/websearch-commands.md)) |
 | `channels` | Slack and Discord transports for the channel daemon |
 | `sandbox-e2b` | E2B cloud sandbox |
 | `sandbox-modal` | Modal cloud sandbox |

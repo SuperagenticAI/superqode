@@ -15,7 +15,7 @@ and workflow to the SuperQode harness.
 | LiteLLM gateway | **Included**; set the selected provider's API key | `:connect byok <provider> <model>` | `superqode providers doctor <provider>` | [BYOK Providers](../providers/byok.md) |
 | OpenResponses gateway | **Included**; configure a compatible endpoint and credential | Select `openresponses` in `superqode.yaml` | `superqode config validate` | [OpenResponses](../providers/openresponses.md) |
 | Hugging Face Hub | `uv tool install "superqode[hf]"`; use `HF_TOKEN` for gated models | `superqode models hub <query>` | `superqode models show <model>` | [Model Catalog](../advanced/model-catalog.md) |
-| Exa search client | `uv tool install "superqode[extras]"`, then set the Exa credential | Enable an Exa-backed search route | Run the configured search tool | [Airplane Mode and External Search](../advanced/airplane-mode.md) |
+| Exa or Parallel web search | Set your own `EXA_API_KEY` or `PARALLEL_API_KEY`, or run `superqode websearch key exa`; optional `uv tool install "superqode[extras]"` adds the Exa Python client | `superqode websearch use exa` (or `parallel`, `auto`); macOS app: Settings, Web search | `superqode websearch test` | [Web Search Commands](../cli-reference/websearch-commands.md) |
 
 The provider catalog includes OpenAI, Anthropic, Google, xAI, DeepSeek,
 Mistral, Moonshot, Qwen, Z.AI, MiniMax, OpenRouter, Together, Groq, Fireworks,

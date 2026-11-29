@@ -339,8 +339,10 @@ class ToolRegistry:
     def coding(cls) -> "ToolRegistry":
         """Create a lean registry for normal interactive coding sessions.
 
-        This keeps the model focused on local code work and avoids sending
-        web, network, sub-agent, A2A, skill, and LSP tools on every turn.
+        This keeps the model focused on code work and avoids sending
+        sub-agent, A2A, skill, and LSP tools on every turn. It includes
+        ``web_search`` and ``web_fetch``; harnesses that should not search
+        filter them out with their agent tool list.
         """
         from .file_tools import ReadFileTool, WriteFileTool, CreateFileTool, ListDirectoryTool
         from .edit_tools import EditFileTool, InsertTextTool, PatchTool, MultiEditTool
