@@ -7,8 +7,8 @@ Provides web search and content fetching capabilities for agents:
 - HTML to markdown conversion
 
 Features:
+- Exa and Parallel search with the user's own API key
 - DuckDuckGo search (no API key required)
-- Optional Tavily/SerpAPI integration
 - Content extraction and summarization
 - Configurable result limits
 """
@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional
 from dataclasses import dataclass
 
 from .base import Tool, ToolResult, ToolContext
+from .web_search.providers import SearchResult
 
 
 def _is_network_error(exc: BaseException) -> bool:
@@ -231,26 +232,13 @@ class TextExtractor(HTMLParser):
 # ============================================================================
 
 
-@dataclass
-class SearchResult:
-    """A search result."""
-
-    title: str
-    url: str
-    snippet: str
-
-
 class WebSearchTool(Tool):
     """
     Search the web for information.
 
-    Uses DuckDuckGo by default (no API key required).
-    Can be configured to use Tavily or SerpAPI with API keys.
-
-    Features:
-    - Multiple search providers
-    - Configurable result count
-    - Search type options (fast, deep)
+    Providers are pluggable (see ``superqode.tools.web_search``): Exa and
+    Parallel with the user's own API key, and DuckDuckGo with no key. The
+    result always names the provider that answered and explains any fallback.
     """
 
     read_only = True
@@ -267,7 +255,8 @@ class WebSearchTool(Tool):
     def description(self) -> str:
         return """Search the web and return relevant results.
 
-Returns a list of search results with titles, URLs, and snippets.
+Returns a list of search results with titles, URLs, and snippets, and names the
+search provider used (Exa, Parallel, or DuckDuckGo).
 Useful for finding documentation, examples, recent information, etc."""
 
     @property
@@ -287,19 +276,34 @@ Useful for finding documentation, examples, recent information, etc."""
                 },
                 "provider": {
                     "type": "string",
-                    "enum": ["auto", "exa", "duckduckgo"],
-                    "description": "Search provider: auto (EXA if key available, else DuckDuckGo), exa (neural search), duckduckgo (fallback)",
+                    "enum": ["auto", "exa", "parallel", "duckduckgo"],
+                    "description": (
+                        "Search provider. Leave as auto to use the user's chosen provider "
+                        "(Exa or Parallel when a key is set, otherwise DuckDuckGo)."
+                    ),
+                },
+                "objective": {
+                    "type": "string",
+                    "description": "Optional longer description of the goal, used by Parallel.",
                 },
             },
             "required": ["query"],
         }
 
     async def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
+        from .web_search.duckduckgo import DuckDuckGoProvider
+        from .web_search.providers import run_search
+
         query = args.get("query", "")
         max_results = 3 if _context_uses_local_model(ctx) else self.MAX_RESULTS
-        num_results = min(args.get("num_results", 5), max_results)
-        search_type = args.get("search_type", "auto")
-        provider = args.get("provider", "auto")
+        try:
+            requested_count = int(args.get("num_results", 5) or 5)
+        except (TypeError, ValueError):
+            requested_count = 5
+        num_results = max(1, min(requested_count, max_results))
+        search_type = str(args.get("search_type", "auto") or "auto")
+        provider = str(args.get("provider", "auto") or "auto")
+        objective = str(args.get("objective", "") or "")
 
         if not query:
             return ToolResult(success=False, output="", error="Search query is required")
@@ -315,35 +319,23 @@ Useful for finding documentation, examples, recent information, etc."""
                 metadata={"query": query, "looks_like_url": True},
             )
 
+        tool = self
+
+        class _ToolDuckDuckGo(DuckDuckGoProvider):
+            async def search(self, query, num_results, search_type, api_key, objective=""):
+                return await tool._search_duckduckgo(query, num_results)
+
         try:
-            # Determine which provider to use
-            use_exa = False
-            if provider == "exa":
-                use_exa = True
-            elif provider == "auto":
-                # Check for EXA API key
-                import os
-
-                use_exa = bool(os.environ.get("EXA_API_KEY") or os.environ.get("EXA_KEY"))
-
-            # Try EXA first if enabled (neural search is more powerful)
-            if use_exa:
-                results = await self._search_exa(query, num_results)
-                if results:
-                    return self._format_results(query, results, "exa")
-
-            # Fall back to DuckDuckGo
-            results = await self._search_duckduckgo(query, num_results)
-
-            if not results:
-                return ToolResult(
-                    success=True,
-                    output=f"No results found for: {query}",
-                    metadata={"query": query, "count": 0},
-                )
-
-            return self._format_results(query, results, "duckduckgo")
-
+            outcome = await run_search(
+                query,
+                num_results,
+                requested=provider,
+                search_type=search_type,
+                objective=objective,
+                duckduckgo=_ToolDuckDuckGo(),
+            )
+        except ValueError as e:
+            return ToolResult(success=False, output="", error=str(e))
         except Exception as e:
             if _is_network_error(e):
                 return ToolResult(
@@ -361,9 +353,33 @@ Useful for finding documentation, examples, recent information, etc."""
                 )
             return ToolResult(success=False, output="", error=f"Search failed: {str(e)}")
 
-    def _format_results(self, query: str, results: List[SearchResult], provider: str) -> ToolResult:
+        if not outcome.results:
+            note_text = "".join(f"\nNote: {note}" for note in outcome.notes)
+            return ToolResult(
+                success=True,
+                output=f"No results found for: {query} (via {outcome.provider}){note_text}",
+                metadata={
+                    "query": query,
+                    "count": 0,
+                    "provider": outcome.provider,
+                    "notes": outcome.notes,
+                    "attempted": outcome.attempted,
+                },
+            )
+        return self._format_results(query, outcome.results, outcome.provider, outcome.notes)
+
+    def _format_results(
+        self,
+        query: str,
+        results: List[SearchResult],
+        provider: str,
+        notes: Optional[List[str]] = None,
+    ) -> ToolResult:
         """Format search results into output string."""
-        output_lines = [f"Search results for: {query} (via {provider})\n"]
+        output_lines = [f"Search results for: {query} (via {provider})"]
+        for note in notes or []:
+            output_lines.append(f"Note: {note}")
+        output_lines.append("")
 
         for i, result in enumerate(results, 1):
             output_lines.append(f"{i}. {result.title}")
@@ -378,7 +394,12 @@ Useful for finding documentation, examples, recent information, etc."""
         return ToolResult(
             success=True,
             output="\n".join(output_lines),
-            metadata={"query": query, "count": len(results), "provider": provider},
+            metadata={
+                "query": query,
+                "count": len(results),
+                "provider": provider,
+                "notes": list(notes or []),
+            },
         )
 
     async def _search_duckduckgo(self, query: str, num_results: int) -> List[SearchResult]:
@@ -390,142 +411,32 @@ Useful for finding documentation, examples, recent information, etc."""
 
     def _sync_search_duckduckgo(self, query: str, num_results: int) -> List[SearchResult]:
         """Synchronous DuckDuckGo search implementation."""
-        try:
-            # Use DuckDuckGo HTML search
-            encoded_query = urllib.parse.quote_plus(query)
-            url = f"https://html.duckduckgo.com/html/?q={encoded_query}"
+        from .web_search.duckduckgo import search_sync
 
-            req = urllib.request.Request(url)
-            req.add_header("User-Agent", self.USER_AGENT)
-
-            ctx = ssl.create_default_context()
-
-            with urllib.request.urlopen(req, timeout=self.DEFAULT_TIMEOUT, context=ctx) as response:
-                html = response.read().decode("utf-8", errors="replace")
-
-            # Parse results
-            results = self._parse_ddg_results(html, num_results)
-            return results
-
-        except Exception as e:
-            # Fallback to instant answer API
-            try:
-                return self._search_ddg_instant(query, num_results)
-            except Exception:
-                raise e
+        return search_sync(query, num_results)
 
     def _parse_ddg_results(self, html: str, num_results: int) -> List[SearchResult]:
         """Parse DuckDuckGo HTML results."""
-        results = []
+        from .web_search.duckduckgo import parse_html_results
 
-        # Find result blocks
-        result_pattern = re.compile(
-            r'<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>([^<]*)</a>', re.DOTALL
-        )
-
-        snippet_pattern = re.compile(r'<a[^>]*class="result__snippet"[^>]*>([^<]*)</a>', re.DOTALL)
-
-        # Find all result links
-        link_matches = result_pattern.findall(html)
-        snippet_matches = snippet_pattern.findall(html)
-
-        for i, (url, title) in enumerate(link_matches[:num_results]):
-            # Clean URL (DuckDuckGo uses redirect URLs)
-            if "uddg=" in url:
-                try:
-                    parsed = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-                    url = parsed.get("uddg", [url])[0]
-                except Exception:
-                    pass
-
-            # Get snippet if available
-            snippet = snippet_matches[i] if i < len(snippet_matches) else ""
-
-            # Clean HTML entities
-            title = self._clean_html_entities(title)
-            snippet = self._clean_html_entities(snippet)
-
-            results.append(SearchResult(title=title.strip(), url=url, snippet=snippet.strip()))
-
-        return results
+        return parse_html_results(html, num_results)
 
     def _search_ddg_instant(self, query: str, num_results: int) -> List[SearchResult]:
         """Search using DuckDuckGo instant answer API."""
-        encoded_query = urllib.parse.quote_plus(query)
-        url = f"https://api.duckduckgo.com/?q={encoded_query}&format=json&no_redirect=1"
+        from .web_search.duckduckgo import instant_answer
 
-        req = urllib.request.Request(url)
-        req.add_header("User-Agent", self.USER_AGENT)
-
-        ctx = ssl.create_default_context()
-
-        with urllib.request.urlopen(req, timeout=self.DEFAULT_TIMEOUT, context=ctx) as response:
-            data = json.loads(response.read().decode("utf-8"))
-
-        results = []
-
-        # Abstract result
-        if data.get("AbstractURL") and data.get("AbstractText"):
-            results.append(
-                SearchResult(
-                    title=data.get("Heading", query),
-                    url=data["AbstractURL"],
-                    snippet=data["AbstractText"][:200],
-                )
-            )
-
-        # Related topics
-        for topic in data.get("RelatedTopics", [])[: num_results - len(results)]:
-            if isinstance(topic, dict) and topic.get("FirstURL"):
-                results.append(
-                    SearchResult(
-                        title=topic.get("Text", "")[:100],
-                        url=topic["FirstURL"],
-                        snippet=topic.get("Text", "")[:200],
-                    )
-                )
-
-        return results
+        return instant_answer(query, num_results)
 
     async def _search_exa(self, query: str, num_results: int) -> List[SearchResult]:
-        """Search using EXA neural search API."""
-        import os
+        """Search with Exa using the configured key. Kept for older callers."""
+        from .web_search.exa import ExaProvider
+        from .web_search.providers import resolve_key
 
-        api_key = os.environ.get("EXA_API_KEY") or os.environ.get("EXA_KEY")
-        if not api_key:
+        provider = ExaProvider()
+        key, _ = resolve_key(provider)
+        if not key:
             return []
-
-        try:
-            # Try to import the official exa-py SDK.
-            try:
-                from exa_py import Exa
-            except ImportError:
-                return []
-
-            exa = Exa(api_key=api_key)
-            try:
-                search = exa.search(query, num_results=num_results, contents={"highlights": True})
-            except TypeError:
-                # Older exa-py releases accepted highlights as a direct keyword.
-                search = exa.search(query, num_results=num_results, highlights=True)
-
-            results = []
-            for r in search.results:
-                # EXA returns highlighted snippets with <mark> tags
-                snippet = r.highlights[0] if r.highlights else (r.text or "")[:200]
-                # Clean EXA highlight tags
-                snippet = re.sub(r"<[^>]+>", "", snippet)
-                results.append(
-                    SearchResult(
-                        title=r.title or "",
-                        url=r.url,
-                        snippet=snippet,
-                    )
-                )
-            return results
-
-        except Exception:
-            return []
+        return await provider.search(query, num_results, "auto", key)
 
     def _clean_html_entities(self, text: str) -> str:
         """Clean HTML entities from text."""
