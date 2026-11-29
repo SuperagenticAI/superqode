@@ -1,4 +1,10 @@
-# SuperQode for macOS public beta 0.7.2
+# SuperQode for macOS public beta 0.7.3
+
+Version 0.7.3 (build 71) bundles Python engine 2.36.1.
+
+- Same app as 0.7.2, with the Swift MLX helper and its Metal library included.
+
+## 0.7.2 (build 70)
 
 Version 0.7.2 (build 70) bundles Python engine 2.36.1.
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **macOS public beta 0.7.3 (build 71)** bundling Python engine 2.36.1. Same app as 0.7.2, with the Swift MLX helper and its Metal library included.
 - **macOS public beta 0.7.2 (build 70)** bundling Python engine 2.36.1.
   - ACP prompt-box permissions: Ask, Auto-edit, and Full for the conversation. Full allows project edits, commands, and other agent permission requests. Destructive commands still ask. Allow for this conversation approves the current action and selects Full.
   - macOS Dictation in the prompt box, a hideable thread sidebar, and Grok usage that reads plan limits or falls back to the latest session usage.
