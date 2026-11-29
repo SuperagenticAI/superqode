@@ -30,7 +30,7 @@ are documented on the linked category page.
 | Docker | Execute commands in a local container sandbox | [Sandboxes](sandboxes.md) |
 | DwarfStar | Connect a compatible local inference server | [Models and inference](models-inference.md) |
 | E2B | Execute commands in an E2B cloud sandbox | [Sandboxes](sandboxes.md) |
-| Exa | Add the optional Exa search client | [Models and inference](models-inference.md) |
+| Exa and Parallel | Web search with your own key; DuckDuckGo without one | [Web Search Commands](../cli-reference/websearch-commands.md) |
 | GEPA | Optimize text artifacts through reflective search | [Optimization](optimization.md) |
 | GEPA meta-harness | Maintain and evaluate an optimization candidate frontier | [Optimization](optimization.md) |
 | GEPA Omni | Explore with GEPA, AutoResearch, and GEPA meta-harness | [Optimization](optimization.md) |

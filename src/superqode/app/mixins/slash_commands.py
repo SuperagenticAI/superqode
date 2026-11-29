@@ -1284,6 +1284,9 @@ class SlashCommandMixin:
     def _dispatch_workspace(self, args, log, cmd, c):
         self._handle_workspace(args, log)
 
+    def _dispatch_websearch(self, args, log, cmd, c):
+        self._handle_websearch(args, log)
+
     def _dispatch_redo(self, args, log, cmd, c):
         self._handle_redo(log)
 
@@ -2621,6 +2624,107 @@ class SlashCommandMixin:
 
         log.add_error(f"Unknown :workspace action: {sub}")
         log.add_system("Valid: add <path>, remove <path>, list")
+
+    def _handle_websearch(self, args: str, log: ConversationLog):
+        """Web search provider: :websearch [status|use <id>|test [query]|key <id>]."""
+        from superqode.tools.web_search import providers as web
+
+        parts = args.strip().split(maxsplit=1)
+        sub = (parts[0].lower() if parts else "status") or "status"
+        rest = parts[1].strip() if len(parts) > 1 else ""
+
+        if sub in ("use", "set"):
+            try:
+                choice = web.save_choice(rest)
+            except ValueError as exc:
+                log.add_error(str(exc))
+                return
+            log.add_success(f"Web search provider set to {choice}.")
+            sub = "status"
+
+        if sub in ("key", "keys"):
+            target = rest.lower() or "exa"
+            try:
+                provider = web.get_provider(target)
+            except ValueError as exc:
+                log.add_error(str(exc))
+                return
+            if not provider.needs_key:
+                log.add_info(f"{provider.label} does not use an API key.")
+                return
+            t = Text()
+            t.append(f"Add your {provider.label} API key\n\n", style=f"bold {THEME['purple']}")
+            t.append("  In a terminal (hidden prompt, saved to ~/.superqode/auth.json):\n  ")
+            t.append(f"superqode websearch key {provider.id}\n\n", style=f"bold {THEME['cyan']}")
+            t.append("  Or set the environment variable before starting SuperQode:\n  ")
+            t.append(f"{provider.key_envs[0]}\n\n", style=f"bold {THEME['cyan']}")
+            t.append(f"  Get a key: {provider.key_url}\n", style=THEME["muted"])
+            self._show_command_output(log, t)
+            return
+
+        if sub == "test":
+            query = rest or "latest Python release notes"
+            log.add_info(f"Running one web search: {query}")
+
+            async def _run_test():
+                try:
+                    outcome = await web.run_search(query, 3)
+                except Exception as exc:
+                    log.add_error(f"Web search failed: {type(exc).__name__}: {exc}")
+                    return
+                t = Text()
+                t.append(
+                    f"Search results for: {query} (via {outcome.provider})\n",
+                    style=f"bold {THEME['purple']}",
+                )
+                for note in outcome.notes:
+                    t.append(f"  Note: {note}\n", style=THEME["muted"])
+                for index, result in enumerate(outcome.results, 1):
+                    t.append(f"  {index}. {result.title}\n", style=THEME["text"])
+                    t.append(f"     {result.url}\n", style=THEME["cyan"])
+                self._show_command_output(log, t)
+
+            self.run_worker(_run_test(), exclusive=False)
+            return
+
+        if sub not in ("status", "list", "ls", ""):
+            log.add_error(f"Unknown :websearch action: {sub}")
+            log.add_system(
+                "Valid: status, use <auto|exa|parallel|duckduckgo>, test [query], key <exa|parallel>"
+            )
+            return
+
+        report = web.status()
+        t = Text()
+        t.append("Web search\n\n", style=f"bold {THEME['purple']}")
+        t.append("  Active: ", style=THEME["muted"])
+        t.append(report["effective_label"], style=f"bold {THEME['cyan']}")
+        t.append(
+            "  (auto)\n\n"
+            if report["selected"] == "auto"
+            else f"  (selected: {report['selected']})\n\n",
+            style=THEME["muted"],
+        )
+        for row in report["providers"]:
+            t.append(
+                "  ● " if row["ready"] else "  ○ ",
+                style=THEME["cyan"] if row["ready"] else THEME["muted"],
+            )
+            t.append(f"{row['label']:<11}", style=THEME["text"])
+            t.append(f"{row['detail']}\n", style=THEME["muted"])
+        if report.get("warning"):
+            t.append(f"\n  {report['warning']}\n", style=THEME["muted"])
+        t.append("\n  Change: ", style=THEME["muted"])
+        t.append(":websearch use exa", style=f"bold {THEME['cyan']}")
+        t.append("   Key: ", style=THEME["muted"])
+        t.append(":websearch key exa", style=f"bold {THEME['cyan']}")
+        t.append("   Try: ", style=THEME["muted"])
+        t.append(":websearch test", style=f"bold {THEME['cyan']}")
+        t.append(
+            "\n  Harnesses with web search: Workbench, SystemOne, or a custom harness that lists web_search.\n",
+            style=THEME["muted"],
+        )
+        self._show_command_output(log, t)
 
     def _handle_thinking_verbosity(self, args: str, log: ConversationLog):
         """Handle :thinking command to control thinking-log detail.

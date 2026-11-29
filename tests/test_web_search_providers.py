@@ -270,3 +270,71 @@ def test_workbench_runtime_and_catalog_include_web_search():
         assert ("web_fetch" in runtime) is expected
         # The catalogue lists exactly what the run gets.
         assert set(definition.tools) == runtime
+
+
+def test_cli_status_use_and_key(monkeypatch):
+    from click.testing import CliRunner
+
+    from superqode.commands.websearch import websearch
+
+    runner = CliRunner()
+    result = runner.invoke(websearch, ["use", "parallel"])
+    assert result.exit_code == 0 and "parallel" in result.output
+    assert web.configured_choice()[0] == "parallel"
+    result = runner.invoke(websearch, ["key", "parallel"], input="par-secret\n")
+    assert result.exit_code == 0, result.output
+    assert "par-secret" not in result.output
+    result = runner.invoke(websearch, ["status", "--json"])
+    report = json.loads(result.output)
+    assert report["effective"] == "parallel"
+    assert "par-secret" not in result.output
+    result = runner.invoke(websearch, ["key", "parallel", "--clear"])
+    assert result.exit_code == 0
+    assert web.status()["warning"]
+
+
+def test_doctor_json_reports_web_search():
+    from click.testing import CliRunner
+
+    from superqode.main import cli_main
+
+    result = CliRunner().invoke(cli_main, ["doctor", "--json"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output[result.output.index("{") :])
+    assert payload["web_search"]["effective"] == "duckduckgo"
+    assert {row["id"] for row in payload["web_search"]["providers"]} == {
+        "exa",
+        "parallel",
+        "duckduckgo",
+    }
+
+
+def test_tui_websearch_command_uses_and_reports(monkeypatch):
+    from superqode.app.mixins.slash_commands import SlashCommandMixin
+
+    class Log:
+        def __init__(self):
+            self.lines = []
+
+        def add_success(self, text):
+            self.lines.append(text)
+
+        add_info = add_error = add_system = add_success
+
+    class Host:
+        _handle_websearch = SlashCommandMixin._handle_websearch
+
+        def __init__(self):
+            self.shown = []
+
+        def _show_command_output(self, log, text):
+            self.shown.append(str(text))
+
+    host, log = Host(), Log()
+    host._handle_websearch("use exa", log)
+    assert "Web search provider set to exa." in log.lines
+    assert "Exa" in host.shown[-1] and "not ready" not in log.lines
+    host._handle_websearch("key parallel", log)
+    assert "PARALLEL_API_KEY" in host.shown[-1]
+    host._handle_websearch("bogus", log)
+    assert any("Unknown :websearch action" in line for line in log.lines)

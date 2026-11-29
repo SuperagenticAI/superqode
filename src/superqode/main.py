@@ -1648,6 +1648,12 @@ def doctor(ctx, json_output):
             setup_step = f"superqode auth login {shlex.quote(target.provider)}"
         else:
             setup_step = "superqode providers list"
+    try:
+        from superqode.tools.web_search import status as web_search_status
+
+        web_search = web_search_status()
+    except Exception:
+        web_search = {"selected": "auto", "effective": "duckduckgo", "providers": []}
     payload = {
         "version": __version__,
         "cwd": str(Path.cwd()),
@@ -1675,6 +1681,7 @@ def doctor(ctx, json_output):
             for session in sessions
         ],
         "recommended_models": [item.to_dict() for item in recommendations],
+        "web_search": web_search,
         "next_steps": [
             "superqode",
             "superqode providers recommend coding",
@@ -1711,6 +1718,11 @@ def doctor(ctx, json_output):
         click.echo(f"Next: {payload['next_steps'][-1]}")
     else:
         click.echo("Next: start a local model server or run `superqode auth login <provider>`.")
+    if web_search.get("providers"):
+        from superqode.commands.websearch import render_status
+
+        for line in render_status(web_search):
+            click.echo(line)
 
 
 @cli_main.group("mcp", invoke_without_command=True)
@@ -2337,6 +2349,14 @@ cli_main.register_lazy(
     "superqode.commands.auth",
     "auth",
     "Manage API keys and view authentication status.\n\nSuperQode supports three auth modes:\n\n\x08\n1. BYOK (env vars)  - Primary, set ANTHROPIC_API_KEY etc.\n2. Local storage    - Optional, stored in ~/.superqode/auth.json\n3. ACP (agents)     - Delegated to coding agents\n\nEnvironment variables always take precedence over local storage.\n",
+)
+
+# Web search provider (superqode websearch, superqode websearch use exa, etc.)
+cli_main.register_lazy(
+    "websearch",
+    "superqode.commands.websearch",
+    "websearch",
+    "Choose the web search provider (Exa, Parallel, or DuckDuckGo) and add your own key.",
 )
 
 # Add Server commands (superqode serve lsp, superqode serve web, etc.)

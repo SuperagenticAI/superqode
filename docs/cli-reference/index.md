@@ -62,6 +62,7 @@ superqode [OPTIONS] COMMAND [ARGS]...
 | `theme` | [Theme Commands](theme-commands.md) |
 | `trust` | [Trust Commands](trust-commands.md) |
 | `update` | [Update Command](update-command.md) |
+| `websearch` | [Web Search Commands](websearch-commands.md) |
 | `work` | [WorkOrder Commands](work-commands.md) |
 
 ### Global Options
@@ -669,6 +670,7 @@ For detailed documentation of each command group:
 - [Agents Commands](agents-commands.md) - ACP agent management
 - [A2A Keys Commands](a2a-keys-commands.md) - API keys for a hosted A2A agent
 - [Auth Commands](auth-commands.md) - Authentication and security
+- [Web Search Commands](websearch-commands.md) - Web search provider and keys
 - [Init Commands](init-commands.md) - Project initialization
 - [Connect Commands](connect-commands.md) - Connection profiles and direct connect
 - [Model Commands](models-commands.md) - Model catalog browsing and management

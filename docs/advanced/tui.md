@@ -301,6 +301,7 @@ Access via Command Palette (`Ctrl+K`) or Command Mode (`:`) in TUI:
 - `:queue clear` - Clear queued type-ahead messages
 - `:queue send` - Send the next queued message when idle
 - `:workspace add|remove|list` - Register extra repositories for cross-repo search
+- `:websearch [use|test|key]` - Show or change the web search provider (Exa, Parallel or DuckDuckGo)
 - `:memory` - Search, remember, and inspect project memory providers
 - `:sandbox` - Show or set the local command sandbox mode
 - `:help` - Show all available commands
@@ -324,7 +325,7 @@ show status, or display its local help where supported.
 | Connections and authentication | `:connect`, `:free`, `:connect a2a`, `:connect uhp`, `:disconnect`, `:agents`, `:agent`, `:acp`, `:providers`, `:provider`, `:profiles`, `:auth`, `:models`, `:model`, `:catalog`, `:model-guide`, `:recommend`, `:hf` |
 | Vendor runtimes | `:codex`, `:copilot`, `:claude`, `:antigravity`, `:agy`, `:gemini`, `:muse`, `:muse-code`, `:fx`, `:grok`, `:xai-grok`, `:runtime`, `:pydantic-coder` |
 | Agent modes and context | `:chat`, `:build`, `:mode`, `:context`, `:thinking`, `:effort`, `:toggle_thinking`, `:compact`, `:retry`, `:redo`, `:compare`, `:prompt`, `:log` |
-| Files and repositories | `:files`, `:find`, `:open`, `:view`, `:search`, `:workspace`, `:sidebar`, `:home`, `:attach`, `:image`, `:img`, `:paste`, `:copy`, `:select` |
+| Files and repositories | `:files`, `:find`, `:open`, `:view`, `:search`, `:websearch`, `:workspace`, `:sidebar`, `:home`, `:attach`, `:image`, `:img`, `:paste`, `:copy`, `:select` |
 | Harness and delivery | `:hub`, `:harness`, `:tau`, `:pipy`, `:rlm`, `:workflow`, `:workflows`, `:factory`, `:work`, `:policy`, `:eval`, `:evals`, `:gauge`, `:benchmark`, `:benchmarks`, `:systemone`, `:discovery` |
 | Sessions and history | `:activity`, `:session`, `:sessions`, `:sessions-current`, `:resume`, `:tree`, `:switchboard`, `:sw`, `:share`, `:transcript`, `:timeline`, `:rewind`, `:history`, `:stash`, `:checkpoints`, `:clone`, `:fork`, `:queue` |
 | Execution control | `:approval`, `:approve`, `:reject`, `:permissions`, `:plan`, `:diff`, `:undo`, `:sandbox`, `:trust`, `:tools` |
