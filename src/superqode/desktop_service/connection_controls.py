@@ -19,7 +19,7 @@ from superqode.vendor_command_help import (
     command_rows,
     help_arguments,
 )
-from superqode.runtime.cli_binaries import agy_binary, grok_binary
+from superqode.runtime.cli_binaries import agy_binary, cli_binary, grok_binary
 
 
 def agent_setup_plan(route):
@@ -258,7 +258,7 @@ def cli_plan(route):
         from superqode.runtime.vendor_cli import VENDOR_CLI_SPECS
 
         spec = next((s for s in VENDOR_CLI_SPECS.values() if s.name == route.get("runtime")), None)
-        binary = shutil.which(spec.binary) if spec else None
+        binary = cli_binary(spec.binary) if spec else None
     if not binary:
         # Bundled ACP routes are selectable independently of subscription profiles.
         # Only explicitly known interactive binaries are launched without ACP flags.
@@ -287,7 +287,7 @@ def cli_plan(route):
         if name and route.get("toolchain"):
             binary = shlex.split(route["command"])[0]
         else:
-            binary = shutil.which(name) if name else None
+            binary = cli_binary(name)
     if not binary:
         return None
     from superqode.providers.subscription_env import subscription_child_env

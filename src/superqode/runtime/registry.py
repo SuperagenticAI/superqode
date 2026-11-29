@@ -319,9 +319,9 @@ def _cli_presence(
     confirmed when it is actually used. Running the CLI to find out belongs
     behind ``probe=True``.
     """
-    import shutil
+    from .cli_binaries import cli_binary
 
-    installed = shutil.which(binary) is not None
+    installed = cli_binary(binary) is not None
     detail = (
         f"{label} CLI on PATH; version and sign-in are verified on first use"
         if installed
@@ -434,10 +434,10 @@ def list_runtimes(*, probe: bool = False) -> list[RuntimeInfo]:
         elif _vendor_cli_spec(name) is not None:
             # Subscription CLI runtimes need the vendor binary on PATH rather
             # than an optional Python package.
-            import shutil
+            from .cli_binaries import cli_binary
 
             spec = _vendor_cli_spec(name)
-            installed = shutil.which(spec.binary) is not None
+            installed = cli_binary(spec.binary) is not None
             ready = installed
             install_hint = None if installed else spec.install_hint
             implemented = True

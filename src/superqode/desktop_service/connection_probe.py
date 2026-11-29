@@ -344,11 +344,11 @@ async def probe_route(
             },
         }
     if route.get("runtime") in {"grok-cli", "copilot-cli"}:
-        import shutil
+        from superqode.runtime.cli_binaries import cli_binary
         from .connection_controls import cli_output
 
         binary_name = "grok" if route["runtime"] == "grok-cli" else "copilot"
-        binary = shutil.which(binary_name)
+        binary = cli_binary(binary_name)
         if not binary:
             raise ValueError("Install and sign in to " + binary_name + " before loading models.")
         if binary_name == "grok":
