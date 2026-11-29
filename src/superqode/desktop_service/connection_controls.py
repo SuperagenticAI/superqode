@@ -19,6 +19,7 @@ from superqode.vendor_command_help import (
     command_rows,
     help_arguments,
 )
+from superqode.runtime.cli_binaries import agy_binary, grok_binary
 
 
 def agent_setup_plan(route):
@@ -247,7 +248,7 @@ def cli_plan(route):
         if binary is None:
             return None
     elif route.get("runtime") == "antigravity-cli":
-        binary = shutil.which("agy")
+        binary = agy_binary()
     elif route.get("subscription_vendor"):
         try:
             binary = binary_path(get_login_spec(route["subscription_vendor"]))
@@ -443,7 +444,7 @@ async def run_command(root, route, command, status, cursor=None):
     status("Reading " + command + " from the installed agent…")
     family = _query_family(route)
     if family == "antigravity":
-        binary = shutil.which("agy")
+        binary = agy_binary()
         if not binary:
             raise ValueError("Install Antigravity CLI: https://antigravity.google/docs/cli-install")
         argv = [binary, *AGY_QUERIES[command]]
@@ -473,7 +474,7 @@ async def run_command(root, route, command, status, cursor=None):
             )
         }
     if family == "grok":
-        binary = shutil.which("grok")
+        binary = grok_binary()
         if not binary:
             raise ValueError("Install Grok CLI from https://x.ai/cli and run `grok login`.")
         argv = [binary, *GROK_QUERIES[command]]

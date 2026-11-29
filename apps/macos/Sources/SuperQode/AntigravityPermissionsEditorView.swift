@@ -32,7 +32,7 @@ struct AntigravityPermissionsEditorView: View {
       HStack {
         VStack(alignment: .leading, spacing: 2) {
           Text("Antigravity permissions & policy").font(.headline)
-          Text("Edits native Antigravity settings directly — applies to both the CLI subscription loop and ACP (`agy acp`).")
+          Text("Edits native Antigravity settings directly. Applies to both the CLI subscription loop and ACP (`agy acp`).")
             .font(.caption).foregroundStyle(.secondary)
         }
         Spacer()

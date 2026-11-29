@@ -31,7 +31,7 @@ import base64
 import json
 import os
 import re
-import shutil
+import shutil  # noqa: F401 (tests patch module.shutil.which)
 import subprocess
 import time
 import urllib.error
@@ -43,6 +43,7 @@ from typing import Any, Dict, Iterable, Optional, Tuple
 
 from superqode.auth import OAuthAuth, get as get_local_auth, remove as remove_local_auth
 from superqode.auth import set as set_local_auth
+from superqode.runtime.cli_binaries import grok_binary
 
 # Provider id used in the registry, the auth store, and BYOK connect.
 PROVIDER_ID = "grok-cli"
@@ -98,7 +99,7 @@ def detect_cli_version() -> str:
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         pass
 
-    grok_bin = shutil.which("grok")
+    grok_bin = grok_binary()
     if grok_bin:
         try:
             proc = subprocess.run(
@@ -301,7 +302,7 @@ def fetch_proxy_models(token: Optional[str] = None) -> Dict[str, Any]:
 
 
 def _fetch_cli_models_stdout() -> Dict[str, Any]:
-    grok_bin = shutil.which("grok")
+    grok_bin = grok_binary()
     if not grok_bin:
         return _empty_catalog()
     try:

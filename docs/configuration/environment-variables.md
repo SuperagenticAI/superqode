@@ -118,6 +118,8 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_COPILOT_AUTH_PROBE_TIMEOUT` | seconds | `15` | Maximum wait for the background check of whether the Copilot CLI is signed in. |
 | `SUPERQODE_CODEX_PREFER_LOCAL_CLI` | `0`/`1` | on | Prefer a compatible installed Codex CLI app-server over the SDK-pinned server. |
 | `SUPERQODE_CODEX_BIN` | executable path or name | `codex` on PATH | Select the executable for the native Codex CLI runtime. An invalid explicit selection reports an error. |
+| `SUPERQODE_GROK_BIN` | executable path or name | `grok` on PATH | Select the executable for the native Grok CLI runtime and its management actions. An invalid explicit selection reports Grok as not installed. |
+| `SUPERQODE_AGY_BIN` | executable path or name | `agy` on PATH | Select the executable for the native Antigravity CLI runtime and its management actions. An invalid explicit selection reports Antigravity as not installed. |
 | `SUPERQODE_CODEX_SERVER` | loopback WebSocket URL | unset | Attach the native Codex runtime to a user-owned local app-server, such as `ws://127.0.0.1:4500`. Its version must match the selected CLI. Unset launches a private stdio app-server. |
 | `SUPERQODE_ANTIGRAVITY_BRAIN_DIR` | path | `~/.gemini/antigravity-cli/brain` | Override the Antigravity CLI brain directory used to read conversation artifacts and history. |
 | `SUPERQODE_ANTIGRAVITY_SETTINGS_PATH` | path | `~/.gemini/antigravity-cli/settings.json` | Override the global Antigravity settings JSON file edited by SuperQode's permissions and policy editor. |

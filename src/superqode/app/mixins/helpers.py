@@ -7,7 +7,7 @@ import asyncio
 import json
 import os
 import subprocess
-import shutil
+import shutil  # noqa: F401 (tests patch module.shutil.which)
 import shlex
 import time
 import concurrent.futures
@@ -102,6 +102,7 @@ from superqode.app.mixins.helper_recipes_skills import HelperRecipesSkillsMixin
 
 
 from superqode.app.mixins.helper_message_queue import HelperMessageQueueMixin
+from superqode.runtime.cli_binaries import grok_binary
 
 
 class HelpersMixin(
@@ -1147,7 +1148,7 @@ class HelpersMixin(
 
         # Someone without the product installed should get install steps, not
         # be told to run a command that does not exist on their machine.
-        if shutil.which("grok") is None:
+        if grok_binary() is None:
             if getattr(self, "_prompts", None) is not None:
                 command = (
                     "irm https://x.ai/cli/install.ps1 | iex"

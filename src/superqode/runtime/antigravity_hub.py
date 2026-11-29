@@ -12,7 +12,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
-import shutil
+import shutil  # noqa: F401 (tests patch module.shutil.which)
 from typing import Any
 
 from superqode.desktop_service.connection_controls import cli_output
@@ -21,6 +21,7 @@ from superqode.runtime.antigravity_status import (
     parse_agy_conversations,
     probe_antigravity_cli,
 )
+from superqode.runtime.cli_binaries import agy_binary
 
 _IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif"})
 _MARKDOWN_EXTENSIONS = frozenset({".md", ".markdown"})
@@ -36,7 +37,7 @@ def antigravity_brain_dir() -> Path:
 
 
 def _require_agy() -> str:
-    binary = shutil.which("agy")
+    binary = agy_binary()
     if not binary:
         raise ValueError("Install Antigravity CLI: https://antigravity.google/docs/cli-install")
     return binary
@@ -270,7 +271,9 @@ async def run_antigravity_action(
     args = [str(item) for item in (arguments or []) if str(item).strip()]
     if any(any(ord(c) < 32 for c in item) for item in args):
         raise ValueError("Invalid control character in CLI arguments.")
-    if "--dangerously-skip-permissions" in args:
+    from superqode.runtime.vendor_hub import _forbidden_flag
+
+    if _forbidden_flag(args, {"--dangerously-skip-permissions"}):
         raise ValueError("SuperQode does not invoke agy with --dangerously-skip-permissions.")
 
     cat = str(category or "").strip().lower()

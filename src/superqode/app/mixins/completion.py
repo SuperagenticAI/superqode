@@ -5,7 +5,7 @@ import asyncio
 from time import monotonic
 from pathlib import Path
 import re
-import shutil
+import shutil  # noqa: F401 (tests patch module.shutil.which)
 from textual import work
 from textual.css.query import NoMatches
 from textual.widgets import Static
@@ -21,6 +21,7 @@ from superqode.app.widgets import (
 # --- helpers extracted from app_main (A1) ---
 from superqode.app.inputs import SelectionAwareInput
 from superqode.app.recipes import PromptCompletionCandidate
+from superqode.runtime.cli_binaries import grok_binary
 
 _VENDOR_NATIVE_PREFIX = re.compile(r"^:(agy|codex|gemini|grok) native +", re.IGNORECASE)
 
@@ -745,7 +746,7 @@ class CompletionMixin:
         from superqode.desktop_service.connection_controls import cli_output
         from superqode.providers.grok_cli_auth import parse_cli_models_output
 
-        if not (binary := shutil.which("grok")):
+        if not (binary := grok_binary()):
             return []
         previous = getattr(self, "_grok_model_completions", None)
         if previous is None or previous[0] != binary or monotonic() - previous[1] >= 30:
