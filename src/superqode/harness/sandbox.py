@@ -498,7 +498,13 @@ def apply_backend_permissions(config: Any, backend: str | SandboxCapabilityBacke
         default=config.default,
         groups=groups,
         tools=tools,
-        allow_patterns=list(config.allow_patterns),
+        # An allow pattern is checked before per-tool permissions, so drop any
+        # pattern for a tool this backend denies (e.g. web_search with no network).
+        allow_patterns=[
+            pattern
+            for pattern in config.allow_patterns
+            if tools.get(str(pattern).split(":", 1)[0]) != Permission.DENY
+        ],
         deny_patterns=list(config.deny_patterns),
     )
 

@@ -185,3 +185,17 @@ def test_desktop_settings_persists_and_validates_reasoning_effort(tmp_path):
             service.dispatch("settings.set", {"key": "reasoning_effort", "value": "turbo"})
     finally:
         service.close()
+
+
+def test_no_network_sandbox_keeps_web_tools_denied_in_ask():
+    from superqode.harness.sandbox import apply_backend_permissions
+    from superqode.harness.templates import workbench_template
+    from superqode.tools.permissions import PermissionManager
+
+    spec = apply_controls(
+        workbench_template(), {"interaction_mode": "code", "permission_mode": "ask"}
+    )
+    permissions = apply_backend_permissions(compile_to_headless_profile(spec).permissions, "docker")
+    manager = PermissionManager(permissions)
+    assert manager.check_permission("web_search", {"query": "superqode"}) is Permission.DENY
+    assert manager.check_permission("web_fetch", {"url": "https://example.com"}) is Permission.DENY

@@ -11,14 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Workbench is the recommended start.** `:connect`, `superqode harness list`, and the TUI harness catalog lead with Workbench and say that web search and MCP are enabled, with the full native tool set. A launch that does not name a harness still starts on Core. Core and PiPy keep their current tools.
+- **Workbench is the recommended start.** `:connect` lists Workbench first. `superqode harness list` and the TUI harness catalog mark it as the recommended start. Workbench includes web search and the full native tool set, and can use MCP tools from servers you configure. A launch that does not name a harness still starts on Core. Core and PiPy keep their current tools.
 - The connect root row is named **Connect models to SuperQode harnesses**.
 - **macOS public beta 0.7.5 (build 73)** bundling Python engine 2.36.3. Workbench is marked Recommended in Connect, the composer, Harness Studio, and local-model start. Stop sits beside the activity bars. The composer names a saved Exa or Parallel key when that harness will use it, without showing the key. New conversations start in Auto-edit, and a one-time update moves a stored Ask choice to Auto-edit. Agent activity shows a web search with the provider that answered.
 
 ### Changed
 
-- Native `web_search` and `web_fetch` run without an extra approval prompt outside Plan mode. Plan still omits them. Shell commands still ask on Auto-edit.
+- In the Mac app, native `web_search` and `web_fetch` run without an extra approval prompt outside Plan mode. Plan still omits them. Shell commands still ask on Auto-edit.
 - Web search tool calls stream into agent activity with the provider name.
+
+### Fixed
+
+- A sandbox without network access (Docker, Podman, local OS sandbox, or read-only) now keeps `web_search`, `web_fetch`, and other network tools denied. A session allow rule no longer overrides a tool the sandbox denies.
 
 ## [2.36.2] - 2026-11-30
 
