@@ -14,6 +14,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Optional
 
+from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
+from mcp.types import LATEST_PROTOCOL_VERSION
+
+from superqode import __version__
 from superqode.mcp.config import (
     MCPServerConfig,
     MCPStdioConfig,
@@ -43,9 +47,8 @@ from superqode.mcp.types import (
 
 logger = logging.getLogger(__name__)
 
-# MCP Protocol version
-LATEST_PROTOCOL_VERSION = "2025-03-26"
-SUPPORTED_PROTOCOL_VERSIONS = [LATEST_PROTOCOL_VERSION, "2024-11-05"]
+# Protocol versions come from the installed MCP Python SDK. Tasks (SEP-2663)
+# and MCP Events stay on that SDK; this client does not implement them.
 
 
 class MCPConnectionState(Enum):
@@ -472,7 +475,7 @@ class MCPClientManager:
                     write_stream,
                     client_info=mcp.Implementation(
                         name="SuperQode",
-                        version="0.1.0",
+                        version=__version__,
                     ),
                     message_handler=lambda message: self._handle_notification(connection, message),
                 )

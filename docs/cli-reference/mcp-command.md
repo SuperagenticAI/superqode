@@ -57,17 +57,18 @@ superqode harness run \
 
 | Surface | Implementation in this release | Ownership |
 | --- | --- | --- |
-| `superqode mcp` / `superqode serve harness` | Standalone FastMCP 3.4.4 over MCP Python SDK v1 | SuperQode |
+| `superqode mcp` / `superqode serve harness` | Standalone FastMCP 3.4.10 over MCP Python SDK 1.x | SuperQode |
 | Harness `runtime.config.mcp_servers` with `builtin` | SuperQode MCP bridge | SuperQode |
 | Harness `runtime.config.mcp_servers` with `openai-agents` | SuperQode tools bridged as SDK function tools | SuperQode |
 | PydanticAI MCP configuration | PydanticAI-native MCP toolsets | PydanticAI |
 | Codex, Claude, and Copilot MCP configuration | Runtime or local agent configuration | Runtime owner |
 | Google ADK MCP configuration | Not yet bridged | SuperQode follow-up |
 
-The production dependency remains on MCP Python SDK v1 while FastMCP 4 and MCP
-Python SDK v2 are prerelease. This release therefore preserves the legacy
-initialization protocol. Modern stateless MCP will be enabled through FastMCP
-after its v4 compatibility matrix passes.
+SuperQode keeps its own MCP client and FastMCP 3.4.10 servers on MCP Python
+SDK 1.x (`mcp>=1.30.0,<2`). The SDK negotiates its own protocol version
+(1.30.0 speaks `2025-11-25` and still accepts older servers). Tasks and MCP
+Events stay out of SuperQode until that SDK ships them. The 2026-07-28
+stateless revision is the SDK 2.x line and is not part of this client.
 
 SSE is retained only for legacy MCP servers. Prefer stdio for local servers and
 Streamable HTTP for remote servers.
