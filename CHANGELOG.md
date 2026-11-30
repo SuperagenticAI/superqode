@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **MCP tool search in Workbench.** When your MCP servers expose more than 20 tools, Workbench gives the model `mcp_search` and `mcp_execute` instead of every tool schema, which saves tokens on every step. `mcp_execute` still runs under the tool's own name, so approvals, hooks, and audit work as before. Mark a server `"alwaysLoad": true` to keep its tools loaded up front. Change the cutoff with `mcp_tool_search_threshold` or `mcp_tool_search` in the harness `runtime.config`, or with `SUPERQODE_MCP_TOOL_SEARCH_THRESHOLD`. With 20 or fewer tools nothing changes.
+- **Live progress for MCP tools.** SuperQode sends a progress token with every MCP tool call. Servers that report progress show it in the Workbench tool row and in the MCP connections panel, limited to a few updates per second.
+- MCP server log messages and resource update notices now reach SuperQode's MCP listeners.
+
+### Changed
+
+- Stopping a run, or a tool call timing out, now tells the MCP server with `notifications/cancelled`, so long server work stops too.
+- SuperQode reports its real version to MCP servers, and the MCP protocol version label matches the version the MCP SDK negotiates (2025-11-25).
+- MCP tool results accept any JSON value as structured content.
+
 ## [2.36.3] - 2026-11-30
 
 ### Added

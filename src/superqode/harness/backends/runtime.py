@@ -51,7 +51,7 @@ class RuntimeHarnessBackend:
                     type="model_request",
                     data={
                         "runtime": runtime_name,
-                        **({"mcp_tools": len(mcp_runtime.tools)} if mcp_runtime.tools else {}),
+                        **({"mcp_tools": mcp_runtime.tool_count} if mcp_runtime.tool_count else {}),
                     },
                 ),
             )
@@ -489,6 +489,10 @@ def _create_runtime_for_request(
                 else SiliconExecute
             )
             tools.register(execute(mcp_runtime))
+    elif mcp_runtime and mcp_runtime.deferred:
+        # Large MCP catalogues: advertise search + execute, not every schema.
+        for deferred_tool in mcp_runtime.deferred_tool_objects():
+            tools.register(deferred_tool)
     if request.provider in {"apple-foundation", "swift-mlx"}:
         from ...local.apple_contract import tool_definitions
         from ...providers.gateway.base import ToolDefinition
@@ -556,11 +560,18 @@ def _append_mcp_events(events: list[HarnessEvent], mcp_runtime: HarnessMCPRuntim
 
 def _mcp_events(mcp_runtime: HarnessMCPRuntime) -> list[HarnessEvent]:
     events: list[HarnessEvent] = []
-    if mcp_runtime.tools:
+    if mcp_runtime.tool_count:
         events.append(
             HarnessEvent(
                 type="mcp_list_tools",
-                data={"tool_count": len(mcp_runtime.tools)},
+                data={
+                    "tool_count": mcp_runtime.tool_count,
+                    **(
+                        {"tool_search": True, "advertised": len(mcp_runtime.tools)}
+                        if mcp_runtime.deferred
+                        else {}
+                    ),
+                },
             )
         )
     for error in mcp_runtime.errors:

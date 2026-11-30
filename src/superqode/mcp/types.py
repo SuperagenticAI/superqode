@@ -151,13 +151,14 @@ class MCPToolResult:
         content: The tool's output content (text, images, etc.)
         is_error: Whether the tool execution resulted in an error
         error_message: Error message if is_error is True
-        structured_content: Optional structured output data
+        structured_content: Optional structured output. Any JSON value
+            (object, array, string, number, boolean); None when absent.
     """
 
     content: list[dict[str, Any]]
     is_error: bool = False
     error_message: str | None = None
-    structured_content: dict[str, Any] | None = None
+    structured_content: Any = None
 
 
 @dataclass
@@ -288,3 +289,11 @@ class MCPProgress:
     progress: float
     total: float | None = None
     message: str | None = None
+
+    def describe(self) -> str:
+        """Short progress text for a tool row, such as ``40% · Indexing``."""
+        if self.total:
+            amount = f"{max(0.0, min(100.0, self.progress / self.total * 100)):.0f}%"
+        else:
+            amount = f"{self.progress:g}"
+        return f"{amount} · {self.message}" if self.message else amount

@@ -7,8 +7,10 @@ Implements full MCP protocol support aligned with Zed editor's implementation.
 
 import asyncio
 import contextlib
+import inspect
 import logging
 import tempfile
+import time
 import webbrowser
 from dataclasses import dataclass, field
 from enum import Enum
@@ -43,9 +45,41 @@ from superqode.mcp.types import (
 
 logger = logging.getLogger(__name__)
 
-# MCP Protocol version
-LATEST_PROTOCOL_VERSION = "2025-03-26"
-SUPPORTED_PROTOCOL_VERSIONS = [LATEST_PROTOCOL_VERSION, "2024-11-05"]
+# The MCP SDK negotiates the protocol revision during initialize. Mirror the
+# SDK's values so diagnostics never report a stale revision.
+try:
+    from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS as _SDK_VERSIONS
+    from mcp.types import LATEST_PROTOCOL_VERSION as _SDK_LATEST
+except ImportError:  # pragma: no cover - the SDK is a hard dependency
+    _SDK_LATEST = "2025-11-25"
+    _SDK_VERSIONS = [_SDK_LATEST]
+
+LATEST_PROTOCOL_VERSION: str = _SDK_LATEST
+SUPPORTED_PROTOCOL_VERSIONS: list[str] = [
+    LATEST_PROTOCOL_VERSION,
+    *sorted((v for v in _SDK_VERSIONS if v != LATEST_PROTOCOL_VERSION), reverse=True),
+]
+
+# Minimum seconds between progress updates for one call. Servers may send
+# progress in a tight loop; the UI only needs a few updates per second.
+PROGRESS_MIN_INTERVAL = 0.25
+
+
+def _client_version() -> str:
+    try:
+        from superqode import __version__
+
+        return str(__version__)
+    except Exception:  # pragma: no cover - defensive for partial installs
+        return "0.0.0"
+
+
+async def _ignore_progress(*_args: Any) -> None:
+    """Placeholder so the SDK attaches a progress token to the request.
+
+    Progress is routed through ``_handle_notification`` instead, which runs
+    the callbacks outside the SDK reader task and applies throttling.
+    """
 
 
 class MCPConnectionState(Enum):
@@ -108,6 +142,7 @@ ResourcesChangedCallback = Callable[[str], None]
 PromptsChangedCallback = Callable[[str], None]
 ResourceUpdatedCallback = Callable[[str, str], None]  # server_id, uri
 ProgressCallback = Callable[[str, MCPProgress], None]
+CallProgressCallback = Callable[[MCPProgress], Any]  # per call, sync or async
 LogCallback = Callable[[str, LoggingLevel, str, Any], None]  # server_id, level, logger, data
 
 
@@ -149,6 +184,14 @@ class MCPClientManager:
         self._resource_updated_callbacks: list[ResourceUpdatedCallback] = []
         self._progress_callbacks: list[ProgressCallback] = []
         self._log_callbacks: list[LogCallback] = []
+
+        # In-flight tool calls keyed by (server_id, request id). The request id
+        # doubles as the progress token the SDK attaches to the request.
+        self._active_calls: dict[tuple[str, Any], dict[str, Any]] = {}
+        self._call_progress: dict[tuple[str, Any], CallProgressCallback] = {}
+        self._progress_seen: dict[tuple[str, Any], float] = {}
+        self._background: set[asyncio.Task] = set()
+        self.progress_interval = PROGRESS_MIN_INTERVAL
 
         self._initialized = False
         # Each transport's anyio scopes must enter and exit in the same task.
@@ -472,7 +515,7 @@ class MCPClientManager:
                     write_stream,
                     client_info=mcp.Implementation(
                         name="SuperQode",
-                        version="0.1.0",
+                        version=_client_version(),
                     ),
                     message_handler=lambda message: self._handle_notification(connection, message),
                 )
@@ -547,9 +590,22 @@ class MCPClientManager:
         pass
 
     async def _handle_notification(self, connection: MCPConnection, message: Any) -> None:
-        """Schedule refresh outside the SDK reader; awaiting it there can deadlock."""
+        """Schedule work outside the SDK reader; awaiting it there can deadlock."""
         root = getattr(message, "root", None)
         method = getattr(root, "method", "")
+        params = getattr(root, "params", None)
+        sid = connection.server_config.id
+        if method == "notifications/progress":
+            asyncio.get_running_loop().call_soon(self._dispatch_progress, sid, params)
+            return
+        if method == "notifications/message":
+            asyncio.get_running_loop().call_soon(self._dispatch_log, sid, params)
+            return
+        if method == "notifications/resources/updated":
+            uri = str(getattr(params, "uri", "") or "")
+            if uri:
+                asyncio.get_running_loop().call_soon(self._notify_resource_updated, sid, uri)
+            return
         callbacks = {
             "notifications/tools/list_changed": self._notify_tools_changed,
             "notifications/resources/list_changed": self._notify_resources_changed,
@@ -558,7 +614,6 @@ class MCPClientManager:
         notify = callbacks.get(method)
         if notify is None:
             return
-        sid = connection.server_config.id
 
         async def refresh():
             async with self._catalog_locks.setdefault(sid, asyncio.Lock()):
@@ -576,6 +631,108 @@ class MCPClientManager:
                 logger.warning("MCP catalog refresh failed for %s: %s", sid, task.exception())
 
         task.add_done_callback(finished)
+
+    def _dispatch_progress(self, server_id: str, params: Any) -> None:
+        """Deliver one progress notification, throttled per call."""
+        token = getattr(params, "progressToken", None)
+        try:
+            value = float(getattr(params, "progress", 0) or 0)
+            total = getattr(params, "total", None)
+            total = float(total) if total is not None else None
+        except (TypeError, ValueError):
+            return
+        message = getattr(params, "message", None)
+        progress = MCPProgress(
+            progress_token=token,
+            progress=value,
+            total=total,
+            message=str(message)[:200] if message else None,
+        )
+        key = (server_id, token)
+        now = time.monotonic()
+        done = total is not None and value >= total
+        last = self._progress_seen.get(key)
+        if last is not None and not done and now - last < self.progress_interval:
+            return
+        self._progress_seen[key] = now
+        if key in self._active_calls:
+            self._active_calls[key]["progress"] = progress.describe()
+        listener = self._call_progress.get(key)
+        if listener is not None:
+            try:
+                outcome = listener(progress)
+                if inspect.isawaitable(outcome):
+                    self._spawn(outcome, f"mcp-progress:{server_id}")
+            except Exception as exc:
+                logger.warning("MCP progress listener error: %s", exc)
+        self._notify_progress(server_id, progress)
+
+    def _dispatch_log(self, server_id: str, params: Any) -> None:
+        """Deliver one ``notifications/message`` log entry from a server."""
+        try:
+            level = LoggingLevel(str(getattr(params, "level", "info")))
+        except ValueError:
+            level = LoggingLevel.INFO
+        self._notify_log(
+            server_id,
+            level,
+            str(getattr(params, "logger", None) or ""),
+            getattr(params, "data", None),
+        )
+
+    def _spawn(self, awaitable: Any, name: str) -> asyncio.Task:
+        async def run():
+            await awaitable
+
+        task = asyncio.create_task(run(), name=name)
+        self._background.add(task)
+
+        def finished(task: asyncio.Task) -> None:
+            self._background.discard(task)
+            if not task.cancelled() and task.exception():
+                logger.warning("MCP background task %s failed: %s", name, task.exception())
+
+        task.add_done_callback(finished)
+        return task
+
+    def _send_cancelled(self, connection: MCPConnection, request_id: Any, reason: str) -> None:
+        """Tell the server to stop work for a request we no longer wait for.
+
+        The MCP SDK (1.x) only handles cancellation sent by the other side; a
+        cancelled client request is not announced, so the server would keep
+        running. Send ``notifications/cancelled`` in the background so the
+        caller's cancellation is never delayed by a slow transport.
+        """
+        session = connection.session
+        if session is None or request_id is None:
+            return
+        try:
+            import mcp.types as mcp_types
+
+            notification = mcp_types.ClientNotification(
+                mcp_types.CancelledNotification(
+                    params=mcp_types.CancelledNotificationParams(
+                        requestId=request_id, reason=reason
+                    )
+                )
+            )
+        except Exception as exc:  # pragma: no cover - SDK shape changed
+            logger.debug("Could not build MCP cancel notification: %s", exc)
+            return
+
+        async def send() -> None:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(session.send_notification(notification), timeout=5)
+
+        self._spawn(send(), f"mcp-cancel:{connection.server_config.id}")
+
+    def active_calls(self, server_id: str | None = None) -> list[dict[str, Any]]:
+        """In-flight tool calls with their latest progress text."""
+        return [
+            {"server": sid, "request_id": rid, **info}
+            for (sid, rid), info in list(self._active_calls.items())
+            if server_id is None or sid == server_id
+        ]
 
     async def _discover_capabilities(self, connection: MCPConnection) -> None:
         """Discover tools, resources, and prompts from a connected server."""
@@ -806,8 +963,15 @@ class MCPClientManager:
         tool_name: str,
         arguments: dict[str, Any],
         timeout: float | None = None,
+        *,
+        on_progress: CallProgressCallback | None = None,
     ) -> MCPToolResult:
-        """Execute a tool on an MCP server."""
+        """Execute a tool on an MCP server.
+
+        A progress token is always sent, so servers can report progress.
+        ``on_progress`` receives throttled updates for this call only. If the
+        call is cancelled or times out, the server gets ``notifications/cancelled``.
+        """
         connection = self._connections.get(server_id)
         if not connection or connection.state != MCPConnectionState.CONNECTED:
             return MCPToolResult(
@@ -827,8 +991,33 @@ class MCPClientManager:
                     error_message=f"Unknown MCP tool: {server_id}/{tool_name}",
                 )
             jsonschema.validate(arguments, tool.input_schema)
-            async with asyncio.timeout(timeout):
-                result = await connection.session.call_tool(tool_name, arguments)
+            session = connection.session
+            key: tuple[str, Any] | None = None
+            try:
+                async with asyncio.timeout(timeout):
+                    # The SDK takes the next request id synchronously when the
+                    # call starts and reuses it as the progress token.
+                    request_id = getattr(session, "_request_id", None)
+                    key = (server_id, request_id)
+                    self._active_calls[key] = {"tool": tool_name, "progress": ""}
+                    if on_progress is not None:
+                        self._call_progress[key] = on_progress
+                    result = await session.call_tool(
+                        tool_name, arguments, progress_callback=_ignore_progress
+                    )
+            except asyncio.CancelledError:
+                if key is not None:
+                    self._send_cancelled(connection, key[1], "Cancelled by the user")
+                raise
+            except TimeoutError:
+                if key is not None:
+                    self._send_cancelled(connection, key[1], "Client timeout")
+                raise
+            finally:
+                if key is not None:
+                    self._active_calls.pop(key, None)
+                    self._call_progress.pop(key, None)
+                    self._progress_seen.pop(key, None)
 
             # Convert content to dict format
             content = []
@@ -874,10 +1063,13 @@ class MCPClientManager:
             )
         except Exception as e:
             logger.error(f"Tool execution failed: {e}")
+            message = str(e)
+            if not message and isinstance(e, TimeoutError):
+                message = f"MCP tool {tool_name!r} timed out"
             return MCPToolResult(
                 content=[],
                 is_error=True,
-                error_message=str(e),
+                error_message=message or type(e).__name__,
             )
 
     async def call_tool(
@@ -886,13 +1078,17 @@ class MCPClientManager:
         tool_name: str,
         arguments: dict[str, Any],
         timeout: float | None = None,
+        *,
+        on_progress: CallProgressCallback | None = None,
     ) -> MCPToolResult:
         """Call a tool on an MCP server.
 
         Backward-compatible alias for ``execute_tool`` used by the public MCP
         integration helpers and existing tests.
         """
-        return await self.execute_tool(server_id, tool_name, arguments, timeout=timeout)
+        return await self.execute_tool(
+            server_id, tool_name, arguments, timeout=timeout, on_progress=on_progress
+        )
 
     # Resource operations
 

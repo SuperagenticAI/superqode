@@ -249,8 +249,22 @@ class PiPyMCPTools:
         if tool is None:
             raise ValueError(f"Unknown MCP tool {server!r}/{name!r}")
         jsonschema.validate(args["arguments"], tool.input_schema)
+        progress = {}
+        if on_update is not None:
+
+            def forward(update) -> None:
+                on_update(
+                    AgentToolResult(
+                        content=[TextContent(f"Progress: {update.describe()}\n")],
+                        details={"progress": update.progress, "total": update.total},
+                    )
+                )
+
+            progress = {"on_progress": forward}
+        # Cancelling this task makes the manager send notifications/cancelled
+        # for the request, so the server stops work too.
         task = asyncio.create_task(
-            self.manager.execute_tool(server, name, args["arguments"], timeout=60)
+            self.manager.execute_tool(server, name, args["arguments"], timeout=60, **progress)
         )
         unsubscribe = signal.add_listener(task.cancel) if signal else lambda: None
         try:
