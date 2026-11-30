@@ -3360,24 +3360,20 @@ async def test_grok_models_list_is_keyboard_selectable(monkeypatch):
     chosen = []
     async with app.run_test(size=(100, 40)) as pilot:
         log = app.query_one("#log", ConversationLog)
-        # Bypass the connect side-effect; we only care that the list is navigable.
-        original_api = app._grok_api_cmd
-        app._grok_api_cmd = lambda model, _log: chosen.append(model)  # type: ignore[method-assign]
-        try:
-            await app._show_grok_models_async(log)
-            await _settle(pilot)
+        # The picker calls _grok_select_model. Record the id and skip connect.
+        app._grok_select_model = lambda model, _log: chosen.append(model)  # type: ignore[method-assign]
+        await app._show_grok_models_async(log)
+        await _settle(pilot)
 
-            assert app._prompts.is_active("vendor_model")
-            rendered = "\n".join(line.text for line in log.lines)
-            assert "Select Grok Subscription Model" in rendered
-            assert "grok-composer-2.5-fast" in rendered
+        assert app._prompts.is_active("vendor_model")
+        rendered = "\n".join(line.text for line in log.lines)
+        assert "Select Grok Subscription Model" in rendered
+        assert "grok-composer-2.5-fast" in rendered
 
-            await pilot.press("down")
-            await _settle(pilot)
-            await pilot.press("enter")
-            await _settle(pilot)
-        finally:
-            app._grok_api_cmd = original_api  # type: ignore[method-assign]
+        await pilot.press("down")
+        await _settle(pilot)
+        await pilot.press("enter")
+        await _settle(pilot)
 
         assert chosen == ["grok-composer-2.5-fast"]
 
@@ -3793,7 +3789,8 @@ async def test_codex_models_picker_supports_arrows_enter_and_mouse(monkeypatch):
             for index, strip in enumerate(log.lines)
             if re.match(r"^\s*[●○]\s*\[\s*\d+\s*\]", "".join(s.text for s in strip))
         ]
-        assert len(rows) == 2
+        assert len(rows) == 3
+        assert "Codex default" in rows[2][1]
         line_index, row_text = rows[0]
         y = log.region.y + line_index - int(log.scroll_offset.y)
         x = log.region.x + min(len(row_text) - 2, log.region.width - 2)

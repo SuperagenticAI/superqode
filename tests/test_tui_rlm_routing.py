@@ -54,12 +54,18 @@ async def test_actual_connect_flow_reaches_optional_a2a_and_back(size, tmp_path,
         await pilot.pause()
         log = app.query_one("#log", ConversationLog)
         app._handle_command(":connect", log)
-        for expected in (CONNECT_MENU_HARNESS, CONNECT_MENU_RLM):
-            prompt = app.query_one("#prompt-input", SelectionAwareInput)
-            prompt.focus()
-            await pilot.press("down", "enter")
-            await pilot.pause()
-            assert app._connect_menu == expected
+        prompt = app.query_one("#prompt-input", SelectionAwareInput)
+        prompt.focus()
+        # Root highlight starts on "existing harness". One step down is
+        # SuperQode harnesses.
+        await pilot.press("down", "enter")
+        await pilot.pause()
+        assert app._connect_menu == CONNECT_MENU_HARNESS
+        prompt.focus()
+        # Harness highlight restarts on Workbench. Core is next, then RLM.
+        await pilot.press("down", "down", "enter")
+        await pilot.pause()
+        assert app._connect_menu == CONNECT_MENU_RLM
         await pilot.press("down", "down", "down", "enter")
         await pilot.pause()
         assert isinstance(app.screen, RLMRoutingScreen)
