@@ -860,7 +860,7 @@ final class WorkspaceSessionTests: XCTestCase {
     let createdKey = WorkspaceRecoverySnapshot.key(project: "project", conversation: "accepted")
     XCTAssertEqual(PermissionMemory.mode(for: createdKey, defaults: app.preferences), "full")
     app.selectJob("")
-    XCTAssertEqual(app.permissionMode, "ask")
+    XCTAssertEqual(app.permissionMode, "auto-edit")
     XCTAssertEqual(app.draft, "")
   }
 
@@ -882,8 +882,8 @@ final class WorkspaceSessionTests: XCTestCase {
 
     XCTAssertEqual(app.composerConversationID, "")
     XCTAssertEqual(app.draft, "Next task typed while sending")
-    XCTAssertEqual(app.permissionMode, "ask")
-    XCTAssertEqual(PermissionMemory.mode(for: app.composerKey, defaults: app.preferences), "ask")
+    XCTAssertEqual(app.permissionMode, "auto-edit")
+    XCTAssertEqual(PermissionMemory.mode(for: app.composerKey, defaults: app.preferences), "auto-edit")
   }
 
   @MainActor func testRejectedSendDoesNotResetPermissionOrDiscardDraft() async {
@@ -937,7 +937,7 @@ final class WorkspaceSessionTests: XCTestCase {
     XCTAssertEqual(app.draft, "Same goal")
     XCTAssertEqual(app.contextFiles, ["tracked.txt"])
     XCTAssertEqual(app.imageAttachments.first?["id"] as? String, "staged-image")
-    XCTAssertEqual(app.permissionMode, "ask")
+    XCTAssertEqual(app.permissionMode, "auto-edit")
     XCTAssertEqual(app.recoverySnapshot.composers[sourceKey]?.text, "")
     XCTAssertEqual(app.recoverySnapshot.composers[sourceKey]?.files, ["uncommitted.txt"])
     XCTAssertEqual(app.recoverySnapshot.composers[sourceKey]?.images, [])

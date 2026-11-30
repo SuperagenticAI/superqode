@@ -180,7 +180,7 @@ struct ConnectionView: View {
     let routes: [[String: Any]] = [
       ["id": "subscriptions", "name": "Existing subscription", "description": "Use a vendor account or credentials configured in the agent’s CLI."],
       ["id": "acp", "name": "ACP agent", "description": "Connect an agent that runs on this Mac."],
-      ["id": "models", "name": "Connect a model to a harness",
+      ["id": "models", "name": "Connect models to SuperQode harnesses",
         "description": "Choose a harness, then use a local model or your API key.", "next": "harness"],
     ]
     return routes + rows.filter { string($0, "id") != "models" }
@@ -759,6 +759,7 @@ struct ConnectionView: View {
         VStack(alignment: .leading, spacing: 8) {
           Text(string(row, "name")).font(.headline)
           Text(string(row, "runtime") + " · " + string(row, "description")).foregroundStyle(.secondary)
+          WebSearchInUse(harnessID: string(row, "id"))
           if !string(row, "issue").isEmpty { Text(string(row, "issue")).font(.caption).textSelection(.enabled) }
           HStack {
             Button("Use runtime") { selectHarness(string(row, "id")) }

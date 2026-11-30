@@ -6,6 +6,12 @@ import Foundation
     harnesses.first { string($0, "id") == id }
   }
 
+  /// Picker title. Workbench is the recommended start; other harnesses keep their name.
+  func harnessPickerTitle(_ row: [String: Any]) -> String {
+    let name = string(row, "name", string(row, "id"))
+    return row["recommended_start"] as? Bool == true ? name + " (Recommended)" : name
+  }
+
   /// Harnesses that run with Apple's on-device model: the built-in Apple and Silicon
   /// harnesses and any harness whose profile is silicon, such as one that inherits silicon.
   func harnessIsAppleCompatible(_ id: String) -> Bool {

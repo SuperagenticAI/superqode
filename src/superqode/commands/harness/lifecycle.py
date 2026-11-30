@@ -64,6 +64,9 @@ def harness_list(json_output, recommended):
             f"{str(row['continuity']):<16} "
             f"{int(row['tool_count']):>5}"
         )
+    starts = [row for row in rows if row.get("recommended_start")]
+    if starts:
+        click.echo(f"\nRecommended start: {starts[0]['id']}. {starts[0].get('description', '')}")
 
 
 @harness.command("current")

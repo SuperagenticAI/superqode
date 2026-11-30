@@ -2121,7 +2121,7 @@ extension InstalledLocalModelPicker {
     preselect()
   }
 
-  /// Harness: the one chosen first in Connect, then the remembered one, then Core.
+  /// Harness: the one chosen first in Connect, then the remembered one, then Workbench.
   /// Model: the remembered one, then the first that Fits, then Apple when nothing else is installed.
   private func preselect() {
     let saved = LocalAISetupMemory.load()

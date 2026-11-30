@@ -92,11 +92,26 @@ enum ComposerSlashCommands {
 enum PermissionMemory {
   static let storageKey = "nativePermissionModes"
   static let modes = ["ask", "auto-edit", "full"]
+  /// New conversations start on Auto-edit. Ask and Full stay available in the picker.
+  static let fallback = "auto-edit"
+  /// One-time move of the old Ask default. A later choice of Ask is left alone.
+  static let defaultVersionKey = "nativePermissionDefaultVersion"
+  static let defaultVersion = 2
+
+  static func migrateDefault(defaults: UserDefaults = .standard) {
+    guard defaults.integer(forKey: defaultVersionKey) < defaultVersion else { return }
+    var stored = defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+    for (key, value) in stored where value == "ask" {
+      stored[key] = fallback
+    }
+    defaults.set(stored, forKey: storageKey)
+    defaults.set(defaultVersion, forKey: defaultVersionKey)
+  }
 
   static func mode(for composerKey: String, defaults: UserDefaults = .standard) -> String {
     let stored = defaults.dictionary(forKey: storageKey) as? [String: String]
-    let value = stored?[composerKey] ?? "ask"
-    return modes.contains(value) ? value : "ask"
+    let value = stored?[composerKey] ?? fallback
+    return modes.contains(value) ? value : fallback
   }
 
   static func store(_ mode: String, composerKey: String, defaults: UserDefaults = .standard) {
@@ -107,14 +122,14 @@ enum PermissionMemory {
   }
 
   /// Remember the mode on the conversation that was just created, and put the
-  /// shared new-conversation draft back on Ask.
+  /// shared new-conversation draft back on Auto-edit.
   static func commitNewConversation(
     _ mode: String, project: String, conversation: String, defaults: UserDefaults = .standard
   ) {
     let created = WorkspaceRecoverySnapshot.key(project: project, conversation: conversation)
     store(mode, composerKey: created, defaults: defaults)
     let draft = WorkspaceRecoverySnapshot.key(project: project, conversation: "")
-    if created != draft { store("ask", composerKey: draft, defaults: defaults) }
+    if created != draft { store(fallback, composerKey: draft, defaults: defaults) }
   }
 }
 

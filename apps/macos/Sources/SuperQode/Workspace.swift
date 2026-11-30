@@ -279,6 +279,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     self.accentChoice = (NativeAccent(rawValue: preferences.string(forKey: NativeAccent.preferenceKey) ?? "") ?? .graphite).rawValue
     self.customAccentHex = preferences.string(forKey: NativeAccent.customKey) ?? "#777777"
     self.threadTabsByProject = preferences.dictionary(forKey: "nativeOpenThreadTabs") as? [String: [String]] ?? [:]
+    PermissionMemory.migrateDefault(defaults: preferences)
   }
   let engine: Engine
   let harnessStudio = HarnessStudioLibrary()
@@ -628,6 +629,8 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   }
   @Published var reasoningEffort = ""
   @Published var harness = "superqode"
+  /// Last `connect.websearch.status` report. Empty until the composer or Settings loads it.
+  @Published var webSearchStatus: [String: Any] = [:]
   var nativeReasoningOptions: [NativeReasoningOption] {
     guard !isManaged else { return [] }
     let normalizedProvider = provider.lowercased()
@@ -690,11 +693,11 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
   }
   @Published var interactionMode = "code" { didSet { scheduleDraftSave() } }
-  @Published var permissionMode = "ask" {
+  @Published var permissionMode = PermissionMemory.fallback {
     didSet {
       guard !restoringComposer, !projectID.isEmpty else { return }
       guard PermissionMemory.modes.contains(permissionMode) else {
-        permissionMode = "ask"
+        permissionMode = PermissionMemory.fallback
         return
       }
       guard permissionMode != oldValue else { return }
@@ -2139,7 +2142,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       let keptNewerDraft = !continueSession && !self.draft.isEmpty && self.draft != submittedDraft
       // Keep a newer new-task draft visible if the user typed while acceptance was pending.
       if keptNewerDraft {
-        self.permissionMode = "ask"
+        self.permissionMode = PermissionMemory.fallback
         self.notice = "Task started. Your newer draft is still in New conversation."
         await self.refreshJobs()
         return

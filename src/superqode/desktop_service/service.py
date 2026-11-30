@@ -42,6 +42,48 @@ def git(root: Path, *args: str) -> str:
     return result.stdout[:MAX_TEXT]
 
 
+def _fit_stored_harness_event(event: dict) -> dict | None:
+    """Keep a large tool event identifiable. A plain output blob hides the provider."""
+    if event.get("type") != "harness_event" or not isinstance(event.get("data"), dict):
+        return None
+    data = dict(event["data"])
+    payload = data.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    payload = dict(payload)
+    limit = 12_000
+
+    def shrink(value):
+        if isinstance(value, str) and len(value) > limit:
+            return value[:limit] + "\n… truncated for the activity log"
+        return value
+
+    for key in ("output", "error", "text", "content"):
+        if key in payload:
+            payload[key] = shrink(payload[key])
+    arguments = payload.get("arguments")
+    if isinstance(arguments, str):
+        payload["arguments"] = shrink(arguments)
+    elif isinstance(arguments, dict):
+        encoded = json.dumps(arguments, default=str, ensure_ascii=False)
+        if len(encoded) > limit:
+            payload["arguments"] = {"truncated": True, "preview": encoded[:limit]}
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    payload["metadata"] = {**metadata, "activity_truncated": True}
+    data["payload"] = payload
+    fitted = {**event, "data": data}
+    if len(json.dumps(fitted, default=str, ensure_ascii=False)) <= 64_000:
+        return fitted
+    payload["output"] = "Output truncated for the activity log."
+    payload.pop("text", None)
+    payload.pop("content", None)
+    data["payload"] = payload
+    fitted = {**event, "data": data}
+    if len(json.dumps(fitted, default=str, ensure_ascii=False)) <= 64_000:
+        return fitted
+    return None
+
+
 def record_stderr(stream, path, secrets):
     try:
         with stream, path.open("w") as log:
@@ -343,7 +385,11 @@ class DesktopService:
                     },
                 }
             else:
-                event = {"type": "output", "data": {"text": raw[:63_000], "truncated": True}}
+                fitted = _fit_stored_harness_event(event)
+                if fitted is None:
+                    event = {"type": "output", "data": {"text": raw[:63_000], "truncated": True}}
+                else:
+                    event = fitted
             event["at"] = at
             raw = json.dumps(event, ensure_ascii=False)
         self._write("INSERT INTO events(job,payload) VALUES(?,?)", (job_id, raw))
@@ -2702,6 +2748,7 @@ class DesktopService:
                         "digest": h.digest,
                         "path": str(h.path) if h.path else None,
                         "enforces_session_controls": enforces_session_controls(h.runtime),
+                        "recommended_start": bool(h.spec.metadata.get("recommended_start")),
                         **picker_fields(h, root, names),
                     }
                     for h in definitions

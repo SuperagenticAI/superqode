@@ -106,7 +106,7 @@ def test_root_offers_the_ways_to_get_a_harness():
     """Three owners you name, plus the loop that lives behind a protocol."""
     assert [(p.id, p.label) for p in list_connection_profiles(CONNECT_MENU_ROOT)] == [
         ("agents", "Connect to an existing harness"),
-        ("models", "Connect a harness with your model (Recommended)"),
+        ("models", "Connect models to SuperQode harnesses"),
         ("build", "Build your own harness (Advanced)"),
         ("systemone-models", "Connect with SystemOne models"),
         ("protocols", "Reach a remote agent with protocols"),
@@ -119,7 +119,7 @@ def test_root_names_native_superqode_harnesses_in_the_model_route():
     model_route = next(p for p in profiles if p.id == "models")
     assert (
         model_route.description
-        == "Core, RLM, PiPy, CodeGem for Gemini and Gemma, Workbench or Build Your own"
+        == "Workbench, Core, RLM, PiPy, CodeGem for Gemini and Gemma, or build your own"
     )
     copy = " ".join(f"{p.label} {p.description}" for p in profiles if p.id != "models").lower()
 
@@ -129,22 +129,23 @@ def test_root_names_native_superqode_harnesses_in_the_model_route():
 # --- step one: the harness ----------------------------------------------------
 
 
-def test_harness_step_lists_the_built_in_harnesses_with_core_first():
+def test_harness_step_lists_workbench_first_as_the_recommended_start():
     profiles = list_connection_profiles(CONNECT_MENU_HARNESS)
 
     assert [p.id for p in profiles] == [
+        "harness-workbench",
         "harness-core",
         "harness-rlm",
         "harness-pipy",
         "harness-codegem",
-        "harness-workbench",
         "harness-systemone",
         "harness-presets",
         "harness-repo",
     ]
-    # Core is the right default, and the row says so rather than leaving the
-    # user to infer it from position alone.
-    assert profiles[0].label == "Core (recommended)"
+    # Workbench is the recommended start, and the row says why.
+    assert profiles[0].label == "Workbench (recommended)"
+    assert "Web search and MCP are enabled" in profiles[0].description
+    assert profiles[1].label == "Core"
 
 
 def test_the_second_root_choice_opens_the_harness_step():

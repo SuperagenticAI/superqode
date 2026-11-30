@@ -129,8 +129,9 @@ def test_local_harness_list_keeps_native_runners_and_hides_acp_agents(desktop):
     rows = local_models.harnesses(service, project["id"])
     assert any(row["id"] == "core" and row["selectable"] for row in rows)
     assert rows
-    # Core is the recommended default and always listed first.
-    assert rows[0]["id"] == "core" and rows[0]["recommended"] is True
+    # Workbench is the recommended start and is listed first.
+    assert rows[0]["id"] == "workbench" and rows[0]["recommended"] is True
+    assert "Web search and MCP are enabled" in rows[0]["description"]
     assert sum(1 for row in rows if row["recommended"]) == 1
     ready = [row["selectable"] for row in rows[1:]]
     assert ready == sorted(ready, reverse=True)

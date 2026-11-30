@@ -130,7 +130,46 @@ func agentToolAction(_ tool: [String: Any]) -> String {
   if !path.isEmpty { return (title.isEmpty ? "File" : title) + " · " + path }
   let query = value(["query", "pattern", "url"])
   if !query.isEmpty { return title.isEmpty ? query : title + " · " + query }
+  if string(tool, "tool_name") == "web_search" {
+    let metadataQuery = string(activityObject(tool["metadata"]), "query")
+    if !metadataQuery.isEmpty { return title.isEmpty ? metadataQuery : title + " · " + metadataQuery }
+  }
   return title
+}
+
+func webSearchVia(_ tool: [String: Any]) -> String {
+  let provider = string(activityObject(tool["metadata"]), "provider")
+  guard string(tool, "tool_name") == "web_search", !provider.isEmpty else { return "" }
+  return " · via " + webSearchProviderLabel(provider)
+}
+
+func agentActivityTitle(_ name: String, _ payload: [String: Any]) -> String {
+  if name == "tool_call" || name == "tool_result" {
+    let fallback = name == "tool_call" ? "Tool call" : "Tool result"
+    return toolResultTitle(payload, fallback: fallback)
+  }
+  let cleaned = name.replacingOccurrences(of: "_", with: " ").capitalized
+  return cleaned.isEmpty ? "Event" : cleaned
+}
+
+/// Collapsed Agent activity names the latest web search, including Exa or Parallel.
+func latestWebSearchActivity(_ events: [[String: Any]]) -> String {
+  for event in events.reversed() {
+    let data = event["data"] as? [String: Any] ?? [:]
+    let name = string(data, "event", string(event, "type"))
+    guard name == "tool_call" || name == "tool_result" else { continue }
+    let payload = data["payload"] as? [String: Any] ?? data
+    guard string(payload, "tool_name") == "web_search" else { continue }
+    let title = toolResultTitle(payload, fallback: "web_search")
+    let action = agentToolAction(payload)
+    let prefix = "web_search · "
+    if action.hasPrefix(prefix) {
+      let query = String(action.dropFirst(prefix.count))
+      if !query.isEmpty && !title.contains(query) { return title + " · " + query }
+    }
+    return title
+  }
+  return ""
 }
 
 /// Keep one pending action, including sparse updates, and label finished work accurately.
@@ -169,8 +208,7 @@ func currentAgentActivity(_ events: [[String: Any]]) -> String {
       pending.removeValue(forKey: id); order.removeValue(forKey: id)
       let action = agentToolAction(merged)
       let failed = ["failed", "error"].contains(status) || payload["success"] as? Bool == false
-      let provider = string(activityObject(merged["metadata"]), "provider")
-      let via = string(merged, "tool_name") == "web_search" && !provider.isEmpty ? " · via " + webSearchProviderLabel(provider) : ""
+      let via = webSearchVia(merged)
       if !action.isEmpty { fallback = (failed ? "Failed · " : ["cancelled", "canceled", "interrupted"].contains(status) ? "Stopped · " : "Finished · ") + action + via }
     } else {
       pending[id] = merged
@@ -179,5 +217,5 @@ func currentAgentActivity(_ events: [[String: Any]]) -> String {
   }
   guard let id = order.max(by: { $0.value < $1.value })?.key, let tool = pending[id] else { return fallback }
   let action = agentToolAction(tool)
-  return action
+  return action + webSearchVia(tool)
 }

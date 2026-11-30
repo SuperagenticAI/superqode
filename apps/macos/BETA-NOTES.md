@@ -1,4 +1,15 @@
-# SuperQode for macOS public beta 0.7.4
+# SuperQode for macOS public beta 0.7.5
+
+Version 0.7.5 (build 73) bundles Python engine 2.36.3.
+
+- Workbench is the recommended harness in Connect, the composer, Harness Studio, and local-model start. The description says web search and MCP are enabled, with the full native tool set.
+- The connect card is named Connect models to SuperQode harnesses.
+- Stop sits beside the activity bars.
+- When a harness will use a saved Exa or Parallel key, the composer says so without showing the key.
+- New conversations start in Auto-edit. A one-time update moves a stored Ask choice to Auto-edit. Chat and Plan stay on Ask.
+- Agent activity shows a web search with the provider that answered.
+
+## 0.7.4 (build 72)
 
 Version 0.7.4 (build 72) bundles Python engine 2.36.2.
 

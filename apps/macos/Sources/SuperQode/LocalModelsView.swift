@@ -692,7 +692,7 @@ struct LocalModelConnectionView: View {
           let choices = try await app.engine.call("local.models.harnesses", ["project": project]) as? [[String: Any]] ?? []
           guard !closed, !Task.isCancelled else { return }
           models = result["models"] as? [String] ?? []; harnesses = choices; model = models.first ?? ""
-          harness = choices.first(where: { string($0, "id") == "core" && $0["selectable"] as? Bool == true }).map { string($0, "id") }
+          harness = choices.first(where: { $0["recommended"] as? Bool == true && $0["selectable"] as? Bool == true }).map { string($0, "id") }
             ?? choices.first(where: { $0["selectable"] as? Bool == true }).map { string($0, "id") } ?? ""
         } catch { failure = error.localizedDescription }
       }.onDisappear { closed = true }

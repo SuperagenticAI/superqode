@@ -38,6 +38,28 @@ final class LiveActivityTests: XCTestCase {
     XCTAssertEqual(currentAgentActivity(events), "Finished · read · README.md")
   }
 
+  func testWebSearchNamesExaWhileTheCallIsStillRunning() {
+    let call = event("tool_call", [
+      "tool_name": "web_search",
+      "arguments": ["query": "superqode docs"],
+      "metadata": ["provider": "exa"],
+    ])
+    XCTAssertEqual(agentActivityTitle("tool_call", call["data"] as? [String: Any] ?? [:]), "Tool call")
+    let payload = (call["data"] as? [String: Any])?["payload"] as? [String: Any] ?? [:]
+    XCTAssertEqual(agentActivityTitle("tool_call", payload), "web_search · via Exa")
+    XCTAssertEqual(currentAgentActivity([call]), "web_search · superqode docs · via Exa")
+    XCTAssertEqual(latestWebSearchActivity([call]), "web_search · via Exa · superqode docs")
+    let result = event("tool_result", [
+      "tool_name": "web_search",
+      "success": true,
+      "metadata": ["provider": "exa", "query": "superqode docs"],
+    ])
+    XCTAssertEqual(
+      currentAgentActivity([call, result]),
+      "Finished · web_search · superqode docs · via Exa")
+    XCTAssertEqual(latestWebSearchActivity([call, result]), "web_search · via Exa · superqode docs")
+  }
+
   func testLongCommandsArePreservedAndThinkingDoesNotHidePendingWork() {
     let command = "python -m tests " + String(repeating: "--include src/long/path ", count: 30)
     let events = [event("tool_call", ["tool_call_id": "one", "args": ["command": command]]), event("model.thinking", ["text": "Working"])]

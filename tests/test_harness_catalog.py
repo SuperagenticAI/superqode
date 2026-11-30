@@ -26,7 +26,12 @@ def test_catalogue_has_core_default_and_preserved_workbench(tmp_path):
     ], "New configurations must preserve established native keyboard positions"
     assert entries["core"].default is True
     assert entries["core"].tools == ("read", "write", "edit", "bash")
+    assert entries["core"].to_dict()["recommended_start"] is False
     assert entries["workbench"].default is False
+    assert entries["workbench"].to_dict()["recommended_start"] is True
+    assert "Web search and MCP are enabled" in entries["workbench"].description
+    assert entries["systemone"].to_dict()["recommended_start"] is False
+    assert entries["pipy"].to_dict()["recommended_start"] is False
     assert "patch" in entries["workbench"].tools
     assert len(entries["workbench"].tools) > len(entries["core"].tools)
 

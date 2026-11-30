@@ -148,7 +148,7 @@ struct HarnessStudioView: View {
           TextField("Harness name", text: $library.name).textFieldStyle(.roundedBorder)
           CatalogPopup(label: "Start from", options: app.harnesses.filter {
             string($0, "desktop_kind").isEmpty
-          }.map { CatalogPopupOption(id: string($0, "id"), title: string($0, "name")) }, selection: $preset)
+          }.map { CatalogPopupOption(id: string($0, "id"), title: app.harnessPickerTitle($0)) }, selection: $preset)
             .frame(width: 210)
           Button("Load") { Task { await library.load(engine: app.engine, reference: preset) } }.disabled(library.busy)
           Button("Import…", action: importYAML).disabled(library.busy)

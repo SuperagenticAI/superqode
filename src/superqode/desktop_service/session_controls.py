@@ -128,6 +128,19 @@ def apply_controls(spec, request: dict):
     config = dict(policy.config)
     config["group_permissions"] = groups
     config["default_permission"] = "allow" if permission == "full" and mode != "plan" else "ask"
+    # web_search and web_fetch are read-only and are not in a tool group, so Ask
+    # and Auto-edit would prompt on every call. Plan mode does not offer them.
+    patterns = [str(item) for item in config.get("allow_patterns") or []]
+    if mode == "plan":
+        patterns = [item for item in patterns if item not in {"web_search", "web_fetch"}]
+    else:
+        for name in ("web_search", "web_fetch"):
+            if name not in patterns:
+                patterns.append(name)
+    if patterns:
+        config["allow_patterns"] = patterns
+    else:
+        config.pop("allow_patterns", None)
     approval = {"ask": "careful", "auto-edit": "balanced", "full": "yolo"}.get(
         permission or "ask", "careful"
     )

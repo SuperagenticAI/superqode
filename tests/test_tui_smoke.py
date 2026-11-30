@@ -6748,7 +6748,7 @@ def test_connect_root_picker_asks_who_runs_the_loop():
 
     assert picker_rows(rendered) == [
         (1, "Connect to an existing harness"),
-        (2, "Connect a harness with your model (Recommended)"),
+        (2, "Connect models to SuperQode harnesses"),
         (3, "Build your own harness (Advanced)"),
         (4, "Connect with SystemOne models"),
         (5, "Reach a remote agent with protocols"),
@@ -6784,7 +6784,7 @@ def test_connect_picker_explains_every_choice():
     assert "Codex, Claude Code, Copilot, Grok, Devin and more" in second
     assert "Core, RLM, PiPy, CodeGem for Gemini and Gemma" in " ".join(second.split())
     assert "Import existing config" in second
-    assert "Connect a harness with your model (Recommended) ↗" in second
+    assert "Connect models to SuperQode harnesses ↗" in second
     assert second.count("●") >= 1
     assert "← SELECTED" not in second
 
@@ -6811,7 +6811,7 @@ def test_connect_root_decision_fits_common_terminal_widths(width, monkeypatch):
     assert len(nonblank) <= 16
     assert all(len(line) <= width for line in text.splitlines())
     assert "Connect to an existing harness" in text
-    assert "Connect a harness with your model" in text
+    assert "Connect models to SuperQode harnesses" in text
     assert "Build your own harness" in text
     assert "Reach a remote agent with protocols" in text
 

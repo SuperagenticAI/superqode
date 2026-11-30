@@ -154,6 +154,7 @@ class HarnessDefinition:
             "tools": list(self.tools),
             "tool_count": len(self.tools),
             "digest": self.digest,
+            "recommended_start": bool(self.spec.metadata.get("recommended_start")),
         }
 
 

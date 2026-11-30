@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 import pytest
@@ -211,6 +212,51 @@ async def test_builtin_harness_stream_includes_systemone_tool_decision(monkeypat
     assert events[1].data["mode"] == "shadow"
     assert events[1].data["evaluation"]["status"] == "success"
     assert runtime.loop.on_systemone is original_callback
+
+
+@pytest.mark.asyncio
+async def test_web_search_streams_before_the_search_returns(monkeypatch):
+    runtime = create_runtime(
+        "builtin",
+        gateway=ScriptedGateway([]),
+        tools=ToolRegistry.empty(),
+        config=AgentConfig(provider="test", model="test-model"),
+        permission_manager=PermissionManager(PermissionConfig(default=Permission.ALLOW)),
+    )
+    monkeypatch.setattr(
+        "superqode.runtime.tool_events.announced_web_search_provider",
+        lambda: "exa",
+    )
+    release = asyncio.Event()
+
+    async def stream(prompt, *, images=None):
+        runtime.loop.on_tool_call("web_search", {"query": "superqode docs"})
+        await release.wait()
+        runtime.loop.on_tool_result(
+            "web_search",
+            ToolResult(
+                success=True,
+                output="hits",
+                metadata={"provider": "exa", "query": "superqode docs"},
+            ),
+        )
+        yield "answer"
+
+    monkeypatch.setattr(runtime.loop, "run_streaming", stream)
+    events = runtime.run_harness_events("search the web")
+    assert (await events.__anext__()).type == "model_request"
+    tool_call = await asyncio.wait_for(events.__anext__(), timeout=1)
+    assert release.is_set() is False
+    assert tool_call.type == "tool_call"
+    assert tool_call.data["tool_name"] == "web_search"
+    assert tool_call.data["arguments"]["query"] == "superqode docs"
+    assert tool_call.data["metadata"]["provider"] == "exa"
+    release.set()
+    tool_result = await asyncio.wait_for(events.__anext__(), timeout=1)
+    assert tool_result.type == "tool_result"
+    assert tool_result.data["metadata"]["provider"] == "exa"
+    assert (await asyncio.wait_for(events.__anext__(), timeout=1)).type == "model_delta"
+    await events.aclose()
 
 
 def test_builtin_runtime_cancel_propagates_to_loop():

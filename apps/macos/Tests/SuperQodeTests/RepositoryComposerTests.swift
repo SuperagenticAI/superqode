@@ -150,7 +150,7 @@ final class RepositoryComposerTests: XCTestCase {
     XCTAssertEqual(fallback.accentChoice, "graphite")
   }
 
-  func testSendingFullReturnsTheNextNewConversationToAsk() {
+  func testSendingFullReturnsTheNextNewConversationToAutoEdit() {
     let suite = "superqode.permission.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
@@ -160,7 +160,7 @@ final class RepositoryComposerTests: XCTestCase {
     PermissionMemory.commitNewConversation(
       "full", project: "project", conversation: "job-1", defaults: defaults)
     XCTAssertEqual(PermissionMemory.mode(for: created, defaults: defaults), "full")
-    XCTAssertEqual(PermissionMemory.mode(for: draft, defaults: defaults), "ask")
+    XCTAssertEqual(PermissionMemory.mode(for: draft, defaults: defaults), "auto-edit")
     defaults.removePersistentDomain(forName: suite)
   }
 
@@ -180,14 +180,16 @@ final class RepositoryComposerTests: XCTestCase {
     XCTAssertEqual(ACPPermissionCopy.caption("anything-else"), ACPPermissionCopy.caption("ask"))
   }
 
-  func testPermissionMemoryStaysAskUntilAConversationChoosesOtherwise() {
+  func testPermissionMemoryStartsOnAutoEditUntilAConversationChoosesOtherwise() {
     let suite = "superqode.permission.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
-    XCTAssertEqual(PermissionMemory.mode(for: "draft", defaults: defaults), "ask")
+    XCTAssertEqual(PermissionMemory.mode(for: "draft", defaults: defaults), "auto-edit")
     PermissionMemory.store("full", composerKey: "draft", defaults: defaults)
     PermissionMemory.store("host", composerKey: "draft", defaults: defaults)
     XCTAssertEqual(PermissionMemory.mode(for: "draft", defaults: defaults), "full")
+    XCTAssertEqual(PermissionMemory.mode(for: "other", defaults: defaults), "auto-edit")
+    PermissionMemory.store("ask", composerKey: "other", defaults: defaults)
     XCTAssertEqual(PermissionMemory.mode(for: "other", defaults: defaults), "ask")
     defaults.removePersistentDomain(forName: suite)
   }
@@ -281,12 +283,12 @@ final class RepositoryComposerTests: XCTestCase {
     let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil), preferences: defaults)
     app.project = ["id": "project"]
     app.restoreComposer(conversationID: "")
-    XCTAssertEqual(app.permissionMode, "ask")
-    app.permissionMode = "auto-edit"
-    app.restoreComposer(conversationID: "other")
-    XCTAssertEqual(app.permissionMode, "ask")
-    app.restoreComposer(conversationID: "")
     XCTAssertEqual(app.permissionMode, "auto-edit")
+    app.permissionMode = "full"
+    app.restoreComposer(conversationID: "other")
+    XCTAssertEqual(app.permissionMode, "auto-edit")
+    app.restoreComposer(conversationID: "")
+    XCTAssertEqual(app.permissionMode, "full")
     XCTAssertFalse(app.inspectorVisible)
     defaults.removePersistentDomain(forName: suite)
   }

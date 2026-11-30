@@ -168,10 +168,23 @@ async def task(request, directory):
         item = dict(pending[0])
         emit("approval", {"request_id": request_id, "tool": item})
         decision = await asyncio.to_thread(controls.decision, request_id)
-        if decision.get("allow") is True:
-            response = await session.approve_pending(0, always=False)
-        else:
-            response = await session.reject_pending(0, message="Denied in SuperQode Desktop")
+        from superqode.runtime.tool_events import bind_tool_activity
+
+        runtime = getattr(session, "_pending_runtime", None)
+        restore_activity = bind_tool_activity(
+            getattr(runtime, "loop", None) if runtime is not None else None,
+            lambda event_type, payload: emit(
+                "harness_event", {"event": event_type, "payload": payload}
+            ),
+        )
+        try:
+            if decision.get("allow") is True:
+                response = await session.approve_pending(0, always=False)
+            else:
+                response = await session.reject_pending(0, message="Denied in SuperQode Desktop")
+        finally:
+            if restore_activity is not None:
+                restore_activity()
         if (
             decision.get("allow") is True
             and response.stopped_reason == "complete"

@@ -12,8 +12,8 @@ func webSearchProviderLabel(_ id: String) -> String {
 }
 
 /// Tool result title. Web search results name the provider that answered.
-func toolResultTitle(_ payload: [String: Any]) -> String {
-  let name = string(payload, "tool_name", "Tool result")
+func toolResultTitle(_ payload: [String: Any], fallback: String = "Tool result") -> String {
+  let name = string(payload, "tool_name", fallback)
   guard name == "web_search" else { return name }
   let provider = string(payload["metadata"] as? [String: Any] ?? [:], "provider")
   return provider.isEmpty ? name : name + " · via " + webSearchProviderLabel(provider)
@@ -27,6 +27,58 @@ extension Workspace {
       if let key = try? credentialStore.read("websearch:" + provider, prompt: false) {
         _ = try? await engine.call("connect.websearch.key", ["provider": provider, "key": key])
       }
+    }
+  }
+
+  /// Refresh which provider a Workbench or SystemOne run will call. Does not return the key.
+  func refreshWebSearchStatus() async {
+    guard connected else {
+      webSearchStatus = [:]
+      return
+    }
+    await restoreWebSearchKeys()
+    if let report = try? await engine.call("connect.websearch.status") as? [String: Any] {
+      webSearchStatus = report
+    }
+  }
+}
+
+/// True when this harness includes SuperQode's web_search tool.
+func harnessUsesWebSearch(_ id: String) -> Bool {
+  id == "workbench" || id == "systemone"
+}
+
+/// One line when the selected harness will call Exa or Parallel with the saved key.
+func webSearchInUseLine(_ status: [String: Any], harnessID: String) -> String {
+  guard harnessUsesWebSearch(harnessID) else { return "" }
+  let effective = string(status, "effective")
+  guard effective == "exa" || effective == "parallel" else { return "" }
+  let rows = status["providers"] as? [[String: Any]] ?? []
+  guard rows.first(where: { string($0, "id") == effective })?["key_set"] as? Bool == true else { return "" }
+  return "Web search uses your " + webSearchProviderLabel(effective) + " API key"
+}
+
+/// Compact note for the harness list and the prompt. The key itself stays hidden.
+struct WebSearchInUse: View {
+  @EnvironmentObject var app: Workspace
+  /// Empty follows the harness selected for the next prompt.
+  var harnessID = ""
+  private var target: String { harnessID.isEmpty ? app.harness : harnessID }
+  private var line: String { webSearchInUseLine(app.webSearchStatus, harnessID: target) }
+  var body: some View {
+    Group {
+      if !line.isEmpty {
+        Label(line, systemImage: "key.fill")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .help(line)
+          .accessibilityIdentifier("websearch.inuse")
+      }
+    }
+    .task(id: app.connected) {
+      guard harnessID.isEmpty || harnessID == "workbench" else { return }
+      await app.refreshWebSearchStatus()
     }
   }
 }
@@ -151,6 +203,7 @@ struct WebSearchSettingsView: View {
     guard let next = value as? [String: Any] else { return }
     report = next
     choice = string(next, "selected", "auto")
+    app.webSearchStatus = next
   }
 
   private func load() async {

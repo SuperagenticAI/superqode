@@ -169,7 +169,10 @@ def workbench_template(*, name: str = "workbench", backend: str = "builtin") -> 
     return HarnessSpec(
         **{
             **base.__dict__,
-            "description": "Feature-rich native coding harness with the full workbench toolset.",
+            "description": (
+                "Best place to start. Web search and MCP are enabled, "
+                "with the full native tool set."
+            ),
             "model_policy": ModelPolicySpec(
                 profile="workbench",
                 config={
@@ -186,7 +189,11 @@ def workbench_template(*, name: str = "workbench", backend: str = "builtin") -> 
                     tools=(*base.agents[0].tools, "web_search", "web_fetch"),
                 ),
             ),
-            "metadata": {"template": "workbench", "builtin_harness": True},
+            "metadata": {
+                "template": "workbench",
+                "builtin_harness": True,
+                "recommended_start": True,
+            },
         }
     )
 
@@ -225,7 +232,8 @@ def systemone_template(*, name: str = "systemone") -> HarnessSpec:
             activation={"limit": 3},
             mcp={"mode": "deferred_tools"},
         ),
-        metadata={**base.metadata, "template": "systemone", "category": "workflow"},
+        metadata={key: value for key, value in base.metadata.items() if key != "recommended_start"}
+        | {"template": "systemone", "category": "workflow"},
     )
 
 

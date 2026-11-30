@@ -874,6 +874,37 @@ def test_dependency_resolver_failure_asks_for_the_install_button():
     assert dependency_install_message("ACP agent disconnected") == ""
 
 
+def test_large_web_search_result_keeps_the_provider(desktop):
+    service, project, _ = desktop
+    service._write(
+        "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?)",
+        ("large-search", project["id"], "task", "search", "running", "{}", None, 1, 1),
+    )
+    service.append(
+        "large-search",
+        {
+            "type": "harness_event",
+            "data": {
+                "event": "tool_result",
+                "payload": {
+                    "tool_name": "web_search",
+                    "success": True,
+                    "output": "result\n" * 10000,
+                    "metadata": {"provider": "exa", "query": "superqode"},
+                },
+            },
+        },
+    )
+    event = service.dispatch("jobs.get", {"id": "large-search"})["events"][0]
+    assert event["type"] == "harness_event"
+    assert event["data"]["event"] == "tool_result"
+    payload = event["data"]["payload"]
+    assert payload["tool_name"] == "web_search"
+    assert payload["metadata"]["provider"] == "exa"
+    assert payload["metadata"]["query"] == "superqode"
+    assert len(json.dumps(event)) < 64_000
+
+
 def test_large_permission_request_retains_actionable_approval_token(desktop):
     service, project, _ = desktop
     service._write(

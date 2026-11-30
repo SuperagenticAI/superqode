@@ -6906,7 +6906,12 @@ class CommandImplMixin:
                     text.append(f"{entry.provider}/{entry.model}", style=THEME["dim"])
                 else:
                     text.append("current route", style=THEME["dim"])
-                label = " pinned" if entry.catalog_tier == "compatibility" else ""
+                if entry.spec.metadata.get("recommended_start"):
+                    label = " recommended"
+                elif entry.catalog_tier == "compatibility":
+                    label = " pinned"
+                else:
+                    label = ""
                 text.append(f"  {len(entry.tools):>2} tools{label}\n", style=THEME["muted"])
         known = {entry.id for entry in entries}
         adapters = [

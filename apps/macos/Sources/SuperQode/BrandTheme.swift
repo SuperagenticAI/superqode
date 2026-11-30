@@ -360,6 +360,31 @@ struct BrandActivityIndicator: View {
   }
 }
 
+/// Small stop control. The square icon is the thing to look for. The word stays short.
+struct RunStopButton: View {
+  var busy = false
+  var action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 4) {
+        Image(systemName: "stop.fill")
+          .font(.system(size: 8, weight: .black))
+          .accessibilityHidden(true)
+        Text(busy ? "Stopping" : "Stop")
+          .font(.system(size: 11, weight: .semibold))
+      }
+      .foregroundStyle(.white)
+      .padding(.horizontal, 7)
+      .padding(.vertical, 3)
+      .background(Color.red.opacity(busy ? 0.45 : 0.92), in: RoundedRectangle(cornerRadius: 5))
+    }
+    .buttonStyle(.plain)
+    .disabled(busy)
+    .help("Stop the current run")
+    .accessibilityLabel("Stop")
+  }
+}
+
 struct AgentWorkingCard: View {
   let status: String
   var activity = ""
@@ -369,6 +394,9 @@ struct AgentWorkingCard: View {
   var waitingSince: Date?
   /// Compact plan progress, e.g. "Plan 2 of 5 done · Run tests".
   var planLine = ""
+  /// Stops the running turn. Shown beside the activity bar while a run is active.
+  var onStop: (() -> Void)? = nil
+  var stopDisabled = false
   var body: some View {
     HStack(spacing: 10) {
       BrandMark().frame(width: 18, height: 18)
@@ -392,6 +420,10 @@ struct AgentWorkingCard: View {
           }
           if status != "needs_approval" { ThinkingBar().frame(width: 72, height: 4) }
           Spacer(minLength: 0)
+          if let onStop {
+            RunStopButton(busy: stopDisabled || status == "cancelling", action: onStop)
+              .accessibilityIdentifier("agent.stop")
+          }
         }
         if !planLine.isEmpty {
           Label(planLine, systemImage: "checklist").font(.system(size: 12)).foregroundStyle(.secondary)

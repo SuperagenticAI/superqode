@@ -31,6 +31,25 @@ def test_ask_requires_approval_for_writes_and_keeps_network_closed():
     assert profile.permissions.get_permission("write") is Permission.ASK
     assert profile.permissions.get_permission("bash") is Permission.ASK
     assert profile.permissions.groups[ToolGroup.NETWORK] is Permission.DENY
+    from superqode.tools.permissions import PermissionManager
+
+    manager = PermissionManager(profile.permissions)
+    assert manager.check_permission("web_search", {"query": "superqode"}) is Permission.ALLOW
+    assert manager.check_permission("web_fetch", {"url": "https://example.com"}) is Permission.ALLOW
+    assert manager.check_permission("fetch", {"url": "https://example.com"}) is Permission.DENY
+
+
+def test_plan_mode_does_not_auto_allow_web_search():
+    spec = apply_controls(
+        core_template(), {"interaction_mode": "plan", "permission_mode": "auto-edit"}
+    )
+    profile = compile_to_headless_profile(spec)
+    from superqode.tools.permissions import PermissionManager
+
+    manager = PermissionManager(profile.permissions)
+    assert manager.check_permission("web_search", {"query": "superqode"}) is Permission.ASK
+    assert "web_search" not in spec.agents[0].tools
+    assert "web_search" not in (spec.execution_policy.config.get("allow_patterns") or [])
 
 
 def test_auto_edit_allows_writes_and_still_asks_for_shell():

@@ -234,9 +234,9 @@ struct ResponseCodeBlock: View {
 struct AgentActivityView: View {
   let events: [[String: Any]]
   let active: Bool
-  /// Stays folded while the agent is ready, working, or finished.
-  /// The person opens it when they want the event list.
+  /// Stays folded until a web search starts, then opens once so the provider is visible.
   @State private var expanded = false
+  @State private var revealedSearch = false
 
   init(events: [[String: Any]], active: Bool, expanded: Bool = false) {
     self.events = events
@@ -276,9 +276,12 @@ struct AgentActivityView: View {
                   }
                 } label: {
                   VStack(alignment: .leading, spacing: 3) {
-                    Text(name.replacingOccurrences(of: "_", with: " ").capitalized).font(.caption.weight(.medium))
+                    Text(agentActivityTitle(name, payload)).font(.caption.weight(.medium))
                     let title = agentToolAction(payload)
-                    if !title.isEmpty { Text(title).font(.caption.monospaced()).lineLimit(3).help(title).textSelection(.enabled) }
+                    let label = agentActivityTitle(name, payload)
+                    if !title.isEmpty && title != label && title != string(payload, "tool_name") {
+                      Text(title).font(.caption.monospaced()).lineLimit(3).help(title).textSelection(.enabled)
+                    }
                   }
                 }.id(index)
               }
@@ -295,6 +298,12 @@ struct AgentActivityView: View {
         Text(active ? "Agent activity · Working" : "Agent activity").font(.system(size: 12, weight: .medium))
         Text(events.count == 1 ? "1 event" : "\(events.count) events")
           .font(.caption).foregroundStyle(.secondary)
+        let search = latestWebSearchActivity(events)
+        if !search.isEmpty {
+          Text("·").font(.caption).foregroundStyle(.tertiary)
+          Text(search).font(.caption.monospaced()).lineLimit(1).foregroundStyle(.secondary)
+            .help(search)
+        }
         if !decisions.isEmpty {
           Text("·").font(.caption).foregroundStyle(.tertiary)
           Text(decisions.count == 1 ? "1 SystemOne check" : "\(decisions.count) SystemOne checks")
@@ -302,6 +311,14 @@ struct AgentActivityView: View {
         }
       }
     }.padding(.horizontal, 10).padding(.vertical, 6).outlinedSurface(radius: 8)
+      .onAppear { revealSearchIfNeeded() }
+      .onChange(of: events.count) { _, _ in revealSearchIfNeeded() }
+  }
+
+  private func revealSearchIfNeeded() {
+    guard active, !revealedSearch, !latestWebSearchActivity(events).isEmpty else { return }
+    revealedSearch = true
+    expanded = true
   }
 
   private func scrollToLatest(_ proxy: ScrollViewProxy, count: Int) {

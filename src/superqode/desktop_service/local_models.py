@@ -237,7 +237,7 @@ def harnesses(service, project):
                 "backend": backend,
                 "group": "superqode",
                 "selectable": supported,
-                "recommended": definition.id == "core",
+                "recommended": bool(definition.spec.metadata.get("recommended_start")),
                 "install_extra": extra,
                 **picker_fields(definition, root, names),
                 "note": (
@@ -247,7 +247,7 @@ def harnesses(service, project):
                 ),
             }
         )
-    # Core first, then ready harnesses, then installable ones, each by name.
+    # The recommended start first, then ready harnesses, then installable ones.
     rows.sort(
         key=lambda row: (not row["recommended"], not row["selectable"], (row["name"] or "").lower())
     )

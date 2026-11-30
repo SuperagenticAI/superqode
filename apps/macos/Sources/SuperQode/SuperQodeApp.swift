@@ -538,7 +538,7 @@ struct RouteControls: View {
         CatalogPopup(label: "Harness", options:
           (!allowACP && app.isManaged ? [CatalogPopupOption(id: app.harness, title: "Choose a HarnessSpec")] : [])
           + app.harnesses.filter { allowACP || string($0, "desktop_kind").isEmpty }.map {
-            CatalogPopupOption(id: string($0, "id"), title: string($0, "name"))
+            CatalogPopupOption(id: string($0, "id"), title: app.harnessPickerTitle($0))
           }, selection: Binding(get: { app.harness }, set: { app.chooseHarness($0) }),
           placeholder: "Choose a harness")
           .frame(minWidth: 170)
@@ -715,10 +715,9 @@ struct CodingView: View {
         if app.showsWorking {
           BrandActivityIndicator(status: app.activityStatus)
           AntigravityQuotaBadge()
-          Button(app.acpProtocolStatus.negotiated == 2 ? "Stop response" : "Stop",
-            systemImage: "stop.fill", action: app.cancel)
-            .buttonStyle(.borderless)
-            .help("Stop the current run")
+          RunStopButton(busy: app.busy || app.activityStatus == "cancelling", action: app.cancel)
+            .accessibilityIdentifier("toolbar.stop")
+            .help(app.acpProtocolStatus.negotiated == 2 ? "Stop the current response" : "Stop the current run")
         }
         else {
           let shownStatus = app.turnAnswered ? "completed" : string(app.detail, "status")
@@ -1207,6 +1206,7 @@ struct CodingComposer: View {
             .font(.system(size: 12))
         }
         AntigravityQuotaBadge()
+        WebSearchInUse()
         Spacer(minLength: 0)
         if showPrompt {
           Button("Hide prompt", systemImage: "chevron.down") {
@@ -1392,6 +1392,7 @@ struct CodingComposer: View {
             .font(.caption).disabled(app.active || app.checkingConnection)
         }
         Spacer()
+        WebSearchInUse()
         if app.canSteer {
           Button("Steer run", action: app.steerDraft).disabled(app.draft.isEmpty)
         }
@@ -2002,7 +2003,8 @@ struct EventStream: View {
             AgentWorkingCard(
               status: app.activityStatus, activity: currentAgentActivity(app.events),
               startedAt: RunStats.startDate(app.detail), waitingSince: RunStats.waitingSince(app.detail),
-              planLine: PlanSnapshot.compactLine(plan))
+              planLine: PlanSnapshot.compactLine(plan),
+              onStop: app.cancel, stopDisabled: app.busy)
           }
           // Folded until the person opens it, including while a run is active.
           if !(app.active && app.acpProtocolStatus.negotiated == 2) {

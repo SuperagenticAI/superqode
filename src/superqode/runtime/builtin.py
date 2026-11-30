@@ -88,8 +88,17 @@ class BuiltinRuntime:
         )
 
     async def run_harness_events(self, prompt: str, *, images=None) -> AsyncIterator[HarnessEvent]:
-        """Run with normalized harness events from the native AgentLoop callbacks."""
-        pending: list[HarnessEvent] = []
+        """Run with normalized harness events from the native AgentLoop callbacks.
+
+        Tool and thinking events are published as they happen. Waiting for the
+        next text chunk hid a web search until the model started writing again.
+        """
+        import asyncio
+
+        from .tool_events import tool_call_event_data, tool_result_event_data
+
+        queue: asyncio.Queue = asyncio.Queue()
+        finished = object()
         previous_tool_call = self._loop.on_tool_call
         previous_tool_result = self._loop.on_tool_result
         previous_thinking = self._loop.on_thinking
@@ -98,68 +107,73 @@ class BuiltinRuntime:
         def on_tool_call(name: str, args: dict) -> None:
             if previous_tool_call is not None:
                 previous_tool_call(name, args)
-            pending.append(
-                HarnessEvent(
-                    type="tool_call",
-                    data={"tool_name": name, "arguments": args},
-                )
-            )
+            queue.put_nowait(HarnessEvent(type="tool_call", data=tool_call_event_data(name, args)))
 
         def on_tool_result(name: str, result: ToolResult) -> None:
             if previous_tool_result is not None:
                 previous_tool_result(name, result)
-            pending.append(
-                HarnessEvent(
-                    type="tool_result",
-                    data={
-                        "tool_name": name,
-                        "success": result.success,
-                        "output": result.output,
-                        "error": result.error,
-                        "metadata": dict(result.metadata),
-                    },
-                )
+            queue.put_nowait(
+                HarnessEvent(type="tool_result", data=tool_result_event_data(name, result))
             )
 
         async def on_thinking(text: str) -> None:
             if previous_thinking is not None:
                 await previous_thinking(text)
             if text:
-                pending.append(HarnessEvent(type="thinking", data={"text": text}))
+                queue.put_nowait(HarnessEvent(type="thinking", data={"text": text}))
 
         def on_systemone(decision: dict) -> None:
             if previous_systemone is not None:
                 previous_systemone(decision)
-            pending.append(HarnessEvent(type="systemone.decision", data=decision))
+            queue.put_nowait(HarnessEvent(type="systemone.decision", data=decision))
+
+        async def pump() -> None:
+            try:
+                async for chunk in self._loop.run_streaming(prompt, images=images):
+                    if chunk:
+                        queue.put_nowait(HarnessEvent(type="model_delta", data={"text": chunk}))
+                if self._loop.config.tool_contract_version == "silicon-v1":
+                    queue.put_nowait(
+                        HarnessEvent(
+                            type="model_result",
+                            data={
+                                "stopped_reason": "complete"
+                                if self._loop.last_stream_completed
+                                else "incomplete",
+                                "error": self._loop.last_stream_error,
+                            },
+                        )
+                    )
+            except BaseException as exc:
+                queue.put_nowait(exc)
+            finally:
+                queue.put_nowait(finished)
 
         self._loop.on_tool_call = on_tool_call
         self._loop.on_tool_result = on_tool_result
         self._loop.on_thinking = on_thinking
         self._loop.on_systemone = on_systemone
         yield HarnessEvent(type="model_request", data={"runtime": self.name})
+        pump_task = asyncio.create_task(pump())
         try:
-            async for chunk in self._loop.run_streaming(prompt, images=images):
-                while pending:
-                    yield pending.pop(0)
-                if chunk:
-                    yield HarnessEvent(type="model_delta", data={"text": chunk})
-            while pending:
-                yield pending.pop(0)
-            if self._loop.config.tool_contract_version == "silicon-v1":
-                yield HarnessEvent(
-                    type="model_result",
-                    data={
-                        "stopped_reason": "complete"
-                        if self._loop.last_stream_completed
-                        else "incomplete",
-                        "error": self._loop.last_stream_error,
-                    },
-                )
+            while True:
+                item = await queue.get()
+                if item is finished:
+                    break
+                if isinstance(item, BaseException):
+                    raise item
+                yield item
         finally:
             self._loop.on_tool_call = previous_tool_call
             self._loop.on_tool_result = previous_tool_result
             self._loop.on_thinking = previous_thinking
             self._loop.on_systemone = previous_systemone
+            if not pump_task.done():
+                pump_task.cancel()
+            try:
+                await pump_task
+            except (asyncio.CancelledError, Exception):
+                pass
 
     def cancel(self) -> None:
         self._loop.cancel()

@@ -527,8 +527,8 @@ _ROOT_PROFILES: List[ConnectionProfile] = [
     ),
     ConnectionProfile(
         id="models",
-        label="Connect a harness with your model (Recommended)",
-        description="Core, RLM, PiPy, CodeGem for Gemini and Gemma, Workbench or Build Your own",
+        label="Connect models to SuperQode harnesses",
+        description="Workbench, Core, RLM, PiPy, CodeGem for Gemini and Gemma, or build your own",
         connector="harness-picker-menu",
         detect=lambda: True,
     ),
@@ -585,9 +585,20 @@ _SYSTEMONE_PROFILES = [
 # afterwards, on the models menu.
 _HARNESS_PROFILES: List[ConnectionProfile] = [
     ConnectionProfile(
+        id="harness-workbench",
+        label="Workbench (recommended)",
+        description=(
+            "Best place to start. Web search and MCP are enabled, with the full native tool set."
+        ),
+        connector="harness-use",
+        runtime="workbench",
+        menu=CONNECT_MENU_HARNESS,
+        detect=lambda: True,
+    ),
+    ConnectionProfile(
         id="harness-core",
-        label="Core (recommended)",
-        description="Default harness. Small tool set, quick to start",
+        label="Core",
+        description="Small tool set, quick to start",
         connector="harness-use",
         runtime="core",
         menu=CONNECT_MENU_HARNESS,
@@ -617,15 +628,6 @@ _HARNESS_PROFILES: List[ConnectionProfile] = [
         description="Six coding tools for Gemini and local Gemma models",
         connector="harness-use",
         runtime="codegem",
-        menu=CONNECT_MENU_HARNESS,
-        detect=lambda: True,
-    ),
-    ConnectionProfile(
-        id="harness-workbench",
-        label="Workbench",
-        description="All native tools. For refactors and multi-file work",
-        connector="harness-use",
-        runtime="workbench",
         menu=CONNECT_MENU_HARNESS,
         detect=lambda: True,
     ),
