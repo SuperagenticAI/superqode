@@ -7,12 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.36.2] - 2026-11-30
+
 ### Added
 
 - **Web search providers.** `web_search` now picks Exa, Parallel, or DuckDuckGo through one provider registry. Auto tries Exa, then Parallel, then DuckDuckGo, and every result says which provider answered, with a note when it fell back. Keys are your own (BYOK): environment variables, `superqode websearch key`, or macOS Keychain in the app.
   - New `superqode websearch` commands (status, use, key, test), the `:websearch` TUI command, and a web search line in `superqode doctor`.
   - macOS Settings has a Web search section with provider choice, readiness, Keychain key storage, an optional Exa package install, and a test search. Tool results show "via provider".
   - Workbench now includes `web_search` and `web_fetch`, and the harness catalog lists the same tools the runtime loads. Custom harnesses opt in by listing the tools under `agents[].tools`.
+- **macOS public beta 0.7.4 (build 72)** bundling Python engine 2.36.2. Adds Web search in Settings and shows which provider answered on tool results.
 - **macOS public beta 0.7.3 (build 71)** bundling Python engine 2.36.1. Same app as 0.7.2, with the Swift MLX helper and its Metal library included.
 - **macOS public beta 0.7.2 (build 70)** bundling Python engine 2.36.1.
   - ACP prompt-box permissions: Ask, Auto-edit, and Full for the conversation. Full allows project edits, commands, and other agent permission requests. Destructive commands still ask. Allow for this conversation approves the current action and selects Full.

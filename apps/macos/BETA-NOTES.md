@@ -1,4 +1,11 @@
-# SuperQode for macOS public beta 0.7.3
+# SuperQode for macOS public beta 0.7.4
+
+Version 0.7.4 (build 72) bundles Python engine 2.36.2.
+
+- Web search in Settings: choose Auto, Exa, Parallel, or DuckDuckGo, save your own API keys in Keychain, and run a test search. Tool results show which provider answered.
+- The bundled engine adds `superqode websearch`, the `:websearch` TUI command, a web search line in `superqode doctor`, and Workbench `web_search` / `web_fetch`.
+
+## 0.7.3 (build 71)
 
 Version 0.7.3 (build 71) bundles Python engine 2.36.1.
 
