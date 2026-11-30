@@ -90,6 +90,8 @@ class MCPServerConfig:
         enabled: Whether the server is enabled
         auto_connect: Whether to connect automatically on startup
         config: Transport-specific configuration
+        always_load: Keep this server's tools loaded up front when a
+            harness switches to MCP tool search for large catalogues
     """
 
     id: str
@@ -98,6 +100,7 @@ class MCPServerConfig:
     enabled: bool = True
     auto_connect: bool = True
     config: MCPStdioConfig | MCPHttpConfig | MCPSSEConfig = field(default_factory=MCPStdioConfig)
+    always_load: bool = False
 
 
 def mcp_config_paths(cwd: Path | str | None = None) -> list[Path]:
@@ -284,7 +287,7 @@ def _parse_server_config(
     endpoint = data.get("command" if transport == "stdio" else "url", "")
     if not isinstance(endpoint, str) or not endpoint.strip():
         raise ValueError("MCP server requires command or URL")
-    for key in ("enabled", "disabled", "autoConnect", "auto_connect"):
+    for key in ("enabled", "disabled", "autoConnect", "auto_connect", "alwaysLoad", "always_load"):
         if key in data and not isinstance(data[key], bool):
             raise ValueError(f"{key} must be a boolean")
     if not isinstance(data.get("args", []), list) or any(
@@ -328,6 +331,7 @@ def _parse_server_config(
         enabled=data.get("enabled", not data.get("disabled", False)),
         auto_connect=data.get("autoConnect", data.get("auto_connect", True)),
         config=config,
+        always_load=data.get("alwaysLoad", data.get("always_load", False)),
     )
 
 
@@ -386,6 +390,8 @@ def save_mcp_config(
             "enabled": server_config.enabled,
             "autoConnect": server_config.auto_connect,
         }
+        if server_config.always_load:
+            server_data["alwaysLoad"] = True
 
         if server_config.description:
             server_data["description"] = server_config.description

@@ -103,6 +103,7 @@ class BuiltinRuntime:
         previous_tool_result = self._loop.on_tool_result
         previous_thinking = self._loop.on_thinking
         previous_systemone = self._loop.on_systemone
+        previous_progress = getattr(self._loop, "on_tool_progress", None)
 
         def on_tool_call(name: str, args: dict) -> None:
             if previous_tool_call is not None:
@@ -126,6 +127,15 @@ class BuiltinRuntime:
             if previous_systemone is not None:
                 previous_systemone(decision)
             queue.put_nowait(HarnessEvent(type="systemone.decision", data=decision))
+
+        def on_tool_progress(name: str, text: str) -> None:
+            if previous_progress is not None:
+                previous_progress(name, text)
+            queue.put_nowait(
+                HarnessEvent(
+                    type="tool_delta", data={"tool_name": name, "text": f"Progress: {text}\n"}
+                )
+            )
 
         async def pump() -> None:
             try:
@@ -153,6 +163,7 @@ class BuiltinRuntime:
         self._loop.on_tool_result = on_tool_result
         self._loop.on_thinking = on_thinking
         self._loop.on_systemone = on_systemone
+        self._loop.on_tool_progress = on_tool_progress
         yield HarnessEvent(type="model_request", data={"runtime": self.name})
         pump_task = asyncio.create_task(pump())
         try:
@@ -168,6 +179,7 @@ class BuiltinRuntime:
             self._loop.on_tool_result = previous_tool_result
             self._loop.on_thinking = previous_thinking
             self._loop.on_systemone = previous_systemone
+            self._loop.on_tool_progress = previous_progress
             if not pump_task.done():
                 pump_task.cancel()
             try:

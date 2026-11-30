@@ -333,6 +333,54 @@ The example server is
 `examples/mcp/local_docs_server.py`. Its tool is exposed to the harness as
 `mcp_docs_search_docs`.
 
+### MCP Tool Search in Workbench
+
+Every MCP tool schema sent to the model costs tokens on each step. When the
+servers for a Workbench or other `builtin` harness run expose more than 20
+tools, SuperQode advertises two tools instead of every schema:
+
+- `mcp_search` finds MCP tools by keyword and returns each match's server,
+  name, description, and input schema.
+- `mcp_execute` runs one of those tools with its server, tool name, and
+  arguments.
+
+`mcp_execute` runs under the tool's own name (`mcp_<server>_<tool>`), so hooks,
+approvals, policy, and audit treat it the same as a tool that was loaded up
+front. With 20 or fewer tools, every tool is loaded as before.
+
+Keep a server's tools loaded up front even when search is on:
+
+```json
+{
+  "mcpServers": {
+    "docs": { "command": "docs-mcp", "alwaysLoad": true }
+  }
+}
+```
+
+Change when search turns on in the harness `runtime.config`:
+
+```yaml
+runtime:
+  config:
+    mcp_tool_search: auto            # auto (default), always, or never
+    mcp_tool_search_threshold: 40    # tool count that turns search on in auto mode
+```
+
+`SUPERQODE_MCP_TOOL_SEARCH_THRESHOLD` sets the same threshold for every harness
+that does not set it. Silicon harnesses keep their own `silicon_mcp` allowlist.
+
+### Progress and Cancel
+
+SuperQode sends a progress token with every MCP tool call. Servers that report
+progress show it in the Workbench tool row (for example `Progress: 40% ·
+Indexing`) and in the MCP connections panel. Updates are limited to a few per
+second, so a busy server cannot flood the screen. Server log messages and
+resource update notices reach SuperQode's MCP listeners as well.
+
+When you stop a run, or a tool call times out, SuperQode tells the server with
+`notifications/cancelled` so it can stop the work too.
+
 ## Environment Variables
 
 Use environment variables in MCP configuration:

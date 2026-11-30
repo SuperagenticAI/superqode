@@ -270,7 +270,9 @@ Example: Execute web_search on exa server with query argument."""
             )
 
         try:
-            result = await mcp_manager.execute_tool(server, tool, arguments)
+            result = await mcp_manager.execute_tool(
+                server, tool, arguments, **_progress_kwargs(ctx)
+            )
 
             if result.is_error:
                 return ToolResult(
@@ -341,7 +343,9 @@ class MCPProxyTool(Tool):
         if manager is None:
             return ToolResult(success=False, output="", error="MCP client not available")
         try:
-            result = await manager.execute_tool(self.server, self.original_name, args)
+            result = await manager.execute_tool(
+                self.server, self.original_name, args, **_progress_kwargs(ctx)
+            )
         except Exception as exc:
             return ToolResult(success=False, output="", error=f"MCP execution error: {exc}")
         if result.is_error:
@@ -361,6 +365,21 @@ class MCPProxyTool(Tool):
                 "structured_content": result.structured_content,
             },
         )
+
+
+def _progress_kwargs(ctx) -> Dict[str, Any]:
+    """Forward MCP progress to the tool row only when the host listens.
+
+    Hosts without a progress listener call ``execute_tool`` exactly as before.
+    """
+    if ctx is None or getattr(ctx, "on_progress", None) is None:
+        return {}
+
+    async def forward(progress) -> None:
+        fraction = progress.progress / progress.total if progress.total else 0.0
+        await ctx.emit_progress(fraction, progress.describe())
+
+    return {"on_progress": forward}
 
 
 def _result_output(result):

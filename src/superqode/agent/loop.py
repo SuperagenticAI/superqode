@@ -25,6 +25,7 @@ Performance optimizations:
 """
 
 import asyncio
+import inspect
 import json
 import os
 import re
@@ -999,6 +1000,9 @@ class AgentLoop:
         self.hooks: HookRegistry = hooks if hooks is not None else HookRegistry()
         self._systemone_client = systemone_client
         self.on_systemone = on_systemone
+        # Receives (tool_name, progress_text) while a tool reports progress,
+        # for example an MCP server sending notifications/progress.
+        self.on_tool_progress: Optional[Callable[[str, str], Any]] = None
         if tool_router is None:
             try:
                 from ..systemone.tool_router import build_tool_router
@@ -1936,6 +1940,18 @@ class AgentLoop:
 
         tool_call_id = tool_call_id or uuid.uuid4().hex
 
+        # A harness that defers a large MCP catalogue exposes mcp_execute. Run
+        # it under the real capability name so hooks, approvals, policy and
+        # audit treat it exactly like a directly advertised MCP tool.
+        routed_mcp: Optional[Tuple[str, str]] = None
+        wrapper = self.tools.get(name) if name == "mcp_execute" and self.mcp_executor else None
+        if getattr(wrapper, "routes_to_mcp_capability", False):
+            target = wrapper.target(arguments)
+            if target is not None:
+                routed_mcp = (target[0], target[1])
+                name = f"mcp_{target[0]}_{target[1]}"
+                arguments = dict(target[2])
+
         lifecycle_ctx = self._lifecycle_context()
         self._supervision_operation = name
         self._supervision_last_event = f"Tool requested: {name}"
@@ -2048,8 +2064,8 @@ class AgentLoop:
                 denied = await self._check_tool_permission(name, arguments, tool_call_id)
                 if denied:
                     return await _finalize(denied)
-                parts = name.split(
-                    "_", 2
+                parts = (
+                    ["mcp", *routed_mcp] if routed_mcp else name.split("_", 2)
                 )  # mcp_serverid_toolname -> ["mcp", serverid", "toolname"]
                 if len(parts) == 3:
                     server_id = parts[1]
@@ -2060,9 +2076,13 @@ class AgentLoop:
                         ctx = self._create_tool_context()
                         ctx.invocation_id = tool_call_id
                         ctx.approval_receipt = self._approval_receipts.pop(tool_call_id, None)
+                        ctx.on_progress = self._tool_progress_sink(name)
                         result = await execute_governed_tool(
                             DynamicTool(
-                                name, lambda args: self.mcp_executor(server_id, tool_name, args)
+                                name,
+                                lambda args: self._call_mcp_executor(
+                                    server_id, tool_name, args, ctx
+                                ),
                             ),
                             arguments,
                             ctx,
@@ -2094,6 +2114,7 @@ class AgentLoop:
         ctx = self._create_tool_context()
         ctx.invocation_id = tool_call_id or ""
         ctx.approval_receipt = self._approval_receipts.pop(tool_call_id, None)
+        ctx.on_progress = self._tool_progress_sink(name)
 
         try:
             from ..tools.governed import execute_governed_tool
@@ -2108,6 +2129,42 @@ class AgentLoop:
             return await _finalize(
                 ToolResult(success=False, output="", error=f"Tool execution error: {str(e)}")
             )
+
+    def _tool_progress_sink(self, name: str):
+        """Forward a tool's progress text to ``on_tool_progress`` when set."""
+        if self.on_tool_progress is None:
+            return None
+
+        def sink(_fraction: float, status: str = "") -> None:
+            callback = self.on_tool_progress
+            if callback is not None and status:
+                try:
+                    callback(name, status)
+                except Exception:  # progress is best effort and must not fail the tool
+                    pass
+
+        return sink
+
+    async def _call_mcp_executor(self, server_id: str, tool_name: str, args, ctx):
+        """Run a host MCP executor, passing live progress when it accepts it."""
+        executor = self.mcp_executor
+        if ctx.on_progress is not None:
+            try:
+                accepts = "on_progress" in inspect.signature(executor).parameters
+            except (TypeError, ValueError):
+                accepts = False
+            if accepts:
+
+                def on_progress(progress) -> None:
+                    fraction = (
+                        progress.progress / progress.total
+                        if getattr(progress, "total", None)
+                        else 0.0
+                    )
+                    ctx.on_progress(fraction, progress.describe())
+
+                return await executor(server_id, tool_name, args, on_progress=on_progress)
+        return await executor(server_id, tool_name, args)
 
     def _compaction_active(self) -> bool:
         """Auto-compaction is on by default; SUPERQODE_AUTO_COMPACT=0 opts out.

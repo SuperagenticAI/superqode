@@ -37,6 +37,7 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_ALLOW_EXTERNAL_SEARCH` | `0`/`1` | off | Permission-gate for absolute search paths outside the workspace. |
 | `SUPERQODE_RLM_TOOLS` | `0`/`1`/`true`/`on` | off | Add governed host functions to the standalone Monty `python_repl` tool; does not modify the resident RLM research kernel. |
 | `SUPERQODE_MCP_SEARCH` | `0`/`1` | off | Inject MCP search/execute tools into the registry. |
+| `SUPERQODE_MCP_TOOL_SEARCH_THRESHOLD` | whole number | `20` | MCP tool count above which Workbench and other `builtin` harnesses switch to `mcp_search` and `mcp_execute`. A harness `runtime.config.mcp_tool_search_threshold` wins. |
 | `SUPERQODE_TOOL_DISCOVERY` | `0`/`1`/`legacy`/`shadow`/`unified` | per harness | Enable portable progressive discovery or select its rollout mode. |
 | `SUPERQODE_TOOL_DISCOVERY_MODE` | `legacy`/`shadow`/`unified` | per harness | Override the configured discovery mode. |
 | `SUPERQODE_TOOL_SEARCH_BACKEND` | `bm25`/`lexical`/configured backend | per harness | Override the configured retrieval backend. |

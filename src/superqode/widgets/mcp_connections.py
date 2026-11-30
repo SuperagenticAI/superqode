@@ -110,6 +110,17 @@ class MCPConnectionsScreen(PanelShortcutMixin, ModalScreen[None]):
                 return "Diagnostics unavailable: stored credentials could not be checked for redaction."
         return sanitize_diagnostic(value, extra_secrets=secrets)
 
+    def running_calls(self, name):
+        """One line per in-flight tool call, with the server's latest progress."""
+        active = getattr(self.manager, "active_calls", None)
+        calls = active(name) if callable(active) else []
+        lines = [
+            f"Running: {call.get('tool', '?')}"
+            + (f" · {self.diagnostic(name, call['progress'])}" if call.get("progress") else "")
+            for call in calls[:5]
+        ]
+        return "".join(f"{line}\n" for line in lines)
+
     def refresh_servers(self):
         # Mount handlers run before is_mounted becomes true; their child
         # controls are already attached and can be initialized safely.
@@ -149,6 +160,7 @@ class MCPConnectionsScreen(PanelShortcutMixin, ModalScreen[None]):
         detail = (
             f"{name}\nState: {'disabled' if not enabled else summary.get('state', 'disconnected')}\n"
             f"Tools: {summary.get('tools', 0)} · Resources: {summary.get('resources', 0)} · Prompts: {summary.get('prompts', 0)}\n"
+            f"{self.running_calls(name)}"
             f"{self.diagnostic(name, summary.get('error') or '')}\n"
             f"{self.diagnostic(name, self.manager.get_server_stderr(name))}"
             if name
