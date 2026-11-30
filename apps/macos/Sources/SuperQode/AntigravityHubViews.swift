@@ -56,40 +56,58 @@ struct AntigravityQuotaBadge: View {
     }
   }
 
+  private var badgeTaskID: String {
+    vendor + "\n" + app.harness + "\n" + app.provider + "\n" + app.projectID
+  }
+
   var body: some View {
     if !vendor.isEmpty && app.connected {
-      Button {
-        if compact.isEmpty && !loading { refresh() }
-        showPopover = true
-      } label: {
-        HStack(spacing: 4) {
-          if loading {
-            ProgressView().controlSize(.mini)
-          } else {
-            Image(systemName: "gauge.with.needle").font(.caption2)
-          }
-          Text(compact.isEmpty ? defaultBadgeText : compact)
-            .font(.system(size: 11, design: .monospaced))
-            .lineLimit(1)
+      badgeButton
+        .buttonStyle(.plain)
+        .help(helpText)
+        .popover(isPresented: $showPopover, arrowEdge: .top) {
+          popoverContent
         }
-        .padding(.horizontal, 7).padding(.vertical, 3)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-      }
-      .buttonStyle(.plain)
-      .help(helpText)
-      .popover(isPresented: $showPopover, arrowEdge: .top) {
-        popoverContent
-      }
-      .task(id: vendor + "\n" + app.harness + "\n" + app.provider + "\n" + app.projectID) {
-        let key = vendor + "\n" + app.harness + "\n" + app.provider + "\n" + app.projectID
-        guard key != loadedKey else { return }
-        loadedKey = key
-        compact = ""
-        responseText = ""
-        errorText = ""
-        refresh()
-      }
+        .task(id: badgeTaskID) {
+          reloadIfNeeded()
+        }
     }
+  }
+
+  private var badgeButton: some View {
+    Button(action: openPopover) {
+      badgeLabel
+    }
+  }
+
+  private var badgeLabel: some View {
+    HStack(spacing: 4) {
+      if loading {
+        ProgressView().controlSize(.mini)
+      } else {
+        Image(systemName: "gauge.with.needle").font(.caption2)
+      }
+      Text(compact.isEmpty ? defaultBadgeText : compact)
+        .font(.system(size: 11, design: .monospaced))
+        .lineLimit(1)
+    }
+    .padding(.horizontal, 7).padding(.vertical, 3)
+    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+  }
+
+  private func openPopover() {
+    if compact.isEmpty && !loading { refresh() }
+    showPopover = true
+  }
+
+  private func reloadIfNeeded() {
+    let key = badgeTaskID
+    guard key != loadedKey else { return }
+    loadedKey = key
+    compact = ""
+    responseText = ""
+    errorText = ""
+    refresh()
   }
 
   private var popoverContent: some View {

@@ -12,7 +12,7 @@ import click
 from superqode.main import cli_main
 
 
-EXPECTED_COMMAND_COUNT = 428
+EXPECTED_COMMAND_COUNT = 433
 # Rebaselined for `superqode update` (261 -> 262: exactly one command added),
 # and again for the `copilot-cli` / `grok-cli` subscription runtimes, which
 # widen the --runtime choice list without adding a Click command. The same work
@@ -203,11 +203,14 @@ EXPECTED_COMMAND_COUNT = 428
 # Terminal parity adds `acp protocol` and explicit --protocol policy options.
 # Both Click renders below were regenerated and inspected.
 # The Codex passthrough adds one route. Codex owns the forwarded help at runtime.
-EXPECTED_HELP_TREE_SHA256 = "a9c2785517912d36a52729a2ccee20defc1dc007c9c143f70108760f25273afc"
+# Rebaselined for `superqode websearch` and its status, use, key, and test
+# subcommands (428 -> 433: five help pages added). Both Click 8.1.8 and
+# Click 8.5.1 digests were regenerated for this tree.
+EXPECTED_HELP_TREE_SHA256 = "fd240317e642dd0f8d5e0a88d9ba33af170448742cf5515222c4607c563f693d"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "b88f97ba81bd42541c6751ba2d31dcd8f6af90f02354aac9ea262996d86d9d08"
+    "7074f26c08fd59489d20ab4fb0161d69d2a9106375d152472c53444fba65bb97"
 )
 
 
