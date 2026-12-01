@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.36.4] - 2026-12-01
+
+### Added
+
+- **Richer Exa and Parallel web search and page extraction.** `web_search` preserves multi-passage Exa highlights and Parallel markdown excerpts (up to 1,600 chars per result for cloud models; 450 chars for local models), surfaces publication dates (`Published: YYYY-MM-DD`), and supports `queries` (multi-query for Parallel), `include_domains`, `exclude_domains`, `after_date`, `max_age_hours`, and `lite` search type (`lite` on Exa 3.0, `turbo` on Parallel).
+- **`web_fetch` cloud extraction fallback.** Public URLs that return HTTP 401/403/406/429/451/503 or an empty JS-rendered HTML shell can automatically fall back to Exa `/contents` or Parallel `/v1/extract` when a key is configured, while never sending localhost, private IPs, or authenticated requests to cloud APIs.
+- **Alibaba Cloud Model Studio and Token Plan support.** `superqode auth login` adds `--region` / `--endpoint` and `sk-sp-` key prefix validation, persisting regional endpoints in `~/.superqode/auth.json` for `resolve_base_url()`. Added `qwen4-coding` and `alibaba-token-plan-coding` starter templates, enabled the subscription picker for Token Plan, and added PiPy reasoning resolution for `alibaba-token-plan`, `qwen-intl`, and `qwen-cn`.
+- **macOS public beta 0.7.6 (build 74)** bundling Python engine 2.36.4. Settings > Web search adds clickable **Get key** dashboard links, custom test queries with date and excerpt previews, accurate **Remove key** state, custom-harness `web_search` detection, and `web_fetch · via Exa/Parallel` tool titles, alongside updated Alibaba Model Studio / Token Plan Connect routing and guidance.
+
+### Changed
+
+- Exa maps `fast`/`lite` to Exa 3.0's `lite` type, forwards `objective` to `highlights.query`, keeps the optional `exa-py` SDK path with full HTTP/SDK error parity and 1.x `search_and_contents` fallback, and uses a 60s timeout for `deep`.
+- Parallel clamps every `search_queries` entry to <=200 chars at word boundaries to avoid `HTTP 422` validation errors, clamps `fetch_policy.max_age_seconds >= 600`, and adds readable `HTTP 402` (credits exhausted) and `HTTP 422` diagnostics.
+- Factory Studio blocks `alibaba-token-plan` with clear guidance to use metered Model Studio keys (`qwen-intl` or `qwen-cn`) for autonomous trials, while compaction remains allowed on Token Plan.
+
+### Fixed
+
+- DuckDuckGo HTML parsing now uses `HTMLParser` so nested `<b>` tags never drop or misalign snippets across URLs, and falls back to the Instant Answer API on HTTP 202 bot-challenge pages.
+- Desktop `job_environment()` always exports `SUPERQODE_WEB_SEARCH_PROVIDER` (including `auto`) so `~/.superqode/config.json` never overrides macOS Settings; `tool_call_event_data()` honors explicit `provider` tool arguments and readiness; `superqode websearch test` reports offline errors cleanly without tracebacks.
+- Fixed dated `deepseek-v4-pro-*` reasoning effort, multipart system prompt explicit cache breakpoints, Token Plan regional error guidance, and `ALIBABA_TOKEN_PLAN_API_BASE` preservation in desktop jobs.
+
 ## [2.36.3] - 2026-11-30
 
 ### Added

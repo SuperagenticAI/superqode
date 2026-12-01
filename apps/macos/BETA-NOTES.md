@@ -1,4 +1,13 @@
-# SuperQode for macOS public beta 0.7.5
+# SuperQode for macOS public beta 0.7.6
+
+Version 0.7.6 (build 74) bundles Python engine 2.36.4.
+
+- Web search returns rich multi-passage excerpts and publication dates from Exa and Parallel, supports domain/date/freshness filters and multi-query Parallel searches, and adds automatic Exa `/contents` and Parallel `/v1/extract` fallback in `web_fetch` for blocked or JS-rendered public docs.
+- Settings > Web search adds clickable API-key dashboard links, custom test queries with date and excerpt previews, accurate Remove key state, and custom-harness `web_search` detection.
+- Always exports the macOS Web search provider choice (including Auto) to agent jobs so a CLI config cannot silently override Settings.
+- Alibaba Cloud Model Studio and Token Plan support across Connect, local auth, and Factory Studio: clearer `sk-sp-` key and retired preview model hints, Token Plan routing fixes, and clear guidance that Factory Studio autonomous trials require metered `qwen-intl` or `qwen-cn` keys.
+
+## 0.7.5 (build 73)
 
 Version 0.7.5 (build 73) bundles Python engine 2.36.3.
 
