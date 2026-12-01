@@ -52,7 +52,7 @@ Coding Plan URLs automatically.
 
 SuperQode also supports Z.AI's public General API Web Search (`POST /api/paas/v4/web_search`)
 and Web Reader (`POST /api/paas/v4/reader`) directly inside the built-in `web_search` and
-`web_fetch` tools—reusing your existing `ZAI_API_KEY` and regional endpoint (`api.z.ai` or
+`web_fetch` tools, reusing your existing `ZAI_API_KEY` and regional endpoint (`api.z.ai` or
 `open.bigmodel.cn`):
 
 ```bash

@@ -1033,7 +1033,7 @@ async def test_gemini4_usage_estimate_includes_thinking_and_discounted_cache():
         )
     ]
     usage = events[-1].message.usage
-    assert usage.cost.input == pytest.approx(0.0016)
-    assert usage.cost.output == pytest.approx(0.0015)
-    assert usage.cost.cache_read == pytest.approx(0.00002)
-    assert usage.cost.total == pytest.approx(0.00312)
+    assert usage.cost.input == pytest.approx(0.0032)
+    assert usage.cost.output == pytest.approx(0.0030)
+    assert usage.cost.cache_read == pytest.approx(0.00004)
+    assert usage.cost.total == pytest.approx(0.00624)

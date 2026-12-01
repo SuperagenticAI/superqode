@@ -121,6 +121,7 @@ superqode harness init my-coder -t qwen-coding
 | `alibaba-token-plan-coding` | Alibaba Cloud Token Plan interactive coding harness (`sk-sp-`, `qwen4-max`, 1M context) |
 | `glm-coding` | GLM 4.x/5.x (strong agentic coder, native tools) |
 | `glm52-coding` | GLM-5.2 via Z.AI general API (long horizon, native tools) |
+| `glm53-coding` | GLM-5.3 via Z.AI general API (1M context, preserved thinking, native tools) |
 | `kimi-coding` | Current stable Kimi-family coding route |
 | `kimi-k3-coding` | Reproducible route pinned to Kimi K3 |
 | `minimax-coding` | MiniMax coding route with long-context reasoning policy |

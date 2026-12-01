@@ -25,7 +25,7 @@ in harness files and are never printed.
   multi-passage markdown/code snippets (up to 1,600 chars per result for cloud
   models; capped at 450 chars for local models) and include `Published: YYYY-MM-DD`
   when available so agents can spot outdated docs.
-* **Tool filters**: Agents can pass `objective`, `queries` (1–5 short keyword
+* **Tool filters**: Agents can pass `objective`, `queries` (1 to 5 short keyword
   queries for Parallel), `include_domains`, `exclude_domains`, `after_date`
   (`YYYY-MM-DD`), `max_age_hours`, and `search_type` (`auto`, `fast`/`lite`,
   `deep`).

@@ -206,11 +206,14 @@ EXPECTED_COMMAND_COUNT = 433
 # Rebaselined for `superqode websearch` and its status, use, key, and test
 # subcommands (428 -> 433: five help pages added). Both Click 8.1.8 and
 # Click 8.5.1 digests were regenerated for this tree.
-EXPECTED_HELP_TREE_SHA256 = "fd240317e642dd0f8d5e0a88d9ba33af170448742cf5515222c4607c563f693d"
+# Rebaselined for Z.AI `--region` help on `auth login` and `zai` choices on
+# `websearch` (command count stays 433). Both Click 8.1.8 and Click 8.5.1
+# digests were regenerated for this tree.
+EXPECTED_HELP_TREE_SHA256 = "f8b47dfe6f5c9dcb392cf2ff29ad48d4bbee045a283d029d9d8b596c97191f40"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "7074f26c08fd59489d20ab4fb0161d69d2a9106375d152472c53444fba65bb97"
+    "3cc387bf735e8eda746f776c4cd189ca5485b0418959a7e7eb93452f020dfcd0"
 )
 
 
