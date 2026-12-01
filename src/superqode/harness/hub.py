@@ -592,16 +592,6 @@ _LANGUAGE_BY_ID: dict[str, HubLanguage] = {
         "inferred",
         "Closed source. droid delegates to @factory/cli-* JS-runtime binaries.",
     ),
-    "ds4-coding": HubLanguage(
-        "Python",
-        "confirmed",
-        "Runs in the SuperQode engine (SuperagenticAI/superqode, Python).",
-    ),
-    "ds4-fast-local": HubLanguage(
-        "Python",
-        "confirmed",
-        "Runs in the SuperQode engine (SuperagenticAI/superqode, Python).",
-    ),
     "ecosystem:aider": HubLanguage(
         "Python",
         "confirmed",
@@ -666,30 +656,10 @@ _LANGUAGE_BY_ID: dict[str, HubLanguage] = {
         "exoharness/exo carries Cargo.toml; the harness layer also includes TypeScript.",
     ),
     "fx": HubLanguage("Zig", "confirmed", "vercel-labs/fx carries build.zig (Zig 81%)."),
-    "gemma4-coding": HubLanguage(
-        "Python",
-        "confirmed",
-        "Runs in the SuperQode engine (SuperagenticAI/superqode, Python).",
-    ),
-    "gemma4-no-tool": HubLanguage(
-        "Python",
-        "confirmed",
-        "Runs in the SuperQode engine (SuperagenticAI/superqode, Python).",
-    ),
     "glm-cli": HubLanguage(
         "TypeScript",
         "confirmed",
         "stefandevo/glm-acp-agent is TypeScript (99%).",
-    ),
-    "glm-coding": HubLanguage(
-        "Python",
-        "confirmed",
-        "Runs in the SuperQode engine (SuperagenticAI/superqode, Python).",
-    ),
-    "glm52-coding": HubLanguage(
-        "Python",
-        "confirmed",
-        "Runs in the SuperQode engine (SuperagenticAI/superqode, Python).",
     ),
     "grok": HubLanguage("Rust", "confirmed", "xai-org/grok-build carries Cargo.toml (Rust 98%)."),
     "junie": HubLanguage(
@@ -702,25 +672,10 @@ _LANGUAGE_BY_ID: dict[str, HubLanguage] = {
         "confirmed",
         "MoonshotAI/kimi-code carries package.json and tsconfig.json (TypeScript 97%).",
     ),
-    "kimi-coding": HubLanguage(
-        "Python",
-        "confirmed",
-        "Runs in the SuperQode engine (SuperagenticAI/superqode, Python).",
-    ),
-    "kimi-k3-coding": HubLanguage(
-        "Python",
-        "confirmed",
-        "Runs in the SuperQode engine (SuperagenticAI/superqode, Python).",
-    ),
     "kiro": HubLanguage(
         "Rust",
         "inferred",
         "Closed source. Ships gnu/musl target triples and derives from Amazon Q Developer CLI (Rust).",
-    ),
-    "minimax-coding": HubLanguage(
-        "Python",
-        "confirmed",
-        "Runs in the SuperQode engine (SuperagenticAI/superqode, Python).",
     ),
     "muse": HubLanguage(
         "Unknown",
@@ -754,11 +709,6 @@ _LANGUAGE_BY_ID: dict[str, HubLanguage] = {
         "TypeScript",
         "confirmed",
         "QwenLM/qwen-code carries tsconfig.json (TypeScript 82%).",
-    ),
-    "qwen-coding": HubLanguage(
-        "Python",
-        "confirmed",
-        "Runs in the SuperQode engine (SuperagenticAI/superqode, Python).",
     ),
     "rlm": HubLanguage(
         "Python",

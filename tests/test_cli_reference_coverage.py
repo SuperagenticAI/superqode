@@ -233,7 +233,6 @@ def test_every_connection_profile_has_a_sidebar_page(monkeypatch):
         "harness-workbench": "concepts/modes.md",
         "harness-pipy": "advanced/pipy.md",
         "harness-codegem": "advanced/codegem.md",
-        "harness-presets": "concepts/modes.md",
         "harness-repo": "concepts/modes.md",
         "build-import": "concepts/modes.md",
         "build-preset": "concepts/modes.md",

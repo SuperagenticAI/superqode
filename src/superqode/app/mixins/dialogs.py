@@ -1238,7 +1238,7 @@ class DialogsMixin:
         t.append("  :harness wizard [name] [options]\n\n", style=THEME["cyan"])
         t.append("  Common:\n", style=f"bold {THEME['text']}")
         t.append(
-            "    :harness wizard my-coder --starter qwen-coding --output harness.yaml --load\n",
+            "    :harness wizard my-coder --starter coding --output harness.yaml --load\n",
             style=THEME["text"],
         )
         t.append(

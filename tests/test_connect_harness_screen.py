@@ -139,7 +139,6 @@ def test_harness_step_lists_workbench_first_as_the_recommended_start():
         "harness-pipy",
         "harness-codegem",
         "harness-systemone",
-        "harness-presets",
         "harness-repo",
     ]
     # Workbench is the recommended start, and the row says why.
@@ -258,7 +257,7 @@ def test_the_harness_catalog_never_offers_vendor_or_acp_agents(tmp_path, monkeyp
         def _show_harness_picker(self, log, **kwargs):
             self.kwargs = kwargs
 
-    for profile_id in ("harness-presets", "harness-repo"):
+    for profile_id in ("harness-repo",):
         stub = CatalogStub()
         stub._dispatch_connection_profile(get_connection_profile(profile_id), FakeLog())
         entries = stub.kwargs["catalog_entries"]
@@ -1337,7 +1336,6 @@ def test_new_harness_rows_are_addressable_by_name():
         "harness-pipy",
         "harness-codegem",
         "harness-systemone",
-        "harness-presets",
         "harness-repo",
     ):
         assert profile_id in ids

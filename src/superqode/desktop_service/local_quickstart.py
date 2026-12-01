@@ -123,13 +123,9 @@ def catalog(service, project):
         identity = hashlib.sha256((engine + "\n" + model).encode()).hexdigest()[:24]
         if identity in choices:
             choices[identity]["evaluation_status"] = row["status"]
-    from superqode.local.presets import setup_presets
-
-    presets = setup_presets(list(choices.values()), hardware)
-    preset_ids = {p["choice"]["id"] for p in presets if p["choice"]}
     saved = _read(service, project) if project else {}
     previous = saved.get("selection")
-    if previous and previous["id"] not in choices and previous["id"] not in preset_ids:
+    if previous and previous["id"] not in choices:
         choices[previous["id"]] = {
             **{key: value for key, value in previous.items() if key != "evaluation_status"},
             "installed": False,
@@ -138,9 +134,8 @@ def catalog(service, project):
         }
     return {
         "choices": sorted(choices.values(), key=lambda row: not row["installed"]),
-        "setup_presets": presets,
         "capacity": _capacity(hardware),
-        "starter": _starter(choices.values(), presets),
+        "starter": _starter(choices.values()),
         "selected": saved.get("choice", ""),
         "memory_gb": memory,
         "hardware": asdict(hardware),
@@ -176,11 +171,8 @@ def _capacity(hardware):
     return {"memory_gb": memory, "comfortable_gb": comfortable, "summary": summary}
 
 
-def _starter(choices, presets):
-    """One suggested starter for this memory tier, preferring the Balanced preset."""
-    balanced = next((p["choice"] for p in presets if p["id"] == "balanced" and p["choice"]), None)
-    if balanced:
-        return balanced
+def _starter(choices):
+    """One suggested starter for this memory tier."""
     fitting = [
         row
         for row in choices
@@ -235,28 +227,9 @@ def prepare(service, params):
         return result
 
     available = catalog(service, project)
-    options = available["choices"] + [
-        p["choice"] for p in available["setup_presets"] if p["choice"]
-    ]
-    choice = next((row for row in options if row["id"] == choice_id), None)
+    choice = next((row for row in available["choices"] if row["id"] == choice_id), None)
     if not choice:
         raise ValueError("Refresh model choices; this model is no longer available here")
-    if choice.get("setup_preset"):
-        from superqode.local.context_contract import choose_contract
-        from superqode.local.hardware import detect_hardware
-
-        current = choose_contract(
-            choice["model"],
-            detect_hardware(),
-            provider=choice["engine"],
-            context=choice["suggested_context"],
-            metadata=choice.get("metadata"),
-            weights_gb=(choice.get("fit") or {}).get("weights_gb"),
-        )
-        if current.fit["rating"] != "Fits" or current.context != choice["suggested_context"]:
-            raise ValueError(
-                "This preset no longer fits its reviewed context. Refresh and choose a fitting setup preset."
-            )
     engine, model = choice["engine"], choice["model"]
     status = next(row for row in local_models.servers(service) if row["id"] == engine)
     options = {"engine": engine, "model": model, "context": choice.get("suggested_context") or 8192}

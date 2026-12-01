@@ -672,9 +672,9 @@ async def test_harness_command_opens_complete_integration_switcher():
         for integration in ("systemone", "no-tool", "codex", "claude"):
             assert integration in ids
         assert app._harness_highlighted_index == 0
-        assert "kimi-coding" in ids
-        assert "kimi-k3-coding" in ids
-        assert "gemma4-coding" in ids
+        assert "kimi-coding" not in ids
+        assert "kimi-k3-coding" not in ids
+        assert "gemma4-coding" not in ids
         assert "Select Harness or Coding Agent" in rendered
 
 
@@ -695,7 +695,6 @@ async def test_harness_all_opens_complete_native_switcher():
         assert app._awaiting_harness_selection is True
         assert app._harness_include_all is True
         ids = [entry.id for entry in app._harness_selection_list]
-        assert "kimi-k3-coding" in ids
         assert "benchmark-coding" in ids
         assert "All available integrations" in rendered
 

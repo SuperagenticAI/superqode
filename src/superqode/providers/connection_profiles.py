@@ -655,14 +655,6 @@ _HARNESS_PROFILES: List[ConnectionProfile] = [
         detect=lambda: True,
     ),
     ConnectionProfile(
-        id="harness-presets",
-        label="Tuned presets",
-        description="Presets for Qwen, GLM, Kimi, MiniMax, DS4 and Gemma",
-        connector="harness-catalog",
-        menu=CONNECT_MENU_HARNESS,
-        detect=lambda: True,
-    ),
-    ConnectionProfile(
         id="harness-repo",
         label="This repository's harness",
         description="A harness.yaml or .superqode/harnesses spec in this project",
@@ -927,8 +919,8 @@ _BUILD_PROFILES: List[ConnectionProfile] = [
     ),
     ConnectionProfile(
         id="build-preset",
-        label="Start from a SuperQode preset",
-        description="Clone a tuned built-in harness (core, workbench, or a model-family preset)",
+        label="Start from a built-in harness",
+        description="Clone a built-in harness (core, workbench, or another starter)",
         connector="harness-preset",
         menu=CONNECT_MENU_BUILD,
         detect=lambda: True,

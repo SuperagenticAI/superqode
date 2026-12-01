@@ -237,15 +237,14 @@ def test_zai_auth_login_supports_regions_and_blocks_coding_plan_url(monkeypatch,
     assert auth_mod.get("zai").base_url == ZAI_CN_BASE
 
 
-def test_zai_glm53_template_and_pipy_reasoning():
-    from superqode.harness.templates import get_harness_template
+def test_zai_glm53_route_and_pipy_reasoning():
+    from superqode.harness.model_routes import model_policy_for_route
     from superqode.pipy.ai.models import _PROVIDER_APIS, _REASONING_PROVIDERS
 
-    spec = get_harness_template("glm53-coding")
-    assert spec.model_policy.primary == "zai/glm-5.3"
-    assert "zai/glm-5.3-flash" in spec.model_policy.fallbacks
-    assert spec.model_policy.context_window == 1_000_000
-    assert spec.metadata["api_endpoint"] == "general"
+    policy = model_policy_for_route("glm53")
+    assert policy.primary == "zai/glm-5.3"
+    assert "zai/glm-5.3-flash" in policy.fallbacks
+    assert policy.context_window == 1_000_000
     assert "zai" in _REASONING_PROVIDERS
     assert _PROVIDER_APIS["zai"] == "openai-completions"
 

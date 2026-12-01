@@ -116,19 +116,6 @@ superqode harness init my-coder -t qwen-coding
 | `rlm-monty` | RLM kernel on Monty, with no filesystem, subprocess, or network access |
 | `pipy` | Event-first loop, parallel tools, session tree, pure host permissions |
 | `benchmark-coding` | Autonomous headless benchmark work in an external sandbox |
-| `qwen-coding` | Qwen Coder (low temperature, native tools, long agentic sessions) |
-| `qwen4-coding` | Qwen4-Max via Alibaba Cloud Model Studio (1M context, parallel native tools) |
-| `alibaba-token-plan-coding` | Alibaba Cloud Token Plan interactive coding harness (`sk-sp-`, `qwen4-max`, 1M context) |
-| `glm-coding` | GLM 4.x/5.x (strong agentic coder, native tools) |
-| `glm52-coding` | GLM-5.2 via Z.AI general API (long horizon, native tools) |
-| `glm53-coding` | GLM-5.3 via Z.AI general API (1M context, preserved thinking, native tools) |
-| `kimi-coding` | Current stable Kimi-family coding route |
-| `kimi-k3-coding` | Reproducible route pinned to Kimi K3 |
-| `minimax-coding` | MiniMax coding route with long-context reasoning policy |
-| `gemma4-coding` | Gemma 4 local (strict-JSON tool calls, MLX) |
-| `gemma4-no-tool` | Gemma 4 model-only reasoning |
-| `ds4-coding` | DeepSeek/DS4 (compact-JSON tool calls) |
-| `ds4-fast-local` | DS4 fast local iteration starter |
 | `coding` | Any model (generic full coding agent) |
 | `no-tool` | Model-only reasoning/review, no tools |
 | `tau` | Hugging Face Tau event-first harness (optional, read-only preset) |

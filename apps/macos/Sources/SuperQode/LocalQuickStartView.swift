@@ -49,10 +49,6 @@ struct LocalQuickStartView: View {
     get { form.choices }
     nonmutating set { form.choices = newValue }
   }
-  private var presets: [[String: Any]] {
-    get { form.presets }
-    nonmutating set { form.presets = newValue }
-  }
   private var selection: String {
     get { form.selection }
     nonmutating set { form.selection = newValue }
@@ -140,11 +136,10 @@ struct LocalQuickStartView: View {
   private func setupGuide(onReady: (() -> Void)? = nil) -> some View {
     VStack(alignment: .leading, spacing: 16) {
       enginePanel
-      presetPanel
       Text("Download a starter model only when it is not already installed. Review each install, download and load before it runs.").foregroundStyle(.secondary)
       CatalogPopup(label: "Model", options: setupChoices.map { row in
         CatalogPopupOption(id: string(row, "id"), title: string(row, "name") + " · " + string(row["fit"] as? [String: Any] ?? [:], "rating", "Unknown"))
-      }, selection: $form.selection, placeholder: "Choose a model or preset")
+      }, selection: $form.selection, placeholder: "Choose a model")
         .disabled(busy || state == "working")
       if let row = choices.first(where: { string($0, "id") == selection }) {
         Text(string(row, "detail")).font(.callout).foregroundStyle(.secondary)
@@ -210,34 +205,6 @@ struct LocalQuickStartView: View {
           Button("Retry remaining setup") { Task { await refresh(retry: true) } }.disabled(busy || !validProject)
         }
       }
-    }
-  }
-
-  private var presetPanel: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("Choose a starting point").font(.headline)
-      HStack(alignment: .top, spacing: 10) {
-        ForEach(presets, id: \.projectRowID) { preset in
-          let choice = preset["choice"] as? [String: Any] ?? [:]
-          Button {
-            selection = string(choice, "id")
-          } label: {
-            VStack(alignment: .leading, spacing: 6) {
-              Label(string(preset, "name"), systemImage: string(preset, "id") == "fast" ? "bolt.fill" : string(preset, "id") == "balanced" ? "scale.3d" : "cpu")
-                .font(.headline).foregroundStyle(Color.qAccent)
-              Text(string(choice, "model", "No fitting suggestion")).font(.caption).lineLimit(2)
-              Text(string(preset, "detail")).font(.caption2).foregroundStyle(.secondary)
-              if let context = choice["suggested_context"] as? Int {
-                Text("\(context.formatted()) context · " + (choice["installed"] as? Bool == true ? "Reuse installed" : "Review download"))
-                  .font(.caption2).foregroundStyle(.secondary)
-              }
-            }.frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading).padding(12)
-              .background(selection == string(choice, "id") ? Color.qAccent.opacity(0.12) : Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-          }.buttonStyle(.plain).disabled(choice.isEmpty || busy || state == "working")
-        }
-      }
-      Text("These are memory-based starting points. Speed and coding quality need measurement. Selecting a card prepares setup; each download, load and check is reviewed separately.")
-        .font(.caption).foregroundStyle(.secondary)
     }
   }
 
@@ -333,9 +300,9 @@ struct LocalQuickStartView: View {
     } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
 
-  private var downloads: [[String: Any]] { choices.filter { $0["installed"] as? Bool != true && $0["setup_preset"] == nil } }
+  private var downloads: [[String: Any]] { choices.filter { $0["installed"] as? Bool != true } }
   private var setupChoices: [[String: Any]] {
-    choices.filter { ($0["installed"] as? Bool != true && $0["setup_preset"] == nil) || string($0, "id") == selection }
+    choices.filter { $0["installed"] as? Bool != true || string($0, "id") == selection }
   }
   private var stepTitle: String {
     switch state {
@@ -357,16 +324,10 @@ struct LocalQuickStartView: View {
       engines = result["engines"] as? [[String: Any]] ?? []
       warnings = (result["guardrails"] as? [String: Any])?["warnings"] as? [String] ?? []
       choices = result["choices"] as? [[String: Any]] ?? []
-      presets = result["setup_presets"] as? [[String: Any]] ?? []
-      for preset in presets {
-        if let choice = preset["choice"] as? [String: Any], !choices.contains(where: { string($0, "id") == string(choice, "id") }) {
-          choices.append(choice)
-        }
-      }
       let saved = selection.isEmpty ? string(result, "selected") : selection
       let savedRow = choices.first { string($0, "id") == saved }
       // Installed models are chosen from the list above. Do not open them as a download.
-      if (savedRow?["installed"] as? Bool == true && savedRow?["setup_preset"] == nil) || !choices.contains(where: { string($0, "id") == saved }) {
+      if savedRow?["installed"] as? Bool == true || !choices.contains(where: { string($0, "id") == saved }) {
         selection = ""
       } else {
         selection = saved

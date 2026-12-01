@@ -39,7 +39,7 @@ class HelperWizardMixin:
             "history": [],
             "answers": {
                 "name": "my-harness",
-                "starter": "qwen-coding",
+                "starter": "coding",
                 "provider": "",
                 "model": "",
                 "allow_write": True,

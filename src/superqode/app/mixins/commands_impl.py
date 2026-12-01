@@ -7013,7 +7013,7 @@ class CommandImplMixin:
         load_after_write = False
         answers_kwargs: dict[str, Any] = {
             "name": "my-harness",
-            "starter": "qwen-coding",
+            "starter": "coding",
             "provider": "",
             "model": "",
             "allow_write": True,

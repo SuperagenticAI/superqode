@@ -29,8 +29,8 @@ class FakeRuntime:
         )
 
 
-def test_gemma4_template_resolves_compact_local_policy():
-    spec = get_harness_template("gemma4-coding")
+def test_gemma4_model_resolves_compact_local_policy():
+    spec = get_harness_template("coding")
 
     policy = resolve_harness_model_policy(
         spec,
@@ -133,7 +133,7 @@ def test_gemma2_stays_on_generic_coding_policy():
 
 
 def test_no_tool_gemma4_policy_keeps_model_only_contract():
-    spec = get_harness_template("gemma4-no-tool")
+    spec = get_harness_template("no-tool")
 
     policy = resolve_harness_model_policy(spec, provider="mlx", model="gemma-4")
 
@@ -145,7 +145,7 @@ def test_no_tool_gemma4_policy_keeps_model_only_contract():
 
 
 def test_model_policy_config_overrides_profile_defaults():
-    base = get_harness_template("gemma4-coding")
+    base = get_harness_template("coding")
     spec = base.__class__(
         **{
             **base.__dict__,
@@ -187,7 +187,7 @@ async def test_runtime_backend_applies_gemma4_policy(monkeypatch, tmp_path):
     monkeypatch.setattr("superqode.harness.backends.runtime.create_runtime", fake_create_runtime)
     backend = RuntimeHarnessBackend("builtin")
     request = HarnessBackendRequest(
-        spec=get_harness_template("gemma4-coding"),
+        spec=get_harness_template("coding"),
         prompt="code",
         provider="mlx",
         model="SuperagenticAI/gemma-4-31b-it-4bit-mlx",
@@ -240,7 +240,7 @@ async def test_runtime_backend_applies_no_tool_reasoning_off(monkeypatch, tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_runtime_backend_applies_ds4_fast_local_template(monkeypatch, tmp_path):
+async def test_runtime_backend_applies_ds4_fast_local_profile(monkeypatch, tmp_path):
     created = {}
 
     def fake_create_runtime(name, **kwargs):
@@ -250,8 +250,20 @@ async def test_runtime_backend_applies_ds4_fast_local_template(monkeypatch, tmp_
 
     monkeypatch.setattr("superqode.harness.backends.runtime.create_runtime", fake_create_runtime)
     backend = RuntimeHarnessBackend("builtin")
+    base = get_harness_template("coding")
+    spec = base.__class__(
+        **{
+            **base.__dict__,
+            "model_policy": ModelPolicySpec(
+                profile="ds4-fast-local",
+                temperature=0.1,
+                tool_call_format="compact-json",
+                config={"session_history_limit": 10},
+            ),
+        }
+    )
     request = HarnessBackendRequest(
-        spec=get_harness_template("ds4-fast-local"),
+        spec=spec,
         prompt="code",
         provider="ds4",
         model="deepseek-v4-flash",

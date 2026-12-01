@@ -181,7 +181,6 @@ _FLAT_PROFILE_IDS_V1 = [
     "harness-pipy",
     "harness-codegem",
     "harness-systemone",
-    "harness-presets",
     "harness-repo",
     "rlm-host",
     "rlm-docker",

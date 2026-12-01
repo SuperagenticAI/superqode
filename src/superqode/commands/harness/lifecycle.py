@@ -282,7 +282,7 @@ def harness_wizard(output, force):
     click.echo("Answer a few questions; press Enter to accept the default.")
 
     name = click.prompt("\nHarness name", default="my-harness")
-    starter = _choose("Starting point (model family)", WIZARD_STARTERS, "qwen-coding")
+    starter = _choose("Starting point", WIZARD_STARTERS, "coding")
     no_tool = starter == "no-tool"
 
     provider = click.prompt(

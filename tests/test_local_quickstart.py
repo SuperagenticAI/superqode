@@ -312,33 +312,17 @@ def test_curated_tested_list_preserves_installed_models_and_previous_selection(s
     assert next(r for r in rows if r["id"] == previous["id"])["preset"] == "previous"
 
 
-def test_setup_preset_is_reviewable_without_changing_the_existing_model_catalog(setup):
-    service, params, _, _, _ = setup
-    catalog = service.dispatch("local.models.quickstart.catalog", {"project": params["project"]})
-    assert all(row.get("setup_preset") is None for row in catalog["choices"])
-    preset = catalog["setup_presets"][0]["choice"]
-    reviewed = service.dispatch(
-        "local.models.quickstart.prepare", {**params, "choice": preset["id"]}
-    )
-    assert reviewed["step"] == "install"
-    assert reviewed["plan"]["context"] == 4096
-    assert not service._all("SELECT id FROM jobs")
-
-
 def test_catalog_reports_capacity_and_one_starter_for_this_mac(setup):
     service, params, _, _, _ = setup
     catalog = service.dispatch("local.models.quickstart.catalog", {"project": params["project"]})
+    assert "setup_presets" not in catalog
     capacity = catalog["capacity"]
     assert capacity["memory_gb"] == 16
     # 16 GB x 0.70 budget, 10% spare, headroom and a modest context.
     assert capacity["comfortable_gb"] == 7
     assert capacity["summary"] == "Comfortable with models up to about 7 GB."
     starter = catalog["starter"]
-    balanced = next(p for p in catalog["setup_presets"] if p["id"] == "balanced")
-    if balanced["choice"]:
-        assert starter["id"] == balanced["choice"]["id"]
-    else:
-        assert starter is None or starter["fit"]["rating"] == "Fits"
+    assert starter is None or starter["fit"]["rating"] == "Fits"
 
 
 def test_capacity_stays_honest_when_memory_is_unknown():

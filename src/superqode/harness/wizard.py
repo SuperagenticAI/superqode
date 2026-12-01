@@ -13,25 +13,11 @@ from dataclasses import dataclass, field, replace
 from .spec import ExecutionPolicySpec, HarnessSpec, ModelPolicySpec, WorkflowSpec
 from .templates import BUILTIN_TEMPLATES, get_harness_template
 
-# Model-family starters surfaced by the wizard, in the order shown.
+# Built-in starters surfaced by the wizard, in the order shown.
 WIZARD_STARTERS: tuple[tuple[str, str], ...] = (
-    ("coding", "Model-agnostic harness (recommended: choose your own model and pack)"),
-    ("qwen4-coding", "Qwen4-Max via Alibaba Cloud Model Studio (1M context, parallel tools)"),
-    (
-        "alibaba-token-plan-coding",
-        "Alibaba Token Plan (interactive Qwen4-Max & frontier Chinese models, sk-sp-)",
-    ),
-    ("kimi-coding", "Kimi family (maintained stable release, long-context coding)"),
-    ("qwen-coding", "Qwen Coder (local, native tools, low temperature)"),
-    ("glm-coding", "GLM 4.x/5.x (strong agentic coder, native tools)"),
-    (
-        "glm53-coding",
-        "GLM-5.3 via Z.AI general API (1M context, preserved thinking, Flash fallback)",
-    ),
-    ("glm52-coding", "GLM-5.2 via Z.AI general API (long horizon, native tools)"),
-    ("minimax-coding", "MiniMax M-series (long context, reasoning/coding)"),
-    ("gemma4-coding", "Gemma 4 (local MLX, strict-JSON tool calls)"),
-    ("ds4-coding", "DeepSeek/DS4 (compact-JSON tool calls)"),
+    ("coding", "Model-agnostic coding harness (recommended: choose your own model and pack)"),
+    ("workbench", "Workbench coding harness (full native tools, web search, and MCP)"),
+    ("core", "Lean four-tool coding harness (read, write, edit, bash)"),
     ("no-tool", "Model-only (no tools, reasoning/review)"),
 )
 
@@ -53,7 +39,7 @@ class WizardAnswers:
     """Everything the wizard needs to assemble a spec."""
 
     name: str = "my-harness"
-    starter: str = "qwen-coding"
+    starter: str = "coding"
     provider: str = ""
     model: str = ""
     allow_write: bool = True

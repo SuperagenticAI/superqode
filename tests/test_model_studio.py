@@ -308,18 +308,18 @@ def test_local_auth_base_url_used_by_resolve_base_url(tmp_path, monkeypatch):
     assert resolve_base_url(PROVIDERS["alibaba-token-plan"]) == TOKEN_PLAN_CN_BASE
 
 
-def test_qwen4_and_token_plan_templates_and_cloud_ds4_policy():
+def test_qwen4_and_token_plan_routes_and_cloud_ds4_policy():
     from superqode.harness.model_policy import resolve_harness_model_policy
+    from superqode.harness.model_routes import model_policy_for_route
     from superqode.harness.templates import get_harness_template
-    from superqode.harness.wizard import WizardAnswers, build_wizard_spec
 
-    studio = get_harness_template("qwen4-coding")
-    assert studio.model_policy.primary == "qwen-intl/qwen4-max"
-    assert studio.model_policy.context_window == 1_000_000
+    studio = model_policy_for_route("qwen4")
+    assert studio.primary == "qwen-intl/qwen4-max"
+    assert studio.context_window == 1_000_000
 
-    plan = build_wizard_spec(WizardAnswers(name="plan-coder", starter="alibaba-token-plan-coding"))
-    assert plan.model_policy.primary == "alibaba-token-plan/qwen4-max"
-    assert plan.model_policy.context_window == 1_000_000
+    plan = model_policy_for_route("alibaba-token-plan")
+    assert plan.primary == "alibaba-token-plan/qwen4-max"
+    assert plan.context_window == 1_000_000
 
     coding = get_harness_template("coding")
     cloud_ds4 = resolve_harness_model_policy(

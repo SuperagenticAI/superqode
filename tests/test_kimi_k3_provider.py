@@ -50,27 +50,19 @@ def test_kimi_api_key_alias_counts_as_configured(monkeypatch):
     assert ProviderManager()._is_provider_configured("moonshot") is True
 
 
-def test_kimi_k3_harness_template():
-    spec = get_harness_template("kimi-k3-coding")
+def test_kimi_family_route_and_pack_policy():
+    from superqode.harness.model_routes import model_policy_for_route
+
+    policy_spec = model_policy_for_route("kimi")
+    spec = get_harness_template("coding")
+    spec = spec.__class__(**{**spec.__dict__, "model_policy": policy_spec})
     policy = resolve_harness_model_policy(spec, provider="moonshot", model="kimi-k3")
 
-    assert spec.model_policy.primary == "moonshot/kimi-k3"
-    assert spec.model_policy.context_window == 1_048_576
+    assert policy_spec.primary == "moonshot/kimi-k3"
+    assert policy_spec.pack == "kimi"
+    assert policy_spec.context_window == 1_048_576
     assert policy.reasoning == "max"
     assert policy.temperature is None
-    assert policy.parallel_tools is True
-    assert policy.session_history_limit == 40
-
-
-def test_kimi_family_harness_uses_maintained_route_and_pack():
-    spec = get_harness_template("kimi-coding")
-    policy = resolve_harness_model_policy(spec, provider="moonshot", model="kimi-k3")
-
-    assert spec.model_policy.primary == "moonshot/kimi-k3"
-    assert spec.model_policy.pack == "kimi"
-    assert spec.metadata["route"] == "kimi"
-    assert spec.metadata["channel"] == "stable"
-    assert policy.reasoning == "max"
     assert policy.parallel_tools is True
     assert policy.session_history_limit == 40
 

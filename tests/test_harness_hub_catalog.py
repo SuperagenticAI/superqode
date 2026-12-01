@@ -429,12 +429,12 @@ def test_openness_is_resolved_from_the_most_specific_source_that_knows():
     # Curated on the vendor connection profile.
     assert by_id["cursor"]["openness"] == "closed"
 
-    # SuperQode's own harnesses and presets.
+    # SuperQode's own harnesses.
     assert (by_id["workbench"]["openness"], by_id["workbench"]["license"]) == (
         "open",
         "Apache-2.0",
     )
-    assert by_id["glm-coding"]["openness"] == "open"
+    assert by_id["core"]["openness"] == "open"
 
 
 def test_a_harness_is_never_reported_as_open_on_a_guess():

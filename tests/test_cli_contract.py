@@ -209,11 +209,14 @@ EXPECTED_COMMAND_COUNT = 433
 # Rebaselined for Z.AI `--region` help on `auth login` and `zai` choices on
 # `websearch` (command count stays 433). Both Click 8.1.8 and Click 8.5.1
 # digests were regenerated for this tree.
-EXPECTED_HELP_TREE_SHA256 = "f8b47dfe6f5c9dcb392cf2ff29ad48d4bbee045a283d029d9d8b596c97191f40"
+# Rebaselined after removing tuned model-family harness presets from
+# `BUILTIN_TEMPLATES` (command count stays 433). Both Click 8.1.8 and
+# Click 8.5.1 digests were regenerated for this tree.
+EXPECTED_HELP_TREE_SHA256 = "7e4c1477d9ed68e3750f003f1e8ec33c29e9a76226ce08e535f9a3462c2f0f4c"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "3cc387bf735e8eda746f776c4cd189ca5485b0418959a7e7eb93452f020dfcd0"
+    "4d7975415cc61049127764ac2bf69a3fad40b0398f8fa76245c900a899a3e02d"
 )
 
 

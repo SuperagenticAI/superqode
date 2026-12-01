@@ -175,14 +175,15 @@ class TestHarnessCommand:
         assert detail["runtime"] == "builtin"
         assert detail["spec"]["model_policy"]["config"]["tool_profile"] == "core"
 
-    def test_harness_list_includes_maintained_and_pinned_kimi_presets(self, runner):
+    def test_harness_list_excludes_removed_model_family_presets(self, runner):
         result = runner.invoke(cli_main, ["harness", "list", "--json"])
 
         assert result.exit_code == 0
         entries = {item["id"]: item for item in json.loads(result.output)}
-        assert entries["kimi-coding"]["category"] == "model-family"
-        assert entries["kimi-coding"]["model"] == "kimi-k3"
-        assert entries["kimi-k3-coding"]["deprecated"] is True
+        assert "core" in entries
+        assert "workbench" in entries
+        for removed in ("kimi-coding", "kimi-k3-coding", "qwen-coding", "glm53-coding"):
+            assert removed not in entries
 
     def test_harness_list_recommended_matches_the_default_tui_picker(self, runner):
         result = runner.invoke(cli_main, ["harness", "list", "--recommended", "--json"])
@@ -190,7 +191,7 @@ class TestHarnessCommand:
         assert result.exit_code == 0
         entries = {item["id"]: item for item in json.loads(result.output)}
         assert entries["core"]["catalog_tier"] == "recommended"
-        assert entries["kimi-coding"]["recommended"] is True
+        assert entries["workbench"]["recommended"] is True
         assert "kimi-k3-coding" not in entries
         assert "gemma4-coding" not in entries
         assert "benchmark-coding" not in entries
@@ -220,10 +221,10 @@ class TestHarnessCommand:
         assert result.exit_code == 0
         payload = json.loads(result.output)
         names = {item["name"] for item in payload}
-        assert {"coding", "no-tool", "gemma4-coding"} <= names
+        assert {"coding", "no-tool", "core", "workbench"} <= names
         descriptions = {item["name"]: item["description"] for item in payload}
-        assert descriptions["coding"] != descriptions["gemma4-coding"]
-        assert descriptions["coding"] != descriptions["ds4-coding"]
+        assert descriptions["coding"] != descriptions["no-tool"]
+        assert descriptions["core"] != descriptions["workbench"]
 
     def test_harness_init_and_validate(self, runner):
         with runner.isolated_filesystem():
@@ -1427,11 +1428,11 @@ checks:
             assert "flavor" in paths
             assert any(path.startswith("agents.") for path in paths)
 
-    def test_harness_init_help_lists_templates_and_accepts_ds4_fast_local(self, runner):
+    def test_harness_init_help_lists_templates_and_accepts_workbench(self, runner):
         help_result = runner.invoke(cli_main, ["harness", "init", "--help"])
         assert help_result.exit_code == 0
-        assert "ds4-fast-local" in help_result.output
-        assert "gemma4-coding" in help_result.output
+        assert "workbench" in help_result.output
+        assert "no-tool" in help_result.output
         assert "--preset" in help_result.output
         assert "fix-and-verify" in help_result.output
 
@@ -1443,7 +1444,7 @@ checks:
                     "init",
                     "demo",
                     "--template",
-                    "ds4-fast-local",
+                    "workbench",
                     "--output",
                     "harness.yaml",
                 ],
@@ -1457,7 +1458,7 @@ checks:
             assert validate.exit_code == 0
             payload = json.loads(validate.output)
             assert payload["valid"] is True
-            assert payload["spec"]["model_policy"]["primary"].endswith("-local")
+            assert payload["spec"]["model_policy"]["profile"] == "workbench"
 
     def test_harness_init_applies_workflow_preset(self, runner):
         with runner.isolated_filesystem():
@@ -2578,13 +2579,13 @@ class TestHeadlessCommand:
         assert "superqode doctor" in result.output
 
     def test_model_aware_harness_supplies_default_provider_and_model(self, runner, monkeypatch):
-        """A family harness should run directly without duplicate model flags."""
+        """A custom harness spec with model_policy.primary supplies default provider and model."""
         import superqode.headless as headless
 
+        seen = {}
+
         async def fake_run_headless(**kwargs):
-            assert kwargs["provider"] == "moonshot"
-            assert kwargs["model"] == "kimi-k3"
-            assert kwargs["profile_name"] == "kimi-coding"
+            seen.update(kwargs)
             return AgentResponse(
                 content="ready",
                 messages=[],
@@ -2595,9 +2596,17 @@ class TestHeadlessCommand:
 
         monkeypatch.setattr(headless, "run_headless", fake_run_headless)
 
-        result = runner.invoke(cli_main, ["-p", "--harness", "kimi-coding", "demo"])
+        with runner.isolated_filesystem():
+            Path("custom-kimi.yaml").write_text(
+                "name: custom-kimi\nflavor: coding\nmodel_policy:\n  primary: moonshot/kimi-k3\n",
+                encoding="utf-8",
+            )
+            result = runner.invoke(cli_main, ["-p", "--harness", "custom-kimi.yaml", "demo"])
 
         assert result.exit_code == 0, result.output
+        assert seen["provider"] == "moonshot"
+        assert seen["model"] == "kimi-k3"
+        assert seen["profile_name"] == "custom-kimi.yaml"
         assert result.output.strip() == "ready"
 
     def test_json_mode_outputs_structured_result(self, runner, monkeypatch):

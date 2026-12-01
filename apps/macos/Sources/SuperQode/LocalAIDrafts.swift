@@ -10,7 +10,6 @@ import Observation
   var operationJob: String = ""
   var operationStatus: String = ""
   var choices: [[String: Any]] = []
-  var presets: [[String: Any]] = []
   var selection: String = ""
   var step: [String: Any] = [:]
   var failure: String = ""

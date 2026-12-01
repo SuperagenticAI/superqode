@@ -2175,21 +2175,19 @@ def test_tui_harness_customize_creates_safe_editable_copy(tmp_path, monkeypatch)
     app = make_app()
     log = FakeLog()
 
-    app._harness_cmd("customize kimi-coding", log)
+    app._harness_cmd("customize workbench", log)
 
-    output = tmp_path / ".superqode" / "harnesses" / "kimi-coding-custom.yaml"
+    output = tmp_path / ".superqode" / "harnesses" / "workbench-custom.yaml"
     assert output.exists()
     spec = load_harness_spec(output)
-    assert spec.name == "kimi-coding-custom"
-    assert spec.model_policy.primary == "moonshot/kimi-k3"
-    assert spec.metadata["route"] == "kimi"
+    assert spec.name == "workbench-custom"
     assert spec.metadata["category"] == "file"
-    assert spec.metadata["customized_from"] == "kimi-coding"
+    assert spec.metadata["customized_from"] == "workbench"
 
     discovered = {entry.id for entry in list_harnesses(tmp_path)}
-    assert "kimi-coding-custom" in discovered
+    assert "workbench-custom" in discovered
 
-    app._harness_cmd("customize kimi-coding", log)
+    app._harness_cmd("customize workbench", log)
     assert any("Refusing to overwrite" in str(item) for item in log.items)
 
 
@@ -2221,7 +2219,7 @@ def test_tui_harness_commands_open_complete_integration_switcher(tmp_path, monke
         "claude",
     ]
     assert app._harness_highlighted_index == 0
-    assert {"core", "workbench", "no-tool", "tau", "kimi-k3-coding"} <= set(picker_ids)
+    assert {"core", "workbench", "no-tool", "tau", "benchmark-coding"} <= set(picker_ids)
     rendered = render_plain(log.items[-1])
     assert "Select Harness or Coding Agent" in rendered
     assert "Coding agents" in rendered
@@ -2260,13 +2258,13 @@ def test_harness_switch_vendor_alias_dispatches_connection_profile(monkeypatch):
     assert dispatched == [("codex", log)]
 
 
-def test_harness_switch_completion_includes_vendor_agents_and_all_presets():
+def test_harness_switch_completion_includes_vendor_agents_and_templates():
     app = make_app()
 
     codex = app._prompt_completion_candidates_for(":harness switch cod")
     kimi_code = app._prompt_completion_candidates_for(":harness switch kimi-c")
     qwen_code = app._prompt_completion_candidates_for(":harness switch qwen-c")
-    pinned = app._prompt_completion_candidates_for(":harness switch kimi-k3")
+    bench = app._prompt_completion_candidates_for(":harness switch bench")
     registry_agent = app._prompt_completion_candidates_for(":harness switch acp:stak")
 
     assert [candidate.value for candidate in codex] == [
@@ -2276,7 +2274,7 @@ def test_harness_switch_completion_includes_vendor_agents_and_all_presets():
     ]
     assert ":harness switch kimi-code" in [candidate.value for candidate in kimi_code]
     assert ":harness switch qwen-code" in [candidate.value for candidate in qwen_code]
-    assert [candidate.value for candidate in pinned] == [":harness switch kimi-k3-coding"]
+    assert [candidate.value for candidate in bench] == [":harness switch benchmark-coding"]
     assert [candidate.value for candidate in registry_agent] == [":harness switch acp:stakpak"]
 
 
@@ -2706,9 +2704,7 @@ def test_tui_harness_wizard_enter_defaults_create_runnable_spec(tmp_path, monkey
 
     spec = load_harness_spec(tmp_path / "harness.yaml")
     assert spec.name == "my-harness"
-    assert spec.metadata["template"] == "qwen-coding"
-    assert spec.model_policy.primary == "ollama/qwen3-coder"
-    assert spec.model_policy.pack == "qwen-coder"
+    assert spec.metadata["template"] == "coding"
     assert app._awaiting_harness_wizard is False
     assert app._pure_mode is not None
     assert app._pure_mode.harness_enabled
@@ -4066,23 +4062,19 @@ def test_prompt_completion_lists_acp_catalog_controls_and_agents():
 def test_prompt_completion_lists_harness_catalogue():
     app = make_app()
 
-    candidates = app._prompt_completion_candidates_for(":harness use kimi")
+    candidates = app._prompt_completion_candidates_for(":harness use work")
 
-    assert [candidate.value for candidate in candidates] == [":harness use kimi-coding"]
-    assert candidates[0].kind == "model-family"
-    assert "moonshot/kimi-k3" in candidates[0].description
+    assert [candidate.value for candidate in candidates] == [":harness use workbench"]
+    assert candidates[0].kind == "workflow"
 
     switch = app._prompt_completion_candidates_for(":harness switch kimi")
     assert [candidate.value for candidate in switch] == [
         ":harness switch kimi-code",
-        ":harness switch kimi-coding",
-        ":harness switch kimi-k3-coding",
     ]
 
-    complete = app._prompt_completion_candidates_for(":harness use-all kimi")
+    complete = app._prompt_completion_candidates_for(":harness use-all bench")
     assert [candidate.value for candidate in complete] == [
-        ":harness use-all kimi-coding",
-        ":harness use-all kimi-k3-coding",
+        ":harness use-all benchmark-coding",
     ]
 
 

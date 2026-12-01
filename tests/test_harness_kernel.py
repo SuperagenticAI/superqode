@@ -513,13 +513,13 @@ def test_pure_mode_harness_allows_ollama_mlx_tagged_model(tmp_path: Path):
 def test_pure_mode_set_harness_updates_visible_status(tmp_path: Path):
     from superqode.pure_mode import PureMode
 
-    spec = get_harness_template("qwen-coding")
+    spec = get_harness_template("coding")
     pure = PureMode()
     pure.set_harness(spec, path=tmp_path / "harness.yaml")
 
     status = pure.get_status()["harness"]
     assert status["enabled"] is True
-    assert status["name"] == "qwen-coding"
+    assert status["name"] == "superqode-coding"
     assert status["path"].endswith("harness.yaml")
     assert status["flavor"] == "coding"
     assert status["runtime"] == "builtin"
@@ -528,7 +528,7 @@ def test_pure_mode_set_harness_updates_visible_status(tmp_path: Path):
 def test_pure_mode_disconnect_preserves_loaded_harness_status(tmp_path: Path):
     from superqode.pure_mode import PureMode
 
-    spec = get_harness_template("qwen-coding")
+    spec = get_harness_template("coding")
     pure = PureMode()
     pure.set_harness(spec, path=tmp_path / "harness.yaml")
     assert pure.connect("ollama", "qwen3-coder", working_directory=tmp_path)
@@ -537,7 +537,7 @@ def test_pure_mode_disconnect_preserves_loaded_harness_status(tmp_path: Path):
 
     status = pure.get_status()["harness"]
     assert status["enabled"] is True
-    assert status["name"] == "qwen-coding"
+    assert status["name"] == "superqode-coding"
     assert status["path"].endswith("harness.yaml")
 
 
@@ -550,7 +550,7 @@ async def test_pure_mode_harness_stream_forwards_model_delta_events(monkeypatch,
         lambda name: FakeModelDeltaBackend(),
     )
     pure = PureMode()
-    pure.set_harness(get_harness_template("qwen-coding"), path=tmp_path / "harness.yaml")
+    pure.set_harness(get_harness_template("coding"), path=tmp_path / "harness.yaml")
     assert pure.connect("ollama", "qwen3-coder", working_directory=tmp_path)
 
     chunks = [chunk async for chunk in pure.run_streaming("hello")]

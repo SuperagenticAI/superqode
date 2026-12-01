@@ -162,7 +162,7 @@ struct ConnectionView: View {
   /// Opened from the composer's Switch harness… button for the current conversation.
   private let switchingHarness: Bool
   /// Rows on the harness menu that open longer catalogs rather than one harness.
-  private static let moreHarnessRows: Set<String> = ["harness-presets", "harness-repo"]
+  private static let moreHarnessRows: Set<String> = ["harness-repo"]
   init(initialPage: String = "menu:root", switchingHarness: Bool = false) {
     self.switchingHarness = switchingHarness
     let pages = initialPage.hasPrefix("acp-detail:")

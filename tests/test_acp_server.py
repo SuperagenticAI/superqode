@@ -209,10 +209,10 @@ async def test_set_session_model_unknown_session_raises():
 
 
 def test_load_spec_template_name_from_env(monkeypatch, tmp_path):
-    monkeypatch.setenv("SUPERQODE_ACP_SPEC", "template:qwen-coding")
+    monkeypatch.setenv("SUPERQODE_ACP_SPEC", "template:workbench")
     agent = SuperQodeAcpAgent()
     spec = agent._load_spec(tmp_path)
-    assert "qwen" in spec.name.lower()
+    assert spec.name.lower() == "workbench"
 
 
 def test_load_spec_unknown_template_raises(monkeypatch, tmp_path):

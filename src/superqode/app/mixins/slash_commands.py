@@ -1975,7 +1975,7 @@ class SlashCommandMixin:
                 starter = self._harness_wizard_choice(
                     raw,
                     [key for key, _ in self._wizard_starters()],
-                    default=str(answers.get("starter") or "qwen-coding"),
+                    default=str(answers.get("starter") or "coding"),
                 )
                 if starter is None:
                     log.add_error("Choose a starter by number or name.")
