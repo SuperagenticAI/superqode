@@ -28,8 +28,8 @@ def render_status(report: dict) -> list[str]:
     if report.get("warning"):
         lines.append("  " + report["warning"])
     lines.append(
-        "Change it: superqode websearch use auto|exa|parallel|duckduckgo. "
-        "Add a key: superqode websearch key exa|parallel."
+        "Change it: superqode websearch use auto|exa|parallel|zai|duckduckgo. "
+        "Add a key: superqode websearch key exa|parallel|zai."
     )
     return lines
 
@@ -74,7 +74,7 @@ def use_cmd(provider):
 
 
 @websearch.command("key")
-@click.argument("provider", type=click.Choice(["exa", "parallel"]))
+@click.argument("provider", type=click.Choice(["exa", "parallel", "zai"]))
 @click.option("--clear", is_flag=True, help="Remove the saved key")
 def key_cmd(provider, clear):
     """Save your own API key for a provider in ~/.superqode/auth.json."""

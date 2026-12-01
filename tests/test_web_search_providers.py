@@ -17,7 +17,14 @@ from superqode.tools.web_search.parallel import ParallelProvider
 from superqode.tools.web_search.providers import SearchResult
 from superqode.tools.web_tools import WebSearchTool
 
-KEY_VARS = ("EXA_API_KEY", "EXA_KEY", "PARALLEL_API_KEY", web.PROVIDER_ENV)
+KEY_VARS = (
+    "EXA_API_KEY",
+    "EXA_KEY",
+    "PARALLEL_API_KEY",
+    "ZAI_API_KEY",
+    "ZAI_API_BASE",
+    web.PROVIDER_ENV,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +60,7 @@ def test_auto_without_keys_uses_duckduckgo_and_says_why():
     outcome = run(web.run_search("q", 3, duckduckgo=duck))
     assert outcome.provider == "duckduckgo"
     assert duck.calls == 1
-    assert any("No Exa or Parallel key" in note for note in outcome.notes)
+    assert any("No Exa, Parallel, or Z.AI key" in note for note in outcome.notes)
 
 
 def test_auto_prefers_exa_then_parallel(monkeypatch):
@@ -491,6 +498,7 @@ def test_doctor_json_reports_web_search():
     assert {row["id"] for row in payload["web_search"]["providers"]} == {
         "exa",
         "parallel",
+        "zai",
         "duckduckgo",
     }
 
@@ -713,6 +721,90 @@ def test_web_fetch_falls_back_to_parallel_extract_and_supports_objective(monkeyp
     assert "Focused excerpt about rate limits." in focused.output
     assert captured[1]["body"]["objective"] == "Find rate limits"
     assert captured[1]["body"]["advanced_settings"]["full_content"] is False
+
+
+def test_zai_web_search_and_reader_general_api(monkeypatch):
+    from superqode.tools.web_search.zai import ZaiSearchProvider
+    from superqode.tools.web_tools import WebFetchTool
+
+    captured = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(
+            {
+                "url": str(request.url),
+                "auth": request.headers["authorization"],
+                "body": json.loads(request.content),
+            }
+        )
+        if str(request.url).endswith("/web_search"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "ws-1",
+                    "search_result": [
+                        {
+                            "title": "Z.AI Docs",
+                            "link": "https://docs.z.ai/guides/tools/web-search",
+                            "content": "Z.AI General API Web Search documentation.",
+                            "publish_date": "2026-10-01",
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "reader_result": {
+                    "title": "Z.AI Reader Guide",
+                    "url": "https://docs.z.ai/guides/tools/reader",
+                    "content": "# Z.AI Reader\n\nClean markdown extracted from page.",
+                }
+            },
+        )
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+    )
+    monkeypatch.setenv("ZAI_API_KEY", "zai-gen-key")
+    monkeypatch.setenv("ZAI_API_BASE", "https://open.bigmodel.cn/api/paas/v4")
+
+    opts = web.SearchOptions(include_domains=("docs.z.ai",), after_date="2026-11-28")
+    results = run(ZaiSearchProvider().search("web search", 4, "auto", "zai-gen-key", options=opts))
+    assert captured[0]["url"] == "https://open.bigmodel.cn/api/paas/v4/web_search"
+    assert captured[0]["auth"] == "Bearer zai-gen-key"
+    assert captured[0]["body"]["search_engine"] == "search-prime"
+    assert captured[0]["body"]["search_domain_filter"] == "docs.z.ai"
+    assert captured[0]["body"]["count"] == 4
+    assert results == [
+        SearchResult(
+            "Z.AI Docs",
+            "https://docs.z.ai/guides/tools/web-search",
+            "Z.AI General API Web Search documentation.",
+            published_date="2026-10-01",
+            excerpts=("Z.AI General API Web Search documentation.",),
+        )
+    ]
+
+    # Direct web_fetch via provider="zai" calls /reader on the configured General API host.
+    tool = WebFetchTool()
+    fetched = run(
+        tool.execute(
+            {"url": "https://docs.z.ai/guides/tools/reader", "provider": "zai"},
+            ToolContext(session_id="t", working_directory="."),
+        )
+    )
+    assert fetched.success
+    assert fetched.metadata["extract_provider"] == "zai"
+    assert "Clean markdown extracted from page." in fetched.output
+    assert captured[1]["url"] == "https://open.bigmodel.cn/api/paas/v4/reader"
+    assert captured[1]["body"]["return_format"] == "markdown"
+
+    # Never route Z.AI Web Search to restricted GLM Coding Plan endpoints.
+    monkeypatch.setenv("ZAI_API_BASE", "https://api.z.ai/api/coding/paas/v4")
+    with pytest.raises(web.SearchProviderError, match="Coding Plan"):
+        run(ZaiSearchProvider().search("test", 2, "auto", "zai-gen-key"))
 
 
 def test_tool_call_event_honors_explicit_provider_and_readiness(monkeypatch):

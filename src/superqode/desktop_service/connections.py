@@ -167,11 +167,11 @@ def list_connections(
                 configured_endpoint
                 or (
                     resolve_base_url(definition)
-                    if definition.id in {"qwen-cn", TOKEN_PLAN_PROVIDER}
+                    if definition.id in {"qwen-cn", TOKEN_PLAN_PROVIDER, "zai"}
                     else None
                 )
             )
-            if definition.id in STUDIO_PROVIDERS
+            if definition.id in (STUDIO_PROVIDERS | {"zai"})
             else None,
             "workspace_endpoint_override": configured_endpoint,
             "base_url_env": definition.base_url_env or "",

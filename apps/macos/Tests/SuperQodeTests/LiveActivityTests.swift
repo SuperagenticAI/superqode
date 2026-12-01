@@ -100,6 +100,16 @@ final class LiveActivityTests: XCTestCase {
     XCTAssertEqual(
       webSearchKeyStatusLine(["needs_key": false, "key_set": false]),
       "Always ready · No API key needed")
+    XCTAssertEqual(webSearchProviderLabel("zai"), "Z.AI")
+    XCTAssertTrue(webSearchProviderTagline("zai").contains("General API"))
+    XCTAssertEqual(
+      toolResultTitle(["tool_name": "web_fetch", "metadata": ["extract_provider": "zai"]]),
+      "web_fetch · via Z.AI")
+    XCTAssertEqual(
+      webSearchInUseLine(
+        ["effective": "zai", "providers": [["id": "zai", "key_set": true]]],
+        harnessID: "workbench"),
+      "Web search uses your Z.AI API key")
   }
 
   func testLongCommandsArePreservedAndThinkingDoesNotHidePendingWork() {

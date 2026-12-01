@@ -32,6 +32,8 @@ def app_keys(service) -> dict[str, str]:
     for provider_id, provider in web.all_providers().items():
         if provider.needs_key:
             value = service.vendor_keys.get(key_identity(provider_id), "")
+            if not value and provider_id == "zai":
+                value = service.credentials.get("zai", "")
             if value:
                 keys[provider_id] = value
     return keys
@@ -64,6 +66,10 @@ def job_environment(service) -> dict[str, str]:
     registry = web.all_providers()
     for provider_id, key in app_keys(service).items():
         env[registry[provider_id].key_envs[0]] = key
+    if hasattr(service, "_model_studio_endpoints"):
+        zai_base = service._model_studio_endpoints().get("zai")
+        if zai_base:
+            env["ZAI_API_BASE"] = zai_base
     return env
 
 

@@ -48,6 +48,21 @@ Coding Plan URLs automatically.
 - **`glm-5.3-flash`** (1M context, multimodal): Fast hybrid MoE for interactive visual and agentic coding.
 - **`glm-5.2` / `glm-5.1` / `glm-5`**: Previous GLM-5 iterations remain supported.
 
+## Z.AI Web Search & Web Reader (General API)
+
+SuperQode also supports Z.AI's public General API Web Search (`POST /api/paas/v4/web_search`)
+and Web Reader (`POST /api/paas/v4/reader`) directly inside the built-in `web_search` and
+`web_fetch` tools—reusing your existing `ZAI_API_KEY` and regional endpoint (`api.z.ai` or
+`open.bigmodel.cn`):
+
+```bash
+superqode websearch use zai
+superqode websearch test "latest Python release notes" --provider zai
+```
+
+In the macOS app, pick **Z.AI** in **Settings → Web Search** and choose **International** or
+**China Mainland** in **Connect → Z.AI**.
+
 ## TUI
 
 From the TUI, either open the Z.AI profile or specify the provider and model:

@@ -35,7 +35,7 @@ PROVIDER_ENV = "SUPERQODE_WEB_SEARCH_PROVIDER"
 AUTO = "auto"
 SEARCH_TYPES = ("auto", "fast", "lite", "deep")
 # Keyed providers tried by ``auto``, in order. DuckDuckGo is always last.
-AUTO_ORDER = ("exa", "parallel")
+AUTO_ORDER = ("exa", "parallel", "zai")
 FALLBACK = "duckduckgo"
 
 
@@ -195,12 +195,13 @@ def _registry() -> Dict[str, SearchProvider]:
     from .duckduckgo import DuckDuckGoProvider
     from .exa import ExaProvider
     from .parallel import ParallelProvider
+    from .zai import ZaiSearchProvider
 
-    providers = (ExaProvider(), ParallelProvider(), DuckDuckGoProvider())
+    providers = (ExaProvider(), ParallelProvider(), ZaiSearchProvider(), DuckDuckGoProvider())
     return {provider.id: provider for provider in providers}
 
 
-PROVIDER_IDS = ("exa", "parallel", "duckduckgo")
+PROVIDER_IDS = ("exa", "parallel", "zai", "duckduckgo")
 
 
 def all_providers() -> Dict[str, SearchProvider]:
@@ -327,6 +328,10 @@ def resolve_key(
         stored = get_local_auth(provider.credential_id)
         if isinstance(stored, ApiAuth) and stored.key.strip():
             return stored.key.strip(), "~/.superqode/auth.json"
+        if provider.id == "zai":
+            shared = get_local_auth("zai")
+            if isinstance(shared, ApiAuth) and shared.key.strip():
+                return shared.key.strip(), "~/.superqode/auth.json"
     except Exception:
         pass
     return "", ""
@@ -552,7 +557,7 @@ async def run_search(
 
     if choice == AUTO and not any_ready:
         notes.append(
-            "No Exa or Parallel key is set, so DuckDuckGo was used. "
+            "No Exa, Parallel, or Z.AI key is set, so DuckDuckGo was used. "
             "Run `superqode websearch` to add a key."
         )
     elif candidates:

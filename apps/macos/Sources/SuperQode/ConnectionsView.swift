@@ -43,6 +43,8 @@ struct ProviderConnectionView: View {
   private static let alibabaRoutes = ["qwen-intl", "qwen-cn", "alibaba"]
   private static let tokenPlanIntlEndpoint = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
   private static let tokenPlanChinaEndpoint = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+  private static let zaiIntlEndpoint = "https://api.z.ai/api/paas/v4"
+  private static let zaiChinaEndpoint = "https://open.bigmodel.cn/api/paas/v4"
   private static let groupedRoutes = ["alibaba": alibabaRoutes, "zai": ["zai", "zhipu"]]
   private static let groupedNames = ["alibaba": "Alibaba Model Studio", "zai": "Z.AI"]
   private static let hiddenGroupMembers: Set<String> = [
@@ -84,8 +86,12 @@ struct ProviderConnectionView: View {
   }
   private var modelStudio: Bool { route == "qwen-intl" || route == "qwen-cn" }
   private var tokenPlan: Bool { route == "alibaba-token-plan" }
+  private var isZai: Bool { route == "zai" }
   private var activeTokenPlanEndpoint: String {
     regionEndpoint.isEmpty ? Self.tokenPlanIntlEndpoint : regionEndpoint
+  }
+  private var activeZaiEndpoint: String {
+    regionEndpoint.isEmpty ? Self.zaiIntlEndpoint : regionEndpoint
   }
   private var configured: Bool { provider["credential_configured"] as? Bool == true }
   private var saved: Bool { app.savedCredentialProviders.contains(route) }
@@ -591,6 +597,36 @@ struct ProviderConnectionView: View {
           Text(workspaceMessage).font(.caption).foregroundStyle(.secondary)
         }
       }
+      if isZai {
+        Divider().padding(.vertical, 3)
+        Text("Z.AI General API region").font(.subheadline.weight(.medium))
+        Picker(
+          "Z.AI General API region",
+          selection: Binding(
+            get: {
+              activeZaiEndpoint == Self.zaiChinaEndpoint
+                ? Self.zaiChinaEndpoint
+                : Self.zaiIntlEndpoint
+            },
+            set: { workspaceEndpoint = $0 == Self.zaiIntlEndpoint ? "" : $0 }
+          )
+        ) {
+          Text("International").tag(Self.zaiIntlEndpoint)
+          Text("China Mainland").tag(Self.zaiChinaEndpoint)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityIdentifier("provider.zaiRegion")
+        Text(activeZaiEndpoint).font(.caption.monospaced()).foregroundStyle(.secondary)
+          .textSelection(.enabled)
+        if let url = URL(
+          string: activeZaiEndpoint == Self.zaiChinaEndpoint
+            ? "https://open.bigmodel.cn/usercenter/apikeys"
+            : "https://z.ai/manage-apikey/apikey-list"
+        ) {
+          Link("Get Z.AI API key", destination: url)
+        }
+      }
       if !modelStudio && !tokenPlan {
         let endpoint = string(provider, "default_base_url")
         if !endpoint.isEmpty {
@@ -743,7 +779,7 @@ struct ProviderConnectionView: View {
     let key = suppliedKey
     let remember = remember
     let endpoint = workspaceEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-    let editedEndpoint = (modelStudio || tokenPlan) && endpoint != string(self.provider, "workspace_endpoint_override")
+    let editedEndpoint = (modelStudio || tokenPlan || isZai) && endpoint != string(self.provider, "workspace_endpoint_override")
       ? endpoint : nil
     Task {
       defer { saving = false }

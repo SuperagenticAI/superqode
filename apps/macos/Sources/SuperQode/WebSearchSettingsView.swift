@@ -5,6 +5,7 @@ func webSearchProviderLabel(_ id: String) -> String {
   switch id {
   case "exa": return "Exa"
   case "parallel": return "Parallel"
+  case "zai": return "Z.AI"
   case "duckduckgo": return "DuckDuckGo"
   case "auto": return "Auto"
   default: return id
@@ -18,6 +19,8 @@ func webSearchProviderTagline(_ id: String) -> String {
     return "Semantic search & highlights for technical docs, papers, and code."
   case "parallel":
     return "Fast multi-query search & markdown extraction built for AI agents."
+  case "zai":
+    return "Z.AI General API Web Search & Reader using your Z.AI API key."
   case "duckduckgo":
     return "Free web search fallback with no API key required."
   default:
@@ -32,10 +35,12 @@ func webSearchChoiceSummary(_ choice: String) -> String {
     return "Always uses Exa when ready, falling back to DuckDuckGo if unavailable."
   case "parallel":
     return "Always uses Parallel when ready, falling back to DuckDuckGo if unavailable."
+  case "zai":
+    return "Always uses Z.AI General API Web Search & Reader when ready, falling back to DuckDuckGo if unavailable."
   case "duckduckgo":
     return "Uses free DuckDuckGo search without sending queries to a paid API."
   default:
-    return "Automatically uses Exa when its key is set, then Parallel, then DuckDuckGo."
+    return "Automatically uses Exa when its key is set, then Parallel, then Z.AI, then DuckDuckGo."
   }
 }
 
@@ -71,7 +76,7 @@ extension Workspace {
   /// Hand web search keys saved in Keychain to the local engine for this session.
   func restoreWebSearchKeys() async {
     for provider in UserDefaults.standard.stringArray(forKey: "nativeWebSearchKeys") ?? [] {
-      guard ["exa", "parallel"].contains(provider) else { continue }
+      guard ["exa", "parallel", "zai"].contains(provider) else { continue }
       if let key = try? credentialStore.read("websearch:" + provider, prompt: false) {
         _ = try? await engine.call("connect.websearch.key", ["provider": provider, "key": key])
       }
@@ -100,11 +105,11 @@ func harnessUsesWebSearch(_ id: String, harnesses: [[String: Any]] = []) -> Bool
   return id == "workbench" || id == "systemone"
 }
 
-/// One line when the selected harness will call Exa or Parallel with the saved key.
+/// One line when the selected harness will call Exa, Parallel, or Z.AI with the saved key.
 func webSearchInUseLine(_ status: [String: Any], harnessID: String, harnesses: [[String: Any]] = []) -> String {
   guard harnessUsesWebSearch(harnessID, harnesses: harnesses) else { return "" }
   let effective = string(status, "effective")
-  guard effective == "exa" || effective == "parallel" else { return "" }
+  guard effective == "exa" || effective == "parallel" || effective == "zai" else { return "" }
   let rows = status["providers"] as? [[String: Any]] ?? []
   guard rows.first(where: { string($0, "id") == effective })?["key_set"] as? Bool == true else { return "" }
   return "Web search uses your " + webSearchProviderLabel(effective) + " API key"
@@ -171,6 +176,7 @@ struct WebSearchSettingsView: View {
             Text("Auto").tag("auto")
             Text("Exa").tag("exa")
             Text("Parallel").tag("parallel")
+            Text("Z.AI").tag("zai")
             Text("DuckDuckGo").tag("duckduckgo")
           }
           .pickerStyle(.segmented)
@@ -243,6 +249,7 @@ struct WebSearchSettingsView: View {
               Text("Active (\(activeLabel))").tag("")
               Text("Exa").tag("exa")
               Text("Parallel").tag("parallel")
+              Text("Z.AI").tag("zai")
               Text("DuckDuckGo").tag("duckduckgo")
             }
             .labelsHidden()
@@ -295,7 +302,7 @@ struct WebSearchSettingsView: View {
 
       Section {
         Text(
-          "Exa and Parallel work directly over their REST APIs with no extra packages to install. Keys stay in macOS Keychain and are passed only to the local engine. Workbench, SystemOne, and custom harnesses with web_search also use Exa or Parallel to extract JS-rendered public pages."
+          "Exa, Parallel, and Z.AI work directly over their REST APIs with no extra packages to install. Keys stay in macOS Keychain and are passed only to the local engine. Workbench, SystemOne, and custom harnesses with web_search also extract JS-rendered public pages via your active provider."
         )
         .font(.caption)
         .foregroundStyle(.secondary)

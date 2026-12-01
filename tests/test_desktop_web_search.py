@@ -18,7 +18,14 @@ from superqode.tools.web_search.providers import SearchResult
 
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, tmp_path):
-    for name in ("EXA_API_KEY", "EXA_KEY", "PARALLEL_API_KEY", web.PROVIDER_ENV):
+    for name in (
+        "EXA_API_KEY",
+        "EXA_KEY",
+        "PARALLEL_API_KEY",
+        "ZAI_API_KEY",
+        "ZAI_API_BASE",
+        web.PROVIDER_ENV,
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(web, "resolve_key", _no_local_store(web.resolve_key))
 
@@ -180,3 +187,30 @@ def test_task_job_redacts_parallel_key_without_redacting_provider_name(desktop, 
     assert "https://docs.parallel.ai" in data["output"]
     assert "PAR_PRIVATE_KEY" not in data["output"]
     assert "[REDACTED]" in data["output"]
+
+
+def test_desktop_zai_region_endpoint_and_shared_web_search_key(desktop):  # noqa: F811
+    from superqode.providers.zai import ZAI_CN_BASE
+
+    service, _, _ = desktop
+    service.dispatch("providers.credentials.set", {"provider": "zai", "key": "ZAI_GEN_SECRET"})
+    service.dispatch(
+        "providers.endpoint.set",
+        {"provider": "zai", "endpoint": ZAI_CN_BASE},
+    )
+
+    cred_env = service.credential_environment(["zai"])
+    assert cred_env["ZAI_API_KEY"] == "ZAI_GEN_SECRET"
+    assert cred_env["ZAI_API_BASE"] == ZAI_CN_BASE
+
+    # Web search reuses the Z.AI Connect key and forwards the chosen General API region.
+    search_env = desktop_web.job_environment(service)
+    assert search_env["ZAI_API_KEY"] == "ZAI_GEN_SECRET"
+    assert search_env["ZAI_API_BASE"] == ZAI_CN_BASE
+
+    # Restricted GLM Coding Plan endpoints are rejected on desktop too.
+    with pytest.raises(ValueError, match="restricted"):
+        service.dispatch(
+            "providers.endpoint.set",
+            {"provider": "zai", "endpoint": "https://api.z.ai/api/coding/paas/v4"},
+        )

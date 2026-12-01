@@ -344,10 +344,10 @@ library releases, code examples, and recent information."""
                 },
                 "provider": {
                     "type": "string",
-                    "enum": ["auto", "exa", "parallel", "duckduckgo"],
+                    "enum": ["auto", "exa", "parallel", "zai", "duckduckgo"],
                     "description": (
                         "Search provider. Leave as auto to use the user's chosen provider "
-                        "(Exa or Parallel when a key is set, otherwise DuckDuckGo)."
+                        "(Exa, Parallel, or Z.AI when a key is set, otherwise DuckDuckGo)."
                     ),
                 },
                 "objective": {
@@ -647,11 +647,11 @@ Useful for reading documentation, API responses, web pages, etc."""
                 },
                 "provider": {
                     "type": "string",
-                    "enum": ["auto", "direct", "exa", "parallel"],
+                    "enum": ["auto", "direct", "exa", "parallel", "zai"],
                     "description": (
-                        "Fetch mode: auto (direct HTTP first, falling back to Exa /contents or "
-                        "Parallel /v1/extract on blocked or JS-rendered public pages), direct "
-                        "(HTTP only), or exa/parallel (use provider extraction directly)."
+                        "Fetch mode: auto (direct HTTP first, falling back to Exa /contents, "
+                        "Parallel /v1/extract, or Z.AI /reader on blocked or JS-rendered public pages), "
+                        "direct (HTTP only), or exa/parallel/zai (use provider extraction directly)."
                     ),
                 },
                 "objective": {
@@ -690,16 +690,16 @@ Useful for reading documentation, API responses, web pages, etc."""
                 success=False, output="", error="Only http:// and https:// URLs are supported"
             )
 
-        if provider not in {"auto", "direct", "exa", "parallel"}:
+        if provider not in {"auto", "direct", "exa", "parallel", "zai"}:
             return ToolResult(
                 success=False,
                 output="",
-                error="web_fetch provider must be one of: auto, direct, exa, parallel",
+                error="web_fetch provider must be one of: auto, direct, exa, parallel, zai",
             )
 
         can_cloud_extract = not headers and not credential and _is_public_url(url)
 
-        if provider in {"exa", "parallel"}:
+        if provider in {"exa", "parallel", "zai"}:
             if not can_cloud_extract:
                 return ToolResult(
                     success=False,

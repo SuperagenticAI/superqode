@@ -1082,7 +1082,8 @@ class DesktopService:
                             | {
                                 value
                                 for name, value in search_env.items()
-                                if value and name != "SUPERQODE_WEB_SEARCH_PROVIDER"
+                                if value
+                                and name not in {"SUPERQODE_WEB_SEARCH_PROVIDER", "ZAI_API_BASE"}
                             },
                             key=len,
                             reverse=True,
@@ -1114,6 +1115,7 @@ class DesktopService:
                     "SUPERQODE_LOCAL_RUNTIME",
                     "SUPERQODE_UTILITY_PROVIDER",
                     "SUPERQODE_WEB_SEARCH_PROVIDER",
+                    "ZAI_API_BASE",
                 }
                 if kind != "check":
                     from .web_search import key_env_names
@@ -1251,11 +1253,12 @@ class DesktopService:
         return {
             row["key"].removeprefix("model_studio_endpoint:"): json.loads(row["value"])
             for row in self._all(
-                "SELECT key, value FROM settings WHERE key IN (?, ?, ?)",
+                "SELECT key, value FROM settings WHERE key IN (?, ?, ?, ?)",
                 (
                     "model_studio_endpoint:qwen-intl",
                     "model_studio_endpoint:qwen-cn",
                     "model_studio_endpoint:alibaba-token-plan",
+                    "model_studio_endpoint:zai",
                 ),
             )
         }
@@ -1499,23 +1502,27 @@ class DesktopService:
                 validate_token_plan_endpoint,
                 validate_workspace_endpoint,
             )
+            from superqode.providers.zai import ZAI_PROVIDER, validate_general_endpoint
 
             with self.lock:
                 provider = str(params.get("provider") or "")
                 endpoints = self._model_studio_endpoints()
                 if method == "providers.endpoint.set":
                     value = params.get("endpoint")
-                    if provider not in STUDIO_PROVIDERS or not isinstance(value, str):
+                    if provider not in (STUDIO_PROVIDERS | {ZAI_PROVIDER}) or not isinstance(
+                        value, str
+                    ):
                         raise ValueError(
-                            "Choose a Model Studio provider and enter its API endpoint."
+                            "Choose a Model Studio or Z.AI provider and enter its API endpoint."
                         )
                     setting = f"model_studio_endpoint:{provider}"
                     if value.strip():
-                        value = (
-                            validate_token_plan_endpoint(value)
-                            if provider == TOKEN_PLAN_PROVIDER
-                            else validate_workspace_endpoint(value)
-                        )
+                        if provider == ZAI_PROVIDER:
+                            value = validate_general_endpoint(value)
+                        elif provider == TOKEN_PLAN_PROVIDER:
+                            value = validate_token_plan_endpoint(value)
+                        else:
+                            value = validate_workspace_endpoint(value)
                     else:
                         value = ""
                     if "key" in params:

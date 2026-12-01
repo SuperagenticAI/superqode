@@ -20,7 +20,7 @@ def announced_web_search_provider() -> str:
         provider = effective_provider(choice)
     except Exception:
         return ""
-    if provider in {"exa", "parallel", "duckduckgo"}:
+    if provider in {"exa", "parallel", "zai", "duckduckgo"}:
         return provider
     return ""
 
@@ -32,7 +32,7 @@ def _announced_web_search_provider_for_args(args: dict | None) -> str:
             from superqode.tools.web_search.providers import effective_provider, normalize_choice
 
             provider = effective_provider(normalize_choice(requested))
-            if provider in {"exa", "parallel", "duckduckgo"}:
+            if provider in {"exa", "parallel", "zai", "duckduckgo"}:
                 return provider
         except Exception:
             pass
