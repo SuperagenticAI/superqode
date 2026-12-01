@@ -1104,60 +1104,81 @@ struct SettingsView: View {
   @AppStorage(FactorySoundEngine.preferenceKey) private var soundFeedback = true
   @AppStorage(RunSleepGuard.settingKey) private var keepAwakeDuringRuns = true
   @EnvironmentObject var app: Workspace
+
   var body: some View {
-    ScrollView {
-      Form {
-        Section("SuperQode Pro") {
-          ProPreviewView()
+    TabView {
+      generalTab
+        .tabItem { Label("General", systemImage: "gearshape") }
+      WebSearchSettingsView()
+        .tabItem { Label("Web Search", systemImage: "magnifyingglass") }
+      remoteTab
+        .tabItem { Label("Remote & Pro", systemImage: "iphone.and.arrow.forward") }
+    }
+    .background(Color.qPanel)
+  }
+
+  private var generalTab: some View {
+    Form {
+      Section("Appearance") {
+        Picker("Theme", selection: $app.theme) {
+          Text("Dark").tag("dark")
+          Text("Light").tag("light")
+          Text("System").tag("system")
         }
-        Section("Appearance") {
-          Toggle("Animate navigation and active agent indicators", isOn: $animatedInterface)
-          Text("Animations respect macOS Reduce Motion.").font(.caption).foregroundStyle(.secondary)
-          Toggle("Subtle sounds and Trackpad haptics for status changes", isOn: $soundFeedback)
-          Text("Plays quiet system cues when tasks start, complete, fail or pause for approval.")
-            .font(.caption).foregroundStyle(.secondary)
-          Toggle("SuperQode gradient in agent responses", isOn: $colourfulResponses)
-          Text(
-            "Code blocks keep readable syntax colours. Increase Contrast uses plain, high-contrast code."
-          ).font(.caption).foregroundStyle(.secondary)
-          Picker("Theme", selection: $app.theme) {
-            Text("Dark").tag("dark")
-            Text("Light").tag("light")
-            Text("System").tag("system")
-          }
-          NativeAccentSettings()
-        }
-        Section("Local engine") {
-          LabeledContent("Status", value: app.connected ? (app.backgroundEngineMode ? "Connected to background engine" : "Connected over private pipes") : "Offline")
-          BackgroundEngineControls()
-          Toggle("Keep Mac awake during runs", isOn: $keepAwakeDuringRuns)
-            .onChange(of: keepAwakeDuringRuns) { _, _ in app.updateRunSleepGuard() }
-          Text("Stops idle system sleep while an agent is working. The display can still sleep.")
-            .font(.caption).foregroundStyle(.secondary)
-          LabeledContent("Execution", value: "This Mac")
-          Text(
-            "Provider requests go directly from the local engine to your configured provider. The app does not upload project data to a SuperQode service."
-          ).font(.caption).foregroundStyle(.secondary)
-          Text(
-            "Connect model stores optional provider keys in macOS Keychain. Desktop preferences contain provider IDs, not secrets. Existing terminal credentials remain supported."
-          ).font(.caption).foregroundStyle(.secondary)
-        }
-        Section("Web search") {
-          WebSearchSettingsView()
-        }
-        Section("Private remote access") {
-          PrivateRemoteAccessControls()
-        }
-        Section {
+        NativeAccentSettings()
+        Toggle("Animate navigation and active agent indicators", isOn: $animatedInterface)
+        Text("Animations respect macOS Reduce Motion.")
+          .font(.caption).foregroundStyle(.secondary)
+        Toggle("Subtle sounds and Trackpad haptics for status changes", isOn: $soundFeedback)
+        Text("Plays quiet system cues when tasks start, complete, fail or pause for approval.")
+          .font(.caption).foregroundStyle(.secondary)
+        Toggle("SuperQode gradient in agent responses", isOn: $colourfulResponses)
+        Text("Code blocks keep readable syntax colours. Increase Contrast uses plain, high-contrast code.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      Section("Local engine") {
+        LabeledContent("Status", value: app.connected ? (app.backgroundEngineMode ? "Connected to background engine" : "Connected over private pipes") : "Offline")
+        LabeledContent("Execution", value: "This Mac")
+        BackgroundEngineControls()
+        Toggle("Keep Mac awake during runs", isOn: $keepAwakeDuringRuns)
+          .onChange(of: keepAwakeDuringRuns) { _, _ in app.updateRunSleepGuard() }
+        Text("Stops idle system sleep while an agent is working. The display can still sleep.")
+          .font(.caption).foregroundStyle(.secondary)
+        Text(
+          "Provider requests go directly from the local engine to your configured provider. Optional keys stay in macOS Keychain; existing terminal credentials remain supported."
+        )
+        .font(.caption).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      }
+      Section {
+        HStack(spacing: 10) {
           Button("Connect…") { app.openConnections() }.disabled(app.project.isEmpty)
           Button("Save preferences", action: app.savePreferences)
+          Spacer()
           Button("Open application data") {
             NSWorkspace.shared.open(
               FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("SuperQode"))
           }
         }
-      }.formStyle(.columns).scrollContentBackground(.hidden).padding(12)
-    }.background(Color.qPanel)
+      }
+    }
+    .formStyle(.grouped)
+    .scrollContentBackground(.hidden)
+    .background(Color.qPanel)
+  }
+
+  private var remoteTab: some View {
+    Form {
+      Section("Private remote access") {
+        PrivateRemoteAccessControls()
+      }
+      Section("SuperQode Pro") {
+        ProPreviewView()
+      }
+    }
+    .formStyle(.grouped)
+    .scrollContentBackground(.hidden)
+    .background(Color.qPanel)
   }
 }

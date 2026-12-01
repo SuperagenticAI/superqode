@@ -88,6 +88,18 @@ final class LiveActivityTests: XCTestCase {
     XCTAssertEqual(
       webSearchInUseLine(status, harnessID: "workbench"),
       "Web search uses your Parallel API key")
+    XCTAssertTrue(webSearchProviderTagline("parallel").contains("multi-query"))
+    XCTAssertTrue(webSearchProviderTagline("exa").contains("Semantic"))
+    XCTAssertTrue(webSearchChoiceSummary("parallel").contains("Parallel"))
+    XCTAssertEqual(
+      webSearchKeyStatusLine(["needs_key": true, "key_set": true, "key_source": "app"]),
+      "API key saved in macOS Keychain")
+    XCTAssertEqual(
+      webSearchKeyStatusLine(["needs_key": true, "key_set": true, "key_source": "PARALLEL_API_KEY"]),
+      "Using PARALLEL_API_KEY from environment")
+    XCTAssertEqual(
+      webSearchKeyStatusLine(["needs_key": false, "key_set": false]),
+      "Always ready · No API key needed")
   }
 
   func testLongCommandsArePreservedAndThinkingDoesNotHidePendingWork() {

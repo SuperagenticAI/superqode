@@ -11,6 +11,47 @@ func webSearchProviderLabel(_ id: String) -> String {
   }
 }
 
+/// Short description explaining when to choose each web search provider.
+func webSearchProviderTagline(_ id: String) -> String {
+  switch id {
+  case "exa":
+    return "Semantic search & highlights for technical docs, papers, and code."
+  case "parallel":
+    return "Fast multi-query search & markdown extraction built for AI agents."
+  case "duckduckgo":
+    return "Free web search fallback with no API key required."
+  default:
+    return ""
+  }
+}
+
+/// One-line explanation for the currently selected default provider mode.
+func webSearchChoiceSummary(_ choice: String) -> String {
+  switch choice {
+  case "exa":
+    return "Always uses Exa when ready, falling back to DuckDuckGo if unavailable."
+  case "parallel":
+    return "Always uses Parallel when ready, falling back to DuckDuckGo if unavailable."
+  case "duckduckgo":
+    return "Uses free DuckDuckGo search without sending queries to a paid API."
+  default:
+    return "Automatically uses Exa when its key is set, then Parallel, then DuckDuckGo."
+  }
+}
+
+/// Clean human-readable key/readiness line without internal SDK packaging jargon.
+func webSearchKeyStatusLine(_ row: [String: Any]) -> String {
+  let needsKey = row["needs_key"] as? Bool == true
+  if !needsKey { return "Always ready · No API key needed" }
+  let keySet = row["key_set"] as? Bool == true
+  guard keySet else { return "API key required" }
+  let source = string(row, "key_source")
+  if source == "app" { return "API key saved in macOS Keychain" }
+  if source.isEmpty { return "API key configured" }
+  if source.hasPrefix("~") { return "Using API key from " + source }
+  return "Using " + source + " from environment"
+}
+
 /// Tool result title. Web search (and provider-extracted web fetch) results name the provider that answered.
 func toolResultTitle(_ payload: [String: Any], fallback: String = "Tool result") -> String {
   let name = string(payload, "tool_name", fallback)
@@ -96,12 +137,12 @@ struct WebSearchInUse: View {
   }
 }
 
-/// Settings row for the web_search tool: provider, readiness, your own keys, test.
+/// Settings tab for the web_search tool: default provider, per-provider setup & keys, and test search.
 struct WebSearchSettingsView: View {
   @EnvironmentObject var app: Workspace
   @State private var report: [String: Any] = [:]
   @State private var choice = "auto"
-  @State private var keyProvider = "exa"
+  @State private var editingKeyProvider: String? = nil
   @State private var key = ""
   @State private var testQuery = "latest Python release notes"
   @State private var testProvider = ""
@@ -113,141 +154,257 @@ struct WebSearchSettingsView: View {
   @State private var testResults: [[String: Any]] = []
 
   private var rows: [[String: Any]] { report["providers"] as? [[String: Any]] ?? [] }
-  private var install: [String: Any] { report["install"] as? [String: Any] ?? [:] }
-  private var exaRow: [String: Any] { rows.first { string($0, "id") == "exa" } ?? [:] }
-  private var selectedKeyRow: [String: Any] { rows.first { string($0, "id") == keyProvider } ?? [:] }
-  private var activeLabel: String { webSearchProviderLabel(string(report, "effective", "duckduckgo")) }
-  private var installing: Bool { string(install, "status") == "installing" }
+  private var effectiveID: String { string(report, "effective", "duckduckgo") }
+  private var activeLabel: String { webSearchProviderLabel(effectiveID) }
   private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
-  private var hasKeychainKey: Bool {
+
+  private func hasKeychainKey(for providerID: String, row: [String: Any]) -> Bool {
     let saved = UserDefaults.standard.stringArray(forKey: "nativeWebSearchKeys") ?? []
-    return string(selectedKeyRow, "key_source") == "app" || saved.contains(keyProvider)
+    return string(row, "key_source") == "app" || saved.contains(providerID)
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Picker("Provider", selection: $choice) {
-        Text("Auto").tag("auto")
-        Text("Exa").tag("exa")
-        Text("Parallel").tag("parallel")
-        Text("DuckDuckGo").tag("duckduckgo")
-      }
-      .onChange(of: choice) { _, value in
-        if value != string(report, "selected", "auto") { saveChoice(value) }
-      }
-      .disabled(busy || !app.connected)
-      .accessibilityIdentifier("websearch.provider")
-      Text("Auto uses Exa when its key is set, then Parallel, then DuckDuckGo.")
-        .font(.caption).foregroundStyle(.secondary)
-      if !report.isEmpty {
-        LabeledContent("Active", value: webSearchProviderLabel(string(report, "effective", "duckduckgo")))
-      }
-      ForEach(rows.indices, id: \.self) { index in
-        let row = rows[index]
-        let ready = row["ready"] as? Bool == true
-        let keyURL = URL(string: string(row, "key_url"))
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Image(systemName: ready ? "checkmark.circle.fill" : "circle")
-            .font(.callout).foregroundStyle(ready ? Color.qAccent : Color.secondary)
-            .accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-              Text(string(row, "label") + (ready ? " · Ready" : " · Not ready"))
-                .font(.callout.weight(.semibold))
-              if let keyURL, row["needs_key"] as? Bool == true {
-                Link("Get key", destination: keyURL)
-                  .font(.caption)
-              }
-            }
-            Text(string(row, "detail")).font(.caption).foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
+    Form {
+      Section("Default search provider") {
+        VStack(alignment: .leading, spacing: 8) {
+          Picker("Provider", selection: $choice) {
+            Text("Auto").tag("auto")
+            Text("Exa").tag("exa")
+            Text("Parallel").tag("parallel")
+            Text("DuckDuckGo").tag("duckduckgo")
           }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("websearch.status." + string(row, "id"))
-      }
-      if !string(report, "warning").isEmpty {
-        Text(string(report, "warning")).font(.caption).foregroundStyle(.orange)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-      HStack(spacing: 8) {
-        Picker("API key", selection: $keyProvider) {
-          Text("Exa").tag("exa")
-          Text("Parallel").tag("parallel")
-        }
-        .frame(maxWidth: 180)
-        SecureField(keyProvider == "exa" ? "Paste your Exa API key" : "Paste your Parallel API key", text: $key)
-          .textFieldStyle(.roundedBorder)
-          .accessibilityIdentifier("websearch.key")
-      }
-      HStack(spacing: 8) {
-        Button("Save key") { saveKey() }
-          .disabled(busy || trimmedKey.isEmpty || !app.connected)
-        Button("Remove key") { removeKey() }
-          .disabled(busy || !hasKeychainKey || !app.connected)
-      }
-      HStack(spacing: 8) {
-        TextField("Test query", text: $testQuery)
-          .textFieldStyle(.roundedBorder)
-          .accessibilityIdentifier("websearch.test.query")
-        Picker("Test provider", selection: $testProvider) {
-          Text("Active (\(activeLabel))").tag("")
-          Text("Exa").tag("exa")
-          Text("Parallel").tag("parallel")
-          Text("DuckDuckGo").tag("duckduckgo")
-        }
-        .labelsHidden()
-        .frame(maxWidth: 150)
-        .accessibilityIdentifier("websearch.test.provider")
-        Button("Test search") { testSearch() }
+          .pickerStyle(.segmented)
+          .labelsHidden()
+          .onChange(of: choice) { _, value in
+            if value != string(report, "selected", "auto") { saveChoice(value) }
+          }
           .disabled(busy || !app.connected)
-          .accessibilityIdentifier("websearch.test")
-      }
-      if !exaRow.isEmpty && exaRow["package_installed"] as? Bool == false {
-        HStack(spacing: 8) {
-          Button(installing ? "Installing Exa package…" : "Install Exa package") { installExa() }
-            .disabled(busy || installing || !app.connected)
-          Text("Optional. Exa works without it through its REST API.")
-            .font(.caption).foregroundStyle(.secondary)
+          .accessibilityIdentifier("websearch.provider")
+
+          Text(webSearchChoiceSummary(choice))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
-      }
-      if string(install, "status") == "failed" {
-        Text(string(install, "error")).font(.caption).foregroundStyle(.orange)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-      if !testSummary.isEmpty {
-        VStack(alignment: .leading, spacing: 6) {
-          Text(testSummary).font(.caption.weight(.semibold))
-          ForEach(testNotes.indices, id: \.self) { index in
-            Text("Note: " + testNotes[index]).font(.caption).foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-          }
-          ForEach(testResults.indices, id: \.self) { index in
-            let result = testResults[index]
-            let published = string(result, "published_date")
-            let snippet = string(result, "snippet")
-            VStack(alignment: .leading, spacing: 2) {
-              Text("\(index + 1). " + string(result, "title", string(result, "url"))
-                + (published.isEmpty ? "" : " (\(published))"))
-                .font(.caption.weight(.medium)).lineLimit(1)
-              Text(string(result, "url")).font(.caption2.monospaced()).foregroundStyle(.secondary)
-                .lineLimit(1).textSelection(.enabled)
-              if !snippet.isEmpty {
-                Text(snippet).font(.caption2).foregroundStyle(.secondary)
-                  .lineLimit(2)
-              }
+
+        if !report.isEmpty {
+          LabeledContent("Active now") {
+            HStack(spacing: 6) {
+              Circle()
+                .fill(Color.qAccent)
+                .frame(width: 7, height: 7)
+              Text(activeLabel)
+                .font(.callout.weight(.medium))
             }
           }
         }
-        .padding(8).outlinedSurface(radius: 6)
+
+        if !string(report, "warning").isEmpty {
+          Label(string(report, "warning"), systemImage: "exclamationmark.triangle.fill")
+            .font(.caption)
+            .foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
+        }
       }
-      if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.green) }
-      if !failure.isEmpty { Text(failure).font(.caption).foregroundStyle(.orange) }
-      Text(
-        "Exa and Parallel use your own API key, stored in macOS Keychain and passed only to the local engine. Workbench, SystemOne, and custom harnesses with web_search can search the web and fall back to Exa/Parallel page extraction for JS-rendered public docs."
-      ).font(.caption).foregroundStyle(.secondary)
+
+      Section("Providers & API keys") {
+        if rows.isEmpty {
+          Text(app.connected ? "Loading search providers…" : "Connect to the local engine to manage web search.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        ForEach(rows.indices, id: \.self) { index in
+          providerRow(rows[index])
+        }
+        if !notice.isEmpty {
+          Label(notice, systemImage: "checkmark.circle.fill")
+            .font(.caption)
+            .foregroundStyle(.green)
+        }
+        if !failure.isEmpty {
+          Label(failure, systemImage: "exclamationmark.triangle.fill")
+            .font(.caption)
+            .foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+
+      Section("Test search") {
+        VStack(alignment: .leading, spacing: 8) {
+          TextField("Test query", text: $testQuery)
+            .textFieldStyle(.roundedBorder)
+            .accessibilityIdentifier("websearch.test.query")
+
+          HStack(spacing: 8) {
+            Text("Test with")
+              .font(.callout)
+              .foregroundStyle(.secondary)
+            Picker("Test provider", selection: $testProvider) {
+              Text("Active (\(activeLabel))").tag("")
+              Text("Exa").tag("exa")
+              Text("Parallel").tag("parallel")
+              Text("DuckDuckGo").tag("duckduckgo")
+            }
+            .labelsHidden()
+            .frame(maxWidth: 180)
+            .accessibilityIdentifier("websearch.test.provider")
+            Spacer()
+            Button("Test search") { testSearch() }
+              .disabled(busy || !app.connected)
+              .accessibilityIdentifier("websearch.test")
+          }
+        }
+
+        if !testSummary.isEmpty {
+          VStack(alignment: .leading, spacing: 6) {
+            Text(testSummary).font(.caption.weight(.semibold))
+            ForEach(testNotes.indices, id: \.self) { index in
+              Text("Note: " + testNotes[index])
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(testResults.indices, id: \.self) { index in
+              let result = testResults[index]
+              let published = string(result, "published_date")
+              let snippet = string(result, "snippet")
+              VStack(alignment: .leading, spacing: 2) {
+                Text("\(index + 1). " + string(result, "title", string(result, "url"))
+                  + (published.isEmpty ? "" : " (\(published))"))
+                  .font(.caption.weight(.medium))
+                  .lineLimit(1)
+                Text(string(result, "url"))
+                  .font(.caption2.monospaced())
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
+                  .textSelection(.enabled)
+                if !snippet.isEmpty {
+                  Text(snippet)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                }
+              }
+            }
+          }
+          .padding(8)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .outlinedSurface(radius: 6)
+        }
+      }
+
+      Section {
+        Text(
+          "Exa and Parallel work directly over their REST APIs with no extra packages to install. Keys stay in macOS Keychain and are passed only to the local engine. Workbench, SystemOne, and custom harnesses with web_search also use Exa or Parallel to extract JS-rendered public pages."
+        )
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      }
     }
+    .formStyle(.grouped)
+    .scrollContentBackground(.hidden)
+    .background(Color.qPanel)
     .task { await load() }
+  }
+
+  @ViewBuilder
+  private func providerRow(_ row: [String: Any]) -> some View {
+    let id = string(row, "id")
+    let label = string(row, "label")
+    let ready = row["ready"] as? Bool == true
+    let needsKey = row["needs_key"] as? Bool == true
+    let keySet = row["key_set"] as? Bool == true
+    let isActive = effectiveID == id
+    let isEditing = editingKeyProvider == id
+    let keyURL = URL(string: string(row, "key_url"))
+    let tagline = webSearchProviderTagline(id)
+
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .top, spacing: 10) {
+        Image(systemName: ready ? "checkmark.circle.fill" : "circle")
+          .font(.body)
+          .foregroundStyle(ready ? Color.qAccent : Color.secondary)
+          .padding(.top, 1)
+          .accessibilityHidden(true)
+
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(spacing: 6) {
+            Text(label)
+              .font(.callout.weight(.semibold))
+            if isActive {
+              Text("Active")
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.qAccent.opacity(0.16), in: Capsule())
+                .foregroundStyle(Color.qAccent)
+            }
+            if let keyURL, needsKey {
+              Link("Get key ↗", destination: keyURL)
+                .font(.caption)
+            }
+          }
+
+          if !tagline.isEmpty {
+            Text(tagline)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+
+          Text(webSearchKeyStatusLine(row))
+            .font(.caption2)
+            .foregroundStyle(ready ? Color.secondary : Color.orange)
+        }
+
+        Spacer(minLength: 8)
+
+        HStack(spacing: 6) {
+          if needsKey && !isEditing {
+            Button(keySet ? "Change key" : "Add key") {
+              editingKeyProvider = id
+              key = ""
+              failure = ""
+              notice = ""
+            }
+            .controlSize(.small)
+            .disabled(busy || !app.connected)
+
+            if hasKeychainKey(for: id, row: row) {
+              Button("Remove") { removeKey(for: id) }
+                .controlSize(.small)
+                .disabled(busy || !app.connected)
+            }
+          }
+          if !isActive && ready && choice != id {
+            Button("Use") { saveChoice(id) }
+              .controlSize(.small)
+              .disabled(busy || !app.connected)
+          }
+        }
+      }
+
+      if isEditing {
+        HStack(spacing: 8) {
+          SecureField("Paste your \(label) API key", text: $key)
+            .textFieldStyle(.roundedBorder)
+            .accessibilityIdentifier("websearch.key")
+            .onSubmit { saveKey(for: id) }
+          Button("Save") { saveKey(for: id) }
+            .disabled(busy || trimmedKey.isEmpty || !app.connected)
+          Button("Cancel") {
+            editingKeyProvider = nil
+            key = ""
+          }
+          .disabled(busy)
+        }
+        .padding(.leading, 26)
+      }
+    }
+    .padding(.vertical, 2)
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("websearch.status." + id)
   }
 
   private func apply(_ value: Any) {
@@ -280,8 +437,7 @@ struct WebSearchSettingsView: View {
     }
   }
 
-  private func saveKey() {
-    let provider = keyProvider
+  private func saveKey(for provider: String) {
     let value = trimmedKey
     guard !value.isEmpty else { return }
     run {
@@ -292,17 +448,21 @@ struct WebSearchSettingsView: View {
       if !saved.contains(provider) { saved.append(provider) }
       UserDefaults.standard.set(saved, forKey: "nativeWebSearchKeys")
       key = ""
+      editingKeyProvider = nil
       notice = "Saved your " + webSearchProviderLabel(provider) + " key in Keychain."
     }
   }
 
-  private func removeKey() {
-    let provider = keyProvider
+  private func removeKey(for provider: String) {
     run {
       try app.credentialStore.remove("websearch:" + provider)
       let saved = (UserDefaults.standard.stringArray(forKey: "nativeWebSearchKeys") ?? []).filter { $0 != provider }
       UserDefaults.standard.set(saved, forKey: "nativeWebSearchKeys")
       apply(try await app.engine.call("connect.websearch.key", ["provider": provider]))
+      if editingKeyProvider == provider {
+        editingKeyProvider = nil
+        key = ""
+      }
       let updatedRow = rows.first { string($0, "id") == provider } ?? [:]
       let stillSource = string(updatedRow, "key_source")
       if !stillSource.isEmpty {
@@ -332,18 +492,6 @@ struct WebSearchSettingsView: View {
       testSummary = "Search results via " + webSearchProviderLabel(string(result, "provider"))
       testNotes = result["notes"] as? [String] ?? []
       testResults = result["results"] as? [[String: Any]] ?? []
-    }
-  }
-
-  private func installExa() {
-    run {
-      _ = try await app.engine.call("connect.websearch.install")
-      for _ in 0..<300 {
-        apply(try await app.engine.call("connect.websearch.status"))
-        if !installing { break }
-        try await Task.sleep(for: .seconds(2))
-      }
-      if string(install, "status") == "completed" { notice = "Installed the Exa package." }
     }
   }
 }

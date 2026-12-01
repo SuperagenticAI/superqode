@@ -3,7 +3,7 @@
 Version 0.7.7 (build 75) bundles Python engine 2.36.5.
 
 - Fixed desktop job redaction so `SUPERQODE_WEB_SEARCH_PROVIDER` (and other non-secret provider/runtime config env vars) is no longer treated as a secret; agent activity and tool results now display `web_search · via Parallel` / `Exa` cleanly instead of `[REDACTED]`, while API keys remain strictly redacted.
-- Settings > Web search adds a test-provider selector next to **Test search**, so you can test Parallel, Exa, or DuckDuckGo directly without changing your saved default provider.
+- Redesigned macOS Settings into native grouped tabs (**General**, **Web Search**, and **Remote & Pro**). The **Web Search** tab replaces the cluttered form and optional **Install Exa package** prompt with a segmented provider selector, clear Exa / Parallel / DuckDuckGo provider cards with inline per-provider Keychain key entry and one-click **Use**, and a test-provider selector next to **Test search**.
 - Parallel `/v1/search` and `/v1/extract` requests now keep `max_chars_per_result` and `max_chars_total` at or above Parallel's 1,000-character API floor while still truncating excerpts locally to the model's exact context budget (including 450-character local-model limits).
 
 ## 0.7.6 (build 74)

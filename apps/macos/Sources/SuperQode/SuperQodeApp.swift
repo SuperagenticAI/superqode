@@ -164,7 +164,7 @@ import UserNotifications
         WorkspaceCommandMenuItem(app: workspace, action: .sendToThread)
       }
     }
-    Settings { SettingsView().environmentObject(workspace).frame(width: 560, height: 460) }
+    Settings { SettingsView().environmentObject(workspace).frame(width: 640, height: 560) }
   }
   private func applyAppearance() {
     NSApp.appearance =
