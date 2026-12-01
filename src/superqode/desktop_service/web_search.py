@@ -58,8 +58,9 @@ def job_environment(service) -> dict[str, str]:
     """Environment for an agent job: the chosen provider and app-held keys."""
     env: dict[str, str] = {}
     choice = app_choice(service)
-    if choice != web.AUTO:
-        env[web.PROVIDER_ENV] = choice
+    # Always export the app's provider choice (including ``auto``) so a
+    # CLI-saved ~/.superqode/config.json choice does not silently override it.
+    env[web.PROVIDER_ENV] = choice
     registry = web.all_providers()
     for provider_id, key in app_keys(service).items():
         env[registry[provider_id].key_envs[0]] = key
@@ -111,15 +112,28 @@ def handle(service, method: str, params: dict) -> Any:
     if method == "connect.websearch.test":
         query = str(params.get("query") or "").strip() or "latest Python release notes"
         requested = str(params.get("provider") or "") or app_choice(service)
-        outcome = asyncio.run(
-            web.run_search(query, 3, requested=requested, overrides=app_keys(service))
-        )
+        try:
+            outcome = asyncio.run(
+                web.run_search(query, 3, requested=requested, overrides=app_keys(service))
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                f"Web search test failed ({type(exc).__name__}): check network access and API key."
+            ) from None
         return {
             "query": query,
             "provider": outcome.provider,
             "notes": outcome.notes,
             "attempted": outcome.attempted,
-            "results": [{"title": r.title, "url": r.url} for r in outcome.results],
+            "results": [
+                {
+                    "title": r.title,
+                    "url": r.url,
+                    "snippet": r.snippet[:280],
+                    "published_date": r.published_date,
+                }
+                for r in outcome.results
+            ],
         }
     if method == "connect.websearch.install":
         with _install_lock:

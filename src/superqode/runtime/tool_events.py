@@ -25,6 +25,20 @@ def announced_web_search_provider() -> str:
     return ""
 
 
+def _announced_web_search_provider_for_args(args: dict | None) -> str:
+    requested = str((args or {}).get("provider") or "").strip().lower()
+    if requested and requested != "auto":
+        try:
+            from superqode.tools.web_search.providers import effective_provider, normalize_choice
+
+            provider = effective_provider(normalize_choice(requested))
+            if provider in {"exa", "parallel", "duckduckgo"}:
+                return provider
+        except Exception:
+            pass
+    return announced_web_search_provider()
+
+
 def _activity_text(value: str) -> str:
     if len(value) <= _ACTIVITY_TEXT_LIMIT:
         return value
@@ -34,7 +48,7 @@ def _activity_text(value: str) -> str:
 def tool_call_event_data(name: str, args: dict | None) -> dict:
     data = {"tool_name": name, "arguments": dict(args or {})}
     if name == "web_search":
-        provider = announced_web_search_provider()
+        provider = _announced_web_search_provider_for_args(args)
         if provider:
             data["metadata"] = {"provider": provider}
     return data

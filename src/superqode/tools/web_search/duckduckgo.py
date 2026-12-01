@@ -5,41 +5,96 @@ from __future__ import annotations
 import asyncio
 import html
 import json
-import re
 import ssl
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from typing import List
+from html.parser import HTMLParser
+from typing import List, Optional
 
-from .providers import SearchProvider, SearchResult
+from .providers import SearchOptions, SearchProvider, SearchResult
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 DEFAULT_TIMEOUT = 15
-_RESULT = re.compile(r'<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>([^<]*)</a>', re.DOTALL)
-_SNIPPET = re.compile(r'<a[^>]*class="result__snippet"[^>]*>([^<]*)</a>', re.DOTALL)
 
 
-def parse_html_results(page: str, num_results: int) -> List[SearchResult]:
-    results = []
-    links = _RESULT.findall(page)
-    snippets = _SNIPPET.findall(page)
-    for index, (url, title) in enumerate(links[:num_results]):
-        if "uddg=" in url:
-            try:
-                parsed = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-                url = parsed.get("uddg", [url])[0]
-            except Exception:
-                pass
-        snippet = snippets[index] if index < len(snippets) else ""
-        results.append(
+def _unwrap_ddg_url(url: str) -> str:
+    if "uddg=" in url:
+        try:
+            parsed = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            return parsed.get("uddg", [url])[0]
+        except Exception:
+            return url
+    return url
+
+
+class _DDGResultParser(HTMLParser):
+    """Parse DuckDuckGo HTML results without losing nested tags (e.g. ``<b>``)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.results: List[SearchResult] = []
+        self._current_url: Optional[str] = None
+        self._current_title: List[str] = []
+        self._current_snippet: List[str] = []
+        self._capture: Optional[str] = None
+        self._capture_depth = 0
+
+    def _flush_current(self) -> None:
+        if self._current_url is None:
+            return
+        title = " ".join("".join(self._current_title).split())
+        snippet = " ".join("".join(self._current_snippet).split())
+        self.results.append(
             SearchResult(
                 title=html.unescape(title).strip(),
-                url=url,
+                url=_unwrap_ddg_url(self._current_url),
                 snippet=html.unescape(snippet).strip(),
             )
         )
-    return results
+        self._current_url = None
+        self._current_title = []
+        self._current_snippet = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        if self._capture is not None:
+            self._capture_depth += 1
+            return
+        attrs_dict = dict(attrs)
+        classes = set((attrs_dict.get("class") or "").split())
+        if tag == "a" and "result__a" in classes:
+            self._flush_current()
+            self._current_url = attrs_dict.get("href") or ""
+            self._capture = "title"
+            self._capture_depth = 1
+        elif "result__snippet" in classes and self._current_url is not None:
+            self._capture = "snippet"
+            self._capture_depth = 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._capture is None:
+            return
+        self._capture_depth -= 1
+        if self._capture_depth <= 0:
+            self._capture = None
+            self._capture_depth = 0
+
+    def handle_data(self, data: str) -> None:
+        if self._capture == "title":
+            self._current_title.append(data)
+        elif self._capture == "snippet":
+            self._current_snippet.append(data)
+
+    def close(self) -> None:
+        super().close()
+        self._flush_current()
+
+
+def parse_html_results(page: str, num_results: int) -> List[SearchResult]:
+    parser = _DDGResultParser()
+    parser.feed(page)
+    parser.close()
+    return [item for item in parser.results if item.url][:num_results]
 
 
 def instant_answer(query: str, num_results: int) -> List[SearchResult]:
@@ -57,7 +112,7 @@ def instant_answer(query: str, num_results: int) -> List[SearchResult]:
             SearchResult(
                 title=data.get("Heading", query),
                 url=data["AbstractURL"],
-                snippet=data["AbstractText"][:200],
+                snippet=data["AbstractText"][:400],
             )
         )
     for topic in data.get("RelatedTopics", [])[: max(0, num_results - len(results))]:
@@ -66,7 +121,7 @@ def instant_answer(query: str, num_results: int) -> List[SearchResult]:
                 SearchResult(
                     title=topic.get("Text", "")[:100],
                     url=topic["FirstURL"],
-                    snippet=topic.get("Text", "")[:200],
+                    snippet=topic.get("Text", "")[:300],
                 )
             )
     return results
@@ -80,8 +135,16 @@ def search_sync(query: str, num_results: int) -> List[SearchResult]:
         with urllib.request.urlopen(
             request, timeout=DEFAULT_TIMEOUT, context=ssl.create_default_context()
         ) as response:
+            status_code = getattr(response, "status", 200)
             page = response.read().decode("utf-8", errors="replace")
-        return parse_html_results(page, num_results)
+        results = [] if status_code == 202 else parse_html_results(page, num_results)
+        if results:
+            return results
+        # Bot-challenge (HTTP 202) or empty HTML page: fall back to Instant Answer API.
+        try:
+            return instant_answer(query, num_results)
+        except Exception:
+            return []
     except Exception as exc:
         try:
             return instant_answer(query, num_results)
@@ -97,7 +160,14 @@ class DuckDuckGoProvider(SearchProvider):
     docs: str = "https://duckduckgo.com"
 
     async def search(
-        self, query: str, num_results: int, search_type: str, api_key: str, objective: str = ""
+        self,
+        query: str,
+        num_results: int,
+        search_type: str,
+        api_key: str,
+        objective: str = "",
+        *,
+        options: Optional[SearchOptions] = None,
     ) -> List[SearchResult]:
         return await asyncio.get_running_loop().run_in_executor(
             None, lambda: search_sync(query, num_results)

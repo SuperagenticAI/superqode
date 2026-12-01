@@ -2,21 +2,38 @@
 
 The `web_search` tool can use one of three providers:
 
-| Provider | Key | Notes |
-| --- | --- | --- |
-| Exa | Your own key in `EXA_API_KEY` (or `EXA_KEY`) | Uses the `exa-py` package when installed, otherwise the Exa REST API. |
-| Parallel | Your own key in `PARALLEL_API_KEY` | Uses the Parallel Search API. No extra package. |
-| DuckDuckGo | None | Used when no keyed provider is ready. |
+| Provider | Key | Best For | Notes |
+| --- | --- | --- | --- |
+| Exa | Your own key in `EXA_API_KEY` (or `EXA_KEY`) | Semantic code/docs lookup, `lite`/`auto` low-latency highlight loops, `deep` synthesis | Uses the `exa-py` package when installed, otherwise the Exa REST API (`/search` and `/contents`). |
+| Parallel | Your own key in `PARALLEL_API_KEY` | Objective-driven multi-query research, markdown-preserving excerpts, `advanced` synthesis | Uses Parallel's GA REST APIs (`/v1/search` and `/v1/extract`). No extra package. |
+| DuckDuckGo | None | Zero-key fallback | Used when no keyed provider is ready. |
 
 With the default `auto` choice, SuperQode uses Exa when its key is set, then
 Parallel, then DuckDuckGo. Every result names the provider that answered, for
 example `Search results for: ... (via exa)`. If the provider you chose cannot
-run (no key, a rejected key, a rate limit), the result says so in a `Note:` line
-before it uses DuckDuckGo. Nothing falls back silently.
+run (no key, a rejected key, exhausted credits, or a rate limit), the result
+says so in a `Note:` line before it uses DuckDuckGo. Nothing falls back
+silently.
 
 Keys stay on your machine. SuperQode reads the provider's environment variable
 first, then the local credential store (`~/.superqode/auth.json`). Keys never go
 in harness files and are never printed.
+
+## Excerpts, filters, and `web_fetch` extraction
+
+* **Rich excerpts & dates**: Exa highlights and Parallel excerpts preserve
+  multi-passage markdown/code snippets (up to 1,600 chars per result for cloud
+  models; capped at 450 chars for local models) and include `Published: YYYY-MM-DD`
+  when available so agents can spot outdated docs.
+* **Tool filters**: Agents can pass `objective`, `queries` (1–5 short keyword
+  queries for Parallel), `include_domains`, `exclude_domains`, `after_date`
+  (`YYYY-MM-DD`), `max_age_hours`, and `search_type` (`auto`, `fast`/`lite`,
+  `deep`).
+* **Smart `web_fetch` fallback**: `web_fetch` fetches over direct HTTP first
+  (free and fast). On public URLs that return HTTP 401/403/429/451/503 or an
+  empty JS-rendered shell, `web_fetch` can automatically fall back to Exa
+  `/contents` or Parallel `/v1/extract` when a key is configured (never sending
+  localhost, private IPs, or authenticated requests to cloud APIs).
 
 ## Commands
 
@@ -60,10 +77,12 @@ uv tool install "superqode[extras]"
 Open **Settings** (Command-comma) and find **Web search**:
 
 1. Choose the provider: Auto, Exa, Parallel or DuckDuckGo.
-2. Paste your Exa or Parallel key and select **Save key**. The key is stored in
-   macOS Keychain and passed only to the local engine.
+2. Paste your Exa or Parallel key (or select **Get key** to open the provider's
+   dashboard) and select **Save key**. The key is stored in macOS Keychain and
+   passed only to the local engine.
 3. Optional: select **Install Exa package** to add `exa-py` to the app.
-4. Select **Test search** to run one search and see which provider answered.
+4. Enter a test query and select **Test search** to run one search and see the
+   answering provider, dates, and excerpt previews.
 
 Agent runs started from the app use the provider and keys you chose here.
 

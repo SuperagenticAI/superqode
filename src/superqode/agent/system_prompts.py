@@ -207,10 +207,10 @@ SEARCH:
 - grep: Search for patterns in files
 - glob: Find files matching patterns
 - code_search: Semantic code search for symbols, definitions, and references
-- web_search: Search the web (uses the user's chosen provider: Exa or Parallel when a key is set, otherwise DuckDuckGo; results name the provider)
+- web_search: Search the web (uses the user's chosen provider: Exa or Parallel when a key is set, otherwise DuckDuckGo; returns rich excerpts, dates, and provider name; supports domain/date filters and objective)
 
 WEB:
-- web_fetch: Fetch and summarize web pages (convert HTML to markdown)
+- web_fetch: Fetch and extract web pages (HTML to markdown; can fall back to Exa/Parallel extraction for JS-heavy or blocked public docs)
 
 CODEBASE ACCESS:
 You have access to the ENTIRE codebase. The project files are your context - explore them using tools instead of asking for code snippets.
@@ -262,8 +262,8 @@ When editing files:
 ### Network
 - `fetch(url, format?, timeout?)` - Fetch content from URLs. Supports HTML text extraction, JSON parsing.
 - `download(url, path, timeout?)` - Download files from URLs.
-- `web_search(query, num_results?, provider?, search_type?)` - Search the web. Uses the user's chosen provider (Exa or Parallel when a key is set, otherwise DuckDuckGo).
-- `web_fetch(url, format?)` - Fetch and summarize web pages. Converts HTML to markdown, extracts key information.
+- `web_search(query, num_results?, provider?, search_type?, objective?, queries?, include_domains?, exclude_domains?, after_date?)` - Search the web. Uses Exa or Parallel when a key is set (otherwise DuckDuckGo). Prefer `objective` + concise `queries` for Parallel, and `include_domains`/`after_date` for fresh docs.
+- `web_fetch(url, format?, objective?, provider?)` - Fetch and extract web pages. Converts HTML to markdown and can fall back to Exa `/contents` or Parallel `/v1/extract` on JS-rendered or blocked public docs.
 
 ### Agent Tools
 - `sub_agent(task, agent_type?, model?, provider?)` - Spawn a sub-agent to handle subtasks in parallel.

@@ -2,9 +2,10 @@
 
 Each provider is a small class with an id, the environment variables that hold
 the user's own API key, an optional Python package, and an async ``search``
-method. The registry below is the only place that lists providers, so adding
-another search service means adding one module and one registry entry. No
-harness, prompt, or tool name changes.
+method (plus an optional ``extract`` method for URL content retrieval). The
+registry below is the only place that lists providers, so adding another search
+service means adding one module and one registry entry. No harness, prompt, or
+tool name changes.
 
 Selection order for a run:
 
@@ -22,15 +23,17 @@ harness files and never included in status output.
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import json
 import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
 PROVIDER_ENV = "SUPERQODE_WEB_SEARCH_PROVIDER"
 AUTO = "auto"
-SEARCH_TYPES = ("auto", "fast", "deep")
+SEARCH_TYPES = ("auto", "fast", "lite", "deep")
 # Keyed providers tried by ``auto``, in order. DuckDuckGo is always last.
 AUTO_ORDER = ("exa", "parallel")
 FALLBACK = "duckduckgo"
@@ -41,10 +44,97 @@ class SearchResult:
     title: str
     url: str
     snippet: str
+    published_date: str = ""
+    excerpts: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SearchOptions:
+    """Optional filters and excerpt controls supported by keyed providers."""
+
+    queries: tuple[str, ...] = ()
+    include_domains: tuple[str, ...] = ()
+    exclude_domains: tuple[str, ...] = ()
+    after_date: str = ""
+    max_chars_per_result: Optional[int] = None
+    max_age_hours: Optional[int] = None
+
+    def has_values(self) -> bool:
+        return bool(
+            self.queries
+            or self.include_domains
+            or self.exclude_domains
+            or self.after_date
+            or self.max_chars_per_result is not None
+            or self.max_age_hours is not None
+        )
+
+
+@dataclass
+class ExtractedPage:
+    """Clean page content extracted by a keyed search provider."""
+
+    url: str
+    title: str
+    content: str
+    provider: str
+    published_date: str = ""
 
 
 class SearchProviderError(RuntimeError):
     """A provider could not answer. The message is safe to show the user."""
+
+
+def sanitize_error_detail(raw: str, api_key: str = "", limit: int = 180) -> str:
+    """Return a concise, key-redacted error detail suitable for notes."""
+    text = " ".join((raw or "").split())
+    if api_key:
+        text = text.replace(api_key, "[redacted]")
+    if len(text) > limit:
+        text = text[: limit - 1].rstrip() + "…"
+    return text
+
+
+def extract_http_error_detail(response: Any, api_key: str = "") -> str:
+    """Best-effort safe error message from a JSON or plain HTTP error body."""
+    try:
+        payload = response.json()
+    except Exception:
+        payload = None
+    if isinstance(payload, dict):
+        for field_name in ("message", "error", "detail", "title"):
+            val = payload.get(field_name)
+            if isinstance(val, str) and val.strip():
+                return sanitize_error_detail(val, api_key)
+            if isinstance(val, dict):
+                nested = val.get("message") or val.get("detail") or val.get("error")
+                if isinstance(nested, str) and nested.strip():
+                    return sanitize_error_detail(nested, api_key)
+            if isinstance(val, list) and val:
+                first = val[0]
+                if isinstance(first, dict):
+                    msg = first.get("msg") or first.get("message")
+                    loc = first.get("loc")
+                    if isinstance(msg, str) and msg.strip():
+                        prefix = (
+                            ".".join(str(part) for part in loc) + ": "
+                            if isinstance(loc, list) and loc
+                            else ""
+                        )
+                        return sanitize_error_detail(prefix + msg, api_key)
+                elif isinstance(first, str) and first.strip():
+                    return sanitize_error_detail(first, api_key)
+    return ""
+
+
+def normalize_date(value: Any) -> str:
+    """Normalize an ISO timestamp or YYYY-MM-DD date to YYYY-MM-DD when possible."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if len(raw) >= 10 and raw[4] == "-" and raw[7] == "-":
+        return raw[:10]
+    return raw
 
 
 @dataclass
@@ -57,6 +147,7 @@ class SearchProvider:
     package: str = ""  # pip requirement name, informational
     module: str = ""  # import name for the optional SDK
     sdk_required: bool = False
+    supports_extract: bool = False
     docs: str = ""
     key_url: str = ""
 
@@ -77,9 +168,27 @@ class SearchProvider:
             return False
 
     async def search(
-        self, query: str, num_results: int, search_type: str, api_key: str, objective: str = ""
+        self,
+        query: str,
+        num_results: int,
+        search_type: str,
+        api_key: str,
+        objective: str = "",
+        *,
+        options: Optional[SearchOptions] = None,
     ) -> List[SearchResult]:  # pragma: no cover - interface
         raise NotImplementedError
+
+    async def extract(
+        self,
+        url: str,
+        api_key: str,
+        *,
+        objective: str = "",
+        max_chars: int = 20_000,
+    ) -> Optional[ExtractedPage]:
+        """Extract clean page content for a URL when supported by the provider."""
+        return None
 
 
 def _registry() -> Dict[str, SearchProvider]:
@@ -156,9 +265,29 @@ def save_choice(choice: str) -> str:
     section["provider"] = choice
     data["web_search"] = section
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    tmp_path: Optional[Path] = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=".config-",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(json.dumps(data, indent=2) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+        raise
     return choice
 
 
@@ -262,6 +391,7 @@ def provider_status(
         "package": provider.package,
         "package_installed": installed,
         "package_required": provider.sdk_required,
+        "supports_extract": provider.supports_extract,
         "docs": provider.docs,
         "key_url": provider.key_url,
         "detail": detail,
@@ -275,7 +405,9 @@ def effective_provider(
 ) -> str:
     registry = _registry()
     if choice != AUTO:
-        return choice
+        if choice in registry and provider_status(registry[choice], overrides, environ)["ready"]:
+            return choice
+        return FALLBACK
     for provider_id in AUTO_ORDER:
         if provider_status(registry[provider_id], overrides, environ)["ready"]:
             return provider_id
@@ -313,7 +445,7 @@ def status(
 
 
 # ----------------------------------------------------------------------------
-# Running a search
+# Running a search or URL extraction
 # ----------------------------------------------------------------------------
 
 
@@ -325,6 +457,32 @@ class SearchOutcome:
     attempted: List[str] = field(default_factory=list)
 
 
+def _accepts_options(search_fn: Any) -> bool:
+    try:
+        params = inspect.signature(search_fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return "options" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+
+
+async def _call_provider_search(
+    provider: SearchProvider,
+    query: str,
+    num_results: int,
+    search_type: str,
+    key: str,
+    objective: str,
+    options: Optional[SearchOptions],
+) -> List[SearchResult]:
+    if options is not None and options.has_values() and _accepts_options(provider.search):
+        return await provider.search(
+            query, num_results, search_type, key, objective, options=options
+        )
+    return await provider.search(query, num_results, search_type, key, objective)
+
+
 async def run_search(
     query: str,
     num_results: int,
@@ -332,6 +490,7 @@ async def run_search(
     requested: Optional[str] = None,
     search_type: str = "auto",
     objective: str = "",
+    options: Optional[SearchOptions] = None,
     overrides: Optional[Mapping[str, str]] = None,
     environ: Optional[Mapping[str, str]] = None,
     duckduckgo: Optional[SearchProvider] = None,
@@ -376,7 +535,9 @@ async def run_search(
         any_ready = True
         attempted.append(provider_id)
         try:
-            results = await provider.search(query, num_results, search_type, key, objective)
+            results = await _call_provider_search(
+                provider, query, num_results, search_type, key, objective, options
+            )
         except SearchProviderError as exc:
             notes.append(f"{provider.label} search failed: {exc}")
             continue
@@ -397,5 +558,60 @@ async def run_search(
     elif candidates:
         notes.append("Fell back to DuckDuckGo.")
     attempted.append(FALLBACK)
-    results = await registry[FALLBACK].search(query, num_results, search_type, "", objective)
+    results = await _call_provider_search(
+        registry[FALLBACK], query, num_results, search_type, "", objective, options
+    )
     return SearchOutcome(FALLBACK, results, notes, attempted)
+
+
+async def run_extract(
+    url: str,
+    *,
+    objective: str = "",
+    max_chars: int = 20_000,
+    requested: Optional[str] = None,
+    overrides: Optional[Mapping[str, str]] = None,
+    environ: Optional[Mapping[str, str]] = None,
+) -> tuple[Optional[ExtractedPage], List[str]]:
+    """Extract clean page content via a ready keyed provider (Exa or Parallel).
+
+    Returns ``(page_or_none, notes)``. Never falls back to DuckDuckGo.
+    """
+    registry = _registry()
+    explicit = (requested or "").strip().lower()
+    if explicit in ("", AUTO):
+        choice, _ = configured_choice(environ)
+    else:
+        choice = normalize_choice(explicit)
+
+    if choice == AUTO:
+        candidates = [pid for pid in AUTO_ORDER if registry[pid].supports_extract]
+    elif choice in registry and registry[choice].supports_extract:
+        candidates = [choice]
+    else:
+        return None, []
+
+    notes: List[str] = []
+    for provider_id in candidates:
+        provider = registry[provider_id]
+        key, _source = resolve_key(provider, overrides, environ)
+        if provider.needs_key and not key:
+            if choice != AUTO:
+                notes.append(
+                    f"{provider.label} extract was not used: {provider.key_envs[0]} is not set."
+                )
+            continue
+        try:
+            page = await provider.extract(
+                url, key, objective=objective, max_chars=max(500, max_chars)
+            )
+        except SearchProviderError as exc:
+            notes.append(f"{provider.label} extract failed: {exc}")
+            continue
+        except Exception as exc:
+            notes.append(f"{provider.label} extract failed ({type(exc).__name__}).")
+            continue
+        if page is not None and page.content.strip():
+            return page, notes
+        notes.append(f"{provider.label} extract returned empty content.")
+    return None, notes

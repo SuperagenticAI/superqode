@@ -104,7 +104,12 @@ def key_cmd(provider, clear):
 @click.option("--json", "as_json", is_flag=True, help="Emit JSON")
 def test_cmd(query, provider, as_json):
     """Run one search and show which provider answered. May use API credits."""
-    outcome = asyncio.run(web.run_search(query, 3, requested=provider))
+    try:
+        outcome = asyncio.run(web.run_search(query, 3, requested=provider))
+    except Exception as exc:
+        raise click.ClickException(
+            f"Web search failed ({type(exc).__name__}): check network access or API key."
+        ) from None
     if as_json:
         click.echo(
             json.dumps(
@@ -122,4 +127,10 @@ def test_cmd(query, provider, as_json):
     for note in outcome.notes:
         click.echo(f"Note: {note}")
     for index, result in enumerate(outcome.results, 1):
-        click.echo(f"{index}. {result.title}\n   {result.url}")
+        date_suffix = f" ({result.published_date})" if result.published_date else ""
+        click.echo(f"{index}. {result.title}{date_suffix}\n   {result.url}")
+        if result.snippet:
+            preview = " ".join(result.snippet.split())
+            if len(preview) > 180:
+                preview = preview[:179].rstrip() + "…"
+            click.echo(f"   {preview}")

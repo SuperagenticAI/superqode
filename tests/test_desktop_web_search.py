@@ -78,7 +78,16 @@ def test_test_search_uses_app_key_and_reports_provider(desktop, monkeypatch):  #
     service.dispatch("connect.websearch.key", {"provider": "parallel", "key": "PAR"})
     result = service.dispatch("connect.websearch.test", {"query": "hello"})
     assert result["provider"] == "parallel" and seen["key"] == "PAR"
-    assert result["results"] == [{"title": "P", "url": "https://p.example"}]
+    assert result["results"] == [
+        {"title": "P", "url": "https://p.example", "snippet": "snippet", "published_date": ""}
+    ]
+
+
+def test_auto_choice_always_exported_to_override_cli_config(desktop):  # noqa: F811
+    service, _, _ = desktop
+    service.dispatch("connect.websearch.provider", {"provider": "auto"})
+    env = desktop_web.job_environment(service)
+    assert env[web.PROVIDER_ENV] == "auto"
 
 
 def test_install_uses_the_allowlisted_extra(desktop, monkeypatch):  # noqa: F811

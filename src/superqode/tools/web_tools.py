@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import ipaddress
 import json
 import re
 import ssl
@@ -29,7 +30,7 @@ from typing import Any, Dict, List, Optional
 from dataclasses import dataclass
 
 from .base import Tool, ToolResult, ToolContext
-from .web_search.providers import SearchResult
+from .web_search.providers import SearchOptions, SearchResult
 
 
 def _is_network_error(exc: BaseException) -> bool:
@@ -83,6 +84,59 @@ def _context_uses_local_model(ctx: ToolContext) -> bool:
 def _looks_like_url(text: str) -> bool:
     parsed = urllib.parse.urlparse(text.strip())
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def _is_public_url(url: str) -> bool:
+    """True when a URL targets a public internet host safe for cloud extractors."""
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host or host in {"localhost"} or host.endswith((".localhost", ".local", ".internal")):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "." in host
+    return not (
+        ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
+    )
+
+
+def _string_list(value: Any, limit: int = 20) -> tuple[str, ...]:
+    if isinstance(value, str):
+        items = [part.strip() for part in value.split(",") if part.strip()]
+    elif isinstance(value, (list, tuple)):
+        items = [str(part).strip() for part in value if str(part).strip()]
+    else:
+        return ()
+    return tuple(items[:limit])
+
+
+_JS_SHELL_MARKERS = (
+    "enable javascript",
+    "javascript is required",
+    "javascript must be enabled",
+    "please turn javascript on",
+    "just a moment...",
+    "checking your browser",
+    "attention required! | cloudflare",
+)
+
+
+def _looks_like_js_shell(raw_html: str, content_type: str, processed_text: str) -> bool:
+    if "html" not in (content_type or "").lower():
+        return False
+    cleaned = processed_text.strip()
+    lower = cleaned.lower()
+    if any(marker in lower for marker in _JS_SHELL_MARKERS) and len(cleaned) < 1200:
+        return True
+    return len(raw_html) > 2500 and len(cleaned) < 180
+
+
+def _should_try_extract_on_error(error: str) -> bool:
+    text = (error or "").strip()
+    return any(text.startswith(f"HTTP {code}") for code in (401, 403, 406, 429, 451, 503))
 
 
 # ============================================================================
@@ -246,6 +300,8 @@ class WebSearchTool(Tool):
     USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
     DEFAULT_TIMEOUT = 15
     MAX_RESULTS = 10
+    CLOUD_EXCERPT_CHARS = 1600
+    LOCAL_EXCERPT_CHARS = 450
 
     @property
     def name(self) -> str:
@@ -253,26 +309,38 @@ class WebSearchTool(Tool):
 
     @property
     def description(self) -> str:
-        return """Search the web and return relevant results.
+        return """Search the web and return relevant results with excerpts and dates.
 
-Returns a list of search results with titles, URLs, and snippets, and names the
-search provider used (Exa, Parallel, or DuckDuckGo).
-Useful for finding documentation, examples, recent information, etc."""
+Returns a list of search results with titles, URLs, publication dates (when
+available), and query-relevant excerpts, and names the search provider used
+(Exa, Parallel, or DuckDuckGo). Useful for finding up-to-date documentation,
+library releases, code examples, and recent information."""
 
     @property
     def parameters(self) -> Dict[str, Any]:
         return {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Search query"},
+                "query": {"type": "string", "description": "Primary search query"},
+                "queries": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Optional list of 1-5 short keyword queries (3-6 words each, <=200 chars), "
+                        "recommended for Parallel alongside objective."
+                    ),
+                },
                 "num_results": {
                     "type": "integer",
                     "description": "Number of results to return (default: 5, max: 10)",
                 },
                 "search_type": {
                     "type": "string",
-                    "enum": ["auto", "fast", "deep"],
-                    "description": "Search type: fast (quick results), deep (more comprehensive)",
+                    "enum": ["auto", "fast", "lite", "deep"],
+                    "description": (
+                        "Search depth: auto (balanced), fast/lite (lowest latency), "
+                        "deep (comprehensive research)"
+                    ),
                 },
                 "provider": {
                     "type": "string",
@@ -284,7 +352,31 @@ Useful for finding documentation, examples, recent information, etc."""
                 },
                 "objective": {
                     "type": "string",
-                    "description": "Optional longer description of the goal, used by Parallel.",
+                    "description": (
+                        "Optional natural-language research goal; used by Parallel for ranking "
+                        "and by Exa to focus highlights."
+                    ),
+                },
+                "include_domains": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional domains to restrict results to (e.g. ['docs.python.org']).",
+                },
+                "exclude_domains": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional domains to exclude from results.",
+                },
+                "after_date": {
+                    "type": "string",
+                    "description": "Optional YYYY-MM-DD floor to only return fresher results.",
+                },
+                "max_age_hours": {
+                    "type": "integer",
+                    "description": (
+                        "Optional cache freshness in hours. Set 0 to force a live crawl on Exa; "
+                        "positive values set cache max age on Exa and Parallel."
+                    ),
                 },
             },
             "required": ["query"],
@@ -294,8 +386,10 @@ Useful for finding documentation, examples, recent information, etc."""
         from .web_search.duckduckgo import DuckDuckGoProvider
         from .web_search.providers import run_search
 
-        query = args.get("query", "")
-        max_results = 3 if _context_uses_local_model(ctx) else self.MAX_RESULTS
+        query = str(args.get("query", "") or "")
+        local_model = _context_uses_local_model(ctx)
+        max_results = 3 if local_model else self.MAX_RESULTS
+        snippet_limit = self.LOCAL_EXCERPT_CHARS if local_model else self.CLOUD_EXCERPT_CHARS
         try:
             requested_count = int(args.get("num_results", 5) or 5)
         except (TypeError, ValueError):
@@ -305,7 +399,28 @@ Useful for finding documentation, examples, recent information, etc."""
         provider = str(args.get("provider", "auto") or "auto")
         objective = str(args.get("objective", "") or "")
 
-        if not query:
+        queries = _string_list(args.get("queries"), limit=5)
+        include_domains = _string_list(args.get("include_domains"), limit=20)
+        exclude_domains = _string_list(args.get("exclude_domains"), limit=20)
+        after_date = str(args.get("after_date", "") or "").strip()
+        raw_max_age = args.get("max_age_hours")
+        max_age_hours: Optional[int] = None
+        if raw_max_age is not None and raw_max_age != "":
+            try:
+                max_age_hours = int(raw_max_age)
+            except (TypeError, ValueError):
+                max_age_hours = None
+
+        options = SearchOptions(
+            queries=queries,
+            include_domains=include_domains,
+            exclude_domains=exclude_domains,
+            after_date=after_date,
+            max_chars_per_result=snippet_limit,
+            max_age_hours=max_age_hours,
+        )
+
+        if not query.strip():
             return ToolResult(success=False, output="", error="Search query is required")
 
         if _looks_like_url(query):
@@ -322,7 +437,9 @@ Useful for finding documentation, examples, recent information, etc."""
         tool = self
 
         class _ToolDuckDuckGo(DuckDuckGoProvider):
-            async def search(self, query, num_results, search_type, api_key, objective=""):
+            async def search(
+                self, query, num_results, search_type, api_key, objective="", *, options=None
+            ):
                 return await tool._search_duckduckgo(query, num_results)
 
         try:
@@ -332,6 +449,7 @@ Useful for finding documentation, examples, recent information, etc."""
                 requested=provider,
                 search_type=search_type,
                 objective=objective,
+                options=options,
                 duckduckgo=_ToolDuckDuckGo(),
             )
         except ValueError as e:
@@ -366,7 +484,13 @@ Useful for finding documentation, examples, recent information, etc."""
                     "attempted": outcome.attempted,
                 },
             )
-        return self._format_results(query, outcome.results, outcome.provider, outcome.notes)
+        return self._format_results(
+            query,
+            outcome.results,
+            outcome.provider,
+            outcome.notes,
+            snippet_limit=snippet_limit,
+        )
 
     def _format_results(
         self,
@@ -374,6 +498,8 @@ Useful for finding documentation, examples, recent information, etc."""
         results: List[SearchResult],
         provider: str,
         notes: Optional[List[str]] = None,
+        *,
+        snippet_limit: int = CLOUD_EXCERPT_CHARS,
     ) -> ToolResult:
         """Format search results into output string."""
         output_lines = [f"Search results for: {query} (via {provider})"]
@@ -384,11 +510,14 @@ Useful for finding documentation, examples, recent information, etc."""
         for i, result in enumerate(results, 1):
             output_lines.append(f"{i}. {result.title}")
             output_lines.append(f"   URL: {result.url}")
+            if result.published_date:
+                output_lines.append(f"   Published: {result.published_date}")
             if result.snippet:
-                snippet = (
-                    result.snippet[:200] + "..." if len(result.snippet) > 200 else result.snippet
-                )
-                output_lines.append(f"   {snippet}")
+                snippet = result.snippet.strip()
+                if len(snippet) > snippet_limit:
+                    snippet = snippet[: snippet_limit - 1].rstrip() + "…"
+                for line in snippet.splitlines():
+                    output_lines.append(f"   {line}" if line else "")
             output_lines.append("")
 
         return ToolResult(
@@ -404,7 +533,7 @@ Useful for finding documentation, examples, recent information, etc."""
 
     async def _search_duckduckgo(self, query: str, num_results: int) -> List[SearchResult]:
         """Search using DuckDuckGo HTML."""
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         return await loop.run_in_executor(
             None, lambda: self._sync_search_duckduckgo(query, num_results)
         )
@@ -516,6 +645,21 @@ Useful for reading documentation, API responses, web pages, etc."""
                     "type": "string",
                     "description": "Named host-bound SuperQode credential binding (secret is injected at execution time)",
                 },
+                "provider": {
+                    "type": "string",
+                    "enum": ["auto", "direct", "exa", "parallel"],
+                    "description": (
+                        "Fetch mode: auto (direct HTTP first, falling back to Exa /contents or "
+                        "Parallel /v1/extract on blocked or JS-rendered public pages), direct "
+                        "(HTTP only), or exa/parallel (use provider extraction directly)."
+                    ),
+                },
+                "objective": {
+                    "type": "string",
+                    "description": (
+                        "Optional focus question used when extracting content through Exa or Parallel."
+                    ),
+                },
             },
             "required": ["url"],
         }
@@ -527,6 +671,9 @@ Useful for reading documentation, API responses, web pages, etc."""
         max_length = args.get("max_length", 50000)
         selector = args.get("selector", "")
         headers = args.get("headers", {})
+        credential = args.get("credential", "")
+        provider = str(args.get("provider", "auto") or "auto").strip().lower()
+        objective = str(args.get("objective", "") or "").strip()
         local_model = _context_uses_local_model(ctx)
         timeout = self.LOCAL_TIMEOUT if local_model else self.DEFAULT_TIMEOUT
         max_size = self.LOCAL_MAX_SIZE if local_model else self.MAX_SIZE
@@ -543,8 +690,42 @@ Useful for reading documentation, API responses, web pages, etc."""
                 success=False, output="", error="Only http:// and https:// URLs are supported"
             )
 
+        if provider not in {"auto", "direct", "exa", "parallel"}:
+            return ToolResult(
+                success=False,
+                output="",
+                error="web_fetch provider must be one of: auto, direct, exa, parallel",
+            )
+
+        can_cloud_extract = not headers and not credential and _is_public_url(url)
+
+        if provider in {"exa", "parallel"}:
+            if not can_cloud_extract:
+                return ToolResult(
+                    success=False,
+                    output="",
+                    error=(
+                        f"Refusing to send non-public or authenticated URL to {provider}; "
+                        "use provider='direct' instead."
+                    ),
+                )
+            extracted = await self._extract_via_provider(
+                url,
+                provider=provider,
+                objective=objective,
+                max_length=max_length,
+                local_model=local_model,
+            )
+            if extracted is not None:
+                return extracted
+            return ToolResult(
+                success=False,
+                output="",
+                error=f"Could not extract URL via {provider} (check API key or try provider='direct').",
+            )
+
         try:
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             fetch_call = (
                 (lambda: self._sync_fetch(url, timeout, max_size, headers))
                 if headers
@@ -556,6 +737,22 @@ Useful for reading documentation, API responses, web pages, etc."""
             )
 
             if result.get("error"):
+                if (
+                    provider == "auto"
+                    and can_cloud_extract
+                    and format_type in {"auto", "markdown", "text"}
+                    and _should_try_extract_on_error(result["error"])
+                ):
+                    extracted = await self._extract_via_provider(
+                        url,
+                        provider="auto",
+                        objective=objective,
+                        max_length=max_length,
+                        local_model=local_model,
+                        fallback_reason=result["error"],
+                    )
+                    if extracted is not None:
+                        return extracted
                 return ToolResult(success=False, output="", error=result["error"])
 
             content = result["content"]
@@ -565,6 +762,23 @@ Useful for reading documentation, API responses, web pages, etc."""
             output = self._process_content(
                 content, content_type, format_type, extract_main, selector
             )
+
+            if (
+                provider == "auto"
+                and can_cloud_extract
+                and format_type in {"auto", "markdown", "text"}
+                and _looks_like_js_shell(content, content_type, output)
+            ):
+                extracted = await self._extract_via_provider(
+                    url,
+                    provider="auto",
+                    objective=objective,
+                    max_length=max_length,
+                    local_model=local_model,
+                    fallback_reason="JavaScript-rendered or empty HTML page",
+                )
+                if extracted is not None:
+                    return extracted
 
             # Truncate if needed
             if len(output) > max_length:
@@ -591,6 +805,54 @@ Useful for reading documentation, API responses, web pages, etc."""
             )
         except Exception as e:
             return ToolResult(success=False, output="", error=f"Fetch error: {str(e)}")
+
+    async def _extract_via_provider(
+        self,
+        url: str,
+        *,
+        provider: str,
+        objective: str,
+        max_length: int,
+        local_model: bool,
+        fallback_reason: str = "",
+    ) -> Optional[ToolResult]:
+        from .web_search.providers import run_extract
+
+        page, notes = await run_extract(
+            url,
+            objective=objective,
+            max_chars=max_length,
+            requested=provider,
+        )
+        if page is None:
+            return None
+        header_lines: List[str] = []
+        if page.title:
+            header_lines.append(f"# {page.title}")
+        meta_bits = [f"via {page.provider} extract"]
+        if page.published_date:
+            meta_bits.append(f"published {page.published_date}")
+        if fallback_reason:
+            meta_bits.append(f"direct fetch fallback: {fallback_reason}")
+        header_lines.append(f"[{'; '.join(meta_bits)}]")
+        body = "\n\n".join(header_lines) + "\n\n" + page.content
+        if len(body) > max_length:
+            body = body[:max_length] + f"\n\n[Content truncated at {max_length} characters]"
+        return ToolResult(
+            success=True,
+            output=body,
+            metadata={
+                "url": page.url or url,
+                "content_type": "text/markdown",
+                "original_size": len(page.content),
+                "output_size": len(body),
+                "format": "markdown",
+                "local_model_caps": local_model,
+                "extract_provider": page.provider,
+                "published_date": page.published_date,
+                "notes": notes,
+            },
+        )
 
     def _sync_fetch(
         self,
