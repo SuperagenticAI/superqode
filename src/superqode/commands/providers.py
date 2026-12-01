@@ -437,21 +437,25 @@ def test_provider(provider_id: str, model: Optional[str]):
         console.print(f"[red]Error: Provider '{provider_id}' not found[/red]")
         return
 
-    # Check if configured
-    is_configured = False
-    for env_var in provider_def.env_vars:
-        if os.environ.get(env_var):
-            is_configured = True
-            break
+    # Check if configured (env var or local auth storage)
+    from superqode.providers.credentials import provider_api_key
+
+    is_configured = bool(provider_api_key(provider_def)) or not provider_def.env_vars
 
     if not is_configured and provider_def.env_vars:
         console.print(f"[red]Error: Provider '{provider_id}' is not configured[/red]")
         console.print(f"\nSet one of: {', '.join(provider_def.env_vars)}")
+        console.print(f"Or run: superqode auth login {provider_id}")
         console.print(f"Get your API key at: {provider_def.docs_url}")
         return
 
     current_models = list(get_models_for_provider(provider_id))
-    test_model = model or (current_models[0] if current_models else None)
+    example_models = list(provider_def.example_models or [])
+    test_model = (
+        model
+        or (current_models[0] if current_models else None)
+        or (example_models[0] if example_models else None)
+    )
 
     if not test_model:
         console.print("[red]Error: No model specified and no example models available[/red]")

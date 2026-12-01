@@ -117,6 +117,8 @@ superqode harness init my-coder -t qwen-coding
 | `pipy` | Event-first loop, parallel tools, session tree, pure host permissions |
 | `benchmark-coding` | Autonomous headless benchmark work in an external sandbox |
 | `qwen-coding` | Qwen Coder (low temperature, native tools, long agentic sessions) |
+| `qwen4-coding` | Qwen4-Max via Alibaba Cloud Model Studio (1M context, parallel native tools) |
+| `alibaba-token-plan-coding` | Alibaba Cloud Token Plan interactive coding harness (`sk-sp-`, `qwen4-max`, 1M context) |
 | `glm-coding` | GLM 4.x/5.x (strong agentic coder, native tools) |
 | `glm52-coding` | GLM-5.2 via Z.AI general API (long horizon, native tools) |
 | `kimi-coding` | Current stable Kimi-family coding route |

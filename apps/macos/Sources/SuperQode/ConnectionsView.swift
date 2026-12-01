@@ -174,10 +174,14 @@ struct ProviderConnectionView: View {
 
   private func openModelStudioIfRequested() {
     guard let target = autoOpenTarget, !openedStudio, choice == nil else { return }
-    if target == "alibaba-token-plan", let plan = tokenPlanChoice {
-      openedStudio = true
-      chooseRoute("alibaba-token-plan")
-      choice = plan
+    if target == "alibaba-token-plan" {
+      if let plan = tokenPlanChoice {
+        openedStudio = true
+        chooseRoute("alibaba-token-plan")
+        choice = plan
+      } else if !app.providers.isEmpty {
+        openedStudio = true
+      }
       return
     }
     if let featured = studioChoice, let route = featured.routes.first {
@@ -386,7 +390,15 @@ struct ProviderConnectionView: View {
         if !message.isEmpty {
           Text(message).font(.callout).foregroundStyle(.orange).textSelection(.enabled)
         } else if !canConnect && !working {
-          Text(modelID.isEmpty ? "Select a model on the left." : (needsRegionEndpoint && regionEndpoint.isEmpty) ? "Paste the Model Studio endpoint." : "Enter an API key to continue.")
+          Text(
+            modelID.isEmpty ? "Select a model on the left."
+              : requiresPlan(modelID, for: route) ? "Use qwen4-max instead of the retired preview model."
+              : keyMismatch ? (route == "alibaba-token-plan"
+                ? "Token Plan keys start with sk-sp-."
+                : "An sk-sp- key belongs on Token Plan, not pay-as-you-go.")
+              : (needsRegionEndpoint && regionEndpoint.isEmpty) ? "Paste the Model Studio endpoint."
+              : "Enter an API key to continue."
+          )
             .font(.caption).foregroundStyle(.secondary)
         }
         Spacer()
@@ -453,7 +465,7 @@ struct ProviderConnectionView: View {
         TextField("Model ID", text: $selectedModel).textFieldStyle(.roundedBorder).disabled(working)
           .accessibilityLabel("Model ID")
         if requiresPlan(modelID, for: route) {
-          Text("Choose a model available through the Model Studio API. qwen4-max-preview is Token Plan only.")
+          Text("Choose a model available through the Model Studio API. Use qwen4-max instead of the retired preview ID.")
             .font(.caption).foregroundStyle(.secondary)
         }
         if keyMismatch {
@@ -747,7 +759,11 @@ struct ProviderConnectionView: View {
           : app.harness == "codegem"
           ? " Using CodeGem (optimized for Gemini & Gemma)." : ""
         if stayed {
-          app.notice = "Connected \(provider)/\(model). Factory Studio can use it." + thinking
+          if provider == "alibaba-token-plan" {
+            app.notice = "Connected \(provider)/\(model) for interactive coding. Factory Studio autonomous trials require a metered Model Studio key (qwen-intl or qwen-cn)." + thinking
+          } else {
+            app.notice = "Connected \(provider)/\(model). Factory Studio can use it." + thinking
+          }
         } else {
           app.notice = app.projectID.isEmpty
             ? "Provider selected. Open a project, then use Test model." + thinking

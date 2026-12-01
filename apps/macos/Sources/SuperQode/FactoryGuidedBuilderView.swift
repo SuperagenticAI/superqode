@@ -237,7 +237,7 @@ struct FactoryGuidedBuilderView: View {
     }
   }
   @ViewBuilder private var connectionCards: some View {
-    connection("Cloud API key", detail: "Google Gemini, Claude, OpenAI, xAI, DeepSeek, Token Plans, and 40+ providers.", symbol: "cloud", source: "source:key")
+    connection("Cloud API key", detail: "Alibaba Model Studio, Google Gemini, Claude, OpenAI, xAI, DeepSeek, and 40+ providers.", symbol: "cloud", source: "source:key")
     connection("Local model (optional)", detail: "Ollama, LM Studio, or Apple Silicon on this Mac.", symbol: "desktopcomputer", source: "source:local")
   }
   private func bindModelToFactory(provider: String, model: String, harness: String) {

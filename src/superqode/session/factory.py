@@ -103,8 +103,18 @@ def classify_model_ref(model_ref: str) -> dict[str, Any]:
         "gemini",
         "openrouter",
         "huggingface",
+        "qwen-intl",
+        "qwen-cn",
+        "alibaba",
+        "deepseek",
+        "zhipu",
+        "zai",
+        "moonshot",
+        "minimax",
     }:
         tags.extend(["BYOK", "CLOUD"])
+    elif provider_lower in {"alibaba-token-plan", "minimax-token-plan"}:
+        tags.extend(["SUBSCRIPTION", "CLOUD"])
     elif provider_lower in {"codex", "claude", "gemini-cli", "acp"}:
         tags.extend(["RUNTIME", "CLOUD_OR_LOCAL"])
     else:

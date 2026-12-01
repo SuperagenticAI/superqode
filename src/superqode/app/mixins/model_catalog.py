@@ -1560,9 +1560,10 @@ class ModelCatalogMixin:
                 self._show_connect_picker(log)
                 return
 
+        from superqode.providers.credentials import provider_api_key
         from superqode.providers.registry import ProviderCategory
-        from superqode.providers.dynamic import resolve_provider_def
-        from superqode.providers.model_studio import METERED_PROVIDERS
+        from superqode.providers.dynamic import resolve_base_url, resolve_provider_def
+        from superqode.providers.model_studio import STUDIO_PROVIDERS, TOKEN_PLAN_PROVIDER
         from superqode.providers.models import (
             get_models_for_provider,
             get_data_source,
@@ -1590,25 +1591,14 @@ class ModelCatalogMixin:
         t.append(f"\n  ◈ ", style=f"bold {THEME['purple']}")
         t.append(f"{provider_def.name} Models\n", style=f"bold {THEME['text']}")
 
-        # Check configuration status
-        configured = False
-        missing_keys = []
-        if provider_def.env_vars:
-            for env_var in provider_def.env_vars:
-                if os.environ.get(env_var):
-                    configured = True
-                    break
-                else:
-                    missing_keys.append(env_var)
-        else:
-            configured = True  # No API key needed
+        # Check configuration status (env var or ~/.superqode/auth.json)
+        configured = bool(provider_api_key(provider_def)) or not provider_def.env_vars
 
         if not configured:
             t.append(f"\n  ⚠️  ", style=THEME["warning"])
             t.append("API Key Required\n", style=f"bold {THEME['warning']}")
             t.append(
-                "    'Free' below means $0 per token — the provider still requires\n"
-                "    an account + API key. SuperQode never stores keys.\n",
+                "    Set an environment variable or save a local credential via `superqode auth login`.\n",
                 style=THEME["muted"],
             )
             t.append(f"    Set: ", style=THEME["muted"])
@@ -1616,8 +1606,10 @@ class ModelCatalogMixin:
                 f"export {'='.join(provider_def.env_vars[:1])}='your-api-key'\n",
                 style=THEME["cyan"],
             )
+            t.append(f"    Or:  ", style=THEME["muted"])
+            t.append(f"superqode auth login {provider_id}\n", style=THEME["cyan"])
             if len(provider_def.env_vars) > 1:
-                t.append(f"    Or: ", style=THEME["muted"])
+                t.append(f"    Alt: ", style=THEME["muted"])
                 t.append(
                     f"export {'='.join(provider_def.env_vars[1:2])}='your-api-key'\n",
                     style=THEME["cyan"],
@@ -1643,12 +1635,20 @@ class ModelCatalogMixin:
             self.run_worker(self._show_local_provider_models(provider_id, log))
             return
 
-        model_studio = provider_id in METERED_PROVIDERS
-        source = "Model Studio examples" if model_studio else get_data_source()
+        model_studio = provider_id in STUDIO_PROVIDERS
+        source = (
+            "Alibaba Token Plan examples"
+            if provider_id == TOKEN_PLAN_PROVIDER
+            else ("Model Studio examples" if model_studio else get_data_source())
+        )
         t.append(f"  📊 Source: {source}\n", style=THEME["dim"])
         if model_studio:
+            active_endpoint = resolve_base_url(provider_def)
+            if active_endpoint:
+                t.append(f"  🌐 Endpoint: {active_endpoint}\n", style=THEME["dim"])
             t.append(
-                f"  Check your workspace: :models provider {provider_id} live\n", style=THEME["dim"]
+                f"  Check your live models: :models provider {provider_id} live\n",
+                style=THEME["dim"],
             )
         t.append(
             "  Labels: 🔧 tools  👁️ vision  🧠 reasoning  💻 coding  ctx=context  price=$/1M\n\n",
@@ -2080,20 +2080,36 @@ class ModelCatalogMixin:
                     pass
 
             if not model_list:
+                _LATEST_MARKERS = (
+                    "qwen4",
+                    "3.8",
+                    "3.7",
+                    "5.4",
+                    "5.3",
+                    "4.7",
+                    "5.2",
+                    "5.1",
+                    "3.2",
+                    "3.3",
+                    "k2",
+                    "k3",
+                    "6.5",
+                    "v4",
+                )
+
                 # Sort example models to show latest first
                 def sort_example_models(model_id: str) -> int:
                     """Sort example models - latest first."""
                     model_lower = model_id.lower()
                     # Latest models get higher priority (lower number)
-                    if any(
-                        x in model_lower
-                        for x in ["5.4", "4.7", "5.2", "5.1", "3.2", "3.3", "k2", "6.5"]
-                    ):
+                    if "qwen4" in model_lower:
                         return 0
-                    elif any(x in model_lower for x in ["4.5", "4-plus", "4-air", "2.5"]):
+                    if any(x in model_lower for x in _LATEST_MARKERS):
                         return 1
-                    else:
+                    elif any(x in model_lower for x in ["4.5", "4-plus", "4-air", "2.5"]):
                         return 2
+                    else:
+                        return 3
 
                 sorted_models = sorted(provider_def.example_models, key=sort_example_models)
 
@@ -2107,10 +2123,7 @@ class ModelCatalogMixin:
                             style=self._picker_link_style(f"bold {THEME['success']}", idx),
                         )
                         # Highlight latest models
-                        is_latest = any(
-                            x in model.lower()
-                            for x in ["5.4", "4.7", "5.2", "5.1", "3.2", "3.3", "k2", "6.5"]
-                        )
+                        is_latest = any(x in model.lower() for x in _LATEST_MARKERS)
                         name_style = (
                             f"bold {THEME['success']}" if is_latest else f"bold {THEME['success']}"
                         )
@@ -2122,10 +2135,7 @@ class ModelCatalogMixin:
                             style=self._picker_link_style(THEME["dim"], idx),
                         )
                         # Highlight latest models
-                        is_latest = any(
-                            x in model.lower()
-                            for x in ["5.4", "4.7", "5.2", "5.1", "3.2", "3.3", "k2", "6.5"]
-                        )
+                        is_latest = any(x in model.lower() for x in _LATEST_MARKERS)
                         name_style = f"bold {THEME['success']}" if is_latest else THEME["text"]
                         t.append(f"{model}\n", style=name_style)
                     model_list.append(model)
@@ -2199,7 +2209,7 @@ class ModelCatalogMixin:
         """Show interactive model picker widget with keyboard navigation."""
         from superqode.providers.dynamic import resolve_provider_def
         from superqode.providers.models import get_models_for_provider
-        from superqode.providers.model_studio import METERED_PROVIDERS
+        from superqode.providers.model_studio import STUDIO_PROVIDERS
         from superqode.widgets.model_picker import ModelPickerWidget, ModelOption
 
         provider_def = resolve_provider_def(provider_id)
@@ -2208,7 +2218,7 @@ class ModelCatalogMixin:
             return
 
         # Get models
-        db_models = {} if provider_id in METERED_PROVIDERS else get_models_for_provider(provider_id)
+        db_models = {} if provider_id in STUDIO_PROVIDERS else get_models_for_provider(provider_id)
 
         if not db_models:
             # Fall back to numbered list

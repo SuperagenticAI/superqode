@@ -2156,6 +2156,7 @@ def estimate_session_cost(
 # Moonshot's models.dev id is moonshotai; the registry id is moonshot.
 _CATALOG_SOURCE_IDS = {
     "alibaba": ("alibaba",),
+    "alibaba-token-plan": ("alibaba",),
     "qwen-intl": ("alibaba",),
     "qwen-cn": ("alibaba-cn",),
     "moonshot": ("moonshotai",),

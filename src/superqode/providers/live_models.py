@@ -31,7 +31,7 @@ from .model_studio import (
     validate_token_plan_route,
     workspace_catalog_url,
 )
-from .models import ModelCapability, ModelInfo
+from .models import ModelCapability, ModelInfo, get_model_info
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +151,7 @@ def _model_studio_info(provider: str, model_id: str, row: dict | None = None) ->
         return value if type(value) is int and value > 0 else 0
 
     context = token_limit("context_window")
+    max_output = token_limit("max_output_tokens")
     capabilities = []
     if "function-calling" in features:
         capabilities.append(ModelCapability.TOOLS)
@@ -161,12 +162,21 @@ def _model_studio_info(provider: str, model_id: str, row: dict | None = None) ->
     if context > 100_000:
         capabilities.append(ModelCapability.LONG_CONTEXT)
     name = row.get("name")
+    if context == 0 or max_output == 0:
+        catalog_info = get_model_info(provider, model_id)
+        if catalog_info is not None:
+            if context == 0 and catalog_info.context_window:
+                context = catalog_info.context_window
+            if max_output == 0 and catalog_info.max_output:
+                max_output = catalog_info.max_output
+            if not (isinstance(name, str) and name) and catalog_info.name:
+                name = catalog_info.name
     return ModelInfo(
         id=model_id,
         name=name if isinstance(name, str) and name else model_id,
         provider=provider,
         context_window=context,
-        max_output=token_limit("max_output_tokens"),
+        max_output=max_output,
         capabilities=capabilities,
         pricing_known=False,  # Pricing varies by workspace region and usage tier.
     )

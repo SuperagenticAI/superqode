@@ -560,7 +560,10 @@ superqode connect local mlx mlx-community/Qwen2.5-Coder-3B-4bit
 |----------|------------------|
 | `deepseek` | `DEEPSEEK_API_KEY` |
 | `zhipu` | `ZHIPU_API_KEY` |
-| `alibaba` | `ALIBABA_API_KEY` |
+| `alibaba` | `DASHSCOPE_API_KEY` / `QWEN_API_KEY` |
+| `qwen-intl` | `QWEN_INTL_API_KEY` (+ `QWEN_INTL_API_BASE`) |
+| `qwen-cn` | `QWEN_CN_API_KEY` (+ `QWEN_CN_API_BASE`) |
+| `alibaba-token-plan` | `ALIBABA_TOKEN_PLAN_API_KEY` (`sk-sp-`, + `ALIBABA_TOKEN_PLAN_API_BASE`) |
 
 ### Model Hosts
 

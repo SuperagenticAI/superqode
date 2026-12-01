@@ -74,6 +74,18 @@ def inspect_models(
             )
             return row
         definition = resolve_provider_def(provider) if provider else None
+        if provider == "alibaba-token-plan":
+            row.update(
+                state="unsupported",
+                eligible=False,
+                next_step="choose-model",
+                message=(
+                    "Alibaba Token Plan is for interactive coding sessions only. "
+                    "For autonomous Factory Studio runs, connect a metered Alibaba Model Studio key "
+                    "(qwen-intl or qwen-cn) or another cloud/local model."
+                ),
+            )
+            return row
         if not provider or not model or not definition or definition.harness_only:
             row.update(
                 state="unsupported",

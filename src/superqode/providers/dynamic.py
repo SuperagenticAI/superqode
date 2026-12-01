@@ -111,11 +111,19 @@ def provider_api_key(provider_def: ProviderDef) -> Optional[str]:
 
 
 def resolve_base_url(provider_def: ProviderDef) -> Optional[str]:
-    """Effective base URL: env override, then the def's default."""
+    """Effective base URL: env override, then saved local auth endpoint, then the def's default."""
     if provider_def.base_url_env:
         override = os.environ.get(provider_def.base_url_env)
         if override:
             return override
+    try:
+        from superqode.auth import ApiAuth, get as get_local_auth
+
+        local_auth = get_local_auth(provider_def.id)
+        if isinstance(local_auth, ApiAuth) and local_auth.base_url:
+            return local_auth.base_url
+    except Exception:
+        pass
     return provider_def.default_base_url
 
 

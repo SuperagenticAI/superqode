@@ -239,10 +239,15 @@ def connect_setup(provider, json_output):
         )
         examples = [m.id for m in catalog_models]
 
+    from superqode.providers.credentials import provider_api_key
+    from superqode.providers.dynamic import resolve_base_url
+
     is_local = pdef.category == ProviderCategory.LOCAL
     connect_kind = "local" if is_local else "byok"
     missing_env = [e for e in (pdef.env_vars or []) if not os.environ.get(e)]
-    configured = bool(pdef.env_vars) and not missing_env
+    has_key = bool(provider_api_key(pdef))
+    configured = (bool(pdef.env_vars) and has_key) or is_local
+    effective_base_url = resolve_base_url(pdef)
 
     if json_output:
         click.echo(
@@ -260,6 +265,7 @@ def connect_setup(provider, json_output):
                     "env_configured": configured,
                     "base_url_env": pdef.base_url_env,
                     "default_base_url": pdef.default_base_url,
+                    "resolved_base_url": effective_base_url,
                     "docs_url": pdef.docs_url,
                     "example_models": examples,
                     "connect_command": f"superqode connect {connect_kind} {pdef.id} <model>",
@@ -278,16 +284,24 @@ def connect_setup(provider, json_output):
         for env in pdef.env_vars:
             present = "✓" if os.environ.get(env) else " "
             click.echo(f"  [{present}] export {env}=...")
+        if has_key and missing_env:
+            click.echo("  [✓] saved in ~/.superqode/auth.json")
     elif is_local:
         click.echo("\nAPI key:   none required (local server)")
     if pdef.base_url_env:
-        click.echo(f"\nBase URL:  export {pdef.base_url_env}={pdef.default_base_url or '<url>'}")
+        click.echo(f"\nBase URL:  export {pdef.base_url_env}={effective_base_url or '<url>'}")
         if pdef.default_base_url:
             click.echo(f"           (defaults to {pdef.default_base_url})")
         if pdef.id in {"qwen-intl", "qwen-cn"}:
             from superqode.providers.model_studio import WORKSPACE_URL_HINT
 
             click.echo(f"           {WORKSPACE_URL_HINT}")
+        elif pdef.id == "alibaba-token-plan":
+            from superqode.providers.model_studio import TOKEN_PLAN_REGIONS
+
+            click.echo("           Regions (sk-sp- key required, interactive coding only):")
+            for code, label, url in TOKEN_PLAN_REGIONS:
+                click.echo(f"             - {label} ({code}): {url}")
     if pdef.docs_url:
         click.echo(f"\nDocs:      {pdef.docs_url}")
     if examples:
@@ -295,11 +309,14 @@ def connect_setup(provider, json_output):
         for m in examples[:5]:
             click.echo(f"  - {m}")
     click.echo("\nNext:")
-    click.echo(f"  superqode models --provider {pdef.id}        # browse this provider's models")
+    live_flag = " --live" if pdef.id in {"qwen-intl", "qwen-cn", "alibaba-token-plan"} else ""
+    click.echo(
+        f"  superqode models --provider {pdef.id}{live_flag}        # browse this provider's models"
+    )
     model_hint = examples[0] if examples else "<model>"
     click.echo(f"  superqode connect {connect_kind} {pdef.id} {model_hint}")
-    if missing_env:
+    if not configured and pdef.env_vars:
         click.echo(
-            f"\n⚠  Set {' or '.join(missing_env)} before connecting "
-            "(SuperQode reads keys from the environment; it never stores them)."
+            f"\n⚠  Set {' or '.join(pdef.env_vars)}, or run "
+            f"`superqode auth login {pdef.id}` before connecting."
         )

@@ -16,6 +16,11 @@ from .templates import BUILTIN_TEMPLATES, get_harness_template
 # Model-family starters surfaced by the wizard, in the order shown.
 WIZARD_STARTERS: tuple[tuple[str, str], ...] = (
     ("coding", "Model-agnostic harness (recommended: choose your own model and pack)"),
+    ("qwen4-coding", "Qwen4-Max via Alibaba Cloud Model Studio (1M context, parallel tools)"),
+    (
+        "alibaba-token-plan-coding",
+        "Alibaba Token Plan (interactive Qwen4-Max & frontier Chinese models, sk-sp-)",
+    ),
     ("kimi-coding", "Kimi family (maintained stable release, long-context coding)"),
     ("qwen-coding", "Qwen Coder (local, native tools, low temperature)"),
     ("glm-coding", "GLM 4.x/5.x (strong agentic coder, native tools)"),

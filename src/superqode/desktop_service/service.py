@@ -943,6 +943,7 @@ class DesktopService:
                         params.get("_desktop_route") or params["_desktop_connection"],
                         params["provider"],
                         self.credentials,
+                        endpoints=self._model_studio_endpoints(),
                     )
                     secrets = tuple(
                         sorted(set(secrets) | set(credential_env.values()), key=len, reverse=True)
@@ -1096,7 +1097,17 @@ class DesktopService:
                     name
                     for provider in providers
                     if (definition := resolve_provider_def(provider)) is not None
-                    for name in (*definition.env_vars, *definition.optional_env)
+                    for name in (
+                        *definition.env_vars,
+                        *definition.optional_env,
+                        *((definition.base_url_env,) if definition.base_url_env else ()),
+                    )
+                }
+                base_url_vars = {
+                    definition.base_url_env
+                    for provider in providers
+                    if (definition := resolve_provider_def(provider)) is not None
+                    and definition.base_url_env
                 }
                 if kind != "check":
                     from .web_search import key_env_names
@@ -1130,8 +1141,12 @@ class DesktopService:
                 from superqode.tools.env_policy import is_secret_name
                 from .app_setup import engine_pythonpath
 
-                key_vars = set(credential_env) | {
-                    name for name in inherited if is_secret_name(name) and name != "SSH_AUTH_SOCK"
+                key_vars = (set(credential_env) - base_url_vars) | {
+                    name
+                    for name in inherited
+                    if is_secret_name(name)
+                    and name != "SSH_AUTH_SOCK"
+                    and name not in base_url_vars
                 }
                 secrets = tuple(
                     sorted(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -221,9 +222,24 @@ class RLMHarnessProtocolAdapter:
         # execution policy are both in scope. Falling back to the raw runtime
         # config keeps direct adapter use working.
         sandbox = RLMSandboxConfig.from_config(request.metadata.get("rlm_sandbox") or limits)
+        raw_thinking = (
+            str(
+                request.metadata.get("reasoning_effort")
+                or os.environ.get("SUPERQODE_REASONING_EFFORT")
+                or "off"
+            )
+            .strip()
+            .lower()
+        )
+        thinking_level = (
+            raw_thinking
+            if raw_thinking in {"off", "minimal", "low", "medium", "high", "xhigh"}
+            else ("xhigh" if raw_thinking == "max" else "off")
+        )
         options = RLMCodingSessionOptions(
             cwd=working_directory,
             model=resolve_model(request.model or "", provider=request.provider or ""),
+            thinking_level=thinking_level,
             tool_names=RLMProfile.from_config(limits).tools,
             max_depth=int(limits.get("max_depth", 3)),
             max_children=int(limits.get("max_children", 8)),

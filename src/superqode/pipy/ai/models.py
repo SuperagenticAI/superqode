@@ -11,7 +11,19 @@ from ..stream import Model
 
 #: Provider ids whose models accept a reasoning or thinking level. Used only to
 #: decide whether to send the parameter, never to decide what to send.
-_REASONING_PROVIDERS = frozenset({"anthropic", "openai", "google", "xai", "deepseek"})
+_REASONING_PROVIDERS = frozenset(
+    {
+        "anthropic",
+        "openai",
+        "google",
+        "xai",
+        "deepseek",
+        "alibaba",
+        "alibaba-token-plan",
+        "qwen-intl",
+        "qwen-cn",
+    }
+)
 
 #: Which wire API a provider speaks, for the ``api`` field pi records on every
 #: assistant message.
@@ -21,6 +33,10 @@ _PROVIDER_APIS: dict[str, str] = {
     "google": "google-generative-ai",
     "ollama": "openai-completions",
     "openrouter": "openai-completions",
+    "alibaba": "openai-completions",
+    "alibaba-token-plan": "openai-completions",
+    "qwen-intl": "openai-completions",
+    "qwen-cn": "openai-completions",
 }
 
 

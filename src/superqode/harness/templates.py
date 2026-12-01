@@ -961,6 +961,47 @@ def qwen_coding_template() -> HarnessSpec:
     )
 
 
+def qwen4_coding_template() -> HarnessSpec:
+    """Qwen4-Max coding harness via Alibaba Cloud Model Studio."""
+    from .model_routes import model_policy_for_route
+
+    base = coding_template(name="qwen4-coding")
+    return HarnessSpec(
+        **{
+            **base.__dict__,
+            "description": (
+                "Qwen4-Max 1M-context coding harness via Alibaba Cloud Model Studio "
+                "(parallel native tools, adaptive reasoning, explicit prompt cache)."
+            ),
+            "model_policy": model_policy_for_route("qwen4", profile="qwen4-coding"),
+            "metadata": {"template": "qwen4-coding", "model_route": "qwen4"},
+        }
+    )
+
+
+def alibaba_token_plan_coding_template() -> HarnessSpec:
+    """Interactive coding harness via Alibaba Cloud Model Studio Token Plan."""
+    from .model_routes import model_policy_for_route
+
+    base = coding_template(name="alibaba-token-plan-coding")
+    return HarnessSpec(
+        **{
+            **base.__dict__,
+            "description": (
+                "Interactive Qwen4-Max coding harness via Alibaba Cloud Token Plan "
+                "(sk-sp- key, 1M context, Singapore or Beijing region)."
+            ),
+            "model_policy": model_policy_for_route(
+                "alibaba-token-plan", profile="alibaba-token-plan-coding"
+            ),
+            "metadata": {
+                "template": "alibaba-token-plan-coding",
+                "model_route": "alibaba-token-plan",
+            },
+        }
+    )
+
+
 def glm_coding_template() -> HarnessSpec:
     """GLM optimized coding harness starting point."""
     base = coding_template(name="glm-coding")
@@ -1175,6 +1216,10 @@ BUILTIN_TEMPLATES = {
     "ds4-fast-local": ds4_fast_local_template,
     "ds4-fast_local": ds4_fast_local_template,
     "qwen-coding": qwen_coding_template,
+    "qwen4-coding": qwen4_coding_template,
+    "qwen4_coding": qwen4_coding_template,
+    "alibaba-token-plan-coding": alibaba_token_plan_coding_template,
+    "alibaba_token_plan_coding": alibaba_token_plan_coding_template,
     "glm-coding": glm_coding_template,
     "glm52-coding": glm52_coding_template,
     "glm52_coding": glm52_coding_template,

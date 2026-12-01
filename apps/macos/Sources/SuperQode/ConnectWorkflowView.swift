@@ -921,7 +921,7 @@ struct ConnectionView: View {
     case "local": push("source:local")
     case "byok":
       if string(row, "id") == "plan-alibaba-models"
-        || string(row, "byok_provider") == "alibaba-token-plan"
+        || string(row, "provider") == "alibaba-token-plan"
       {
         push("source:token-plan")
       } else {

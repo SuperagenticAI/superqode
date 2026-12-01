@@ -241,7 +241,7 @@ def thinking_options(model: str, level: str | None) -> dict:
             return {"enable_thinking": False}
         aliases = (
             {"low": "high", "medium": "high", "xhigh": "max"}
-            if model == "deepseek-v4-pro"
+            if model.startswith("deepseek-v4-pro")
             else {"medium": "high", "xhigh": "high"}
         )
         return {"enable_thinking": True, "reasoning_effort": aliases.get(level, level)}
@@ -290,7 +290,7 @@ def mark_explicit_cache(messages: list) -> bool:
             ]
         else:
             blocks = [dict(part) if isinstance(part, dict) else part for part in content]
-            for part in blocks:
+            for part in reversed(blocks):
                 if isinstance(part, dict) and part.get("type") == "text":
                     part["prompt_cache_breakpoint"] = {"mode": "explicit"}
                     break
@@ -332,8 +332,8 @@ def explain_failure(provider: str, error_text: str, key: str, base_url: str) -> 
     if provider == TOKEN_PLAN_PROVIDER or plan_host or kind == "plan":
         return (
             "This key and endpoint are not a Token Plan pair. "
-            "Token Plan needs an sk-sp- key and "
-            "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1. "
+            "Token Plan needs an sk-sp- key with either "
+            f"{TOKEN_PLAN_BASE} (Singapore) or {TOKEN_PLAN_CN_BASE} (Beijing). "
             "A pay-as-you-go key uses the Model Studio endpoint for the region that issued it. "
             "Coding Plan uses a different host and does not include qwen4-max."
         )

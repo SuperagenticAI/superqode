@@ -430,15 +430,18 @@ class GatewayStream:
             self.last_request_payload = measure_request_payload(
                 messages, _tool_definitions(context.tools)
             )
-            stream = self._resolve_gateway().stream_completion(
-                messages=messages,
-                model=model.id,
-                provider=model.provider or None,
-                temperature=options.temperature,
-                max_tokens=options.max_tokens,
-                tools=_tool_definitions(context.tools) or None,
-                tool_choice="auto" if context.tools else None,
-            )
+            stream_kwargs: dict[str, Any] = {
+                "messages": messages,
+                "model": model.id,
+                "provider": model.provider or None,
+                "temperature": options.temperature,
+                "max_tokens": options.max_tokens,
+                "tools": _tool_definitions(context.tools) or None,
+                "tool_choice": "auto" if context.tools else None,
+            }
+            if options.reasoning:
+                stream_kwargs["reasoning_effort"] = options.reasoning
+            stream = self._resolve_gateway().stream_completion(**stream_kwargs)
             async for chunk in _iter_until_abort(stream, options.signal):
                 if is_aborted(options.signal):
                     aborted = snapshot(content, "aborted")

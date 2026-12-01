@@ -660,7 +660,7 @@ def test_model_step_offers_local_key_and_experimental_subscriptions():
     assert [(p.id, p.label) for p in list_connection_profiles(CONNECT_MENU_MODELS)] == [
         ("local", "Local"),
         ("byok", "BYOK (use your own API key)"),
-        ("plan", "Use your subscription — Coming soon"),
+        ("plan", "Use your subscription (Alibaba Token Plan & more)"),
     ]
 
 

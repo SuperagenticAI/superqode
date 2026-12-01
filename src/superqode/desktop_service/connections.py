@@ -200,7 +200,7 @@ def inspect_route(credentials: dict[str, str], params: dict):
         return {
             "ready": False,
             "state": "unsupported",
-            "message": "This model requires Token Plan.",
+            "message": "qwen4-max-preview is unavailable on metered Model Studio. Use qwen4-max instead.",
         }
     if provider == "ollama":
         from superqode.local.inventory import list_ollama_models

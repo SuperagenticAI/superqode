@@ -1279,6 +1279,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       chooseHarness("codegem", restoreRemembered: false)
     } else if !preserveHarness && (
       isManaged || connectionDisconnected || harness.hasPrefix("local-harness:")
+        || (harness == "apple-local" && provider != "apple-foundation")
         || (harness == "codegem" && !supportsCodeGem(provider: provider, model: model))
     ) {
       chooseHarness(

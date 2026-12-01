@@ -107,7 +107,9 @@ def _select_profile(spec: HarnessSpec, *, provider: str | None, model: str | Non
         return "no-tool"
     if _mentions_laguna(haystack):
         return "laguna-coding"
-    if _mentions_ds4(haystack):
+    normalized_provider = (provider or "").strip().lower()
+    is_cloud_studio = normalized_provider in {"qwen-intl", "qwen-cn", "alibaba-token-plan"}
+    if not is_cloud_studio and _mentions_ds4(haystack):
         return "ds4-coding"
     if _mentions_modern_gemma(haystack):
         return "gemma4-coding"
@@ -211,13 +213,22 @@ def _apply_pack(
     if explicit:
         pack = get_pack(explicit)
     else:
+        normalized_provider = (provider or "").strip().lower()
         haystack = " ".join(
             item
             for item in (provider, model, spec.model_policy.primary, *spec.model_policy.fallbacks)
             if item
         )
         if haystack:
-            pack = detect_pack(haystack)
+            detected = detect_pack(haystack)
+            # Cloud Model Studio / Token Plan endpoints serve full-precision frontier
+            # models; skip local quantization packs that disable parallel tools or
+            # downgrade system prompts unless explicitly requested via model_policy.pack.
+            if detected is not None and not (
+                normalized_provider in {"qwen-intl", "qwen-cn", "alibaba-token-plan"}
+                and detected.name in {"ds4", "qwen3", "qwen-coder"}
+            ):
+                pack = detected
     if pack is None or not pack.policy:
         return policy
 

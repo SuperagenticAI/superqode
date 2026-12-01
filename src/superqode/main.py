@@ -1581,7 +1581,9 @@ def doctor(ctx, json_output):
     from superqode.headless import list_sessions
     from superqode.providers.recommendations import provider_doctor_cards, recommend_models
 
-    provider_cards = provider_doctor_cards(["ds4", "ollama", "openai", "anthropic", "google"])
+    provider_cards = provider_doctor_cards(
+        ["ds4", "ollama", "openai", "anthropic", "google", "qwen-intl", "alibaba-token-plan"]
+    )
     ready_providers = [card["provider"] for card in provider_cards if card["configured"]]
     sessions = list_sessions(limit=5)
     from superqode.providers.default_model import configured_target, resolve_default_model

@@ -11,6 +11,7 @@ pulling the whole agent brain in.
 from __future__ import annotations
 
 import json
+import os
 from .execution_contract import execution_contract
 
 from collections.abc import AsyncIterator
@@ -169,9 +170,24 @@ class PiPyHarnessProtocolAdapter:
             def transform(tools):
                 return scoped_pipy_tools(guard_pipy_tools(tools), working_directory)
 
+        raw_thinking = (
+            str(
+                request.metadata.get("reasoning_effort")
+                or os.environ.get("SUPERQODE_REASONING_EFFORT")
+                or "off"
+            )
+            .strip()
+            .lower()
+        )
+        thinking_level = (
+            raw_thinking
+            if raw_thinking in {"off", "minimal", "low", "medium", "high", "xhigh"}
+            else ("xhigh" if raw_thinking == "max" else "off")
+        )
         options = CodingSessionOptions(
             cwd=working_directory,
             model=resolve_model(request.model or "", provider=request.provider or ""),
+            thinking_level=thinking_level,
             tool_names=tuple(request.metadata.get("tools") or DEFAULT_TOOLS),
             tool_transform=transform,
             max_turns=int(request.metadata.get("agent_max_iterations") or 0),

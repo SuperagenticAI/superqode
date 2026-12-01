@@ -483,7 +483,12 @@ def attachment_route(root: Path, entry_id: str):
     }
 
 
-def attachment_environment(route: dict, provider: str, credentials: dict):
+def attachment_environment(
+    route: dict,
+    provider: str,
+    credentials: dict,
+    endpoints: dict[str, str] | None = None,
+):
     from superqode.providers.registry import ProviderTier
     from superqode.providers.harness_catalog import get_entry
     from superqode.providers.credentials import provider_api_key
@@ -503,7 +508,9 @@ def attachment_environment(route: dict, provider: str, credentials: dict):
         raise ValueError("Configure this model provider's API key first")
     environment = {name: key for name in (auth.env_vars or definition.env_vars) if key}
     if auth.base_url_env:
-        endpoint = resolve_base_url(definition) or auth.default_base_url
+        endpoint = (
+            (endpoints or {}).get(provider) or resolve_base_url(definition) or auth.default_base_url
+        )
         if endpoint:
             environment[auth.base_url_env] = endpoint
     return environment

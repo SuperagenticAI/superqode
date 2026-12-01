@@ -341,7 +341,6 @@ def check(request, directory):
 
 _NONINTERACTIVE_JOBS = frozenset(
     {
-        "compaction",
         "evaluation",
         "tuning",
         "optimization",

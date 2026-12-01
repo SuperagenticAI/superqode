@@ -209,6 +209,10 @@ class ConnectionProfile:
     @property
     def setup_guidance(self) -> str:
         """Describe the credential the user needs, independent of the transport."""
+        if self.connector == "byok" and self.auth_mode == "subscription":
+            return (
+                "Use your subscription plan key (for example an sk-sp- key for Alibaba Token Plan)."
+            )
         if self.connector in {"byok", "vendor-key"}:
             return "Use a provider API key."
         if self.menu != CONNECT_MENU_VENDORS:
@@ -505,11 +509,21 @@ _BYOK_KEY_ENVS = (
     "OPENROUTER_API_KEY",
     "XAI_API_KEY",
     "ZAI_API_KEY",
+    "QWEN_INTL_API_KEY",
+    "QWEN_CN_API_KEY",
+    "DASHSCOPE_API_KEY",
+    "QWEN_API_KEY",
+    "ALIBABA_TOKEN_PLAN_API_KEY",
 )
 
 
 def _byok_ready() -> bool:
-    return any(os.environ.get(env) for env in _BYOK_KEY_ENVS)
+    if any(os.environ.get(env) for env in _BYOK_KEY_ENVS):
+        return True
+    return any(
+        _provider_ready(pid)
+        for pid in ("openai", "anthropic", "google", "qwen-intl", "qwen-cn", "alibaba-token-plan")
+    )
 
 
 # --- registry -----------------------------------------------------------------
@@ -757,8 +771,8 @@ _MODEL_PROFILES: List[ConnectionProfile] = [
     ),
     ConnectionProfile(
         id="plan",
-        label="Use your subscription — Coming soon",
-        description="Use subscription models with your selected harness",
+        label="Use your subscription (Alibaba Token Plan & more)",
+        description="Use subscription models (including Alibaba Token Plan) with your selected harness",
         connector="plan-picker",
         runtime="builtin",
         menu=CONNECT_MENU_MODELS,

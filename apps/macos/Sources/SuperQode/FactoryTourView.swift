@@ -142,7 +142,7 @@ struct FactoryTourSheet: View {
       tint: Brand.purple,
       bullets: [
         ("Defined as code", "Your stages, checks, skills, and permissions live in .superqode/factory.yaml so the whole team can review and roll back changes."),
-        ("Isolated & local-first", "Runs on your Mac with any model or agent you already use — Antigravity ACP, Alibaba Token Plan, Codex, Gemini, or local Ollama/MLX."),
+        ("Isolated & local-first", "Runs on your Mac with any model you already use — Alibaba Model Studio, Google Gemini, Claude, OpenAI, or local Ollama/MLX."),
         ("Zero surprise runs", "Drafting, checking, and saving a factory never calls a model or edits your repo until you explicitly start a trial."),
       ],
       callout: "Build → Test → Verify → Improve: start with one small workflow, then layer gates, checks, and self-improvement as trust grows.",

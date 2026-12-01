@@ -4582,22 +4582,25 @@ class ConnectMixin:
             return result
 
         def _build_provider_info(pid, pdef):
+            from superqode.providers.credentials import provider_api_key
+
             configured = False
             missing_keys = []
             if not pdef.env_vars:
                 configured = True
             else:
-                for env_var in pdef.env_vars:
-                    if os.environ.get(env_var):
-                        configured = True
-                        break
-                    else:
-                        missing_keys.append(env_var)
+                configured = bool(provider_api_key(pdef))
+                if not configured:
+                    missing_keys = [
+                        env_var for env_var in pdef.env_vars if not os.environ.get(env_var)
+                    ]
 
             try:
                 # Never spawn a vendor CLI for a row count; it costs seconds.
                 models = get_models_for_provider(pid, probe_cli=False)
-                model_count = len(models)
+                model_count = len(models) or (
+                    len(pdef.example_models) if pdef.example_models else 0
+                )
             except Exception:
                 model_count = len(pdef.example_models) if pdef.example_models else 0
 
@@ -4673,7 +4676,7 @@ class ConnectMixin:
                 row_link = self._picker_link_style(marker_style, idx)
                 t.append("✓ ", style=THEME["success"])
                 t.append(pid, style=self._picker_link_style(marker_style, idx, handle=True))
-                t.append(" " * max(0, 15 - len(pid)), style=row_link)
+                t.append(" " * max(2, 20 - len(pid)), style=row_link)
                 t.append(
                     f"{pdef.name}",
                     style=row_link
@@ -4725,7 +4728,7 @@ class ConnectMixin:
                         pid,
                         style=self._picker_link_style(f"bold {THEME['success']}", idx, handle=True),
                     )
-                    t.append(" " * max(0, 15 - len(pid)), style=row_link)
+                    t.append(" " * max(2, 20 - len(pid)), style=row_link)
                     t.append(f"{pdef.name}", style=row_link)
                     t.append("  ← SELECTED\n", style=row_link)
                     t.append("        free", style=THEME["success"])
@@ -4742,7 +4745,7 @@ class ConnectMixin:
                     t.append(f"{status} ", style=status_style)
                     t.append(pid, style=self._picker_link_style(THEME["link"], idx, handle=True))
                     t.append(
-                        " " * max(0, 15 - len(pid)),
+                        " " * max(2, 20 - len(pid)),
                         style=self._picker_link_style(THEME["link"], idx),
                     )
                     t.append(f"{pdef.name}", style=self._picker_link_style(THEME["muted"], idx))
@@ -4806,7 +4809,7 @@ class ConnectMixin:
                         pid,
                         style=self._picker_link_style(f"bold {THEME['success']}", idx, handle=True),
                     )
-                    t.append(" " * max(0, 15 - len(pid)), style=row_link)
+                    t.append(" " * max(2, 20 - len(pid)), style=row_link)
                     t.append(f"{pdef.name}", style=row_link)
                     t.append("  ← SELECTED\n", style=row_link)
                     details = []
@@ -4821,7 +4824,7 @@ class ConnectMixin:
                     t.append(f"{status} ", style=status_style)
                     t.append(pid, style=self._picker_link_style(THEME["link"], idx, handle=True))
                     t.append(
-                        " " * max(0, 15 - len(pid)),
+                        " " * max(2, 20 - len(pid)),
                         style=self._picker_link_style(THEME["link"], idx),
                     )
                     t.append(f"{pdef.name}", style=self._picker_link_style(THEME["muted"], idx))

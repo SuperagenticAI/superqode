@@ -53,6 +53,28 @@ MODEL_FAMILY_ROUTES: dict[str, ModelFamilyRoute] = {
         reasoning="max",
         config={"parallel_tools": True, "session_history_limit": 40},
     ),
+    "qwen4": ModelFamilyRoute(
+        id="qwen4",
+        provider="qwen-intl",
+        stable="qwen4-max",
+        fast="qwen3.8-flash",
+        description="Alibaba Cloud Model Studio Qwen4-Max 1M-context coding family.",
+        fallbacks=("qwen-intl/qwen3.8-max", "qwen-intl/qwen3.8-flash"),
+        context_window=1_000_000,
+        reasoning="low",
+        config={"parallel_tools": True, "session_history_limit": 40},
+    ),
+    "alibaba-token-plan": ModelFamilyRoute(
+        id="alibaba-token-plan",
+        provider="alibaba-token-plan",
+        stable="qwen4-max",
+        fast="qwen3.8-flash",
+        description="Alibaba Cloud Model Studio Token Plan interactive coding family.",
+        fallbacks=("alibaba-token-plan/qwen3.8-max", "alibaba-token-plan/qwen3.8-flash"),
+        context_window=1_000_000,
+        reasoning="low",
+        config={"parallel_tools": True, "session_history_limit": 40},
+    ),
 }
 
 

@@ -796,8 +796,17 @@ class LiteLLMGateway(GatewayInterface):
             if not {"reasoning_effort", "thinking_budget", "enable_thinking"}.intersection(extra):
                 extra.update(options)
                 request_kwargs["extra_body"] = extra
-        thinking = bool(options.get("enable_thinking", True)) if options else False
-        limit = output_limit(model, thinking, request_kwargs.get("max_tokens"))
+        effective_extra = request_kwargs.get("extra_body") or {}
+        if "enable_thinking" in effective_extra:
+            thinking = bool(effective_extra["enable_thinking"])
+        elif effective_extra.get("reasoning_effort") or effective_extra.get("thinking_budget"):
+            thinking = True
+        else:
+            thinking = bool(options.get("enable_thinking", True)) if options else False
+        requested_max = request_kwargs.get("max_tokens")
+        if requested_max is None:
+            requested_max = request_kwargs.get("max_completion_tokens")
+        limit = output_limit(model, thinking, requested_max)
         if limit is not None:
             request_kwargs.pop("max_tokens", None)
             request_kwargs["max_completion_tokens"] = limit
@@ -1434,6 +1443,17 @@ class LiteLLMGateway(GatewayInterface):
                 provider=provider,
                 model=model,
                 error_type="authentication",
+            ) from e
+
+        permission_denied = getattr(litellm, "PermissionDeniedError", None)
+        if permission_denied is not None and isinstance(e, permission_denied):
+            explained = self._studio_failure(provider, error_msg)
+            raise AuthenticationError(
+                explained or f"Access denied for '{provider}/{model}': {error_msg}",
+                provider=provider,
+                model=model,
+                error_type="permission_denied",
+                status_code=403,
             ) from e
 
         if isinstance(e, litellm.RateLimitError):

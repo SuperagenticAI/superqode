@@ -243,3 +243,114 @@ def test_desktop_service_persists_token_plan_region_endpoint(tmp_path, monkeypat
         )
     finally:
         service.db.close()
+
+
+def test_deepseek_v4_pro_dated_uses_pro_reasoning_effort():
+    assert thinking_options("deepseek-v4-pro-0813", "low") == {
+        "enable_thinking": True,
+        "reasoning_effort": "high",
+    }
+    assert thinking_options("deepseek-v4-pro-0813", "xhigh") == {
+        "enable_thinking": True,
+        "reasoning_effort": "max",
+    }
+
+
+def test_explain_failure_lists_both_token_plan_regions():
+    msg = explain_failure("alibaba-token-plan", "403 Forbidden", "sk-sp-key", TOKEN_PLAN_CN_BASE)
+    assert msg is not None
+    assert TOKEN_PLAN_BASE in msg
+    assert TOKEN_PLAN_CN_BASE in msg
+
+
+def test_explicit_cache_marks_last_text_block_in_multipart_system():
+    messages = [
+        {
+            "role": "system",
+            "content": [
+                {"type": "text", "text": "A" * 2500},
+                {"type": "text", "text": "B" * 2500},
+            ],
+        }
+    ]
+    assert mark_explicit_cache(messages) is True
+    assert "prompt_cache_breakpoint" not in messages[0]["content"][0]
+    assert messages[0]["content"][1]["prompt_cache_breakpoint"] == {"mode": "explicit"}
+
+
+def test_live_token_plan_info_enriches_qwen4_context():
+    from superqode.providers.live_models import _model_studio_info
+
+    info = _model_studio_info("alibaba-token-plan", "qwen4-max")
+    assert info.context_window == 1_000_000
+    assert info.max_output == 131_072
+
+
+def test_pipy_resolves_model_studio_and_token_plan_reasoning():
+    from superqode.pipy.ai.models import resolve_model
+
+    for provider in ("alibaba-token-plan", "qwen-intl", "qwen-cn"):
+        resolved = resolve_model("qwen4-max", provider=provider)
+        assert resolved.supports_reasoning is True
+        assert resolved.context_window == 1_000_000
+        assert resolved.api == "openai-completions"
+
+
+def test_local_auth_base_url_used_by_resolve_base_url(tmp_path, monkeypatch):
+    from superqode.auth import ApiAuth, LocalAuthStorage
+    from superqode.providers.dynamic import resolve_base_url
+    from superqode.providers.registry import PROVIDERS
+
+    monkeypatch.delenv("ALIBABA_TOKEN_PLAN_API_BASE", raising=False)
+    storage = LocalAuthStorage(filepath=tmp_path / "auth.json")
+    storage.set("alibaba-token-plan", ApiAuth(key="sk-sp-demo", base_url=TOKEN_PLAN_CN_BASE))
+    monkeypatch.setattr("superqode.auth.get", storage.get)
+    assert resolve_base_url(PROVIDERS["alibaba-token-plan"]) == TOKEN_PLAN_CN_BASE
+
+
+def test_qwen4_and_token_plan_templates_and_cloud_ds4_policy():
+    from superqode.harness.model_policy import resolve_harness_model_policy
+    from superqode.harness.templates import get_harness_template
+    from superqode.harness.wizard import WizardAnswers, build_wizard_spec
+
+    studio = get_harness_template("qwen4-coding")
+    assert studio.model_policy.primary == "qwen-intl/qwen4-max"
+    assert studio.model_policy.context_window == 1_000_000
+
+    plan = build_wizard_spec(WizardAnswers(name="plan-coder", starter="alibaba-token-plan-coding"))
+    assert plan.model_policy.primary == "alibaba-token-plan/qwen4-max"
+    assert plan.model_policy.context_window == 1_000_000
+
+    coding = get_harness_template("coding")
+    cloud_ds4 = resolve_harness_model_policy(
+        coding, provider="qwen-intl", model="deepseek-v4.1-flash"
+    )
+    assert cloud_ds4.profile == "coding"
+    assert cloud_ds4.parallel_tools is True
+
+
+def test_factory_model_setup_blocks_token_plan_with_clear_guidance(tmp_path):
+    from superqode.factory.model_setup import inspect_models
+
+    result = inspect_models(
+        tmp_path,
+        yaml_text="default_route: best\n",
+        drafting_model="alibaba-token-plan/qwen4-max",
+        allow_cloud=True,
+    )
+    assert result["drafting"]["eligible"] is False
+    assert "interactive coding" in result["drafting"]["message"]
+    assert "qwen-intl" in result["drafting"]["message"]
+
+
+def test_compaction_allowed_on_token_plan_and_base_url_not_stripped():
+    from superqode.desktop_service.worker import _NONINTERACTIVE_JOBS
+    from superqode.desktop_service.environment import job_environment
+
+    assert "compaction" not in _NONINTERACTIVE_JOBS
+    env = job_environment(
+        {"ALIBABA_TOKEN_PLAN_API_BASE": TOKEN_PLAN_CN_BASE, "PATH": "/usr/bin"},
+        {},
+        allowed={"ALIBABA_TOKEN_PLAN_API_KEY", "ALIBABA_TOKEN_PLAN_API_BASE"},
+    )
+    assert env["ALIBABA_TOKEN_PLAN_API_BASE"] == TOKEN_PLAN_CN_BASE
