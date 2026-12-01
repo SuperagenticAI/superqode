@@ -24,6 +24,10 @@ WIZARD_STARTERS: tuple[tuple[str, str], ...] = (
     ("kimi-coding", "Kimi family (maintained stable release, long-context coding)"),
     ("qwen-coding", "Qwen Coder (local, native tools, low temperature)"),
     ("glm-coding", "GLM 4.x/5.x (strong agentic coder, native tools)"),
+    (
+        "glm53-coding",
+        "GLM-5.3 via Z.AI general API (1M context, preserved thinking, Flash fallback)",
+    ),
     ("glm52-coding", "GLM-5.2 via Z.AI general API (long horizon, native tools)"),
     ("minimax-coding", "MiniMax M-series (long context, reasoning/coding)"),
     ("gemma4-coding", "Gemma 4 (local MLX, strict-JSON tool calls)"),

@@ -1021,6 +1021,29 @@ def glm_coding_template() -> HarnessSpec:
     )
 
 
+def glm53_coding_template() -> HarnessSpec:
+    """GLM-5.3 / GLM-5.3-Flash harness for Z.AI's first-party general API."""
+    from .model_routes import model_policy_for_route
+
+    base = coding_template(name="glm53-coding")
+    return HarnessSpec(
+        **{
+            **base.__dict__,
+            "description": (
+                "GLM-5.3 long-horizon coding harness via Z.AI's first-party general API "
+                "(1M context, preserved thinking, tool streaming, GLM-5.3-Flash fallback)."
+            ),
+            "model_policy": model_policy_for_route("glm53", profile="glm53-coding"),
+            "metadata": {
+                "template": "glm53-coding",
+                "model_route": "glm53",
+                "provider": "zai",
+                "api_endpoint": "general",
+            },
+        }
+    )
+
+
 def glm52_coding_template() -> HarnessSpec:
     """GLM-5.2 harness for Z.AI's first-party general API."""
     base = coding_template(name="glm52-coding")
@@ -1221,6 +1244,8 @@ BUILTIN_TEMPLATES = {
     "alibaba-token-plan-coding": alibaba_token_plan_coding_template,
     "alibaba_token_plan_coding": alibaba_token_plan_coding_template,
     "glm-coding": glm_coding_template,
+    "glm53-coding": glm53_coding_template,
+    "glm53_coding": glm53_coding_template,
     "glm52-coding": glm52_coding_template,
     "glm52_coding": glm52_coding_template,
     "minimax-coding": minimax_coding_template,

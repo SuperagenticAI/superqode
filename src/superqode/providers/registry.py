@@ -334,6 +334,7 @@ PROVIDERS: Dict[str, ProviderDef] = {
         docs_url="https://docs.z.ai/guides/overview/quick-start",
         example_models=[
             "glm-5.3",
+            "glm-5.3-flash",
             "glm-5.2",
             "glm-5.1",
             "glm-5-turbo",
@@ -343,8 +344,9 @@ PROVIDERS: Dict[str, ProviderDef] = {
             "glm-4.7-flash",
         ],
         notes=(
-            "First-party Z.AI general API (OpenAI-compatible). This route intentionally "
-            "does not use the restricted GLM Coding Plan endpoint."
+            "First-party Z.AI general API (OpenAI-compatible, api.z.ai or open.bigmodel.cn) with "
+            "GLM-5.3 preserved thinking and tool streaming. Intentionally does not route to "
+            "restricted GLM Coding Plan endpoints without Z.AI approval."
         ),
         dynamic=True,
     ),

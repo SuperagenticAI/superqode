@@ -75,6 +75,18 @@ MODEL_FAMILY_ROUTES: dict[str, ModelFamilyRoute] = {
         reasoning="low",
         config={"parallel_tools": True, "session_history_limit": 40},
     ),
+    "glm53": ModelFamilyRoute(
+        id="glm53",
+        provider="zai",
+        stable="glm-5.3",
+        fast="glm-5.3-flash",
+        description="Z.AI GLM-5.3 1M-context general-API coding family with preserved thinking.",
+        fallbacks=("zai/glm-5.3-flash", "zai/glm-5.2", "zai/glm-5.1"),
+        pack="glm",
+        context_window=1_000_000,
+        reasoning="high",
+        config={"parallel_tools": True, "session_history_limit": 40},
+    ),
 }
 
 

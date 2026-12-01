@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **macOS public beta 0.7.7 (build 75)** bundling Python engine 2.36.5. Reorganized macOS Settings into native grouped tabs (**General**, **Web Search**, **Remote & Pro**), cleaned up Web Search with a segmented default-provider picker, clear Exa / Parallel / DuckDuckGo descriptions and inline per-provider Keychain key controls (removing the unnecessary **Install Exa package** button), and a test-provider selector next to **Test search**.
+- **Deepened first-party Z.AI General API support (`glm-5.3` and `glm-5.3-flash`).** Added `glm-5.3-flash` / `glm-5.3-flashx` catalog entries, `glm53-coding` starter harness template and `glm53` model route, `superqode auth login zai --region intl|cn` (`api.z.ai` vs `open.bigmodel.cn`) with explicit protection against restricted Coding Plan endpoints, GLM-5.3 forced-thinking + preserved thinking (`clear_thinking: false`), PiPy reasoning support for `zai`, and actionable Z.AI authentication/balance error diagnostics.
 
 ### Fixed
 

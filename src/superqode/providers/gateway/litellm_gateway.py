@@ -57,6 +57,12 @@ from ..model_specs import (
     split_provider_model_ref,
 )
 from ..registry import PROVIDERS, ProviderCategory, ProviderDef
+from ..zai import (
+    ZAI_PROVIDER,
+    explain_zai_failure,
+    is_forced_thinking_model,
+    zai_reasoning_options,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -759,6 +765,12 @@ class LiteLLMGateway(GatewayInterface):
             request_kwargs["extra_headers"] = resolved
 
     def _studio_failure(self, provider: str, error_text: str) -> str | None:
+        if provider == ZAI_PROVIDER:
+            definition = PROVIDERS.get(provider)
+            from ..dynamic import resolve_base_url
+
+            base = resolve_base_url(definition) if definition else ""
+            return explain_zai_failure(provider, error_text, base or "")
         if provider not in STUDIO_PROVIDERS:
             return None
         definition = PROVIDERS.get(provider)
@@ -986,11 +998,7 @@ class LiteLLMGateway(GatewayInterface):
             return hf_glm52
 
         if provider == "zai":
-            thinking_type = "disabled" if level == "off" else "enabled"
-            result: Dict[str, Any] = {"extra_body": {"thinking": {"type": thinking_type}}}
-            if (model or "").lower().split("/")[-1] == "glm-5.2":
-                result["reasoning_effort"] = "none" if level == "off" else level
-            return result
+            return zai_reasoning_options(model, level)
 
         if provider == "ollama":
             # Keep the caller's level. LiteLLM turns "off" into think=false and
@@ -1025,6 +1033,27 @@ class LiteLLMGateway(GatewayInterface):
             # o-series/GPT-5 doesn't expose a "max" tier on this field.
             return {"reasoning_effort": "high" if level == "max" else level}
         return {}
+
+    @staticmethod
+    def _apply_zai_request_shaping(
+        provider: str,
+        model: str,
+        request_kwargs: Dict[str, Any],
+    ) -> None:
+        """Enable preserved thinking by default for GLM-5.3 family models on Z.AI."""
+        if provider != ZAI_PROVIDER or not is_forced_thinking_model(model):
+            return
+        extra_body = dict(request_kwargs.get("extra_body") or {})
+        thinking = extra_body.get("thinking")
+        if not isinstance(thinking, dict):
+            extra_body["thinking"] = {"type": "enabled", "clear_thinking": False}
+        else:
+            updated = dict(thinking)
+            if updated.get("type") == "disabled":
+                updated["type"] = "enabled"
+            updated.setdefault("clear_thinking", False)
+            extra_body["thinking"] = updated
+        request_kwargs["extra_body"] = extra_body
 
     @staticmethod
     def _apply_zai_stream_shaping(
@@ -1457,8 +1486,11 @@ class LiteLLMGateway(GatewayInterface):
             ) from e
 
         if isinstance(e, litellm.RateLimitError):
+            explained = self._studio_failure(provider, error_msg)
             quota_code = self._quota_error_code(e)
-            if quota_code:
+            if explained:
+                message = explained
+            elif quota_code:
                 message = (
                     f"API quota blocked '{provider}' ({quota_code}). "
                     f"{self._QUOTA_ERROR_HINTS[quota_code]} Retrying will not restore access."
@@ -2952,6 +2984,7 @@ class LiteLLMGateway(GatewayInterface):
         # Local-model tuning (Ollama num_ctx, keep_alive, tool-temp clamp).
         # Applied after kwargs merge so user overrides via extra kwargs win.
         self._apply_local_request_shaping(provider, model, request_kwargs, bool(tools))
+        self._apply_zai_request_shaping(provider, model, request_kwargs)
         self._apply_kimi_k3_request_shaping(provider, model, request_kwargs)
         apply_gemini_next_request_shaping(provider, model, request_kwargs, reasoning_effort)
         self._apply_openai_responses_shaping(provider, model, request_kwargs)
@@ -3264,6 +3297,7 @@ class LiteLLMGateway(GatewayInterface):
 
         # Local-model tuning. Same rationale as in chat_completion.
         self._apply_local_request_shaping(provider, model, request_kwargs, bool(tools))
+        self._apply_zai_request_shaping(provider, model, request_kwargs)
         self._apply_kimi_k3_request_shaping(provider, model, request_kwargs)
         apply_gemini_next_request_shaping(provider, model, request_kwargs, reasoning_effort)
         self._apply_openai_responses_shaping(provider, model, request_kwargs)

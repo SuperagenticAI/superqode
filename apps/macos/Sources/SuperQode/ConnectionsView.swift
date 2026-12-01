@@ -61,6 +61,7 @@ struct ProviderConnectionView: View {
     "qwen-intl": "Paste the Model Studio API key and the OpenAI-compatible URL from the region you chose.",
     "qwen-cn": "Use a Model Studio API key issued for the China region.",
     "alibaba": "Use a DashScope API key.",
+    "zai": "Use a Z.AI General API key (api.z.ai or open.bigmodel.cn). Supports GLM-5.3 and GLM-5.3-Flash with 1M context and preserved thinking.",
     "xai": "Use an API key from the xAI Console.",
   ]
 

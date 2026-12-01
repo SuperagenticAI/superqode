@@ -142,6 +142,114 @@ def test_connect_zai_cli_routes_to_provider(monkeypatch):
     assert captured == {"provider": "zai", "model": "glm-5.2"}
 
 
+def test_zai_glm53_flash_metadata_and_forced_preserved_thinking():
+    flash = get_model_info("zai", "glm-5.3-flash")
+    assert flash is not None
+    assert flash.context_window == 1_000_000
+    assert flash.max_output == 131_072
+    assert flash.supports_vision is True
+    assert flash.supports_tools is True
+    assert flash.supports_reasoning is True
+    assert flash.input_price == 0.15
+    assert flash.output_price == 0.50
+
+    gateway = LiteLLMGateway()
+    assert gateway._resolve_reasoning_effort("zai", "glm-5.3", "off") == {
+        "extra_body": {"thinking": {"type": "enabled", "clear_thinking": False}},
+        "reasoning_effort": "low",
+    }
+    assert gateway._resolve_reasoning_effort("zai", "glm-5.3-flash", "medium") == {
+        "extra_body": {"thinking": {"type": "enabled", "clear_thinking": False}},
+        "reasoning_effort": "high",
+    }
+    assert gateway._resolve_reasoning_effort("zai", "glm-5.3", "max") == {
+        "extra_body": {"thinking": {"type": "enabled", "clear_thinking": False}},
+        "reasoning_effort": "max",
+    }
+
+    # Even without explicit reasoning_effort, GLM-5.3 gets preserved thinking.
+    req: dict = {}
+    LiteLLMGateway._apply_zai_request_shaping("zai", "glm-5.3-flash", req)
+    assert req["extra_body"] == {"thinking": {"type": "enabled", "clear_thinking": False}}
+
+
+def test_zai_general_endpoint_validation_and_error_guidance():
+    from superqode.providers.zai import (
+        ZAI_CN_BASE,
+        ZAI_INTL_BASE,
+        explain_zai_failure,
+        validate_general_endpoint,
+    )
+
+    assert validate_general_endpoint(ZAI_INTL_BASE) == ZAI_INTL_BASE
+    assert validate_general_endpoint(ZAI_CN_BASE) == ZAI_CN_BASE
+    assert (
+        validate_general_endpoint("https://proxy.corp.example/v4")
+        == "https://proxy.corp.example/v4"
+    )
+
+    with pytest.raises(ValueError, match="restricted"):
+        validate_general_endpoint("https://api.z.ai/api/coding/paas/v4")
+    with pytest.raises(ValueError, match="restricted"):
+        validate_general_endpoint("https://open.bigmodel.cn/api/coding/paas/v4")
+    with pytest.raises(ValueError, match="restricted"):
+        validate_general_endpoint("https://api.z.ai/api/anthropic")
+
+    coding_msg = explain_zai_failure(
+        "zai", "401 Unauthorized", "https://api.z.ai/api/coding/paas/v4"
+    )
+    assert coding_msg is not None and "General API endpoint" in coding_msg
+
+    auth_msg = explain_zai_failure("zai", "401 Invalid API key", ZAI_INTL_BASE)
+    assert auth_msg is not None and "open.bigmodel.cn" in auth_msg
+
+    bal_msg = explain_zai_failure("zai", "Error code 1113: insufficient balance", ZAI_INTL_BASE)
+    assert bal_msg is not None and "/api/paas/v4" in bal_msg
+
+
+def test_zai_auth_login_supports_regions_and_blocks_coding_plan_url(monkeypatch, tmp_path):
+    import superqode.auth as auth_mod
+    from superqode.commands import auth as auth_cmd_mod
+    from superqode.providers.zai import ZAI_CN_BASE
+
+    monkeypatch.setattr(auth_mod, "_storage", None, raising=False)
+    monkeypatch.setattr(
+        auth_mod.LocalAuthStorage, "DEFAULT_PATH", tmp_path / ".superqode" / "auth.json"
+    )
+    answers = iter(["zai-cn-key", "coding-key"])
+    monkeypatch.setattr(auth_cmd_mod.Prompt, "ask", lambda *a, **kw: next(answers))
+    monkeypatch.setattr(auth_cmd_mod.Confirm, "ask", lambda *a, **kw: True)
+    runner = CliRunner()
+
+    ok = runner.invoke(auth_cmd_mod.auth, ["login", "zai", "--region", "cn"])
+    assert ok.exit_code == 0, ok.output
+    stored = auth_mod.get("zai")
+    assert stored is not None
+    assert stored.key == "zai-cn-key"
+    assert stored.base_url == ZAI_CN_BASE
+
+    blocked = runner.invoke(
+        auth_cmd_mod.auth,
+        ["login", "zai", "--endpoint", "https://api.z.ai/api/coding/paas/v4"],
+    )
+    assert "restricted" in blocked.output
+    # Existing valid credential must remain intact.
+    assert auth_mod.get("zai").base_url == ZAI_CN_BASE
+
+
+def test_zai_glm53_template_and_pipy_reasoning():
+    from superqode.harness.templates import get_harness_template
+    from superqode.pipy.ai.models import _PROVIDER_APIS, _REASONING_PROVIDERS
+
+    spec = get_harness_template("glm53-coding")
+    assert spec.model_policy.primary == "zai/glm-5.3"
+    assert "zai/glm-5.3-flash" in spec.model_policy.fallbacks
+    assert spec.model_policy.context_window == 1_000_000
+    assert spec.metadata["api_endpoint"] == "general"
+    assert "zai" in _REASONING_PROVIDERS
+    assert _PROVIDER_APIS["zai"] == "openai-completions"
+
+
 _LIVE_ZAI = os.environ.get("SUPERQODE_LIVE_ZAI") == "1" and bool(os.environ.get("ZAI_API_KEY"))
 
 

@@ -339,7 +339,7 @@ def _check_agent_auth_detailed(agent_id: str, agent_def):
 @click.option(
     "--region",
     default=None,
-    help="Region shortcut for Alibaba Token Plan (ap-southeast-1 or cn-beijing).",
+    help="Region shortcut for Alibaba Token Plan (ap-southeast-1 or cn-beijing) or Z.AI (intl or cn).",
 )
 @click.option(
     "--endpoint",
@@ -476,6 +476,47 @@ def auth_login(provider: str, region: Optional[str], endpoint: Optional[str]):
             except ValueError as exc:
                 console.print(f"[red]{exc}[/red]")
                 return
+    elif provider == "zai":
+        from ..providers.zai import ZAI_REGIONS, validate_general_endpoint
+
+        region_map = {code: url for code, _label, url in ZAI_REGIONS}
+        if endpoint:
+            chosen_url = endpoint.strip()
+        elif region:
+            normalized_region = region.strip().lower()
+            alias_map = {
+                "intl": "intl",
+                "international": "intl",
+                "global": "intl",
+                "z.ai": "intl",
+                "cn": "cn",
+                "china": "cn",
+                "bigmodel": "cn",
+            }
+            region_code = alias_map.get(normalized_region, normalized_region)
+            chosen_url = region_map.get(region_code)
+            if not chosen_url:
+                console.print(
+                    f"[red]Unknown Z.AI region '{region}'. "
+                    "Use intl (api.z.ai) or cn (open.bigmodel.cn).[/red]"
+                )
+                return
+        else:
+            console.print("[bold]Select Z.AI General API region:[/bold]")
+            for idx, (code, label, url) in enumerate(ZAI_REGIONS, start=1):
+                console.print(f"  {idx}. {label} ({code}) — [dim]{url}[/dim]")
+            choice = Prompt.ask("Region (1 or 2, or paste General API URL)", default="1").strip()
+            if choice == "1" or choice.lower() in {"intl", "international", "global", "z.ai"}:
+                chosen_url = ZAI_REGIONS[0][2]
+            elif choice == "2" or choice.lower() in {"cn", "china", "bigmodel"}:
+                chosen_url = ZAI_REGIONS[1][2]
+            else:
+                chosen_url = choice
+        try:
+            saved_endpoint = validate_general_endpoint(chosen_url)
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+            return
     elif endpoint:
         saved_endpoint = endpoint.strip()
 
