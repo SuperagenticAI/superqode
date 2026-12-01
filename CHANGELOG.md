@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.36.5] - 2026-12-01
+
+### Added
+
+- **macOS public beta 0.7.7 (build 75)** bundling Python engine 2.36.5. Settings > Web search adds a test-provider selector next to **Test search** so you can test Parallel, Exa, or DuckDuckGo directly without switching your active default provider.
+
+### Fixed
+
+- Fixed desktop job secret redaction in `desktop_service.service` so non-secret config environment variables (`SUPERQODE_WEB_SEARCH_PROVIDER`, `SUPERQODE_UTILITY_PROVIDER`, `OLLAMA_HOST`, `SUPERQODE_LOCAL_ENDPOINT`, `SUPERQODE_LOCAL_RUNTIME`) are excluded from `SUPERQODE_DESKTOP_KEY_VARS`. Agent runs now preserve `web_search · via Parallel` / `Exa` and URLs/text instead of replacing the provider name with `[REDACTED]`, while `PARALLEL_API_KEY`, `EXA_API_KEY`, and model keys remain redacted.
+- Enforced Parallel's 1,000-character API minimum for `excerpt_settings.max_chars_per_result` and `max_chars_total` in `/v1/search` and `/v1/extract` while continuing to truncate returned excerpts locally to the model's budget (e.g. 450 characters for local models).
+
 ## [2.36.4] - 2026-12-01
 
 ### Added
