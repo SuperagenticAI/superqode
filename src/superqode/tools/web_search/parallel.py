@@ -32,6 +32,7 @@ _MAX_QUERY_CHARS = 200
 _MAX_OBJECTIVE_CHARS = 5000
 _MAX_QUERIES = 5
 _MIN_FETCH_MAX_AGE_SECONDS = 600
+_MIN_EXCERPT_CHARS = 1000
 _BLANK_LINES = re.compile(r"\n{3,}")
 _DEFAULT_TIMEOUT = 30
 _DEEP_TIMEOUT = 45
@@ -136,10 +137,11 @@ class ParallelProvider(SearchProvider):
             if source_policy:
                 advanced["source_policy"] = source_policy
             if options.max_chars_per_result:
-                advanced["excerpt_settings"] = {
-                    "max_chars_per_result": options.max_chars_per_result
-                }
-                body["max_chars_total"] = options.max_chars_per_result * max(1, num_results)
+                api_per_result = max(_MIN_EXCERPT_CHARS, options.max_chars_per_result)
+                advanced["excerpt_settings"] = {"max_chars_per_result": api_per_result}
+                body["max_chars_total"] = max(
+                    _MIN_EXCERPT_CHARS, api_per_result * max(1, num_results)
+                )
             if options.max_age_hours is not None and options.max_age_hours >= 0:
                 advanced["fetch_policy"] = {
                     "max_age_seconds": max(
@@ -219,13 +221,14 @@ class ParallelProvider(SearchProvider):
 
         if not api_key:
             raise SearchProviderError("PARALLEL_API_KEY is not set")
+        api_max_chars = max(_MIN_EXCERPT_CHARS, max_chars)
         advanced: Dict[str, Any] = {
             "full_content": not bool(objective.strip()),
-            "excerpt_settings": {"max_chars_per_result": max_chars},
+            "excerpt_settings": {"max_chars_per_result": api_max_chars},
         }
         body: Dict[str, Any] = {
             "urls": [url],
-            "max_chars_total": max_chars,
+            "max_chars_total": api_max_chars,
             "advanced_settings": advanced,
         }
         if objective.strip():

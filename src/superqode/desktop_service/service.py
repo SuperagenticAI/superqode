@@ -1103,11 +1103,17 @@ class DesktopService:
                         *((definition.base_url_env,) if definition.base_url_env else ()),
                     )
                 }
-                base_url_vars = {
+                non_secret_vars = {
                     definition.base_url_env
                     for provider in providers
                     if (definition := resolve_provider_def(provider)) is not None
                     and definition.base_url_env
+                } | {
+                    "OLLAMA_HOST",
+                    "SUPERQODE_LOCAL_ENDPOINT",
+                    "SUPERQODE_LOCAL_RUNTIME",
+                    "SUPERQODE_UTILITY_PROVIDER",
+                    "SUPERQODE_WEB_SEARCH_PROVIDER",
                 }
                 if kind != "check":
                     from .web_search import key_env_names
@@ -1141,12 +1147,12 @@ class DesktopService:
                 from superqode.tools.env_policy import is_secret_name
                 from .app_setup import engine_pythonpath
 
-                key_vars = (set(credential_env) - base_url_vars) | {
+                key_vars = (set(credential_env) - non_secret_vars) | {
                     name
                     for name in inherited
                     if is_secret_name(name)
                     and name != "SSH_AUTH_SOCK"
-                    and name not in base_url_vars
+                    and name not in non_secret_vars
                 }
                 secrets = tuple(
                     sorted(

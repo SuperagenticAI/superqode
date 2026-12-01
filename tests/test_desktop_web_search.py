@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
+import sys
 
 import pytest
 
-from test_desktop_service import desktop  # noqa: F401  (fixture)
+from test_desktop_service import desktop, wait_job  # noqa: F401  (fixture)
 from superqode.desktop_service import web_search as desktop_web
 from superqode.tools.web_search import providers as web
 from superqode.tools.web_search.parallel import ParallelProvider
@@ -82,6 +85,14 @@ def test_test_search_uses_app_key_and_reports_provider(desktop, monkeypatch):  #
         {"title": "P", "url": "https://p.example", "snippet": "snippet", "published_date": ""}
     ]
 
+    # Explicit test provider overrides Auto even when an Exa key is also present.
+    service.dispatch("connect.websearch.key", {"provider": "exa", "key": "EXA"})
+    service.dispatch("connect.websearch.provider", {"provider": "auto"})
+    explicit = service.dispatch(
+        "connect.websearch.test", {"query": "hello", "provider": "parallel"}
+    )
+    assert explicit["provider"] == "parallel" and seen["key"] == "PAR"
+
 
 def test_auto_choice_always_exported_to_override_cli_config(desktop):  # noqa: F811
     service, _, _ = desktop
@@ -110,3 +121,62 @@ def test_install_uses_the_allowlisted_extra(desktop, monkeypatch):  # noqa: F811
     assert service.dispatch("connect.websearch.install", {}) == {"status": "installing"}
     assert calls == ["extras"]
     assert service.dispatch("connect.websearch.status", {})["install"]["status"] == "completed"
+
+
+def test_task_job_redacts_parallel_key_without_redacting_provider_name(desktop, monkeypatch):  # noqa: F811
+    service, project, _ = desktop
+    service.dispatch("providers.credentials.set", {"provider": "openai", "key": "CODING_PRIVATE"})
+    service.dispatch("connect.websearch.provider", {"provider": "parallel"})
+    service.dispatch("connect.websearch.key", {"provider": "parallel", "key": "PAR_PRIVATE_KEY"})
+
+    seen = []
+    original = subprocess.Popen
+    fake_worker = (
+        "import json, os, sys; "
+        "sys.stdin.readline(); "
+        "from superqode.desktop_service.redaction import redact, worker_secrets; "
+        "secrets = worker_secrets(); "
+        "payload = {"
+        "'tool_name': 'web_search', "
+        "'metadata': {'provider': 'parallel'}, "
+        "'output': 'Search via parallel https://docs.parallel.ai ' + os.environ['PARALLEL_API_KEY']"
+        "}; "
+        "print(json.dumps({'type': 'tool_result', 'data': redact(payload, secrets)}), flush=True)"
+    )
+
+    def spawn(args, **kwargs):
+        if args[-2:] == ["-m", "superqode.desktop_service.worker"]:
+            seen.append(kwargs["env"].copy())
+            return original([sys.executable, "-c", fake_worker], **kwargs)
+        return original(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    job = service.dispatch(
+        "tasks.start",
+        {
+            "project": project["id"],
+            "harness": "workbench",
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "prompt": "Search the docs",
+            "permission_mode": "ask",
+        },
+    )
+    wait_job(service, job["id"])
+
+    assert len(seen) == 1
+    env = seen[0]
+    assert env[web.PROVIDER_ENV] == "parallel"
+    assert env["PARALLEL_API_KEY"] == "PAR_PRIVATE_KEY"
+    key_vars = json.loads(env["SUPERQODE_DESKTOP_KEY_VARS"])
+    assert "PARALLEL_API_KEY" in key_vars
+    assert web.PROVIDER_ENV not in key_vars
+
+    events = service.dispatch("jobs.get", {"id": job["id"]})["events"]
+    tool_events = [ev for ev in events if ev.get("type") == "tool_result"]
+    assert len(tool_events) == 1
+    data = tool_events[0]["data"]
+    assert data["metadata"]["provider"] == "parallel"
+    assert "https://docs.parallel.ai" in data["output"]
+    assert "PAR_PRIVATE_KEY" not in data["output"]
+    assert "[REDACTED]" in data["output"]

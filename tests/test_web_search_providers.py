@@ -213,6 +213,38 @@ def test_parallel_clamps_long_query_and_forwards_filters(monkeypatch):
     assert body["advanced_settings"]["fetch_policy"] == {"max_age_seconds": 600}
 
 
+def test_parallel_applies_api_excerpt_floor_while_truncating_local_budget(monkeypatch):
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "url": "https://a.example",
+                        "title": "A",
+                        "excerpts": ["x" * 1200],
+                    }
+                ]
+            },
+        )
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+    )
+    opts = web.SearchOptions(max_chars_per_result=450)
+    results = run(ParallelProvider().search("python", 1, "fast", "par-key", options=opts))
+    assert captured["body"]["advanced_settings"]["excerpt_settings"] == {
+        "max_chars_per_result": 1000
+    }
+    assert captured["body"]["max_chars_total"] == 1000
+    assert len(results[0].snippet) == 450
+    assert results[0].snippet.endswith("…")
+
+
 def test_parallel_http_error_is_readable(monkeypatch):
     real = httpx.AsyncClient
     monkeypatch.setattr(
@@ -604,6 +636,83 @@ def test_web_fetch_falls_back_to_provider_extract_for_blocked_and_js_pages(monke
     )
     assert not private.success
     assert called == []
+
+
+def test_web_fetch_falls_back_to_parallel_extract_and_supports_objective(monkeypatch):
+    from superqode.tools.web_tools import WebFetchTool
+
+    tool = WebFetchTool()
+    monkeypatch.setenv("PARALLEL_API_KEY", "par-key")
+    monkeypatch.setenv(web.PROVIDER_ENV, "parallel")
+    captured = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(
+            {
+                "url": str(request.url),
+                "key": request.headers["x-api-key"],
+                "body": json.loads(request.content),
+            }
+        )
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "url": "https://docs.example/parallel-guide",
+                        "title": "Parallel Guide",
+                        "publish_date": "2026-10-15",
+                        "full_content": "Full markdown extracted by Parallel.",
+                        "excerpts": ["Focused excerpt about rate limits."],
+                    }
+                ]
+            },
+        )
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+    )
+
+    # 1. JS-rendered shell page -> auto falls back to Parallel /v1/extract with full_content.
+    monkeypatch.setattr(
+        tool,
+        "_sync_fetch",
+        lambda *a, **kw: {
+            "content": "<html><body>Please enable JavaScript to view this page.</body></html>",
+            "content_type": "text/html",
+            "truncated": False,
+        },
+    )
+    res = run(
+        tool.execute(
+            {"url": "https://docs.example/parallel-guide"},
+            ToolContext(session_id="t", working_directory="."),
+        )
+    )
+    assert res.success
+    assert res.metadata["extract_provider"] == "parallel"
+    assert "Full markdown extracted by Parallel." in res.output
+    assert captured[0]["url"] == "https://api.parallel.ai/v1/extract"
+    assert captured[0]["key"] == "par-key"
+    assert captured[0]["body"]["advanced_settings"]["full_content"] is True
+
+    # 2. Direct provider="parallel" with objective -> uses excerpts instead of full_content.
+    focused = run(
+        tool.execute(
+            {
+                "url": "https://docs.example/parallel-guide",
+                "provider": "parallel",
+                "objective": "Find rate limits",
+            },
+            ToolContext(session_id="t", working_directory="."),
+        )
+    )
+    assert focused.success
+    assert focused.metadata["extract_provider"] == "parallel"
+    assert "Focused excerpt about rate limits." in focused.output
+    assert captured[1]["body"]["objective"] == "Find rate limits"
+    assert captured[1]["body"]["advanced_settings"]["full_content"] is False
 
 
 def test_tool_call_event_honors_explicit_provider_and_readiness(monkeypatch):

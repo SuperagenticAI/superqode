@@ -60,6 +60,36 @@ final class LiveActivityTests: XCTestCase {
     XCTAssertEqual(latestWebSearchActivity([call, result]), "web_search · via Exa · superqode docs")
   }
 
+  func testWebSearchAndExtractNameParallelAndShowInUseLine() {
+    let call = event("tool_call", [
+      "tool_name": "web_search",
+      "arguments": ["query": "latest Python release notes"],
+      "metadata": ["provider": "parallel"],
+    ])
+    let callPayload = (call["data"] as? [String: Any])?["payload"] as? [String: Any] ?? [:]
+    XCTAssertEqual(agentActivityTitle("tool_call", callPayload), "web_search · via Parallel")
+    XCTAssertEqual(
+      currentAgentActivity([call]),
+      "web_search · latest Python release notes · via Parallel")
+    XCTAssertEqual(
+      latestWebSearchActivity([call]),
+      "web_search · via Parallel · latest Python release notes")
+
+    let fetchPayload: [String: Any] = [
+      "tool_name": "web_fetch",
+      "metadata": ["extract_provider": "parallel"],
+    ]
+    XCTAssertEqual(toolResultTitle(fetchPayload), "web_fetch · via Parallel")
+
+    let status: [String: Any] = [
+      "effective": "parallel",
+      "providers": [["id": "parallel", "key_set": true]],
+    ]
+    XCTAssertEqual(
+      webSearchInUseLine(status, harnessID: "workbench"),
+      "Web search uses your Parallel API key")
+  }
+
   func testLongCommandsArePreservedAndThinkingDoesNotHidePendingWork() {
     let command = "python -m tests " + String(repeating: "--include src/long/path ", count: 30)
     let events = [event("tool_call", ["tool_call_id": "one", "args": ["command": command]]), event("model.thinking", ["text": "Working"])]

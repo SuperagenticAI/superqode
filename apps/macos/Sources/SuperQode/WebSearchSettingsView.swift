@@ -104,6 +104,7 @@ struct WebSearchSettingsView: View {
   @State private var keyProvider = "exa"
   @State private var key = ""
   @State private var testQuery = "latest Python release notes"
+  @State private var testProvider = ""
   @State private var busy = false
   @State private var failure = ""
   @State private var notice = ""
@@ -115,6 +116,7 @@ struct WebSearchSettingsView: View {
   private var install: [String: Any] { report["install"] as? [String: Any] ?? [:] }
   private var exaRow: [String: Any] { rows.first { string($0, "id") == "exa" } ?? [:] }
   private var selectedKeyRow: [String: Any] { rows.first { string($0, "id") == keyProvider } ?? [:] }
+  private var activeLabel: String { webSearchProviderLabel(string(report, "effective", "duckduckgo")) }
   private var installing: Bool { string(install, "status") == "installing" }
   private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var hasKeychainKey: Bool {
@@ -188,6 +190,15 @@ struct WebSearchSettingsView: View {
         TextField("Test query", text: $testQuery)
           .textFieldStyle(.roundedBorder)
           .accessibilityIdentifier("websearch.test.query")
+        Picker("Test provider", selection: $testProvider) {
+          Text("Active (\(activeLabel))").tag("")
+          Text("Exa").tag("exa")
+          Text("Parallel").tag("parallel")
+          Text("DuckDuckGo").tag("duckduckgo")
+        }
+        .labelsHidden()
+        .frame(maxWidth: 150)
+        .accessibilityIdentifier("websearch.test.provider")
         Button("Test search") { testSearch() }
           .disabled(busy || !app.connected)
           .accessibilityIdentifier("websearch.test")
@@ -303,15 +314,20 @@ struct WebSearchSettingsView: View {
   }
 
   private func testSearch() {
+    let targetLabel = testProvider.isEmpty ? activeLabel : webSearchProviderLabel(testProvider)
     guard app.confirm("Run a test web search?",
-      "This sends one search to the selected provider and may use API credits on your own account.",
+      "This sends one search to \(targetLabel) and may use API credits on your own account.",
       button: "Test search") else { return }
     let query = testQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let effectiveQuery = query.isEmpty ? "latest Python release notes" : query
+    let params: [String: Any] = testProvider.isEmpty
+      ? ["query": effectiveQuery]
+      : ["query": effectiveQuery, "provider": testProvider]
     testSummary = ""; testNotes = []; testResults = []
     run {
       let result = try await app.engine.call(
         "connect.websearch.test",
-        ["query": query.isEmpty ? "latest Python release notes" : query]
+        params
       ) as? [String: Any] ?? [:]
       testSummary = "Search results via " + webSearchProviderLabel(string(result, "provider"))
       testNotes = result["notes"] as? [String] ?? []
