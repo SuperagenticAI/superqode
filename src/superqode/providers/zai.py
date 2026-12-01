@@ -175,3 +175,117 @@ def explain_zai_failure(provider: str, error_text: str, base_url: str = "") -> O
             "GLM Coding Plan keys are separate and are not interchangeable with /api/paas/v4."
         )
     return None
+
+
+def zai_region_label(base_url: str) -> str:
+    """Return a short human label for a Z.AI General API endpoint."""
+    normalized = (base_url or "").strip().rstrip("/") or ZAI_INTL_BASE
+    if normalized == ZAI_CN_BASE:
+        return "China Mainland (open.bigmodel.cn)"
+    if normalized == ZAI_INTL_BASE:
+        return "International (api.z.ai)"
+    return normalized
+
+
+def check_zai_connection(
+    api_key: str,
+    base_url: str = "",
+    *,
+    timeout: float = 12.0,
+) -> Dict[str, Any]:
+    """Verify a Z.AI General API key and regional endpoint with a zero-token GET /models probe."""
+    import httpx
+
+    cleaned_key = (api_key or "").strip()
+    try:
+        endpoint = validate_general_endpoint(base_url or ZAI_INTL_BASE)
+    except ValueError as exc:
+        return {
+            "ready": False,
+            "state": "invalid-endpoint",
+            "endpoint": (base_url or ZAI_INTL_BASE).strip(),
+            "message": str(exc),
+        }
+
+    region = zai_region_label(endpoint)
+    if not cleaned_key:
+        return {
+            "ready": False,
+            "state": "missing-credential",
+            "endpoint": endpoint,
+            "region": region,
+            "message": "Enter or save a Z.AI General API key first.",
+        }
+
+    url = f"{endpoint}/models"
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            response = client.get(
+                url,
+                headers={
+                    "Authorization": f"Bearer {cleaned_key}",
+                    "Accept": "application/json",
+                },
+            )
+    except httpx.HTTPError as exc:
+        return {
+            "ready": False,
+            "state": "unreachable",
+            "endpoint": endpoint,
+            "region": region,
+            "message": f"Could not reach {region} ({type(exc).__name__}). Check network access.",
+        }
+
+    if response.status_code >= 400:
+        detail = ""
+        try:
+            body = response.json()
+            if isinstance(body, dict):
+                err = body.get("error")
+                if isinstance(err, dict):
+                    detail = f"{err.get('code', '')} {err.get('message', '')}".strip()
+                elif err:
+                    detail = str(err)
+                elif body.get("msg"):
+                    detail = str(body["msg"])
+        except ValueError:
+            detail = (response.text or "")[:240]
+        if cleaned_key:
+            detail = detail.replace(cleaned_key, "[redacted]")
+        hint = explain_zai_failure(ZAI_PROVIDER, f"HTTP {response.status_code} {detail}", endpoint)
+        return {
+            "ready": False,
+            "state": "auth-error" if response.status_code in (401, 403) else "error",
+            "status_code": response.status_code,
+            "endpoint": endpoint,
+            "region": region,
+            "message": hint
+            or f"Z.AI returned HTTP {response.status_code}: {detail or 'request failed'}",
+        }
+
+    model_ids: list[str] = []
+    try:
+        payload = response.json()
+        if isinstance(payload, dict) and isinstance(payload.get("data"), list):
+            for entry in payload["data"]:
+                if isinstance(entry, dict) and entry.get("id"):
+                    model_ids.append(str(entry["id"]))
+    except ValueError:
+        pass
+
+    lowered = {m.lower() for m in model_ids}
+    has_glm53 = any(m.startswith("glm-5.3") for m in lowered)
+    suffix = (
+        " · GLM-5.3 ready"
+        if has_glm53
+        else (f" · {len(model_ids)} models available" if model_ids else " · General API reachable")
+    )
+    return {
+        "ready": True,
+        "state": "connected",
+        "endpoint": endpoint,
+        "region": region,
+        "models_count": len(model_ids),
+        "has_glm53": has_glm53,
+        "message": f"Connected to Z.AI {region}{suffix}",
+    }

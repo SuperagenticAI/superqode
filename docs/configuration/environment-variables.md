@@ -33,7 +33,9 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_VERIFY_EDITS` | `0`/`1` | on | Post-edit diagnostics (ruff/py_compile, eslint, gofmt, JSON/YAML) fed back to the model. |
 | `SUPERQODE_FORMAT_ON_EDIT` | `0`/`1` | off | Auto-format files after agent edits. |
 | `SUPERQODE_SEARCH_ROOTS` | paths (`:`-sep) | unset | Extra read-only roots for read/search tools (cloned repos outside the project). |
-| `SUPERQODE_WEB_SEARCH_PROVIDER` | `auto`, `exa`, `parallel`, `duckduckgo` | unset | Overrides the saved web search provider for this process. Keys come from `EXA_API_KEY`, `PARALLEL_API_KEY`, or `superqode websearch key`. See [Web Search Commands](../cli-reference/websearch-commands.md). |
+| `SUPERQODE_WEB_SEARCH_PROVIDER` | `auto`, `exa`, `parallel`, `zai`, `duckduckgo` | unset | Overrides the saved web search provider for this process. Keys come from `EXA_API_KEY`, `PARALLEL_API_KEY`, `ZAI_API_KEY`, or `superqode websearch key`. See [Web Search Commands](../cli-reference/websearch-commands.md). |
+| `SUPERQODE_ZAI_SEARCH_RECENCY` | `noLimit`, `oneDay`, `oneWeek`, `oneMonth`, `oneYear` | `noLimit` | Default recency filter for Z.AI General API Web Search when a tool call does not pass `after_date`. |
+| `SUPERQODE_ZAI_SEARCH_CONTENT_SIZE` | `high`, `medium` | `high` | Default excerpt depth for Z.AI General API Web Search (`high` for detailed excerpts, `medium` for compact excerpts). |
 | `SUPERQODE_ALLOW_EXTERNAL_SEARCH` | `0`/`1` | off | Permission-gate for absolute search paths outside the workspace. |
 | `SUPERQODE_RLM_TOOLS` | `0`/`1`/`true`/`on` | off | Add governed host functions to the standalone Monty `python_repl` tool; does not modify the resident RLM research kernel. |
 | `SUPERQODE_MCP_SEARCH` | `0`/`1` | off | Inject MCP search/execute tools into the registry. |

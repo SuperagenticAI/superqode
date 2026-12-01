@@ -22,6 +22,22 @@ from ..providers.model_specs import split_provider_model_ref
 
 UTILITY_PROVIDER_ENV = "SUPERQODE_UTILITY_PROVIDER"
 
+_ZAI_FLAGSHIP_MODELS = frozenset({"glm-5.3", "glm-5.2", "glm-5.1", "glm-5"})
+
+
+def fast_utility_model(provider: str, model: str) -> Optional[str]:
+    """Return a faster companion model on the same provider for small utility calls.
+
+    Used only when ``SUPERQODE_UTILITY_PROVIDER`` is unset. Reuses the same
+    provider credentials and regional endpoint while avoiding flagship latency
+    and token cost for grading, auto-memory extraction, and summaries.
+    """
+    normalized_provider = (provider or "").strip().lower()
+    bare = (model or "").strip().lower().split("/")[-1]
+    if normalized_provider == "zai" and bare in _ZAI_FLAGSHIP_MODELS:
+        return "glm-5.3-flash"
+    return None
+
 
 def utility_route() -> Optional[Tuple[str, str]]:
     """The configured (provider, model) override, or None.
@@ -79,6 +95,16 @@ async def utility_completion(
             except Exception:
                 pass  # fall through to the session model
 
+    else:
+        companion = fast_utility_model(provider, model)
+        if companion and companion != model:
+            try:
+                return await _gateway_completion(
+                    gateway, provider, companion, system, user, max_tokens
+                )
+            except Exception:
+                pass  # fall through to the session model
+
     return await _gateway_completion(gateway, provider, model, system, user, max_tokens)
 
 
@@ -105,4 +131,4 @@ async def _gateway_completion(
     return getattr(response, "content", "") or ""
 
 
-__all__ = ["UTILITY_PROVIDER_ENV", "utility_completion", "utility_route"]
+__all__ = ["UTILITY_PROVIDER_ENV", "fast_utility_model", "utility_completion", "utility_route"]

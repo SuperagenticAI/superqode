@@ -33,9 +33,23 @@ from .providers import (
 )
 
 ZAI_SEARCH_ENGINE = "search-prime"
+ZAI_RECENCY_ENV = "SUPERQODE_ZAI_SEARCH_RECENCY"
+ZAI_CONTENT_SIZE_ENV = "SUPERQODE_ZAI_SEARCH_CONTENT_SIZE"
+ZAI_RECENCY_CHOICES = ("noLimit", "oneDay", "oneWeek", "oneMonth", "oneYear")
+ZAI_CONTENT_SIZE_CHOICES = ("high", "medium")
 _DEFAULT_TIMEOUT = 30
 _MAX_RESULTS = 50
 _BLANK_LINES = re.compile(r"\n{3,}")
+
+
+def normalize_zai_recency(value: str) -> str:
+    cleaned = (value or "").strip()
+    return cleaned if cleaned in ZAI_RECENCY_CHOICES else "noLimit"
+
+
+def normalize_zai_content_size(value: str) -> str:
+    cleaned = (value or "").strip().lower()
+    return cleaned if cleaned in ZAI_CONTENT_SIZE_CHOICES else "high"
 
 
 def _resolve_base_url() -> str:
@@ -146,23 +160,29 @@ class ZaiSearchProvider(SearchProvider):
             " ".join(options.queries[:2]) if options and options.queries else query
         ).strip()
         count = max(1, min(int(num_results or 5), _MAX_RESULTS))
-        content_size = (
-            "medium"
-            if (options and options.max_chars_per_result and options.max_chars_per_result <= 600)
-            or search_type in {"fast", "lite"}
-            else "high"
-        )
+        configured_size = normalize_zai_content_size(os.environ.get(ZAI_CONTENT_SIZE_ENV, "high"))
+        if (
+            options and options.max_chars_per_result and options.max_chars_per_result <= 600
+        ) or search_type in {"fast", "lite"}:
+            content_size = "medium"
+        elif search_type == "deep":
+            content_size = "high"
+        else:
+            content_size = configured_size
         body: Dict[str, Any] = {
             "search_engine": ZAI_SEARCH_ENGINE,
             "search_query": effective_query,
             "count": count,
             "content_size": content_size,
         }
-        if options:
-            if options.include_domains:
-                body["search_domain_filter"] = options.include_domains[0]
-            if options.after_date:
-                body["search_recency_filter"] = _recency_filter(options.after_date)
+        if options and options.include_domains:
+            body["search_domain_filter"] = options.include_domains[0]
+        if options and options.after_date:
+            body["search_recency_filter"] = _recency_filter(options.after_date)
+        else:
+            configured_recency = normalize_zai_recency(os.environ.get(ZAI_RECENCY_ENV, "noLimit"))
+            if configured_recency != "noLimit":
+                body["search_recency_filter"] = configured_recency
         return body
 
     async def search(

@@ -1083,7 +1083,13 @@ class DesktopService:
                                 value
                                 for name, value in search_env.items()
                                 if value
-                                and name not in {"SUPERQODE_WEB_SEARCH_PROVIDER", "ZAI_API_BASE"}
+                                and name
+                                not in {
+                                    "SUPERQODE_WEB_SEARCH_PROVIDER",
+                                    "ZAI_API_BASE",
+                                    "SUPERQODE_ZAI_SEARCH_RECENCY",
+                                    "SUPERQODE_ZAI_SEARCH_CONTENT_SIZE",
+                                }
                             },
                             key=len,
                             reverse=True,
@@ -1115,6 +1121,8 @@ class DesktopService:
                     "SUPERQODE_LOCAL_RUNTIME",
                     "SUPERQODE_UTILITY_PROVIDER",
                     "SUPERQODE_WEB_SEARCH_PROVIDER",
+                    "SUPERQODE_ZAI_SEARCH_RECENCY",
+                    "SUPERQODE_ZAI_SEARCH_CONTENT_SIZE",
                     "ZAI_API_BASE",
                 }
                 if kind != "check":
@@ -1541,6 +1549,22 @@ class DesktopService:
             if method == "providers.models":
                 return list_workspace_models(credentials, params, base_url=endpoints.get(provider))
             if method == "providers.check":
+                if provider == ZAI_PROVIDER and params.get("live") is True:
+                    from superqode.providers.dynamic import provider_api_key, resolve_provider_def
+                    from superqode.providers.zai import ZAI_INTL_BASE, check_zai_connection
+
+                    supplied = str(params.get("key") or "").strip()
+                    if not supplied:
+                        supplied = credentials.get(ZAI_PROVIDER, "")
+                    if not supplied:
+                        zai_def = resolve_provider_def(ZAI_PROVIDER)
+                        supplied = provider_api_key(zai_def) or "" if zai_def else ""
+                    endpoint = (
+                        str(params.get("endpoint") or "").strip()
+                        or endpoints.get(ZAI_PROVIDER)
+                        or ZAI_INTL_BASE
+                    )
+                    return check_zai_connection(supplied, endpoint)
                 if provider == "swift-mlx":
                     from superqode.local.swift_mlx import status
 

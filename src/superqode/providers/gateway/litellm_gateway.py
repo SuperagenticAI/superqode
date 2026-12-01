@@ -238,6 +238,29 @@ def _load_litellm():
     return _litellm_module
 
 
+def _extract_cached_tokens(usage_obj: Any) -> int:
+    """Extract prompt-cache hit token count from provider usage dicts or objects."""
+    if usage_obj is None:
+        return 0
+
+    def _get(obj: Any, key: str) -> Any:
+        if isinstance(obj, dict):
+            return obj.get(key)
+        return getattr(obj, key, None)
+
+    for key in ("cached_tokens", "cache_read_input_tokens", "cache_read", "cacheRead"):
+        raw = _get(usage_obj, key)
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+            return int(raw)
+    for details_key in ("prompt_tokens_details", "input_tokens_details"):
+        details = _get(usage_obj, details_key)
+        if details is not None:
+            raw = _get(details, "cached_tokens")
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+                return int(raw)
+    return 0
+
+
 class LiteLLMGateway(GatewayInterface):
     """LiteLLM-based gateway for BYOK mode.
 
@@ -1697,6 +1720,7 @@ class LiteLLMGateway(GatewayInterface):
                     prompt_tokens=usage_data.get("prompt_tokens", 0),
                     completion_tokens=usage_data.get("completion_tokens", 0),
                     total_tokens=usage_data.get("total_tokens", 0),
+                    cached_tokens=_extract_cached_tokens(usage_data),
                 )
                 if budget_for_credit is not None:
                     budget_for_credit.credit(usage.total_tokens)
@@ -2155,6 +2179,7 @@ class LiteLLMGateway(GatewayInterface):
                     prompt_tokens=usage_data.get("prompt_tokens", 0),
                     completion_tokens=usage_data.get("completion_tokens", 0),
                     total_tokens=usage_data.get("total_tokens", 0),
+                    cached_tokens=_extract_cached_tokens(usage_data),
                 )
 
             return GatewayResponse(
@@ -3063,6 +3088,7 @@ class LiteLLMGateway(GatewayInterface):
                     prompt_tokens=response.usage.prompt_tokens or 0,
                     completion_tokens=response.usage.completion_tokens or 0,
                     total_tokens=response.usage.total_tokens or 0,
+                    cached_tokens=_extract_cached_tokens(response.usage),
                 )
                 if budget_for_credit is not None:
                     budget_for_credit.credit(usage.total_tokens)
@@ -3366,6 +3392,7 @@ class LiteLLMGateway(GatewayInterface):
                         prompt_tokens=prompt_tokens,
                         completion_tokens=completion_tokens,
                         total_tokens=total_tokens,
+                        cached_tokens=_extract_cached_tokens(chunk_usage),
                     )
 
                 # OpenAI-compatible APIs commonly send usage in a final chunk

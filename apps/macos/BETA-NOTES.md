@@ -1,4 +1,14 @@
-# SuperQode for macOS public beta 0.7.7
+# SuperQode for macOS public beta 0.7.8
+
+Version 0.7.8 (build 76) bundles Python engine 2.36.6.
+
+- Added prompt-cache hit telemetry (`tokens_cached`) to the turn footer and tooltip (e.g. `12.4k in (78% cached) / 840 out`) so multi-turn coding sessions with Z.AI GLM-5.3 preserved thinking (`clear_thinking: false`) and other caching providers show real cache savings.
+- Added a one-click **Test Z.AI connection** check inside **Connect > Z.AI** to verify the selected International (`api.z.ai`) or China Mainland (`open.bigmodel.cn`) region, key validity, and GLM-5.3 readiness without spending tokens, and preselected `glm-5.3` by default.
+- Added automatic dual-model Z.AI utility routing so `glm-5.3` sessions run small utility tasks (summaries, memory extraction, grading) on `glm-5.3-flash` using the same key and region, falling back automatically if needed.
+- Added inline Z.AI **Recency** and **Depth** controls plus the active region label on the Z.AI card in **Settings > Web Search**, and forwarded the chosen Z.AI region during **Test search**.
+- Removed tuned model-family harness presets (**Tuned presets** in Connect and the 13 model-pinned templates) and Local AI `Fast` / `Balanced` / `Capable` setup preset cards to simplify Connect and Local Quick Start while keeping automatic per-model runtime tuning intact.
+
+## 0.7.7 (build 75)
 
 Version 0.7.7 (build 75) bundles Python engine 2.36.5.
 

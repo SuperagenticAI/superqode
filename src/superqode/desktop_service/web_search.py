@@ -12,12 +12,22 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import threading
 from typing import Any
 
+from superqode.providers.zai import ZAI_INTL_BASE, zai_region_label
 from superqode.tools.web_search import providers as web
+from superqode.tools.web_search.zai import (
+    ZAI_CONTENT_SIZE_ENV,
+    ZAI_RECENCY_ENV,
+    normalize_zai_content_size,
+    normalize_zai_recency,
+)
 
 SETTING = "web_search_provider"
+ZAI_RECENCY_SETTING = "web_search_zai_recency"
+ZAI_CONTENT_SIZE_SETTING = "web_search_zai_content_size"
 INSTALL_EXTRA = "extras"  # pyproject extra that carries exa-py
 _install_lock = threading.Lock()
 _install: dict[str, str] = {"status": "idle", "error": ""}
@@ -49,6 +59,33 @@ def app_choice(service) -> str:
     return web.configured_choice()[0]
 
 
+def app_zai_options(service) -> dict[str, str]:
+    recency = normalize_zai_recency(os.environ.get(ZAI_RECENCY_ENV, "noLimit"))
+    content_size = normalize_zai_content_size(os.environ.get(ZAI_CONTENT_SIZE_ENV, "high"))
+    rec_rows = service._all("SELECT value FROM settings WHERE key=?", (ZAI_RECENCY_SETTING,))
+    if rec_rows:
+        try:
+            recency = normalize_zai_recency(json.loads(rec_rows[0]["value"]))
+        except (ValueError, TypeError, json.JSONDecodeError):
+            pass
+    size_rows = service._all("SELECT value FROM settings WHERE key=?", (ZAI_CONTENT_SIZE_SETTING,))
+    if size_rows:
+        try:
+            content_size = normalize_zai_content_size(json.loads(size_rows[0]["value"]))
+        except (ValueError, TypeError, json.JSONDecodeError):
+            pass
+    endpoint = ""
+    if hasattr(service, "_model_studio_endpoints"):
+        endpoint = service._model_studio_endpoints().get("zai") or ""
+    effective_endpoint = endpoint or ZAI_INTL_BASE
+    return {
+        "recency": recency,
+        "content_size": content_size,
+        "endpoint": effective_endpoint,
+        "region": zai_region_label(effective_endpoint),
+    }
+
+
 def key_env_names() -> set[str]:
     names: set[str] = set()
     for provider in web.all_providers().values():
@@ -70,6 +107,11 @@ def job_environment(service) -> dict[str, str]:
         zai_base = service._model_studio_endpoints().get("zai")
         if zai_base:
             env["ZAI_API_BASE"] = zai_base
+    zai_opts = app_zai_options(service)
+    if zai_opts["recency"] != "noLimit":
+        env[ZAI_RECENCY_ENV] = zai_opts["recency"]
+    if zai_opts["content_size"] != "high":
+        env[ZAI_CONTENT_SIZE_ENV] = zai_opts["content_size"]
     return env
 
 
@@ -78,6 +120,7 @@ def status(service) -> dict[str, Any]:
     with _install_lock:
         report["install"] = dict(_install)
     report["install_extra"] = INSTALL_EXTRA
+    report["zai_options"] = app_zai_options(service)
     return report
 
 
@@ -115,10 +158,33 @@ def handle(service, method: str, params: dict) -> Any:
             except ValueError:
                 raise ValueError(f"Enter a valid {provider.label} API key") from None
         return status(service)
+    if method == "connect.websearch.zai_options":
+        if "recency" in params:
+            recency = normalize_zai_recency(str(params.get("recency") or "noLimit"))
+            service._write(
+                "INSERT OR REPLACE INTO settings VALUES(?,?)",
+                (ZAI_RECENCY_SETTING, json.dumps(recency)),
+            )
+        if "content_size" in params:
+            size = normalize_zai_content_size(str(params.get("content_size") or "high"))
+            service._write(
+                "INSERT OR REPLACE INTO settings VALUES(?,?)",
+                (ZAI_CONTENT_SIZE_SETTING, json.dumps(size)),
+            )
+        return status(service)
     if method == "connect.websearch.test":
         query = str(params.get("query") or "").strip() or "latest Python release notes"
         requested = str(params.get("provider") or "") or app_choice(service)
+        zai_opts = app_zai_options(service)
+        patched_env = {
+            "ZAI_API_BASE": zai_opts["endpoint"],
+            ZAI_RECENCY_ENV: zai_opts["recency"],
+            ZAI_CONTENT_SIZE_ENV: zai_opts["content_size"],
+        }
+        previous_env = {name: os.environ.get(name) for name in patched_env}
         try:
+            for name, value in patched_env.items():
+                os.environ[name] = value
             outcome = asyncio.run(
                 web.run_search(query, 3, requested=requested, overrides=app_keys(service))
             )
@@ -126,6 +192,12 @@ def handle(service, method: str, params: dict) -> Any:
             raise RuntimeError(
                 f"Web search test failed ({type(exc).__name__}): check network access and API key."
             ) from None
+        finally:
+            for name, prior in previous_env.items():
+                if prior is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = prior
         return {
             "query": query,
             "provider": outcome.provider,

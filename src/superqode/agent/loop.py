@@ -804,6 +804,7 @@ class AgentResponse:
     input_tokens: Optional[int] = None
     output_tokens: Optional[int] = None
     total_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
     cost_usd: Optional[float] = None
     cost_currency: Optional[str] = None
 
@@ -3186,6 +3187,7 @@ class AgentLoop:
         usage_input_tokens = 0
         usage_output_tokens = 0
         usage_total_tokens = 0
+        usage_cached_tokens = 0
         usage_cost = 0.0
         usage_seen = False
         cost_seen = False
@@ -3195,6 +3197,7 @@ class AgentLoop:
             nonlocal usage_input_tokens
             nonlocal usage_output_tokens
             nonlocal usage_total_tokens
+            nonlocal usage_cached_tokens
             nonlocal usage_cost
             nonlocal usage_seen
             nonlocal cost_seen
@@ -3204,11 +3207,13 @@ class AgentLoop:
                 prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
                 completion_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
                 total_tokens = int(getattr(usage, "total_tokens", 0) or 0)
+                cached_tokens = int(getattr(usage, "cached_tokens", 0) or 0)
                 if total_tokens <= 0:
                     total_tokens = prompt_tokens + completion_tokens
                 usage_input_tokens += prompt_tokens
                 usage_output_tokens += completion_tokens
                 usage_total_tokens += total_tokens
+                usage_cached_tokens += max(0, cached_tokens)
                 usage_seen = True
             cost = getattr(gateway_response, "cost", None)
             if cost is not None:
@@ -3234,6 +3239,8 @@ class AgentLoop:
                 response.total_tokens = (
                     usage_total_tokens if response.total_tokens is None else response.total_tokens
                 )
+                if usage_cached_tokens > 0 and response.cached_tokens is None:
+                    response.cached_tokens = usage_cached_tokens
             if cost_seen:
                 response.cost_usd = usage_cost if response.cost_usd is None else response.cost_usd
                 response.cost_currency = (

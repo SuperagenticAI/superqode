@@ -122,6 +122,25 @@ final class ACPProtocolTests: XCTestCase {
     XCTAssertEqual(text.components(separatedBy: "```diff").count, 2)
   }
 
+  func testRunStatsFormatsCachedPromptTokensAndTooltip() {
+    let stats = RunStats(
+      sent: Date(timeIntervalSince1970: 1_700_000_000),
+      finished: Date(timeIntervalSince1970: 1_700_000_012),
+      model: "glm-5.3",
+      usage: [
+        "tokens_in": 12400,
+        "tokens_out": 840,
+        "tokens_cached": 9672,
+      ],
+      status: "completed",
+      response: "done"
+    )
+    XCTAssertEqual(stats.tokensCached, 9672)
+    XCTAssertTrue(stats.summaryParts.contains("12.4k in (78% cached) / 840 out"))
+    XCTAssertTrue(stats.helpText.contains("Prompt cache hit:"))
+    XCTAssertTrue(stats.helpText.contains("78%"))
+  }
+
   @MainActor func testOnlyPendingPermissionsAppearOutsideActivity() {
     let suite = "ACPProtocolTests." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!

@@ -687,6 +687,7 @@ def _usage_metadata(response: AgentResponse) -> dict[str, Any]:
         "tokens_in": response.input_tokens,
         "tokens_out": response.output_tokens,
         "total_tokens": response.total_tokens,
+        "tokens_cached": response.cached_tokens,
         "cost_usd": response.cost_usd,
         "cost_currency": response.cost_currency,
     }
@@ -697,6 +698,7 @@ def _unknown_usage_metadata() -> dict[str, Any]:
         "tokens_in": None,
         "tokens_out": None,
         "total_tokens": None,
+        "tokens_cached": None,
         "cost_usd": None,
         "cost_currency": None,
     }

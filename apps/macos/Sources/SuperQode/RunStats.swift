@@ -8,6 +8,7 @@ struct RunStats: Equatable {
   var model = ""
   var tokensIn: Int?
   var tokensOut: Int?
+  var tokensCached: Int?
   var cost: Double?
   var costCurrency: String?
   /// Rough output size, used only for completed runs without reported usage.
@@ -55,6 +56,9 @@ struct RunStats: Equatable {
     if let usage {
       tokensIn = Self.number(usage["tokens_in"]).map { Int($0) }
       tokensOut = Self.number(usage["tokens_out"]).map { Int($0) }
+      if let cached = Self.number(usage["tokens_cached"]).map({ Int($0) }), cached > 0 {
+        tokensCached = cached
+      }
       cost = Self.number(usage["cost"])
       costCurrency = usage["cost_currency"] as? String
     }
@@ -75,10 +79,18 @@ struct RunStats: Equatable {
     if let duration { parts.append("Worked for " + RunStatsFormat.duration(duration)) }
     if let finished { parts.append("finished " + RunStatsFormat.time(finished)) }
     if !model.isEmpty { parts.append(model) }
+    let cachedSuffix: String = {
+      guard let cached = tokensCached, cached > 0 else { return "" }
+      if let input = tokensIn, input > 0 {
+        let pct = min(100, max(1, Int((Double(cached) / Double(input) * 100.0).rounded())))
+        return " (\(pct)% cached)"
+      }
+      return " (\(RunStatsFormat.tokens(cached)) cached)"
+    }()
     switch (tokensIn, tokensOut) {
     case let (input?, output?):
-      parts.append(RunStatsFormat.tokens(input) + " in / " + RunStatsFormat.tokens(output) + " out")
-    case let (input?, nil): parts.append(RunStatsFormat.tokens(input) + " tokens in")
+      parts.append(RunStatsFormat.tokens(input) + " in" + cachedSuffix + " / " + RunStatsFormat.tokens(output) + " out")
+    case let (input?, nil): parts.append(RunStatsFormat.tokens(input) + " tokens in" + cachedSuffix)
     case let (nil, output?): parts.append(RunStatsFormat.tokens(output) + " tokens out")
     case (nil, nil):
       if let estimatedTokensOut {
@@ -93,6 +105,14 @@ struct RunStats: Equatable {
     var lines: [String] = []
     if let sent { lines.append("Sent " + RunStatsFormat.full(sent)) }
     if let finished { lines.append("Finished " + RunStatsFormat.full(finished)) }
+    if let cached = tokensCached, cached > 0 {
+      if let input = tokensIn, input > 0 {
+        let pct = min(100, max(1, Int((Double(cached) / Double(input) * 100.0).rounded())))
+        lines.append("Prompt cache hit: \(cached.formatted()) of \(input.formatted()) input tokens (\(pct)%)")
+      } else {
+        lines.append("Prompt cache hit: \(cached.formatted()) tokens")
+      }
+    }
     if estimatedTokensOut != nil {
       lines.append("The agent did not report token usage. The estimate counts the response text only.")
     }

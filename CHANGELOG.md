@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.36.6] - 2026-12-01
+
+### Added
+
+- **macOS public beta 0.7.8 (build 76)** bundling Python engine 2.36.6.
+- **End-to-end prompt cache telemetry in the macOS turn footer.** `LiteLLMGateway`, `AgentLoop`, PiPy, `HarnessKernel`, `run_stats`, and macOS `RunStats` now track reported cached input tokens (`prompt_tokens_details.cached_tokens` / `cache_read_input_tokens`) and surface cache hit percentages directly in the turn footer (e.g. `12.4k in (78% cached) / 840 out`) with exact token counts on hover.
+- **One-click live Z.AI connection check in Connect -> Z.AI.** Added a zero-token `GET /models` check (`providers.check` with `live: true`) verifying the selected Z.AI region (`api.z.ai` vs `open.bigmodel.cn`), API key, and GLM-5.3 availability with actionable diagnostics, and preselected `glm-5.3` by default on Z.AI.
+- **Dual-model Z.AI utility routing.** When `SUPERQODE_UTILITY_PROVIDER` is unset, `zai/glm-5.3` (and GLM-5 flagship) sessions automatically route small utility calls (grading, memory extraction, summaries) to `zai/glm-5.3-flash` on the same key and region, with transparent fallback to the primary model.
+- **Z.AI Web Search controls in macOS Settings.** Added inline **Recency** (`Any time`, `Past day`, `Past week`, `Past month`, `Past year`) and **Depth** (`Detailed` / `Compact`) pickers plus the active Z.AI region indicator on the Z.AI card in **Settings -> Web Search**, backed by `SUPERQODE_ZAI_SEARCH_RECENCY` and `SUPERQODE_ZAI_SEARCH_CONTENT_SIZE`.
+
+### Changed
+
+- **Removed tuned model-family harness presets and Local AI setup presets.** Removed the 13 model-pinned starter templates (`gemma4-coding`, `ds4-coding`, `qwen-coding`, `qwen4-coding`, `alibaba-token-plan-coding`, `glm-coding`, `glm53-coding`, `glm52-coding`, `minimax-coding`, `kimi-coding`, `kimi-k3-coding`, and variants), the **Tuned presets** (`harness-presets`) Connect row, and the Local AI `Fast` / `Balanced` / `Capable` setup preset cards while retaining automatic per-model runtime tuning in `model_policy`.
+
+### Fixed
+
+- `connect.websearch.test` now forwards the selected Z.AI regional endpoint (`ZAI_API_BASE`) and Z.AI search options when testing Z.AI Web Search from macOS Settings, and excludes `SUPERQODE_ZAI_SEARCH_RECENCY` / `SUPERQODE_ZAI_SEARCH_CONTENT_SIZE` from desktop job secret redaction.
+
 ## [2.36.5] - 2026-12-01
 
 ### Added

@@ -26,6 +26,9 @@ struct ProviderConnectionView: View {
   @State private var workspaceMessage = ""
   @State private var workspaceLookup: UUID?
   @State private var workspaceEndpoint = ""
+  @State private var testingZai = false
+  @State private var zaiTestReady: Bool? = nil
+  @State private var zaiTestMessage = ""
 
   private struct Choice: Identifiable {
     let id: String
@@ -95,7 +98,7 @@ struct ProviderConnectionView: View {
   }
   private var configured: Bool { provider["credential_configured"] as? Bool == true }
   private var saved: Bool { app.savedCredentialProviders.contains(route) }
-  private var working: Bool { saving || restoringKey }
+  private var working: Bool { saving || restoringKey || testingZai }
   private var modelID: String { selectedModel.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var suppliedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var meteredRoute: Bool {
@@ -619,12 +622,31 @@ struct ProviderConnectionView: View {
         .accessibilityIdentifier("provider.zaiRegion")
         Text(activeZaiEndpoint).font(.caption.monospaced()).foregroundStyle(.secondary)
           .textSelection(.enabled)
-        if let url = URL(
-          string: activeZaiEndpoint == Self.zaiChinaEndpoint
-            ? "https://open.bigmodel.cn/usercenter/apikeys"
-            : "https://z.ai/manage-apikey/apikey-list"
-        ) {
-          Link("Get Z.AI API key", destination: url)
+        HStack(spacing: 12) {
+          Button(testingZai ? "Testing…" : "Test Z.AI connection") {
+            testZaiConnection()
+          }
+          .controlSize(.small)
+          .disabled(working || (!configured && suppliedKey.isEmpty))
+          .accessibilityIdentifier("provider.zaiTest")
+          if let url = URL(
+            string: activeZaiEndpoint == Self.zaiChinaEndpoint
+              ? "https://open.bigmodel.cn/usercenter/apikeys"
+              : "https://z.ai/manage-apikey/apikey-list"
+          ) {
+            Link("Get Z.AI API key ↗", destination: url)
+              .font(.caption)
+          }
+        }
+        if !zaiTestMessage.isEmpty {
+          Label(
+            zaiTestMessage,
+            systemImage: zaiTestReady == true ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+          )
+          .font(.caption)
+          .foregroundStyle(zaiTestReady == true ? Color.green : Color.orange)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("provider.zaiTestResult")
         }
       }
       if !modelStudio && !tokenPlan {
@@ -637,12 +659,18 @@ struct ProviderConnectionView: View {
     .disabled(working)
     .onChange(of: key) { _, _ in
       resetWorkspaceModels()
+      zaiTestReady = nil
+      zaiTestMessage = ""
       guard meteredRoute, suppliedKey.hasPrefix("sk-sp-") else { return }
       if let plan = tokenPlanChoice { choice = plan }
       chooseRoute("alibaba-token-plan", keepKey: true)
       message = "This key starts with sk-sp-. Switched to Alibaba Token Plan so it is not saved as pay-as-you-go."
     }
-    .onChange(of: workspaceEndpoint) { _, _ in resetWorkspaceModels() }
+    .onChange(of: workspaceEndpoint) { _, _ in
+      resetWorkspaceModels()
+      zaiTestReady = nil
+      zaiTestMessage = ""
+    }
   }
 
   private func routeTitle(_ id: String) -> String {
@@ -670,6 +698,8 @@ struct ProviderConnectionView: View {
     catalogError = ""
     catalogLoading = !id.isEmpty
     workspaceEndpoint = string(row, "workspace_endpoint_override")
+    zaiTestReady = nil
+    zaiTestMessage = ""
     resetWorkspaceModels()
   }
 
@@ -694,6 +724,8 @@ struct ProviderConnectionView: View {
           selectedModel = "qwen4-max"
         } else if id == "google", ids.contains("gemini-4-neon") {
           selectedModel = "gemini-4-neon"
+        } else if id == "zai", ids.contains("glm-5.3") {
+          selectedModel = "glm-5.3"
         } else if let first = models.first {
           selectedModel = first.id
         }
@@ -704,6 +736,27 @@ struct ProviderConnectionView: View {
       catalogError = "Model catalog unavailable. You can enter a model ID."
     }
     catalogLoading = false
+  }
+
+  private func testZaiConnection() {
+    let endpoint = activeZaiEndpoint
+    let entered = suppliedKey
+    testingZai = true
+    zaiTestReady = nil
+    zaiTestMessage = ""
+    Task {
+      defer { testingZai = false }
+      do {
+        var params: [String: Any] = ["provider": "zai", "live": true, "endpoint": endpoint]
+        if !entered.isEmpty { params["key"] = entered }
+        let payload = try await app.engine.call("providers.check", params) as? [String: Any] ?? [:]
+        zaiTestReady = payload["ready"] as? Bool == true
+        zaiTestMessage = string(payload, "message", zaiTestReady == true ? "Connected to Z.AI." : "Z.AI connection check failed.")
+      } catch {
+        zaiTestReady = false
+        zaiTestMessage = error.localizedDescription
+      }
+    }
   }
 
   private func useSavedKey() {

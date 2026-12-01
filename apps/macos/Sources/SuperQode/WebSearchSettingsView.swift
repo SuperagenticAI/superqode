@@ -157,8 +157,12 @@ struct WebSearchSettingsView: View {
   @State private var testSummary = ""
   @State private var testNotes: [String] = []
   @State private var testResults: [[String: Any]] = []
+  @State private var zaiRecency = "noLimit"
+  @State private var zaiContentSize = "high"
 
   private var rows: [[String: Any]] { report["providers"] as? [[String: Any]] ?? [] }
+  private var zaiOptions: [String: Any] { report["zai_options"] as? [String: Any] ?? [:] }
+  private var zaiRegionLabel: String { string(zaiOptions, "region", "International (api.z.ai)") }
   private var effectiveID: String { string(report, "effective", "duckduckgo") }
   private var activeLabel: String { webSearchProviderLabel(effectiveID) }
   private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -408,6 +412,48 @@ struct WebSearchSettingsView: View {
         }
         .padding(.leading, 26)
       }
+
+      if id == "zai" {
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(spacing: 12) {
+            Picker("Recency", selection: $zaiRecency) {
+              Text("Any time").tag("noLimit")
+              Text("Past day").tag("oneDay")
+              Text("Past week").tag("oneWeek")
+              Text("Past month").tag("oneMonth")
+              Text("Past year").tag("oneYear")
+            }
+            .controlSize(.small)
+            .frame(maxWidth: 185)
+            .disabled(busy || !app.connected)
+            .accessibilityIdentifier("websearch.zai.recency")
+            .onChange(of: zaiRecency) { _, value in
+              if value != string(zaiOptions, "recency", "noLimit") {
+                saveZaiOptions(recency: value)
+              }
+            }
+
+            Picker("Depth", selection: $zaiContentSize) {
+              Text("Detailed").tag("high")
+              Text("Compact").tag("medium")
+            }
+            .controlSize(.small)
+            .frame(maxWidth: 165)
+            .disabled(busy || !app.connected)
+            .accessibilityIdentifier("websearch.zai.depth")
+            .onChange(of: zaiContentSize) { _, value in
+              if value != string(zaiOptions, "content_size", "high") {
+                saveZaiOptions(contentSize: value)
+              }
+            }
+          }
+          Text("Region: \(zaiRegionLabel) (configured in Connect → Z.AI)")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.leading, 26)
+        .padding(.top, 2)
+      }
     }
     .padding(.vertical, 2)
     .accessibilityElement(children: .contain)
@@ -418,6 +464,10 @@ struct WebSearchSettingsView: View {
     guard let next = value as? [String: Any] else { return }
     report = next
     choice = string(next, "selected", "auto")
+    if let opts = next["zai_options"] as? [String: Any] {
+      zaiRecency = string(opts, "recency", "noLimit")
+      zaiContentSize = string(opts, "content_size", "high")
+    }
     app.webSearchStatus = next
   }
 
@@ -441,6 +491,17 @@ struct WebSearchSettingsView: View {
     run {
       apply(try await app.engine.call("connect.websearch.provider", ["provider": value]))
       notice = "Web search uses " + webSearchProviderLabel(value) + " for new runs."
+    }
+  }
+
+  private func saveZaiOptions(recency: String? = nil, contentSize: String? = nil) {
+    var params: [String: Any] = [:]
+    if let recency { params["recency"] = recency }
+    if let contentSize { params["content_size"] = contentSize }
+    guard !params.isEmpty else { return }
+    run {
+      apply(try await app.engine.call("connect.websearch.zai_options", params))
+      notice = "Updated Z.AI Web Search options."
     }
   }
 

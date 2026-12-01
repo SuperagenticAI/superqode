@@ -78,6 +78,11 @@ class PiPyHarnessBackend:
             input_tokens=_optional_int(usage.get("input_tokens")),
             output_tokens=_optional_int(usage.get("output_tokens")),
             total_tokens=_optional_int(usage.get("total_tokens")),
+            cached_tokens=_optional_int(
+                usage.get("cached_tokens")
+                if usage.get("cached_tokens") is not None
+                else usage.get("cache_read")
+            ),
             cost_usd=_optional_float(usage.get("cost_usd")),
             cost_currency="USD" if usage.get("cost_usd") is not None else None,
         )
