@@ -23,12 +23,13 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from .definition import project_path
 from .merge_risk import assess_merge_risk
-from .release import gauge_evidence, release_status
+from .release import gauge_evidence, release_status, require_authorization
 from .runtime import _pinned_plan, factory_store, validate_factory_order
 from .snapshot import canonical, digest
 from .verification import prepare_verified_candidate
@@ -60,6 +61,26 @@ def _git(root: Path, *args: str, timeout: int = 30) -> str:
         detail = (proc.stderr or proc.stdout).strip()
         raise ValueError(f"git {' '.join(args[:2])} failed: {detail}")
     return proc.stdout.strip()
+
+
+def _ensure_clean_worktree(root: Path, branch: str, action: str) -> None:
+    """Refuse to overwrite uncommitted local changes on the checked-out branch."""
+    status = _git(root, "status", "--porcelain", "--untracked-files=no")
+    if status.strip():
+        raise ValueError(
+            f"Working tree on '{branch}' has uncommitted changes; "
+            f"commit or stash them before {action}"
+        )
+
+
+def _is_ancestor(root: Path, ancestor: str, descendant: str) -> bool:
+    proc = subprocess.run(
+        ["git", "-C", str(root), "merge-base", "--is-ancestor", ancestor, descendant],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return proc.returncode == 0
 
 
 def _safe_branch_slug(work_order_id: str, goal: str, prefix: str) -> str:
@@ -186,6 +207,7 @@ def _require_ship_ready(
     receipt = order.metadata.get("factory_verification") or {}
     verification_id = str(receipt.get("artifact_id") or "")
     candidate = prepare_verified_candidate(store, work_order_id, actor="delivery-controller")
+    order = store.get(work_order_id)
     gauge = gauge_evidence(order, plan, candidate, verification_id)
     if gauge["problems"]:
         raise ValueError("SuperGauge blocks delivery: " + "; ".join(gauge["problems"][:6]))
@@ -194,12 +216,18 @@ def _require_ship_ready(
         raise ValueError("SuperGauge quality record is missing; run protected verification first")
 
     preview = build_delivery_preview(work_order_id, root=root)
-    if require_approval and order.decision is None:
-        if not (allow_low_risk_auto_ship and preview["can_auto_ship_low_risk"]):
-            raise ValueError(
-                "Release authorization is required before delivery "
-                "(authorize with Touch ID / key, or enable low-risk Ship mode)"
-            )
+    if require_approval:
+        has_release_attempt = order.decision is not None or bool(
+            order.metadata.get("factory_release")
+        )
+        if not has_release_attempt:
+            if not (allow_low_risk_auto_ship and preview["can_auto_ship_low_risk"]):
+                raise ValueError(
+                    "Release authorization is required before delivery "
+                    "(authorize with Touch ID / key, or enable low-risk Ship mode)"
+                )
+        else:
+            require_authorization(order)
     return store, order, candidate, aqr, preview
 
 
@@ -408,11 +436,12 @@ def deliver_direct_main(
         delivery_mode=mode_label,
     )
 
-    # Fast-forward target branch ref atomically and update working tree if checked out on it
-    _git(root_path, "update-ref", f"refs/heads/{resolved_branch}", commit_sha, baseline_commit)
+    # Fast-forward target branch ref atomically and safely update working tree if checked out on it
     checked_out = _git(root_path, "rev-parse", "--abbrev-ref", "HEAD")
     if checked_out == resolved_branch:
-        _git(root_path, "reset", "--hard", commit_sha)
+        _ensure_clean_worktree(root_path, resolved_branch, "shipping directly to branch")
+        _git(root_path, "read-tree", "-m", "-u", baseline_commit, commit_sha)
+    _git(root_path, "update-ref", f"refs/heads/{resolved_branch}", commit_sha, baseline_commit)
 
     receipt_aqr = json.loads(json.dumps(aqr))
     receipt_aqr.setdefault("subject", {}).setdefault("candidate", {})["delivery_target"] = "branch"
@@ -471,20 +500,70 @@ def revert_delivery(
     commit_sha = record["commit"]
     rollback_sha = record["rollback_commit"]
     current_head = _git(root_path, "rev-parse", f"refs/heads/{branch}")
+    if not _is_ancestor(root_path, commit_sha, current_head):
+        raise ValueError(
+            f"Delivery commit {commit_sha[:8]} is not an ancestor of branch '{branch}'"
+        )
+    checked_out = _git(root_path, "rev-parse", "--abbrev-ref", "HEAD")
+    revert_commit = rollback_sha
     if current_head == commit_sha:
-        _git(root_path, "update-ref", f"refs/heads/{branch}", rollback_sha, commit_sha)
-        checked_out = _git(root_path, "rev-parse", "--abbrev-ref", "HEAD")
         if checked_out == branch:
-            _git(root_path, "reset", "--hard", rollback_sha)
+            _ensure_clean_worktree(root_path, branch, "reverting delivery")
+            _git(root_path, "read-tree", "-m", "-u", commit_sha, rollback_sha)
+        _git(root_path, "update-ref", f"refs/heads/{branch}", rollback_sha, commit_sha)
         strategy = "fast-rewind"
     else:
-        _git(root_path, "revert", "--no-edit", commit_sha)
+        if checked_out == branch:
+            _ensure_clean_worktree(root_path, branch, "reverting delivery")
+            try:
+                _git(root_path, "revert", "--no-edit", commit_sha)
+            except ValueError:
+                subprocess.run(
+                    ["git", "-C", str(root_path), "revert", "--abort"],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                raise
+            revert_commit = _git(root_path, "rev-parse", f"refs/heads/{branch}")
+        else:
+            # Revert on the recorded delivery branch via a temporary detached worktree
+            # so the currently checked-out branch and working tree remain untouched.
+            with tempfile.TemporaryDirectory(prefix="superqode-revert-") as tmp_dir:
+                wt_path = Path(tmp_dir) / "wt"
+                _git(root_path, "worktree", "add", "--detach", str(wt_path), current_head)
+                try:
+                    _git(wt_path, "revert", "--no-edit", commit_sha)
+                    revert_commit = _git(wt_path, "rev-parse", "HEAD")
+                    _git(
+                        root_path,
+                        "update-ref",
+                        f"refs/heads/{branch}",
+                        revert_commit,
+                        current_head,
+                    )
+                finally:
+                    subprocess.run(
+                        [
+                            "git",
+                            "-C",
+                            str(root_path),
+                            "worktree",
+                            "remove",
+                            "--force",
+                            str(wt_path),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
         strategy = "git-revert"
     return {
         "work_order_id": work_order_id,
         "branch": branch,
         "reverted_commit": commit_sha,
         "rollback_commit": rollback_sha,
+        "revert_commit": revert_commit,
         "strategy": strategy,
         "actor": actor or os.environ.get("USER") or "owner",
     }

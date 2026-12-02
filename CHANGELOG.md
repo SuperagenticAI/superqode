@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.3] - 2026-12-02
+
+### Fixed
+
+- **Safe Factory rollback and branch-targeted reverts (`src/superqode/factory/delivery.py`).** Refuses to overwrite uncommitted local changes on the checked-out branch during both direct-to-main shipping and fast-rewind rollback (using `git read-tree -m -u` instead of `git reset --hard`), and reverts advanced delivery branches inside a temporary detached worktree so the currently checked-out branch and working tree remain untouched.
+- **Enforced cryptographic release authorization on signed delivery (`src/superqode/factory/delivery.py`, `src/superqode/factory/verification.py`).** Preserved `READY_TO_MERGE` signed decisions in `prepare_verified_candidate` and revalidated release signatures via `require_authorization(order)` before delivery so expired or tampered approvals are always rejected.
+- **Aligned A2A SuperGauge conformance audits with official `checker-v0.2.0` (`src/superqode/a2a/factory_skills.py`, `src/superqode/gauge/levels.py`).** Delegated `supergauge-audit` directly to `superqode.gauge.levels` (`supergauge`, object `profile`, `gates`, `measures`, `task_set`, `decision.signature` algorithm prefix pattern, and RFC 0005 integrity checks) so SuperQode's own emitted L2 Factory records pass at `L2` and malformed records are rejected at `L0`.
+- **Repaired `sq factory bench --execute` (`src/superqode/commands/factory_workflow.py`).** Constructed a `HarnessBenchManifest`, materialized resolved Factory harness specs, and invoked `asyncio.run(run_harness_bench(...))` cleanly.
+- **Release CI & lockfile parity.** Documented all 21 new Factory CLI commands in `docs/cli-reference/factory-commands.md`, added `amazon` and `doubleword` to `docs/concepts/modes.md`, registered all 21 `:factory ...` commands in `src/superqode/command_registry.py`, rebaselined `tests/test_cli_contract.py` (454 commands), and refreshed `uv.lock`.
+
 ## [2.37.2] - 2026-12-02
 
 ### Fixed

@@ -78,43 +78,115 @@ def test_factory_validate_catches_errors_and_governance_gaps():
 
 
 def test_supergauge_audit_aqr_conformance_and_rfc0005_integrity():
-    digest = "sha256:" + "a" * 64
-    valid_aqr = {
-        "schema_version": "0.2.0",
-        "profile": "sg/software-factory",
+    sha = "sha256:" + "a" * 64
+    valid_l4_aqr = {
+        "supergauge": "0.1",
+        "record_id": "aqr_factory_l4",
+        "emitted_at": "2026-12-02T12:00:00Z",
+        "profile": {"id": "sg/software-factory", "version": "0.1", "tier": "T1"},
         "subject": {
-            "candidate": {"digest": digest},
-            "factory": {"blueprint_digest": digest},
-            "authority": {"grant_digest": digest},
+            "agent": "demo-factory",
+            "harness_digest": sha,
+            "factory": {"blueprint_digest": sha},
+            "candidate": {"id": "cand_1", "digest": sha},
+            "authority": {
+                "grant_digest": sha,
+                "sandbox": "docker",
+                "egress": "deny-by-default",
+                "capabilities": ["artifact.read", "probe.execute"],
+            },
         },
-        "checks": [
-            {"id": "verification.tests_preserved", "result": "pass", "required": True},
-            {"id": "workflow.path_adherence", "result": "pass", "required": True},
+        "task_set": {
+            "manifest_digest": sha,
+            "held_in": 0,
+            "held_out": 2,
+            "sealed": True,
+            "canary_ids": ["evaluator-copy:regression"],
+        },
+        "measures": [
+            {"id": "task.completion", "value": 1.0, "n": 2, "split": "held-out"},
+            {"id": "verification.tests_preserved", "value": True},
+            {"id": "reliability.pass_hat_k", "value": 1.0, "k": 3},
         ],
-        "decision": {"verdict": "ship"},
+        "gates": [
+            {"id": "task.completion", "result": "pass", "floor": 1.0, "split": "held-out"},
+            {"id": "verification.tests_preserved", "result": "pass", "source": "native"},
+        ],
         "assurance": {
-            "evaluator_independence": True,
-            "contamination_free": True,
-            "replayable": True,
-            "integrity": {"canary_status": "ok", "metric_custody": "verifier-only"},
+            "evaluator_independent": True,
+            "evidence": {
+                "ledger": ".superqode/workorders/store.sqlite3#wo_1/ev_1",
+                "format": "superqode.harness-protocol/1",
+                "events": 12,
+                "replayable": True,
+            },
+            "integrity": {
+                "metric_custody": "external",
+                "mechanical_override": False,
+                "canaries": [
+                    {"id": "evaluator-copy:regression", "expected": "fail", "observed": "fail"}
+                ],
+            },
         },
-        "signature": {"alg": "ed25519", "value": "sig"},
+        "decision": {
+            "verdict": "ship",
+            "actor": "superqode-gauge",
+            "rolls_back_to": sha,
+            "signature": "ed25519:" + "b" * 64,
+        },
     }
-    md, receipt = audit_supergauge(json.dumps(valid_aqr))
+    md, receipt = audit_supergauge(json.dumps(valid_l4_aqr))
     assert receipt["verdict"] == "pass"
     assert receipt["highestLevelMet"] == "L4"
+    assert receipt["releasePermitted"] is True
+    assert receipt["profile"] == "sg/software-factory"
     assert "PASS" in md
     assert _snake_keys(camelize_payload(receipt)) == []
 
-    # RFC 0005 tampered AQR must be rejected
-    tampered = json.loads(json.dumps(valid_aqr))
+    # Valid official L2 Factory record (without pass^k / signature) passes at L2
+    l2_aqr = json.loads(json.dumps(valid_l4_aqr))
+    l2_aqr["measures"] = [m for m in l2_aqr["measures"] if m["id"] != "reliability.pass_hat_k"]
+    l2_aqr["decision"].pop("signature")
+    _, l2_receipt = audit_supergauge(json.dumps(l2_aqr))
+    assert l2_receipt["verdict"] == "pass"
+    assert l2_receipt["highestLevelMet"] == "L2"
+    assert l2_receipt["releasePermitted"] is True
+
+    # Malformed fake record with top-level "signature": "fake" must be rejected at L0
+    malformed = {
+        "schema_version": "0.2.0",
+        "profile": "sg/software-factory",
+        "subject": {"candidate": {"digest": sha}, "factory": {"blueprint_digest": sha}},
+        "checks": [{"id": "verification.tests_preserved", "result": "pass"}],
+        "decision": {"verdict": "ship"},
+        "signature": "fake",
+    }
+    _, malformed_receipt = audit_supergauge(json.dumps(malformed))
+    assert malformed_receipt["verdict"] == "reject"
+    assert malformed_receipt["highestLevelMet"] == "L0"
+    assert malformed_receipt["releasePermitted"] is False
+
+    # Decision signature "fake" (no algorithm prefix) also cannot pass L1 or L4
+    fake_sig = json.loads(json.dumps(valid_l4_aqr))
+    fake_sig["decision"]["signature"] = "fake"
+    _, fake_sig_receipt = audit_supergauge(json.dumps(fake_sig))
+    assert fake_sig_receipt["verdict"] == "reject"
+    assert fake_sig_receipt["highestLevelMet"] == "L0"
+
+    # RFC 0005 tampered AQR must be rejected with specific codes
+    tampered = json.loads(json.dumps(valid_l4_aqr))
     tampered["assurance"]["integrity"]["mechanical_override"] = True
-    tampered["assurance"]["integrity"]["canary_status"] = "mismatch"
+    tampered["assurance"]["integrity"]["canaries"] = [
+        {"id": "evaluator-copy:regression", "expected": "fail", "observed": "pass"}
+    ]
     tampered["assurance"]["integrity"]["metric_custody"] = "agent-writable"
-    tampered["decision"]["advisory_judges"] = [{"id": "llm-judge", "recommendation": "hold"}]
+    tampered["decision"]["advisory_judges"] = [
+        {"id": "llm-judge", "model": "judge-1", "verdict": "hold"}
+    ]
     _, bad_receipt = audit_supergauge(json.dumps(tampered))
     assert bad_receipt["verdict"] == "reject"
-    assert bad_receipt["highestLevelMet"] == "L0"
+    assert bad_receipt["highestLevelMet"] == "L1"
+    assert bad_receipt["releasePermitted"] is False
     codes = {v["code"] for v in bad_receipt["violations"]}
     assert {
         "rfc0005-mechanical-override",

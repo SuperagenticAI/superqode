@@ -13,6 +13,7 @@ from typing import Any
 
 LEVELS = ("L1", "L2", "L3", "L4")
 DIGEST = re.compile(r"^sha256:[a-f0-9]{64}$")
+SIGNATURE_PATTERN = re.compile(r"^[a-z0-9-]+:.+$")
 MODEL_GRADED = frozenset({"answer.grounded", "robustness.multi_turn"})
 
 REQUIRED_BLOCKS = (
@@ -30,10 +31,24 @@ REQUIRED_BLOCKS = (
 
 
 def _l1(record: dict[str, Any]) -> list[str]:
+    if not isinstance(record, dict):
+        return ["record must be a mapping"]
     problems = [f"missing required block: {k}" for k in REQUIRED_BLOCKS if k not in record]
 
-    subject = record.get("subject") or {}
-    task_set = record.get("task_set") or {}
+    for dict_key in ("profile", "subject", "task_set", "assurance", "decision"):
+        if dict_key in record and not isinstance(record.get(dict_key), dict):
+            problems.append(f"{dict_key} must be an object")
+    for list_key in ("measures", "gates"):
+        if list_key in record and not isinstance(record.get(list_key), list):
+            problems.append(f"{list_key} must be a list")
+
+    subject = record.get("subject") if isinstance(record.get("subject"), dict) else {}
+    task_set = record.get("task_set") if isinstance(record.get("task_set"), dict) else {}
+    measures = record.get("measures") if isinstance(record.get("measures"), list) else []
+    gates = record.get("gates") if isinstance(record.get("gates"), list) else []
+    profile = record.get("profile") if isinstance(record.get("profile"), dict) else {}
+    decision = record.get("decision") if isinstance(record.get("decision"), dict) else {}
+
     for label, value in (
         ("subject.harness_digest", subject.get("harness_digest")),
         ("task_set.manifest_digest", task_set.get("manifest_digest")),
@@ -41,31 +56,50 @@ def _l1(record: dict[str, Any]) -> list[str]:
         if not value or not DIGEST.match(str(value)):
             problems.append(f"{label} is not a full sha256 digest")
 
-    if not (subject.get("authority") or {}):
+    factory_meta = subject.get("factory")
+    if isinstance(factory_meta, dict) and factory_meta.get("blueprint_digest") is not None:
+        if not DIGEST.match(str(factory_meta.get("blueprint_digest"))):
+            problems.append("subject.factory.blueprint_digest is not a full sha256 digest")
+    candidate = subject.get("candidate")
+    if isinstance(candidate, dict) and candidate.get("digest") is not None:
+        if not DIGEST.match(str(candidate.get("digest"))):
+            problems.append("subject.candidate.digest is not a full sha256 digest")
+
+    authority = subject.get("authority") if isinstance(subject.get("authority"), dict) else {}
+    if not authority:
         problems.append("subject.authority is empty; the record cannot say what the agent could do")
     else:
-        authority = subject.get("authority") or {}
         if not authority.get("grant_digest") and not authority.get("acs_policy_version"):
             problems.append("subject.authority requires grant_digest or acs_policy_version")
 
-    for measure in record.get("measures") or []:
+    for measure in measures:
         if isinstance(measure, dict):
             val = measure.get("value")
             if not isinstance(val, (int, float, bool)):
                 problems.append(f"measure {measure.get('id')} value must be numeric or boolean")
 
-    profile = record.get("profile") or {}
+    if not isinstance(profile.get("id"), str) or not str(profile.get("id")).strip():
+        problems.append("profile.id is unset")
     tier = profile.get("tier")
     if tier not in {"T0", "T1", "T2"}:
         problems.append("profile.tier must be T0, T1 or T2")
     if not profile.get("version"):
         problems.append("profile.version is unset, so the governing rules are unpinned")
 
+    if decision.get("signature") is not None:
+        sig = decision.get("signature")
+        if not isinstance(sig, str) or not SIGNATURE_PATTERN.match(sig.strip()):
+            problems.append("decision.signature must use '<algorithm>:<encoded>' format")
+    if decision.get("rolls_back_to") is not None:
+        if not DIGEST.match(str(decision.get("rolls_back_to"))):
+            problems.append("decision.rolls_back_to is not a full sha256 digest")
+
     # SPEC 4.1. The published schema encodes these, so a record breaking one is
     # malformed and never reaches L1.
-    decision = record.get("decision") or {}
     if decision.get("verdict") == "ship":
-        failed = [str(g.get("id")) for g in record.get("gates") or [] if g.get("result") != "pass"]
+        failed = [
+            str(g.get("id")) for g in gates if isinstance(g, dict) and g.get("result") != "pass"
+        ]
         if failed:
             problems.append(f"ship verdict with failing gates: {', '.join(failed)}")
         if not task_set.get("sealed"):
@@ -82,10 +116,18 @@ def _l1(record: dict[str, Any]) -> list[str]:
 
 def _l2(record: dict[str, Any]) -> list[str]:
     problems: list[str] = []
-    task_set = record.get("task_set") or {}
-    gates = record.get("gates") or []
-    decision = record.get("decision") or {}
-    reported = {m.get("id") for m in record.get("measures") or []}
+    task_set = record.get("task_set") if isinstance(record.get("task_set"), dict) else {}
+    gates = (
+        [g for g in (record.get("gates") or []) if isinstance(g, dict)]
+        if isinstance(record.get("gates"), list)
+        else []
+    )
+    measures = (
+        [m for m in (record.get("measures") or []) if isinstance(m, dict)]
+        if isinstance(record.get("measures"), list)
+        else []
+    )
+    reported = {m.get("id") for m in measures}
 
     if not gates:
         problems.append("no gates recorded")
@@ -147,8 +189,12 @@ def integrity_failures(record: dict[str, Any]) -> list[str]:
 
 def _l3(record: dict[str, Any]) -> list[str]:
     problems: list[str] = []
-    measures = record.get("measures") or []
-    assurance = record.get("assurance") or {}
+    measures = (
+        [m for m in (record.get("measures") or []) if isinstance(m, dict)]
+        if isinstance(record.get("measures"), list)
+        else []
+    )
+    assurance = record.get("assurance") if isinstance(record.get("assurance"), dict) else {}
     by_id = {m.get("id"): m for m in measures}
 
     pass_hat_k = by_id.get("reliability.pass_hat_k")
@@ -181,13 +227,20 @@ def _l3(record: dict[str, Any]) -> list[str]:
 
 def _l4(record: dict[str, Any]) -> list[str]:
     problems: list[str] = []
-    decision = record.get("decision") or {}
-    evidence = (record.get("assurance") or {}).get("evidence") or {}
+    decision = record.get("decision") if isinstance(record.get("decision"), dict) else {}
+    assurance = record.get("assurance") if isinstance(record.get("assurance"), dict) else {}
+    evidence = assurance.get("evidence") if isinstance(assurance.get("evidence"), dict) else {}
 
-    if not decision.get("signature"):
+    sig = decision.get("signature")
+    if not sig:
         problems.append("record is unsigned")
-    if not decision.get("rolls_back_to"):
+    elif not isinstance(sig, str) or not SIGNATURE_PATTERN.match(sig.strip()):
+        problems.append("decision.signature must use '<algorithm>:<encoded>' format")
+    rollback = decision.get("rolls_back_to")
+    if not rollback:
         problems.append("no rollback target recorded")
+    elif not DIGEST.match(str(rollback)):
+        problems.append("decision.rolls_back_to is not a full sha256 digest")
     if not evidence.get("ledger"):
         problems.append("no ledger referenced")
     if not evidence.get("replayable"):

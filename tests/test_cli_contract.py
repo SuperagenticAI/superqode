@@ -12,7 +12,7 @@ import click
 from superqode.main import cli_main
 
 
-EXPECTED_COMMAND_COUNT = 433
+EXPECTED_COMMAND_COUNT = 454
 # Rebaselined for `superqode update` (261 -> 262: exactly one command added),
 # and again for the `copilot-cli` / `grok-cli` subscription runtimes, which
 # widen the --runtime choice list without adding a Click command. The same work
@@ -212,7 +212,10 @@ EXPECTED_COMMAND_COUNT = 433
 # Rebaselined after removing tuned model-family harness presets from
 # `BUILTIN_TEMPLATES` (command count stays 433). Both Click 8.1.8 and
 # Click 8.5.1 digests were regenerated for this tree.
-EXPECTED_HELP_TREE_SHA256 = "7e4c1477d9ed68e3750f003f1e8ec33c29e9a76226ce08e535f9a3462c2f0f4c"
+# Rebaselined for Software Factory workflow builder, delivery, inbox,
+# economics, monitor, learn, multi-repo discovery, studio, and bench routes
+# (433 -> 454: 21 new factory subcommands). Regenerated with Click 8.1.8.
+EXPECTED_HELP_TREE_SHA256 = "bc61b2b88e6737f10bb6ed2411bbba67b82bb3a0c3a9db728efc794bb881f224"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (

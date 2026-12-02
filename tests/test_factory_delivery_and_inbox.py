@@ -157,3 +157,160 @@ def test_cli_inbox_and_tui_flowchart_rendering(project, monkeypatch, simulated_p
     assert "✓ investigate" in chart
     assert "✓ implement" in chart
     assert "SuperGauge Protected Verification" in chart
+
+
+def test_rollback_protects_dirty_worktree_and_reverts_target_branch_not_checked_out(
+    project, monkeypatch, simulated_probes
+):
+    key = _authority(project)
+    rewrite(
+        project,
+        lambda d: d["governance"].update(
+            delivery={
+                "mode": "direct_main",
+                "owner": "priya@superqode.dev",
+                "target_branch": "main",
+                "auto_ship_low_risk": False,
+            }
+        ),
+    )
+    root, store, run = make_completed(project, monkeypatch)
+    if git(root, "rev-parse", "--abbrev-ref", "HEAD") != "main":
+        git(root, "branch", "-M", "main")
+    verification.verify_factory(run, root=root)
+    challenge = release.issue_challenge(run, root=root, key_id="owner")
+    release.authorize_release(run, signed(challenge, key), root=root)
+
+    shipped = delivery.deliver_direct_main(run, root=root, push=False)
+    assert (root / "app.py").read_text() == "print(43)\n"
+
+    # 1. Uncommitted local edits on main must NOT be wiped by rollback
+    (root / "app.py").write_text("print('unsaved local work')\n")
+    with pytest.raises(ValueError, match="uncommitted changes"):
+        delivery.revert_delivery(run, root=root)
+    assert (root / "app.py").read_text() == "print('unsaved local work')\n"
+    assert git(root, "rev-parse", "refs/heads/main") == shipped["commit"]
+
+    # Restore clean working tree and advance main with another commit
+    git(root, "checkout", "--", "app.py")
+    (root / "notes.txt").write_text("followup commit on main\n")
+    git(root, "add", "notes.txt")
+    git(root, "commit", "-qm", "Advance main")
+    advanced_main = git(root, "rev-parse", "refs/heads/main")
+
+    # 2. Switch to another branch with local edits; rollback must revert `main`, NOT `feature-work`
+    git(root, "checkout", "-qb", "feature-work")
+    (root / "feature.txt").write_text("my feature branch commit\n")
+    git(root, "add", "feature.txt")
+    git(root, "commit", "-qm", "Feature work")
+    feature_head = git(root, "rev-parse", "refs/heads/feature-work")
+    (root / "feature.txt").write_text("uncommitted feature edit\n")
+
+    reverted = delivery.revert_delivery(run, root=root)
+    assert reverted["strategy"] == "git-revert"
+    assert reverted["branch"] == "main"
+    assert git(root, "rev-parse", "--abbrev-ref", "HEAD") == "feature-work"
+    assert git(root, "rev-parse", "refs/heads/feature-work") == feature_head
+    assert (root / "feature.txt").read_text() == "uncommitted feature edit\n"
+    new_main = git(root, "rev-parse", "refs/heads/main")
+    assert new_main != advanced_main
+    assert git(root, "show", f"{new_main}:app.py") == "answer = 42"
+    assert git(root, "show", f"{new_main}:notes.txt") == "followup commit on main"
+
+
+def test_signed_delivery_revalidates_expired_authorization(project, monkeypatch, simulated_probes):
+    import time
+
+    key = _authority(project)
+    rewrite(
+        project,
+        lambda d: d["governance"].update(
+            delivery={
+                "mode": "direct_main",
+                "owner": "priya@superqode.dev",
+                "target_branch": "main",
+                "auto_ship_low_risk": False,
+            }
+        ),
+    )
+    root, store, run = make_completed(project, monkeypatch)
+    if git(root, "rev-parse", "--abbrev-ref", "HEAD") != "main":
+        git(root, "branch", "-M", "main")
+    verification.verify_factory(run, root=root)
+    challenge = release.issue_challenge(run, root=root, key_id="owner")
+    release.authorize_release(run, signed(challenge, key), root=root)
+
+    # Fast-forward wall clock past challenge expiry: delivery MUST reject expired signature
+    future = challenge["challenge"]["expires_at"] + 30
+    monkeypatch.setattr(release.time, "time", lambda: future)
+    with pytest.raises(ValueError, match="expired"):
+        delivery.deliver_direct_main(run, root=root, push=False, require_approval=True)
+
+
+def test_factory_bench_execute_invokes_async_harness_bench_with_manifest(
+    project, monkeypatch, tmp_path
+):
+    from superqode.harness import bench as harness_bench
+
+    # Define two harnesses in factory.yaml so HarnessBench can compare them
+    rewrite(
+        project,
+        lambda d: d["inference"]["harnesses"].update(
+            {"alt-coder": dict(d["inference"]["harnesses"]["coder"])}
+        ),
+    )
+    tasks_file = project / "bench_tasks.yaml"
+    tasks_file.write_text("tasks:\n  - id: t1\n    prompt: say hi\n", encoding="utf-8")
+
+    captured: dict = {}
+
+    async def fake_run_harness_bench(manifest, *, output_dir, live=None, **kwargs):
+        captured["manifest"] = manifest
+        captured["output_dir"] = output_dir
+        captured["live"] = live
+        return {"status": "passed", "winner": "coder", "output_dir": str(output_dir)}
+
+    monkeypatch.setattr(harness_bench, "run_harness_bench", fake_run_harness_bench)
+
+    cli = CliRunner()
+    res = cli.invoke(
+        factory,
+        [
+            "bench",
+            "--project",
+            str(project),
+            "--harnesses",
+            "coder,alt-coder",
+            "--model",
+            "anthropic/claude-sonnet-4-6",
+            "--tasks",
+            str(tasks_file),
+            "--execute",
+            "--json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    assert data["executed"] is True
+    assert data["report"]["winner"] == "coder"
+    manifest = captured["manifest"]
+    assert manifest.provider == "anthropic"
+    assert manifest.model == "claude-sonnet-4-6"
+    assert len(manifest.specs) == 2
+    assert captured["live"] is True
+
+
+def test_a2a_supergauge_audit_accepts_superqode_emitted_l2_record(
+    project, monkeypatch, simulated_probes
+):
+    from superqode.a2a.factory_skills import audit_supergauge
+
+    root, store, run = make_completed(project, monkeypatch)
+    verified = verification.verify_factory(run, root=root)
+    record = verified["record"]
+    md, receipt = audit_supergauge(json.dumps(record))
+    assert receipt["verdict"] == "pass", receipt
+    assert receipt["highestLevelMet"] == "L2"
+    assert receipt["releasePermitted"] is True
+    assert receipt["profile"] == "sg/software-factory"
+    assert "PASS" in md

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import click
 import yaml
@@ -321,22 +324,72 @@ def bench(
             raise click.ClickException(
                 "No benchmark tasks file found. Pass --tasks <path> or draft one with `sq factory benchmark draft`."
             )
-        from superqode.harness.bench import run_harness_bench
+        from superqode.harness.bench import HarnessBenchManifest, run_harness_bench
 
-        harness_refs = []
-        for c in candidates:
-            harness_refs.append(c["name"])
-        try:
-            report = run_harness_bench(
-                tasks_path=Path(resolved_tasks),
-                harnesses=harness_refs,
-                model_ref=model_ref or candidates[0]["model"],
-                repetitions=plan["repetitions"],
-                root=root,
+        effective_model_ref = model_ref.strip() or (candidates[0]["model"] if candidates else "")
+        provider_name = ""
+        model_name = ""
+        if "/" in effective_model_ref:
+            provider_name, model_name = effective_model_ref.split("/", 1)
+        elif candidates:
+            first_spec = snapshot.payload["harnesses"].get(candidates[0]["name"]) or {}
+            policy = first_spec.get("model_policy") or {}
+            provider_name = str(policy.get("provider") or "").strip()
+            model_name = str(policy.get("model") or effective_model_ref).strip()
+        if not provider_name or not model_name:
+            raise click.ClickException(
+                "Benchmark execution requires a fixed provider/model. "
+                "Pass --model provider/model (for example anthropic/claude-sonnet-4-6)."
             )
+
+        run_id = f"bench-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid4().hex[:8]}"
+        run_root = project_path(root, f".superqode/factory-benchmarks/runs/{run_id}")
+        specs_dir = run_root / "specs"
+        output_dir = run_root / "scorecard"
+        spec_paths: list[str] = []
+        for candidate in candidates:
+            name = candidate["name"]
+            direct_path = Path(name).expanduser()
+            if not direct_path.is_absolute():
+                rel_candidate = root / direct_path
+                if rel_candidate.is_file():
+                    direct_path = rel_candidate
+            if direct_path.is_file():
+                spec_paths.append(str(direct_path.resolve()))
+                continue
+            resolved_spec = snapshot.payload["harnesses"].get(name)
+            if resolved_spec is None:
+                raise click.ClickException(
+                    f"Harness '{name}' is neither a Factory harness binding nor an existing spec file."
+                )
+            specs_dir.mkdir(parents=True, exist_ok=True)
+            spec_file = specs_dir / f"{name}.yaml"
+            spec_file.write_text(yaml.safe_dump(resolved_spec, sort_keys=False), encoding="utf-8")
+            spec_paths.append(str(spec_file.resolve()))
+
+        if len(spec_paths) < 2:
+            raise click.ClickException(
+                "HarnessBench requires at least two harness specs to compare. "
+                "Pass --harnesses a,b or define multiple harnesses in .superqode/factory.yaml."
+            )
+
+        manifest = HarnessBenchManifest(
+            bench_id=f"{plan['factory']}-{run_id}",
+            tasks=str(Path(resolved_tasks).expanduser().resolve()),
+            specs=tuple(spec_paths),
+            provider=provider_name,
+            model=model_name,
+            working_dir=str(root),
+            repetitions=plan["repetitions"],
+            live=True,
+            manifest_dir=str(root),
+        )
+        try:
+            report = asyncio.run(run_harness_bench(manifest, output_dir=output_dir, live=True))
         except Exception as exc:
             raise click.ClickException(str(exc)) from exc
         plan["executed"] = True
+        plan["output_dir"] = str(output_dir)
         plan["report"] = report
 
     if json_output:

@@ -14,7 +14,7 @@ import time
 from uuid import uuid4
 
 from superqode.gauge import AgentQualityRecord
-from superqode.workorders.models import COMPLETED_TASK_STATUSES
+from superqode.workorders.models import COMPLETED_TASK_STATUSES, WorkOrderStatus
 from superqode.workorders.integration import (
     capture_integration_candidate,
     IntegrationCandidate,
@@ -643,9 +643,14 @@ def prepare_verified_candidate(store, reference, *, actor):
     if artifact is None:
         raise ValueError("Verified factory candidate artifact is missing")
     metadata = artifact.metadata
-    store.mark_ready_to_merge(
-        reference, candidate_artifact_id=artifact.artifact_id, metadata=metadata, actor=actor
+    already_ready = (
+        order.status == WorkOrderStatus.READY_TO_MERGE
+        and order.metadata.get("integration_candidate_id") == artifact.artifact_id
     )
+    if not already_ready:
+        store.mark_ready_to_merge(
+            reference, candidate_artifact_id=artifact.artifact_id, metadata=metadata, actor=actor
+        )
     return IntegrationCandidate(
         artifact_id=artifact.artifact_id,
         patch=artifact.content,

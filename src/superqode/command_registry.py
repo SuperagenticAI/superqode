@@ -532,6 +532,7 @@ COMMANDS = [
     ":factory lineage",
     ":factory apply",
     ":factory authorize",
+    ":factory bench",
     ":factory campaign",
     ":factory campaign create",
     ":factory campaign enqueue",
@@ -540,11 +541,14 @@ COMMANDS = [
     ":factory campaign stop",
     ":factory campaign worker",
     ":factory compile",
+    ":factory deliver",
+    ":factory discover",
     ":factory evidence outcomes",
     ":factory evidence record-outcome",
     ":factory evidence trace",
     ":factory export",
     ":factory gate",
+    ":factory graph",
     ":factory improve",
     ":factory improve capabilities",
     ":factory improve compare",
@@ -556,12 +560,17 @@ COMMANDS = [
     ":factory improve preview",
     ":factory improve search",
     ":factory improve stage",
+    ":factory inbox",
     ":factory inspect",
     ":factory intake",
     ":factory intake receipts",
     ":factory intake receive",
     ":factory intake serve",
     ":factory intake tick",
+    ":factory learn",
+    ":factory learn propose",
+    ":factory metrics",
+    ":factory monitor",
     ":factory operations",
     ":factory operations acknowledge-recovery",
     ":factory operations check",
@@ -576,12 +585,17 @@ COMMANDS = [
     ":factory operations retire-preview",
     ":factory operations verify",
     ":factory operations verify-runtime",
+    ":factory pr",
+    ":factory pr open",
     ":factory release-challenge",
     ":factory resolve",
+    ":factory revert",
+    ":factory ship",
     ":factory show",
     ":factory sources",
     ":factory sources commit",
     ":factory sources inspect",
+    ":factory studio",
     ":factory submit",
     ":factory suite-gate",
     ":factory suite-inspect",
@@ -595,6 +609,13 @@ COMMANDS = [
     ":factory verifier install",
     ":factory verify",
     ":factory worker",
+    ":factory workflow",
+    ":factory workflow add-stage",
+    ":factory workflow archetype",
+    ":factory workflow connect",
+    ":factory workflow remove-stage",
+    ":factory workflow set-gate",
+    ":factory workflow show",
     ":work create",
     ":work add-task",
     ":work list",
@@ -1343,6 +1364,73 @@ DEFAULT_COMMANDS: list[SlashCommand] = [
         ":factory fork-harness", "Fork work to another harness worker", category="workflow"
     ),
     SlashCommand(":factory lineage", "Show model/harness/mode lineage", category="workflow"),
+    SlashCommand(
+        ":factory bench", "Compare harnesses on Factory tasks and scorecards", category="workflow"
+    ),
+    SlashCommand(
+        ":factory deliver", "Preview or deliver a verified Factory candidate", category="workflow"
+    ),
+    SlashCommand(
+        ":factory discover", "Inspect cross-repo impact for a Factory goal", category="workflow"
+    ),
+    SlashCommand(":factory graph", "Render the Factory stage graph", category="workflow"),
+    SlashCommand(":factory inbox", "Open the Factory Attention Inbox queues", category="workflow"),
+    SlashCommand(
+        ":factory learn", "List guarded Factory Learn steering proposals", category="workflow"
+    ),
+    SlashCommand(
+        ":factory learn propose",
+        "Draft a guarded steering proposal from a verified run",
+        category="workflow",
+    ),
+    SlashCommand(
+        ":factory metrics",
+        "Show Factory throughput, cost, and attention metrics",
+        category="workflow",
+    ),
+    SlashCommand(
+        ":factory monitor", "Run post-ship verification monitor on a delivery", category="workflow"
+    ),
+    SlashCommand(
+        ":factory pr", "Deliver a verified candidate to a pull request branch", category="workflow"
+    ),
+    SlashCommand(
+        ":factory pr open",
+        "Push a verified branch and open a GitHub pull request",
+        category="workflow",
+    ),
+    SlashCommand(
+        ":factory revert", "One-click revert a direct-to-main Factory delivery", category="workflow"
+    ),
+    SlashCommand(
+        ":factory ship", "Ship a SuperGauge-verified change directly to main", category="workflow"
+    ),
+    SlashCommand(":factory studio", "Open the terminal Factory Studio view", category="workflow"),
+    SlashCommand(
+        ":factory workflow",
+        "Inspect and edit repo-baked Factory workflow stages",
+        category="workflow",
+    ),
+    SlashCommand(
+        ":factory workflow add-stage", "Add a custom stage to factory.yaml", category="workflow"
+    ),
+    SlashCommand(
+        ":factory workflow archetype", "Apply a starter workflow archetype", category="workflow"
+    ),
+    SlashCommand(
+        ":factory workflow connect", "Update upstream dependencies for a stage", category="workflow"
+    ),
+    SlashCommand(
+        ":factory workflow remove-stage", "Remove a stage from factory.yaml", category="workflow"
+    ),
+    SlashCommand(
+        ":factory workflow set-gate", "Toggle a human gate on a workflow stage", category="workflow"
+    ),
+    SlashCommand(
+        ":factory workflow show",
+        "Show workflow stages, roles, and human gates",
+        category="workflow",
+    ),
     SlashCommand(":resume", "Continue last session or open browser", category="workflow"),
     SlashCommand(":diff", "Open current diff review", category="workflow"),
     SlashCommand(":diff files", "List changed files", category="workflow"),

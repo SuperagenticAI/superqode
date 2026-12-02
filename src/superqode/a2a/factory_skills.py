@@ -564,166 +564,131 @@ def _is_sha256_digest(value: Any) -> bool:
 
 
 def _audit_aqr_payload(record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    violations: list[dict[str, str]] = []
-    warnings: list[dict[str, str]] = []
+    """Audit a SuperGauge Agent Quality Record using the official checker-v0.2.0 rules."""
+    from superqode.gauge.levels import LEVELS, check_levels, integrity_failures, release_failures
 
-    schema_version = record.get("schema_version") or record.get("schemaVersion")
+    level_failures = check_levels(record)
+    l1_failures = list(level_failures["L1"])
+    l2_failures = list(level_failures["L2"])
+    l3_failures = list(level_failures["L3"])
+    l4_failures = list(level_failures["L4"])
+
     profile = record.get("profile")
+    profile_id = str(profile.get("id") or "") if isinstance(profile, dict) else str(profile or "")
     subject = record.get("subject") if isinstance(record.get("subject"), dict) else {}
-    checks = record.get("checks") if isinstance(record.get("checks"), list) else []
+    gates = (
+        [g for g in (record.get("gates") or []) if isinstance(g, dict)]
+        if isinstance(record.get("gates"), list)
+        else []
+    )
+    measures = (
+        [m for m in (record.get("measures") or []) if isinstance(m, dict)]
+        if isinstance(record.get("measures"), list)
+        else []
+    )
     decision = record.get("decision") if isinstance(record.get("decision"), dict) else {}
-    assurance = record.get("assurance") if isinstance(record.get("assurance"), dict) else {}
-
-    if not schema_version:
-        violations.append({"code": "missing-schema-version", "message": "Missing schema_version."})
-    if not profile:
-        violations.append(
-            {
-                "code": "missing-profile",
-                "message": "Missing profile (expected sg/software-factory).",
-            }
-        )
-    if not subject:
-        violations.append({"code": "missing-subject", "message": "Missing subject block."})
-    if not decision or not decision.get("verdict"):
-        violations.append({"code": "missing-verdict", "message": "Missing decision.verdict."})
-
-    candidate = subject.get("candidate") if isinstance(subject.get("candidate"), dict) else {}
-    if candidate and not _is_sha256_digest(candidate.get("digest")):
-        violations.append(
-            {
-                "code": "invalid-candidate-digest",
-                "message": "subject.candidate.digest must use 'sha256:<64-hex>' format.",
-            }
-        )
-
-    factory_meta = subject.get("factory") if isinstance(subject.get("factory"), dict) else {}
-    if profile == "sg/software-factory":
-        bp_digest = factory_meta.get("blueprint_digest") or factory_meta.get("blueprintDigest")
-        if not _is_sha256_digest(bp_digest):
-            violations.append(
-                {
-                    "code": "missing-blueprint-digest",
-                    "message": "sg/software-factory requires sha256:-prefixed subject.factory.blueprint_digest.",
-                }
-            )
-
     verdict = str(decision.get("verdict") or "").lower()
-    failed_required = [
-        str(c.get("id") or "unknown")
-        for c in checks
-        if isinstance(c, dict)
-        and c.get("required", True) is not False
-        and str(c.get("result") or "").lower() in {"fail", "failed", "error"}
-    ]
-    if verdict == "ship" and failed_required:
-        violations.append(
-            {
-                "code": "rfc0005-ship-with-failed-checks",
-                "message": f"Verdict 'ship' forbidden while required deterministic checks failed: {', '.join(failed_required)}.",
-            }
-        )
 
-    integrity = assurance.get("integrity") if isinstance(assurance.get("integrity"), dict) else {}
-    if integrity.get("mechanical_override") is True or integrity.get("mechanicalOverride") is True:
-        violations.append(
-            {
-                "code": "rfc0005-mechanical-override",
-                "message": "RFC 0005 violation: mechanical_override=true is strictly forbidden.",
-            }
-        )
-    canary = str(integrity.get("canary_status") or integrity.get("canaryStatus") or "").lower()
-    if canary in {"mismatch", "failed", "tampered"}:
-        violations.append(
-            {
-                "code": "rfc0005-canary-mismatch",
-                "message": f"RFC 0005 violation: canary_status is '{canary}'.",
-            }
-        )
-    custody = str(integrity.get("metric_custody") or integrity.get("metricCustody") or "").lower()
-    if custody == "agent-writable":
-        violations.append(
-            {
-                "code": "rfc0005-agent-writable-custody",
-                "message": "RFC 0005 violation: metric_custody cannot be 'agent-writable'.",
-            }
-        )
+    if profile_id == "sg/software-factory":
+        factory_meta = subject.get("factory") if isinstance(subject.get("factory"), dict) else {}
+        bp_digest = factory_meta.get("blueprint_digest")
+        if not _is_sha256_digest(bp_digest):
+            msg = "sg/software-factory requires sha256:-prefixed subject.factory.blueprint_digest"
+            if msg not in l1_failures:
+                l1_failures.append(msg)
 
-    judges = decision.get("advisory_judges") or decision.get("advisoryJudges") or []
-    if verdict == "ship" and isinstance(judges, list):
-        dissenting = [
-            str(j.get("id") or j.get("model") or "judge")
-            for j in judges
-            if isinstance(j, dict)
-            and str(j.get("recommendation") or j.get("verdict") or "").lower()
-            in {"hold", "reject", "fail"}
-        ]
-        if dissenting:
-            violations.append(
-                {
-                    "code": "rfc0005-advisory-judge-dissent",
-                    "message": f"Advisory judge(s) {', '.join(dissenting)} recommended hold/reject while verdict is 'ship'.",
-                }
-            )
+    integrity_errs = integrity_failures(record)
+    checked_levels = {
+        "L1": l1_failures,
+        "L2": l2_failures,
+        "L3": l3_failures,
+        "L4": l4_failures,
+    }
 
-    check_ids = {str(c.get("id") or "") for c in checks if isinstance(c, dict)}
-    if "verification.tests_preserved" not in check_ids:
+    highest_reached: str | None = None
+    for lv in LEVELS:
+        if checked_levels[lv]:
+            break
+        highest_reached = lv
+    highest_level_str = highest_reached or "L0"
+
+    violations: list[dict[str, str]] = []
+    for msg in l1_failures:
+        violations.append({"code": "supergauge-l1", "message": msg})
+    for msg in integrity_errs:
+        lower = msg.lower()
+        if "mechanical_override" in lower:
+            code = "rfc0005-mechanical-override"
+        elif "canary" in lower:
+            code = "rfc0005-canary-mismatch"
+        elif "agent-writable" in lower:
+            code = "rfc0005-agent-writable-custody"
+        elif "advisory judge" in lower:
+            code = "rfc0005-advisory-judge-dissent"
+        else:
+            code = "rfc0005-integrity"
+        violations.append({"code": code, "message": msg})
+
+    warnings: list[dict[str, str]] = []
+    measure_ids = {str(m.get("id") or "") for m in measures}
+    gate_ids = {str(g.get("id") or "") for g in gates}
+    if profile_id == "sg/software-factory" and "verification.tests_preserved" not in (
+        measure_ids | gate_ids
+    ):
         warnings.append(
             {
                 "code": "missing-tests-preserved",
-                "message": "Record does not include verification.tests_preserved measure.",
+                "message": "Record does not include verification.tests_preserved measure or gate.",
             }
         )
+    if highest_reached is not None:
+        next_idx = LEVELS.index(highest_reached) + 1
+        if next_idx < len(LEVELS):
+            next_level = LEVELS[next_idx]
+            for gap in checked_levels[next_level]:
+                warnings.append(
+                    {
+                        "code": f"next-level-{next_level.lower()}",
+                        "message": f"{next_level}: {gap}",
+                    }
+                )
 
-    # Determine highest SuperGauge level met
-    l1_met = len(violations) == 0
-    indep = assurance.get("evaluator_independence") or assurance.get("evaluatorIndependence")
-    contam = (
-        assurance.get("contamination_free")
-        if "contamination_free" in assurance
-        else assurance.get("contaminationFree")
+    l1_met = len(l1_failures) == 0
+    audit_verdict = "pass" if (l1_met and not integrity_errs) else "reject"
+    release_blockers = release_failures(record)
+    release_permitted = (
+        highest_reached is not None
+        and LEVELS.index(highest_reached) >= LEVELS.index("L2")
+        and not release_blockers
     )
-    replay = assurance.get("replayable")
-    l2_met = l1_met and bool(indep) and contam is not False and bool(replay)
-    l3_met = l2_met and any(
-        cid in check_ids
-        for cid in (
-            "verification.tests_preserved",
-            "verification.property_checks",
-            "verification.formal_invariants",
-        )
-    )
-    authority = subject.get("authority") if isinstance(subject.get("authority"), dict) else {}
-    grant_digest = authority.get("grant_digest") or authority.get("grantDigest")
-    sig = record.get("signature") or (
-        assurance.get("signature") if isinstance(assurance, dict) else None
-    )
-    l4_met = l3_met and _is_sha256_digest(grant_digest) and bool(sig)
-
-    highest_level = (
-        "L4" if l4_met else "L3" if l3_met else "L2" if l2_met else "L1" if l1_met else "L0"
-    )
-    audit_verdict = "pass" if l1_met else "reject"
 
     artifact = {
         "skill": SUPERGAUGE_AUDIT_SKILL_ID,
         "auditMode": "aqr-conformance",
         "specVersion": "checker-v0.2.0",
         "verdict": audit_verdict,
-        "highestLevelMet": highest_level,
-        "profile": str(profile or ""),
+        "highestLevelMet": highest_level_str,
+        "profile": profile_id,
         "recordVerdict": verdict,
-        "checkCount": len(checks),
+        "gateCount": len(gates),
+        "measureCount": len(measures),
+        "releasePermitted": release_permitted,
+        "levelFailures": {
+            "l1": l1_failures,
+            "l2": l2_failures,
+            "l3": l3_failures,
+            "l4": l4_failures,
+        },
         "violationCount": len(violations),
         "violations": violations,
         "warnings": warnings,
     }
 
     lines = [
-        f"# SuperGauge `checker-v0.2.0` AQR Audit: {audit_verdict.upper()} (Highest Level: `{highest_level}`)",
+        f"# SuperGauge `checker-v0.2.0` AQR Audit: {audit_verdict.upper()} (Highest Level: `{highest_level_str}`)",
         "",
-        f"- **Profile:** `{profile or 'unspecified'}` | **Record Verdict:** `{verdict or 'missing'}` | **Checks:** {len(checks)}",
-        f"- **Violations:** {len(violations)} | **Warnings:** {len(warnings)}",
+        f"- **Profile:** `{profile_id or 'unspecified'}` | **Record Verdict:** `{verdict or 'missing'}` | **Gates:** {len(gates)} | **Measures:** {len(measures)}",
+        f"- **Release Permitted:** `{'yes' if release_permitted else 'no'}` | **Violations:** {len(violations)} | **Recommendations:** {len(warnings)}",
     ]
     if violations:
         lines.extend(
@@ -932,22 +897,28 @@ def audit_supergauge(request: str) -> tuple[str, dict[str, Any]]:
     ):
         return _audit_diff_payload(diff_candidate)
 
+    aqr_keys = (
+        "supergauge",
+        "record_id",
+        "profile",
+        "task_set",
+        "gates",
+        "measures",
+        "decision",
+        "schema_version",
+        "schemaVersion",
+        "checks",
+    )
     parsed_json = _try_parse_json_object(request)
     if parsed_json and isinstance(parsed_json.get("record"), dict):
         return _audit_aqr_payload(parsed_json["record"])
-    if parsed_json and any(
-        k in parsed_json
-        for k in ("schema_version", "schemaVersion", "profile", "checks", "decision")
-    ):
+    if parsed_json and any(k in parsed_json for k in aqr_keys):
         return _audit_aqr_payload(parsed_json)
 
     raw_yaml = _extract_yaml_document(request)
     try:
         loaded = yaml.safe_load(raw_yaml)
-        if isinstance(loaded, dict) and any(
-            k in loaded
-            for k in ("schema_version", "schemaVersion", "profile", "checks", "decision")
-        ):
+        if isinstance(loaded, dict) and any(k in loaded for k in aqr_keys):
             return _audit_aqr_payload(loaded)
     except Exception:
         pass

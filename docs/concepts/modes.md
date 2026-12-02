@@ -587,6 +587,7 @@ The built-in provider registry contains these hosted routes:
 | Fireworks AI | `fireworks` | Hugging Face | `huggingface` |
 | Cerebras | `cerebras` | Perplexity | `perplexity` |
 | Cohere | `cohere` | Amazon Bedrock | `amazon-bedrock` |
+| Amazon (Bedrock API Key) | `amazon` | Doubleword | `doubleword` |
 | OpenCode Zen | `opencode` | GitHub Copilot model endpoint | `github-copilot` |
 | Azure OpenAI | `azure` | Google Vertex AI | `vertex` |
 | Cloudflare AI Gateway | `cloudflare` | Baseten | `baseten` |

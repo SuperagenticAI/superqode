@@ -1093,3 +1093,43 @@ The macOS app is optional for operation. The target still needs a reviewed
 SuperQode CLI runtime, the application checkout, provider access and protected
 host setup. Other platforms require explicit adapters and fresh validation.
 Runtime sessions, credential stores, history and release approvals are excluded.
+
+## Custom workflow editing, delivery, inbox, economics, and monitoring
+
+Edit repo-baked Factory workflows directly from the CLI, inspect the stage graph,
+and open the terminal Factory Studio:
+
+```bash
+sq factory workflow show
+sq factory workflow archetype parallel-review-qa --owner your-handle
+sq factory workflow add-stage security-audit --role review --goal "Audit auth changes" --after implement
+sq factory workflow connect verify --after implement,security-audit
+sq factory workflow set-gate security-audit --enabled
+sq factory workflow remove-stage security-audit
+sq factory graph
+sq factory studio
+```
+
+Manage human attention queues, credential-split delivery, direct-to-main shipping,
+and one-click rollback:
+
+```bash
+sq factory inbox
+sq factory deliver WORK_ID
+sq factory pr WORK_ID
+sq factory pr open WORK_ID
+sq factory ship WORK_ID --owner your-handle
+sq factory revert WORK_ID
+```
+
+Track Factory economics, post-ship monitoring, guarded Learn proposals, multi-repo
+impact discovery, and same-model multi-harness benchmarks:
+
+```bash
+sq factory metrics
+sq factory monitor WORK_ID
+sq factory learn
+sq factory learn propose WORK_ID
+sq factory discover "Trace auth token change across services"
+sq factory bench --tasks .superqode/factory-benchmarks/tasks.yaml
+```
