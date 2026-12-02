@@ -181,7 +181,8 @@ PROVIDERS: Dict[str, ProviderDef] = {
         ],
         notes=(
             "Amazon Frontier Model Research via Amazon Bedrock's OpenAI-compatible API key "
-            "(AWS_BEARER_TOKEN_BEDROCK). Features Amazon Ergo 1.0 (1M context, 400+ tok/s on Trainium3, zero data retention)."
+            "(generate a Bedrock API key in AWS Console -> Amazon Bedrock -> API keys; env AWS_BEARER_TOKEN_BEDROCK). "
+            "Use global.amazon.ergo-1.0 or us.amazon.ergo-1.0 (1M context, 400+ tok/s on Trainium3, zero data retention)."
         ),
         dynamic=True,
     ),
@@ -317,7 +318,7 @@ PROVIDERS: Dict[str, ProviderDef] = {
         id="doubleword",
         name="Doubleword",
         tier=ProviderTier.TIER1,
-        category=ProviderCategory.OTHER_LABS,
+        category=ProviderCategory.MODEL_HOSTS,
         env_vars=["DOUBLEWORD_API_KEY"],
         litellm_prefix="openai/",
         base_url_env="DOUBLEWORD_BASE_URL",

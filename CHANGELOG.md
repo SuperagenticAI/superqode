@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.2] - 2026-12-02
+
+### Fixed
+
+- **macOS public beta 0.8.2 (build 79)** bundling Python engine 2.37.2.
+- **Doubleword logo & Model hosts placement.** Replaced the opaque PNG with Doubleword's vector cutout SVG (`Provider-doubleword.imageset/icon.svg`) so Light and Dark Mode render crisp DW cutouts, moved **Doubleword** to the top of **Model hosts** (`ProviderCategory.MODEL_HOSTS`), and prevented `"Doubleword"` from wrapping next to the British UK flag badge.
+- **Amazon Ergo Bedrock API Key guidance.** Clarified that Amazon Ergo 1.0 uses an **Amazon Bedrock API key** (`AWS_BEARER_TOKEN_BEDROCK` from AWS Console -> Amazon Bedrock -> API keys) against `https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1` with cross-region profile IDs (`global.amazon.ergo-1.0` / `us.amazon.ergo-1.0`).
+
 ## [2.37.1] - 2026-12-02
 
 ### Added

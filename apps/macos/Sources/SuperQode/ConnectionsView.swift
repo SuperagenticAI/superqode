@@ -57,8 +57,7 @@ struct ProviderConnectionView: View {
     "deepseek", "moonshot", "zai", "minimax", "doubao", "baidu", "siliconflow",
   ]
   private static let usOrder = ["google", "anthropic", "openai", "amazon", "xai", "meta", "nvidia", "poolside"]
-  private static let otherLabOrder = ["doubleword", "mistral", "cohere"]
-  private static let hostOrder = ["baseten", "fireworks", "together", "modal", "openrouter"]
+  private static let hostOrder = ["doubleword", "baseten", "fireworks", "together", "modal", "openrouter"]
   private static let shortNames = [
     "alibaba-token-plan": "Alibaba Token Plan",
     "amazon": "Amazon",
@@ -69,7 +68,7 @@ struct ProviderConnectionView: View {
     "qwen-intl": "Paste the Model Studio API key and the OpenAI-compatible URL from the region you chose.",
     "qwen-cn": "Use a Model Studio API key issued for the China region.",
     "alibaba": "Use a DashScope API key.",
-    "amazon": "Use an Amazon Bedrock API key (AWS_BEARER_TOKEN_BEDROCK). Supports Amazon Ergo 1.0 (1M context, 400+ tok/s on Trainium3, zero data retention) and Nova models.",
+    "amazon": "Use an Amazon Bedrock API key (AWS Console -> Amazon Bedrock -> API keys, stored as AWS_BEARER_TOKEN_BEDROCK — no IAM access/secret keys needed). Use global.amazon.ergo-1.0 or us.amazon.ergo-1.0 (1M context, 400+ tok/s on Trainium3).",
     "doubleword": "Use a Doubleword API key (api.doubleword.ai/v1). UK Sovereign AI ('His Majesty's Token Service') hosting Kimi K3.1 Pro, GLM 5.3, DeepSeek V4.1, Muse Spark Open, and Qwen3.8.",
     "zai": "Use a Z.AI General API key (api.z.ai or open.bigmodel.cn). Supports GLM-5.3 and GLM-5.3-Flash with 1M context and preserved thinking.",
     "xai": "Use an API key from the xAI Console.",
@@ -287,7 +286,7 @@ struct ProviderConnectionView: View {
             }
             providerSection("China Labs", rows: curated, category: "China Labs", order: Self.chinaOrder)
             providerSection("US Labs", rows: curated, category: "US Labs", order: Self.usOrder)
-            providerSection("UK & Other Labs", rows: curated, category: "Other Labs", order: Self.otherLabOrder)
+            providerSection("Other labs", rows: curated, category: "Other Labs")
             providerSection("Model hosts", rows: curated, category: "Model Hosts", order: Self.hostOrder)
             providerSection("Other providers", rows: curated, category: "Local / Self-Hosted")
           }

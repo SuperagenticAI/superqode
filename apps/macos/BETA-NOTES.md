@@ -1,4 +1,11 @@
-# SuperQode for macOS public beta 0.8.1
+# SuperQode for macOS public beta 0.8.2
+
+Version 0.8.2 (build 79) bundles Python engine 2.37.2.
+
+- Fixed the **Doubleword** icon in Dark Mode using the official vector cutout SVG, moved **Doubleword** to the first slot under **Model hosts**, and tightened card title layout so `"Doubleword"` stays on one clean line alongside the British UK flag badge.
+- Clarified **Amazon** API key setup for **Amazon Ergo 1.0** (`AWS_BEARER_TOKEN_BEDROCK` from AWS Console > Amazon Bedrock > API keys, using `global.amazon.ergo-1.0` or `us.amazon.ergo-1.0`).
+
+## 0.8.1 (build 78)
 
 Version 0.8.1 (build 78) bundles Python engine 2.37.1.
 

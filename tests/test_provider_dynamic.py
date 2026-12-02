@@ -194,9 +194,9 @@ def test_nvidia_and_poolside_are_first_class_us_byok_providers(provider_id, env_
 def test_doubleword_uk_and_amazon_ergo_providers():
     from superqode.desktop_service import connections
 
-    # Doubleword UK ("His Majesty's Token Service")
+    # Doubleword UK ("His Majesty's Token Service") — first-class UK Model Host
     dw = PROVIDERS["doubleword"]
-    assert dw.category == ProviderCategory.OTHER_LABS
+    assert dw.category == ProviderCategory.MODEL_HOSTS
     assert dw.tier == ProviderTier.TIER1
     assert dw.dynamic is True
     assert dw.litellm_prefix == "openai/"
