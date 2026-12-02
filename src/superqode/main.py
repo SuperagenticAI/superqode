@@ -2358,7 +2358,7 @@ cli_main.register_lazy(
     "websearch",
     "superqode.commands.websearch",
     "websearch",
-    "Choose the web search provider (Exa, Parallel, or DuckDuckGo) and add your own key.",
+    "Show and change the web search provider used by the web_search tool.",
 )
 
 # Add Server commands (superqode serve lsp, superqode serve web, etc.)
@@ -2371,7 +2371,7 @@ cli_main.register_lazy(
     "optimize",
     "superqode.commands.optimize",
     "optimize",
-    "Jev Tool Routing for local coding harnesses.",
+    "SystemOne Tool Routing for local coding harnesses.",
 )
 
 # Add runtime management commands (superqode runtime list, superqode runtime doctor)

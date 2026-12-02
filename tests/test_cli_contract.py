@@ -215,7 +215,10 @@ EXPECTED_COMMAND_COUNT = 454
 # Rebaselined for Software Factory workflow builder, delivery, inbox,
 # economics, monitor, learn, multi-repo discovery, studio, and bench routes
 # (433 -> 454: 21 new factory subcommands). Regenerated with Click 8.1.8.
-EXPECTED_HELP_TREE_SHA256 = "bc61b2b88e6737f10bb6ed2411bbba67b82bb3a0c3a9db728efc794bb881f224"
+# Rebaselined after aligning lazy command help summaries for `optimize` and
+# `websearch` with their loaded Click commands so root help is identical before
+# and after lazy command loading (command count stays 454). Click 8.1.8.
+EXPECTED_HELP_TREE_SHA256 = "662c7ede8fc8445ae03dd731785ee8245d379faaf2ee762c513ad81677a193e2"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
@@ -257,6 +260,14 @@ def test_cli_help_tree_matches_refactor_baseline():
 
     assert command_count == EXPECTED_COMMAND_COUNT
     assert help_digest in {EXPECTED_HELP_TREE_SHA256, EXPECTED_MODERN_CLICK_HELP_TREE_SHA256}
+
+
+def test_cli_help_tree_is_stable_after_lazy_command_loading():
+    """Lazy command loading must not mutate rendered CLI help output."""
+    first = _render_help_tree()
+    second = _render_help_tree()
+
+    assert first == second
 
 
 def test_codex_passthrough_preserves_arguments_and_exit_code(monkeypatch):

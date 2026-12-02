@@ -151,6 +151,8 @@ def _l1(record: dict[str, Any]) -> list[str]:
 
 
 def _l2(record: dict[str, Any]) -> list[str]:
+    if not isinstance(record, dict):
+        return ["record must be a mapping"]
     problems: list[str] = []
     task_set = record.get("task_set") if isinstance(record.get("task_set"), dict) else {}
     gates = (
@@ -163,15 +165,16 @@ def _l2(record: dict[str, Any]) -> list[str]:
         if isinstance(record.get("measures"), list)
         else []
     )
-    reported = {m.get("id") for m in measures}
+    reported = {m.get("id") for m in measures if isinstance(m.get("id"), str)}
 
     if not gates:
         problems.append("no gates recorded")
     for gate in gates:
-        if gate.get("id") in MODEL_GRADED:
-            problems.append(f"gate {gate.get('id')} is model-graded and cannot back a gate")
-        if gate.get("floor") is not None and gate.get("id") not in reported:
-            problems.append(f"gate {gate.get('id')} sets a floor but no such measure is reported")
+        gid = gate.get("id")
+        if isinstance(gid, str) and gid in MODEL_GRADED:
+            problems.append(f"gate {gid} is model-graded and cannot back a gate")
+        if gate.get("floor") is not None and (not isinstance(gid, str) or gid not in reported):
+            problems.append(f"gate {gid} sets a floor but no such measure is reported")
 
     if not task_set.get("sealed"):
         problems.append("held-out split is not sealed")
@@ -229,6 +232,8 @@ def integrity_failures(record: dict[str, Any]) -> list[str]:
 
 
 def _l3(record: dict[str, Any]) -> list[str]:
+    if not isinstance(record, dict):
+        return ["record must be a mapping"]
     problems: list[str] = []
     measures = (
         [m for m in (record.get("measures") or []) if isinstance(m, dict)]
@@ -236,15 +241,19 @@ def _l3(record: dict[str, Any]) -> list[str]:
         else []
     )
     assurance = record.get("assurance") if isinstance(record.get("assurance"), dict) else {}
-    by_id = {m.get("id"): m for m in measures}
+    by_id = {m["id"]: m for m in measures if isinstance(m.get("id"), str)}
 
     pass_hat_k = by_id.get("reliability.pass_hat_k")
     if pass_hat_k is None:
         problems.append("reliability.pass_hat_k not reported")
-    elif not pass_hat_k.get("k"):
-        problems.append("reliability.pass_hat_k reported without k")
-    elif int(pass_hat_k["k"]) < 2:
-        problems.append("reliability.pass_hat_k requires k of at least 2")
+    else:
+        raw_k = pass_hat_k.get("k")
+        if raw_k is None:
+            problems.append("reliability.pass_hat_k reported without k")
+        elif isinstance(raw_k, bool) or not isinstance(raw_k, int):
+            problems.append("reliability.pass_hat_k.k must be an integer of at least 2")
+        elif raw_k < 2:
+            problems.append("reliability.pass_hat_k requires k of at least 2")
 
     if not assurance.get("evaluator_independent"):
         problems.append("assurance.evaluator_independent is not asserted")
@@ -253,9 +262,9 @@ def _l3(record: dict[str, Any]) -> list[str]:
     if isinstance(integrity, dict) and integrity.get("metric_custody") == "agent-writable":
         problems.append("assurance.integrity.metric_custody cannot be agent-writable at L3")
 
-    if any(m.get("id") in MODEL_GRADED for m in measures):
-        judge = assurance.get("judge") or {}
-        if not judge:
+    if any(isinstance(m.get("id"), str) and m.get("id") in MODEL_GRADED for m in measures):
+        judge = assurance.get("judge")
+        if not isinstance(judge, dict) or not judge:
             problems.append("model-graded measures reported without a judge record")
         else:
             if not judge.get("id") or not judge.get("model"):
@@ -267,6 +276,8 @@ def _l3(record: dict[str, Any]) -> list[str]:
 
 
 def _l4(record: dict[str, Any]) -> list[str]:
+    if not isinstance(record, dict):
+        return ["record must be a mapping"]
     problems: list[str] = []
     decision = record.get("decision") if isinstance(record.get("decision"), dict) else {}
     assurance = record.get("assurance") if isinstance(record.get("assurance"), dict) else {}

@@ -324,3 +324,46 @@ def test_a2a_server_routes_all_factory_and_supergauge_skills(tmp_path: Path):
     assert diff_task["status"]["state"] == "TASK_STATE_COMPLETED"
     assert diff_task["status"]["message"]["metadata"]["superqodeSkill"] == "supergauge-audit"
     assert diff_task["status"]["message"]["metadata"]["superqodeResult"]["verdict"] == "reject"
+
+
+def test_supergauge_audit_rejects_nested_malformed_pass_hat_k_and_unhashable_ids():
+    payload = {
+        "supergauge": "0.2.0",
+        "record_id": "rec-nested-malformed-1",
+        "emitted_at": "2026-12-02T22:00:00Z",
+        "profile": {"id": "sg/software-factory", "version": "0.2.0", "tier": "T1"},
+        "subject": {
+            "harness": "sq/coder",
+            "harness_digest": "sha256:" + "a" * 64,
+            "authority": {"grant_digest": "sha256:" + "b" * 64},
+        },
+        "task_set": {
+            "id": "ts-1",
+            "manifest_digest": "sha256:" + "c" * 64,
+            "held_out": True,
+            "sealed": True,
+            "canary_ids": ["canary-1"],
+        },
+        "measures": [
+            {"id": "reliability.pass_hat_k", "value": 0.9, "k": "invalid"},
+            {"id": ["unhashable"], "value": 1.0},
+            {"id": "answer.grounded", "value": 0.9},
+        ],
+        "gates": [
+            {"id": "verification.tests_preserved", "result": "pass"},
+            {"id": ["unhashable-gate"], "result": "pass", "floor": 0.5},
+        ],
+        "assurance": {
+            "evaluator_independent": True,
+            "judge": "not-a-dict",
+        },
+        "decision": {"verdict": "ship", "actor": "owner"},
+    }
+    _, data = audit_supergauge(json.dumps(payload))
+    assert data["verdict"] == "reject"
+    assert data["highestLevelMet"] == "L0"
+    assert data["releasePermitted"] is False
+    from superqode.gauge.levels import check_levels
+
+    assert any("reliability.pass_hat_k.k" in msg for msg in check_levels(payload)["L3"])
+    assert _snake_keys(camelize_payload(data)) == []
