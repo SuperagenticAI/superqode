@@ -2,7 +2,7 @@
 
 Generated from `SuperQode/FeatureParity.json`. The iOS app lists only the Available and Partial entries, on its What you can do on iPhone screen.
 
-The inventory accounts for all 17 Mac navigation areas and 24 typed Tools categories. This is inventory coverage, not a claim of complete mobile functionality.
+The inventory accounts for all 18 Mac navigation areas and 24 typed Tools categories. This is inventory coverage, not a claim of complete mobile functionality.
 
 ## Finding
 
@@ -68,6 +68,7 @@ The home screen promotes Code, Review, Evaluate and Optimize. Harness Lab opens 
 | Runtime diagnostics | Mac only | Inspect and repair runtime readiness using Mac diagnostics and doctor workflows. | Tools → Runtime diagnostics / Diagnostics |
 | Plugins and A2A credentials | Mac only | Install plugins and configure A2A credentials on the Mac. Existing supported connections can be explicitly shared. | Tools → Plugins / A2A credentials |
 | Local harnesses | Mac only | Configure, preflight and launch advanced local harness adapters on the Mac. Shared local connections can be used from mobile once configured. | Local harnesses |
+| A2A Agent Card & Marketplace | Mac only | Inspect SuperQode's live A2A Agent Card, open A2A Market and Microsoft Foundry, and test stateless A2A JSON-RPC calls from the Mac workspace. | A2A |
 
 ## Next implementation priorities
 

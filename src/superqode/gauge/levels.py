@@ -7,14 +7,31 @@ SuperQode emits is checked by the same rules a third party would apply.
 
 from __future__ import annotations
 
-import re
+from functools import lru_cache
+import json
 import math
+from pathlib import Path
+import re
 from typing import Any
 
 LEVELS = ("L1", "L2", "L3", "L4")
 DIGEST = re.compile(r"^sha256:[a-f0-9]{64}$")
 SIGNATURE_PATTERN = re.compile(r"^[a-z0-9-]+:.+$")
 MODEL_GRADED = frozenset({"answer.grounded", "robustness.multi_turn"})
+SCHEMA_PATH = Path(__file__).resolve().parent / "schema" / "agent-quality-record.schema.json"
+
+
+@lru_cache(maxsize=1)
+def _schema_validator():
+    if not SCHEMA_PATH.is_file():
+        return None
+    try:
+        import jsonschema
+    except ImportError:
+        return None
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    return jsonschema.Draft202012Validator(schema)
+
 
 REQUIRED_BLOCKS = (
     "supergauge",
@@ -33,14 +50,33 @@ REQUIRED_BLOCKS = (
 def _l1(record: dict[str, Any]) -> list[str]:
     if not isinstance(record, dict):
         return ["record must be a mapping"]
-    problems = [f"missing required block: {k}" for k in REQUIRED_BLOCKS if k not in record]
+    problems: list[str] = []
+    validator = _schema_validator()
+    if validator is not None:
+        for error in sorted(validator.iter_errors(record), key=str):
+            path = "/".join(str(p) for p in error.absolute_path) or "(root)"
+            problems.append(f"{path}: {error.message}")
+    else:
+        problems.extend(f"missing required block: {k}" for k in REQUIRED_BLOCKS if k not in record)
+
+    for str_key in ("supergauge", "record_id", "emitted_at"):
+        if str_key in record and (
+            not isinstance(record.get(str_key), str) or not str(record.get(str_key)).strip()
+        ):
+            msg = f"{str_key} must be a non-empty string"
+            if msg not in problems:
+                problems.append(msg)
 
     for dict_key in ("profile", "subject", "task_set", "assurance", "decision"):
         if dict_key in record and not isinstance(record.get(dict_key), dict):
-            problems.append(f"{dict_key} must be an object")
+            msg = f"{dict_key} must be an object"
+            if msg not in problems:
+                problems.append(msg)
     for list_key in ("measures", "gates"):
         if list_key in record and not isinstance(record.get(list_key), list):
-            problems.append(f"{list_key} must be a list")
+            msg = f"{list_key} must be a list"
+            if msg not in problems:
+                problems.append(msg)
 
     subject = record.get("subject") if isinstance(record.get("subject"), dict) else {}
     task_set = record.get("task_set") if isinstance(record.get("task_set"), dict) else {}
@@ -151,12 +187,15 @@ def _l2(record: dict[str, Any]) -> list[str]:
 
 def integrity_failures(record: dict[str, Any]) -> list[str]:
     """Enforce RFC 0005 deterministic test-integrity ship blockers."""
+    if not isinstance(record, dict):
+        return []
     failures: list[str] = []
-    decision = record.get("decision") or {}
+    decision = record.get("decision") if isinstance(record.get("decision"), dict) else {}
     verdict = decision.get("verdict")
-    integrity = (record.get("assurance") or {}).get("integrity") or {}
-    if isinstance(integrity, dict):
-        canaries = integrity.get("canaries") or []
+    assurance = record.get("assurance") if isinstance(record.get("assurance"), dict) else {}
+    integrity = assurance.get("integrity") if isinstance(assurance.get("integrity"), dict) else {}
+    if integrity:
+        canaries = integrity.get("canaries") if isinstance(integrity.get("canaries"), list) else []
         mismatched = [
             str(c.get("id") or "canary")
             for c in canaries
@@ -173,16 +212,18 @@ def integrity_failures(record: dict[str, Any]) -> list[str]:
                 "ship verdict forbidden when assurance.integrity.metric_custody is agent-writable"
             )
 
-    for judge in decision.get("advisory_judges") or []:
-        if not isinstance(judge, dict):
-            continue
-        jv = str(judge.get("verdict") or "").strip().lower()
-        if jv not in {"hold", "reject", "no_objection"}:
-            failures.append(
-                f"advisory judge {judge.get('id')} has invalid verdict {jv!r}; judges may never approve"
-            )
-        elif jv in {"hold", "reject"} and verdict == "ship":
-            failures.append(f"ship verdict contradicts advisory judge {judge.get('id')} ({jv})")
+    judges = decision.get("advisory_judges")
+    if isinstance(judges, list):
+        for judge in judges:
+            if not isinstance(judge, dict):
+                continue
+            jv = str(judge.get("verdict") or "").strip().lower()
+            if jv not in {"hold", "reject", "no_objection"}:
+                failures.append(
+                    f"advisory judge {judge.get('id')} has invalid verdict {jv!r}; judges may never approve"
+                )
+            elif jv in {"hold", "reject"} and verdict == "ship":
+                failures.append(f"ship verdict contradicts advisory judge {judge.get('id')} ({jv})")
 
     return failures
 
@@ -269,15 +310,27 @@ def highest_level(record: dict[str, Any]) -> str | None:
 
 def gate_floor_failures(record: dict[str, Any]) -> list[str]:
     """Compare recorded minimum floors with their matching measures."""
+    if not isinstance(record, dict):
+        return []
     failures = []
-    for gate in record.get("gates") or []:
+    gates = (
+        [g for g in (record.get("gates") or []) if isinstance(g, dict)]
+        if isinstance(record.get("gates"), list)
+        else []
+    )
+    measures = (
+        [m for m in (record.get("measures") or []) if isinstance(m, dict)]
+        if isinstance(record.get("measures"), list)
+        else []
+    )
+    for gate in gates:
         floor = gate.get("floor")
         if floor is None:
             continue
         gid = gate.get("id")
         matches = [
             m
-            for m in record.get("measures") or []
+            for m in measures
             if m.get("id") == gid and (gate.get("split") is None or m.get("split") == gate["split"])
         ]
         if len(matches) != 1:
@@ -296,14 +349,20 @@ def gate_floor_failures(record: dict[str, Any]) -> list[str]:
 
 def release_failures(record: dict[str, Any]) -> list[str]:
     """Check recorded release approval after conformance validation."""
-    decision = record.get("decision") or {}
+    if not isinstance(record, dict):
+        return ["record must be a mapping"]
+    decision = record.get("decision") if isinstance(record.get("decision"), dict) else {}
     failures = []
     if decision.get("verdict") != "ship":
         failures.append("release requires decision.verdict: ship")
     actor = decision.get("actor")
     if not isinstance(actor, str) or not actor.strip() or actor.strip().lower() == "unknown":
         failures.append("release requires a named decision.actor")
-    gates = record.get("gates") or []
+    gates = (
+        [g for g in (record.get("gates") or []) if isinstance(g, dict)]
+        if isinstance(record.get("gates"), list)
+        else []
+    )
     if not gates or any(g.get("result") != "pass" for g in gates):
         failures.append("release requires passing deterministic gates")
     failures.extend(integrity_failures(record))

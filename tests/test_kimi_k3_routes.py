@@ -20,6 +20,7 @@ EXPECTED_MODEL_IDS = {
     "together": "moonshotai/Kimi-K3",
     "openrouter": "moonshotai/kimi-k3",
     "siliconflow": "moonshotai/Kimi-K3",
+    "doubleword": "moonshotai/Kimi-K3.1-Pro",
     # Self-hosting serves the published weights repository directly.
     "vllm": "moonshotai/Kimi-K3-MXFP4",
     "sglang": "moonshotai/Kimi-K3-MXFP4",

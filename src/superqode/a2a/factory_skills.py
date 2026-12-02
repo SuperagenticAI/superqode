@@ -662,6 +662,11 @@ def _audit_aqr_payload(record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         and not release_blockers
     )
 
+    audit_scope_note = (
+        "Static conformance and RFC 0005 audit only: checks schema and self-asserted "
+        "record fields without executing repository tests, replaying ledgers, or "
+        "cryptographically authenticating decision.signature against a trusted public key."
+    )
     artifact = {
         "skill": SUPERGAUGE_AUDIT_SKILL_ID,
         "auditMode": "aqr-conformance",
@@ -673,6 +678,8 @@ def _audit_aqr_payload(record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         "gateCount": len(gates),
         "measureCount": len(measures),
         "releasePermitted": release_permitted,
+        "signatureAuthenticated": False,
+        "auditScope": audit_scope_note,
         "levelFailures": {
             "l1": l1_failures,
             "l2": l2_failures,
@@ -689,6 +696,7 @@ def _audit_aqr_payload(record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         "",
         f"- **Profile:** `{profile_id or 'unspecified'}` | **Record Verdict:** `{verdict or 'missing'}` | **Gates:** {len(gates)} | **Measures:** {len(measures)}",
         f"- **Release Permitted:** `{'yes' if release_permitted else 'no'}` | **Violations:** {len(violations)} | **Recommendations:** {len(warnings)}",
+        f"- **Scope:** {audit_scope_note}",
     ]
     if violations:
         lines.extend(

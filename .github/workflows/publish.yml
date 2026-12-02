@@ -92,7 +92,8 @@ jobs:
           uv run --frozen pytest -p pytest_asyncio.plugin
           tests/test_factory_demo.py tests/test_factory_onboarding.py
           tests/test_factory_next_milestone.py tests/test_factory_model_setup.py
-          tests/test_factory_tui_commands.py tests/test_pydantic_coder.py -q
+          tests/test_factory_tui_commands.py tests/test_factory_delivery_and_inbox.py
+          tests/test_a2a_factory_skills.py tests/test_pydantic_coder.py -q
       - name: Developer workflow release contracts
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"

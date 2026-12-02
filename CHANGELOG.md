@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.4] - 2026-12-02
+
+### Fixed
+
+- **Published Factory deliveries always roll back via revert commit (`src/superqode/factory/delivery.py`).** Checked the delivery receipt's `pushed` flag before selecting `fast-rewind`, ensuring published deliveries always create a safe `git revert` commit instead of rewriting shared branch history.
+- **Full Draft 2020-12 SuperGauge JSON Schema validation and static-audit scope disclosure (`src/superqode/gauge/levels.py`, `src/superqode/gauge/schema/agent-quality-record.schema.json`, `src/superqode/a2a/factory_skills.py`).** Bundled the official `checker-v0.2.0` Agent Quality Record JSON Schema, validated incoming AQR payloads against it at `L1`, hardened downstream conformance checks against non-object/non-list malformed fields (`record_id: null`, string `assurance`), and surfaced explicit static-audit scope metadata (`signatureAuthenticated: false`, `auditScope`) on A2A `supergauge-audit` responses.
+- **Relative `--tasks` path resolution in `sq factory bench --project` (`src/superqode/commands/factory_workflow.py`).** Resolved relative `--tasks` file paths against the `--project` root instead of the caller's working directory.
+- **Release Publish CI contract fixes.** Updated stale test expectations in `tests/test_session_switchboard.py` (which blocked `v2.37.3` PyPI publication), `tests/test_kimi_k3_routes.py`, `tests/test_progressive_discovery.py`, and `apps/ios/SuperQode/FeatureParity.json` / `apps/ios/PARITY.md`, and wired `tests/test_factory_delivery_and_inbox.py` and `tests/test_a2a_factory_skills.py` into `.github/workflows/publish.yml`.
+
 ## [2.37.3] - 2026-12-02
 
 ### Fixed

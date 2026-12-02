@@ -1,6 +1,6 @@
 [project]
 name = "superqode"
-version = "2.37.3"
+version = "2.37.4"
 description = "The harness layer for coding agents"
 readme = "README.md"
 license = "Apache-2.0"
@@ -241,6 +241,7 @@ where = ["src"]
 superqode = [
     "acp/schema/*.json",
     "acp/schema/*.md",
+    "gauge/schema/*.json",
     "agents/data/*.toml",
     "data/*.yaml",
     "data/themes/*.json",

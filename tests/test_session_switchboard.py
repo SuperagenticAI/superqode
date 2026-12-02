@@ -122,7 +122,7 @@ def test_factory_policy_file_and_privacy_warning(tmp_path, monkeypatch):
     factory = SoftwareFactory(storage_dir=storage_dir)
     policy_path = factory.init_policy()
     assert policy_path.exists()
-    assert factory.policy()["default_route"] == "no-subscription"
+    assert factory.policy()["default_route"] == "best"
 
     factory.set_mode("no-subscription", session_id="root")
     payload = factory.switch_model("openai/gpt-5", session_id="root")

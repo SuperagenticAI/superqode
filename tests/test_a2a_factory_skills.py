@@ -173,6 +173,23 @@ def test_supergauge_audit_aqr_conformance_and_rfc0005_integrity():
     assert fake_sig_receipt["verdict"] == "reject"
     assert fake_sig_receipt["highestLevelMet"] == "L0"
 
+    # record_id: null violates official JSON Schema and must NOT reach L4
+    null_record_id = json.loads(json.dumps(valid_l4_aqr))
+    null_record_id["record_id"] = None
+    _, null_id_receipt = audit_supergauge(json.dumps(null_record_id))
+    assert null_id_receipt["verdict"] == "reject"
+    assert null_id_receipt["highestLevelMet"] == "L0"
+    assert null_id_receipt["releasePermitted"] is False
+
+    # Malformed string assurance must fail cleanly at L0 without crashing
+    bad_assurance = json.loads(json.dumps(valid_l4_aqr))
+    bad_assurance["assurance"] = "not-an-object"
+    _, bad_assurance_receipt = audit_supergauge(json.dumps(bad_assurance))
+    assert bad_assurance_receipt["verdict"] == "reject"
+    assert bad_assurance_receipt["highestLevelMet"] == "L0"
+    assert bad_assurance_receipt["signatureAuthenticated"] is False
+    assert "Static conformance" in bad_assurance_receipt["auditScope"]
+
     # RFC 0005 tampered AQR must be rejected with specific codes
     tampered = json.loads(json.dumps(valid_l4_aqr))
     tampered["assurance"]["integrity"]["mechanical_override"] = True
@@ -185,7 +202,7 @@ def test_supergauge_audit_aqr_conformance_and_rfc0005_integrity():
     ]
     _, bad_receipt = audit_supergauge(json.dumps(tampered))
     assert bad_receipt["verdict"] == "reject"
-    assert bad_receipt["highestLevelMet"] == "L1"
+    assert bad_receipt["highestLevelMet"] == "L0"
     assert bad_receipt["releasePermitted"] is False
     codes = {v["code"] for v in bad_receipt["violations"]}
     assert {

@@ -302,8 +302,17 @@ def bench(
                 }
             )
 
-    resolved_tasks = tasks_path
-    if not resolved_tasks:
+    resolved_tasks = tasks_path.strip()
+    if resolved_tasks:
+        tasks_candidate = Path(resolved_tasks).expanduser()
+        if not tasks_candidate.is_absolute():
+            project_candidate = root / tasks_candidate
+            if project_candidate.is_file():
+                tasks_candidate = project_candidate
+        resolved_tasks = (
+            str(tasks_candidate.resolve()) if tasks_candidate.is_file() else str(tasks_candidate)
+        )
+    else:
         default_bench = project_path(root, ".superqode/factory-benchmarks/tasks.yaml")
         if default_bench.is_file():
             resolved_tasks = str(default_bench)

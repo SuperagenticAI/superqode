@@ -506,7 +506,8 @@ def revert_delivery(
         )
     checked_out = _git(root_path, "rev-parse", "--abbrev-ref", "HEAD")
     revert_commit = rollback_sha
-    if current_head == commit_sha:
+    published = bool(record.get("pushed"))
+    if current_head == commit_sha and not published:
         if checked_out == branch:
             _ensure_clean_worktree(root_path, branch, "reverting delivery")
             _git(root_path, "read-tree", "-m", "-u", commit_sha, rollback_sha)

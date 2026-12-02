@@ -491,5 +491,18 @@
     "mac_tools": [],
     "macRoute": "Recursive agents",
     "parity": "mac_only"
+  },
+  {
+    "id": "a2a",
+    "title": "A2A Agent Card & Marketplace",
+    "group": "Connections and setup",
+    "status": "On Mac",
+    "detail": "Inspect SuperQode's live A2A Agent Card, open A2A Market and Microsoft Foundry, and test stateless A2A JSON-RPC calls from the Mac workspace.",
+    "mac_sections": [
+      "A2A"
+    ],
+    "mac_tools": [],
+    "macRoute": "A2A",
+    "parity": "mac_only"
   }
 ]

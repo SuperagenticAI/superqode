@@ -272,6 +272,8 @@ def test_factory_bench_execute_invokes_async_harness_bench_with_manifest(
 
     monkeypatch.setattr(harness_bench, "run_harness_bench", fake_run_harness_bench)
 
+    # Invoke from a different working directory with a project-relative --tasks path
+    monkeypatch.chdir(tmp_path)
     cli = CliRunner()
     res = cli.invoke(
         factory,
@@ -284,7 +286,7 @@ def test_factory_bench_execute_invokes_async_harness_bench_with_manifest(
             "--model",
             "anthropic/claude-sonnet-4-6",
             "--tasks",
-            str(tasks_file),
+            "bench_tasks.yaml",
             "--execute",
             "--json",
         ],
@@ -314,3 +316,47 @@ def test_a2a_supergauge_audit_accepts_superqode_emitted_l2_record(
     assert receipt["releasePermitted"] is True
     assert receipt["profile"] == "sg/software-factory"
     assert "PASS" in md
+
+
+def test_published_delivery_rollback_uses_revert_commit_not_rewind(
+    project, monkeypatch, simulated_probes
+):
+    from superqode.factory.snapshot import canonical, digest
+
+    key = _authority(project)
+    rewrite(
+        project,
+        lambda d: d["governance"].update(
+            delivery={
+                "mode": "direct_main",
+                "owner": "priya@superqode.dev",
+                "target_branch": "main",
+                "auto_ship_low_risk": False,
+            }
+        ),
+    )
+    root, store, run = make_completed(project, monkeypatch)
+    if git(root, "rev-parse", "--abbrev-ref", "HEAD") != "main":
+        git(root, "branch", "-M", "main")
+    verification.verify_factory(run, root=root)
+    challenge = release.issue_challenge(run, root=root, key_id="owner")
+    release.authorize_release(run, signed(challenge, key), root=root)
+    shipped = delivery.deliver_direct_main(run, root=root, push=False)
+
+    # Model a receipt marked as already pushed to a shared remote
+    pushed_receipt = {**shipped, "pushed": True}
+    store.add_artifact(
+        run,
+        kind="factory_delivery",
+        content=canonical(pushed_receipt),
+        digest=digest(canonical(pushed_receipt)),
+        metadata={"mode": "direct_main", "branch": "main", "commit": shipped["commit"]},
+        actor="owner:priya@superqode.dev",
+    )
+
+    reverted = delivery.revert_delivery(run, root=root)
+    assert reverted["strategy"] == "git-revert"
+    new_head = git(root, "rev-parse", "refs/heads/main")
+    # Delivered commit remains in history (no history rewrite), and app.py is restored
+    assert git(root, "rev-parse", f"{new_head}^") == shipped["commit"]
+    assert (root / "app.py").read_text() == "answer = 42\n"
