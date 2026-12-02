@@ -1,6 +1,30 @@
 """Small editable starting points, sharing one factory runtime."""
 
+import os
 import re
+
+DEFAULT_FRONTIER_MODEL = "anthropic/claude-sonnet-4-6"
+SECONDARY_LOCAL_MODEL = "ollama/qwen3-coder"
+
+_FRONTIER_ENV_DEFAULTS = (
+    ("ANTHROPIC_API_KEY", "anthropic/claude-sonnet-4-6"),
+    ("OPENAI_API_KEY", "openai/gpt-5.3-codex"),
+    ("GEMINI_API_KEY", "google/gemini-2.5-pro"),
+    ("GOOGLE_API_KEY", "google/gemini-2.5-pro"),
+    ("DASHSCOPE_API_KEY", "qwen-intl/qwen3-coder-plus"),
+    ("ZAI_API_KEY", "zai/glm-5.3"),
+)
+
+
+def resolve_default_model(*, prefer_local: bool = False) -> tuple[str, str]:
+    """Choose a frontier model and route first; keep local as a quiet secondary option."""
+    if prefer_local:
+        return SECONDARY_LOCAL_MODEL, "no-subscription"
+    for env_key, model_ref in _FRONTIER_ENV_DEFAULTS:
+        if os.environ.get(env_key, "").strip():
+            return model_ref, "best"
+    return DEFAULT_FRONTIER_MODEL, "best"
+
 
 TEMPLATE_NAMES = (
     "fix-and-verify",
@@ -25,15 +49,18 @@ def _stage(stage_id, goal, role, *, depends_on=(), gate=False):
     return stage
 
 
-def _factory(name, description, stages):
+def _factory(name, description, stages, *, model=None, route=None, local=False):
+    default_model, default_route = resolve_default_model(prefer_local=local)
+    chosen_model = model or default_model
+    chosen_route = route or default_route
     return {
         "apiVersion": "superqode.dev/v1alpha1",
         "kind": "Factory",
         "metadata": {"name": name, "description": description},
-        "default_route": "no-subscription",
+        "default_route": chosen_route,
         "data_context": {"repository": ".", "files": {}},
         "compute": {"runner": "worktree"},
-        "inference": {"harnesses": {"coder": {"template": "core", "model": "ollama/qwen3-coder"}}},
+        "inference": {"harnesses": {"coder": {"template": "core", "model": chosen_model}}},
         "improvement": {
             "checks": {"regression": {"command": "python -m pytest -q", "files": []}},
             "optimization": {
@@ -61,9 +88,10 @@ def _factory(name, description, stages):
     }
 
 
-def factory_template(name="fix-and-verify"):
+def factory_template(name="fix-and-verify", *, model=None, route=None, local=False):
     if name not in TEMPLATE_NAMES:
         raise ValueError("Choose a built-in factory workflow")
+    opts = {"model": model, "route": route, "local": local}
     if name == "triage-spec-build":
         return _factory(
             name,
@@ -138,6 +166,7 @@ def factory_template(name="fix-and-verify"):
                     "checks": ["regression"],
                 },
             ],
+            **opts,
         )
     if name == "continuous-outcomes":
         return _factory(
@@ -163,6 +192,7 @@ def factory_template(name="fix-and-verify"):
                     gate=True,
                 ),
             ],
+            **opts,
         )
     if name == "build-test-deploy":
         return _factory(
@@ -184,6 +214,7 @@ def factory_template(name="fix-and-verify"):
                     gate=True,
                 ),
             ],
+            **opts,
         )
     if name == "kanban":
         return _factory(
@@ -205,6 +236,7 @@ def factory_template(name="fix-and-verify"):
                     gate=True,
                 ),
             ],
+            **opts,
         )
     if name == "scrum":
         return _factory(
@@ -234,6 +266,7 @@ def factory_template(name="fix-and-verify"):
                     depends_on=["review"],
                 ),
             ],
+            **opts,
         )
     if name == "xp":
         return _factory(
@@ -261,6 +294,7 @@ def factory_template(name="fix-and-verify"):
                     gate=True,
                 ),
             ],
+            **opts,
         )
     if name == "lean":
         return _factory(
@@ -288,6 +322,7 @@ def factory_template(name="fix-and-verify"):
                     depends_on=["check"],
                 ),
             ],
+            **opts,
         )
     return _factory(
         "fix-and-verify",
@@ -312,6 +347,7 @@ def factory_template(name="fix-and-verify"):
                 gate=True,
             ),
         ],
+        **opts,
     )
 
 

@@ -66,6 +66,23 @@ def decide(
     }
 
 
+def _norm_digest(value: str | None) -> str:
+    text = str(value or "").strip()
+    if text.startswith("sha256:"):
+        return text[7:]
+    return text
+
+
+def record_factory_digest(record: dict[str, Any] | None) -> str | None:
+    """Read the bound factory blueprint digest from RFC 0006 or legacy records."""
+    subject = (record or {}).get("subject") or {}
+    factory_block = subject.get("factory")
+    if isinstance(factory_block, dict) and factory_block.get("blueprint_digest"):
+        return str(factory_block["blueprint_digest"])
+    legacy = subject.get("factory_digest")
+    return str(legacy) if legacy else None
+
+
 def binding_failures(
     record: dict[str, Any],
     *,
@@ -76,12 +93,13 @@ def binding_failures(
     """Check that a record describes the exact factory revision and candidate."""
     subject = record.get("subject") or {}
     candidate = subject.get("candidate") or {}
+    bound_factory = record_factory_digest(record)
     problems = []
-    if factory_digest and subject.get("factory_digest") != factory_digest:
+    if factory_digest and _norm_digest(bound_factory) != _norm_digest(factory_digest):
         problems.append("SuperGauge record is stale: it is bound to a different factory revision")
     if candidate_id and candidate.get("id") != candidate_id:
         problems.append("SuperGauge record is stale: it is bound to a different candidate")
-    if candidate_digest and candidate.get("digest") != candidate_digest:
+    if candidate_digest and _norm_digest(candidate.get("digest")) != _norm_digest(candidate_digest):
         problems.append("SuperGauge record is stale: the candidate digest changed")
     return problems
 

@@ -13,14 +13,12 @@ from superqode.desktop_service.ownership import Lease
 
 
 def validate_composition(definition):
+    from superqode.workorders.models import WorkTaskRole
+    from .definition import stage_task_role
+
     orchestration = definition["orchestration"]
     stages = orchestration["stages"]
     loop = orchestration.get("revision_loop")
-    if (
-        any(s.get("when") for s in stages)
-        and definition["governance"]["budget"]["max_workers"] != 1
-    ):
-        raise ValueError("Conditional Factory stages require a single worker")
     if not loop:
         return
     by_id = {s["id"]: s for s in stages}
@@ -28,8 +26,8 @@ def validate_composition(definition):
     if (
         implement is None
         or review is None
-        or implement["role"] != "implementer"
-        or review["role"] != "reviewer"
+        or stage_task_role(implement) != WorkTaskRole.IMPLEMENTER
+        or stage_task_role(review) != WorkTaskRole.REVIEWER
         or review.get("depends_on") != [implement["id"]]
         or implement.get("when")
         or review.get("when")

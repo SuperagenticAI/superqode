@@ -43,6 +43,16 @@ def _l1(record: dict[str, Any]) -> list[str]:
 
     if not (subject.get("authority") or {}):
         problems.append("subject.authority is empty; the record cannot say what the agent could do")
+    else:
+        authority = subject.get("authority") or {}
+        if not authority.get("grant_digest") and not authority.get("acs_policy_version"):
+            problems.append("subject.authority requires grant_digest or acs_policy_version")
+
+    for measure in record.get("measures") or []:
+        if isinstance(measure, dict):
+            val = measure.get("value")
+            if not isinstance(val, (int, float, bool)):
+                problems.append(f"measure {measure.get('id')} value must be numeric or boolean")
 
     profile = record.get("profile") or {}
     tier = profile.get("tier")
@@ -93,7 +103,46 @@ def _l2(record: dict[str, Any]) -> list[str]:
         problems.append("no contamination probes recorded")
 
     problems.extend(gate_floor_failures(record))
+    problems.extend(integrity_failures(record))
     return problems
+
+
+def integrity_failures(record: dict[str, Any]) -> list[str]:
+    """Enforce RFC 0005 deterministic test-integrity ship blockers."""
+    failures: list[str] = []
+    decision = record.get("decision") or {}
+    verdict = decision.get("verdict")
+    integrity = (record.get("assurance") or {}).get("integrity") or {}
+    if isinstance(integrity, dict):
+        canaries = integrity.get("canaries") or []
+        mismatched = [
+            str(c.get("id") or "canary")
+            for c in canaries
+            if isinstance(c, dict) and c.get("expected") != c.get("observed")
+        ]
+        if mismatched and verdict == "ship":
+            failures.append(f"ship verdict with integrity canary mismatch: {', '.join(mismatched)}")
+        if integrity.get("mechanical_override") is True and verdict == "ship":
+            failures.append(
+                "ship verdict forbidden when assurance.integrity.mechanical_override is true"
+            )
+        if integrity.get("metric_custody") == "agent-writable" and verdict == "ship":
+            failures.append(
+                "ship verdict forbidden when assurance.integrity.metric_custody is agent-writable"
+            )
+
+    for judge in decision.get("advisory_judges") or []:
+        if not isinstance(judge, dict):
+            continue
+        jv = str(judge.get("verdict") or "").strip().lower()
+        if jv not in {"hold", "reject", "no_objection"}:
+            failures.append(
+                f"advisory judge {judge.get('id')} has invalid verdict {jv!r}; judges may never approve"
+            )
+        elif jv in {"hold", "reject"} and verdict == "ship":
+            failures.append(f"ship verdict contradicts advisory judge {judge.get('id')} ({jv})")
+
+    return failures
 
 
 def _l3(record: dict[str, Any]) -> list[str]:
@@ -112,6 +161,10 @@ def _l3(record: dict[str, Any]) -> list[str]:
 
     if not assurance.get("evaluator_independent"):
         problems.append("assurance.evaluator_independent is not asserted")
+
+    integrity = assurance.get("integrity") or {}
+    if isinstance(integrity, dict) and integrity.get("metric_custody") == "agent-writable":
+        problems.append("assurance.integrity.metric_custody cannot be agent-writable at L3")
 
     if any(m.get("id") in MODEL_GRADED for m in measures):
         judge = assurance.get("judge") or {}
@@ -200,4 +253,5 @@ def release_failures(record: dict[str, Any]) -> list[str]:
     gates = record.get("gates") or []
     if not gates or any(g.get("result") != "pass" for g in gates):
         failures.append("release requires passing deterministic gates")
+    failures.extend(integrity_failures(record))
     return failures

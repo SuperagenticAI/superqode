@@ -28,7 +28,7 @@ def gauge_policy(plan):
 
 def gauge_evidence(order, plan, candidate, verification_id):
     """The SuperGauge record for this verification, checked against the release profile."""
-    from superqode.gauge import highest_level, release_check
+    from superqode.gauge import highest_level, record_factory_digest, release_check
 
     policy = gauge_policy(plan)
     artifact = next(
@@ -50,9 +50,12 @@ def gauge_evidence(order, plan, candidate, verification_id):
             from .protection import provenance, WORKER_BOUNDARY
 
             assurance = record.get("assurance", {})
+            integrity = assurance.get("integrity") or {}
+            worker_boundary = integrity.get("worker_boundary") or (
+                assurance.get("evaluator_provenance") or {}
+            ).get("worker_boundary")
             if assurance.get("evaluator_independent") and (
-                assurance.get("evaluator_provenance", {}).get("worker_boundary") != WORKER_BOUNDARY
-                or not provenance(order)["evaluators_hidden"]
+                worker_boundary != WORKER_BOUNDARY or not provenance(order)["evaluators_hidden"]
             ):
                 problems.append(
                     "Factory worker boundary evidence is missing; prepare a fresh isolated trial"
@@ -69,6 +72,7 @@ def gauge_evidence(order, plan, candidate, verification_id):
     )
     decision = (record or {}).get("decision") or {}
     subject = (record or {}).get("subject") or {}
+    bound_factory_digest = record_factory_digest(record)
     return {
         "artifact": artifact,
         "summary": {
@@ -80,15 +84,16 @@ def gauge_evidence(order, plan, candidate, verification_id):
             "require_ship": policy["require_ship"],
             "highest_level": highest_level(record) if record else None,
             "binding": {
-                "factory_digest": subject.get("factory_digest"),
+                "factory_digest": bound_factory_digest,
                 "candidate_id": (subject.get("candidate") or {}).get("id"),
                 "candidate_digest": (subject.get("candidate") or {}).get("digest"),
                 "harness_digest": subject.get("harness_digest"),
             },
             "bound_to_current": record is not None
-            and subject.get("factory_digest") == plan.snapshot.digest
+            and bound_factory_digest == plan.snapshot.digest
             and candidate is not None
-            and (subject.get("candidate") or {}).get("digest") == candidate.digest,
+            and str((subject.get("candidate") or {}).get("digest") or "").removeprefix("sha256:")
+            == str(candidate.digest).removeprefix("sha256:"),
             "problems": problems,
         },
         "problems": problems,

@@ -17,7 +17,7 @@ struct FactoryStudioView: View {
   @State private var replacingDraft = false
   @State private var factoryName = ""
   @State private var binding = "core"
-  @State private var modelRef = "ollama/qwen3:8b"
+  @State private var modelRef = "anthropic/claude-sonnet-4-6"
   @State private var seconds = 600
   @State private var workers = 2
   @State private var network = false
@@ -58,6 +58,7 @@ struct FactoryStudioView: View {
   }
   private var sidebarBadges: FactorySidebarBadges {
     FactorySidebarBadges(
+      inboxCount: library.inboxTotalCount,
       isRunning: library.isAnyRunActive,
       pendingGates: library.pendingGateCount,
       readyToShip: library.readyToShipCandidate,
@@ -119,6 +120,18 @@ struct FactoryStudioView: View {
       }
       ZStack(alignment: .topLeading) {
         if contentReady {
+        if library.navigation.mounted.contains("Inbox") || tab == "Inbox" {
+          FactoryInboxView(library: library, active: active && tab == "Inbox")
+            .modifier(FactoryPaneVisibility(active: active && tab == "Inbox"))
+        }
+        if library.navigation.mounted.contains("Blueprint") || tab == "Blueprint" {
+          FactoryBlueprintCanvasView(library: library, active: active && tab == "Blueprint")
+            .modifier(FactoryPaneVisibility(active: active && tab == "Blueprint"))
+        }
+        if library.navigation.mounted.contains("Economics") || tab == "Economics" {
+          FactoryEconomicsView(library: library, active: active && tab == "Economics")
+            .modifier(FactoryPaneVisibility(active: active && tab == "Economics"))
+        }
         if library.navigation.mounted.contains("Operations") {
           FactoryOperationsView(studio: library, library: library.operations, active: active && tab == "Operations")
             .modifier(FactoryPaneVisibility(active: active && tab == "Operations"))

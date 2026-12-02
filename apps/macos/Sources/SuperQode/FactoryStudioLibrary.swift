@@ -27,6 +27,10 @@ import Combine
   @Published var sourceReview: [String: Any] = [:]
   @Published var revisions: [[String: Any]] = []
   @Published var runs: [[String: Any]] = []
+  @Published var inbox: [String: Any] = [:]
+  @Published var inboxLoading = false
+  @Published var blueprintGraph: [String: Any] = [:]
+  @Published var economics: [String: Any] = [:]
   @Published var run = "" { didSet { if run != oldValue { detail = [:]; acceptance.selectRun(run) } } }
   @Published var detail: [String: Any] = [:]
   @Published var proposal: [String: Any] = [:]
@@ -92,6 +96,150 @@ import Combine
       failure = ""; message = "Unmeasured whole-workflow experiment exported. Review and prepare the suite, then run it explicitly."
       return true
     } catch { if project == identity { failure = error.localizedDescription }; return false }
+  }
+
+  func refreshInbox(_ engine: Engine) async {
+    let identity = project
+    guard !identity.isEmpty else { return }
+    inboxLoading = true
+    defer { if project == identity { inboxLoading = false } }
+    do {
+      let result = try await rpc(engine, "inbox.list", ["limit": 50])
+      guard project == identity else { return }
+      inbox = result
+    } catch {
+      if project == identity { failure = error.localizedDescription }
+    }
+  }
+
+  func deliverDirectMain(_ engine: Engine, run workOrderID: String, owner: String, push: Bool) async {
+    guard !busy else { return }
+    busy = true
+    let identity = project
+    defer { if project == identity { busy = false } }
+    do {
+      let result = try await rpc(
+        engine,
+        "delivery.direct_main",
+        ["run": workOrderID, "owner": owner, "push": push, "require_approval": true]
+      )
+      guard project == identity else { return }
+      failure = ""
+      message = "Shipped \(workOrderID) directly to \(string(result, "branch", "main")) (\(string(result, "commit").prefix(10)))."
+      await refreshInbox(engine)
+    } catch {
+      if project == identity { failure = error.localizedDescription }
+    }
+  }
+
+  func deliverPullRequest(_ engine: Engine, run workOrderID: String, owner: String, push: Bool) async {
+    guard !busy else { return }
+    busy = true
+    let identity = project
+    defer { if project == identity { busy = false } }
+    do {
+      let result = try await rpc(
+        engine,
+        "delivery.pr",
+        ["run": workOrderID, "owner": owner, "push": push, "open_pr": push]
+      )
+      guard project == identity else { return }
+      failure = ""
+      let prURL = string(result, "pr_url")
+      message = prURL.isEmpty
+        ? "Prepared PR branch \(string(result, "branch")) (\(string(result, "commit").prefix(10)))."
+        : "Opened PR: \(prURL)"
+      await refreshInbox(engine)
+    } catch {
+      if project == identity { failure = error.localizedDescription }
+    }
+  }
+
+  func refreshBlueprint(_ engine: Engine) async {
+    let identity = project
+    guard !identity.isEmpty else { return }
+    do {
+      let result = try await rpc(engine, "blueprint.graph", ["run": run])
+      guard project == identity else { return }
+      blueprintGraph = result
+    } catch {
+      if project == identity { blueprintGraph = [:] }
+    }
+  }
+
+  func refreshEconomics(_ engine: Engine, days: Int = 30) async {
+    let identity = project
+    guard !identity.isEmpty else { return }
+    do {
+      let result = try await rpc(engine, "economics.summary", ["days": days])
+      guard project == identity else { return }
+      economics = result
+    } catch {
+      if project == identity { failure = error.localizedDescription }
+    }
+  }
+
+  func proposeLearnUpdate(_ engine: Engine, target: String = "workflow") async {
+    guard !busy else { return }
+    busy = true
+    let identity = project
+    defer { if project == identity { busy = false } }
+    do {
+      let result = try await rpc(engine, "learn.propose", ["target": target, "runs": 20])
+      guard project == identity else { return }
+      failure = ""
+      if result["created"] as? Bool == true {
+        let prop = result["proposal"] as? [String: Any] ?? [:]
+        message = "Created Learn proposal \(string(prop, "id")) (\(string(prop, "dominant_signal")))."
+      } else {
+        message = string(result, "reason", "No holds or failures to learn from yet.")
+      }
+      await refreshInbox(engine)
+    } catch {
+      if project == identity { failure = error.localizedDescription }
+    }
+  }
+
+  var inboxTotalCount: Int {
+    inbox["total"] as? Int ?? 0
+  }
+
+  func mutateWorkflow(_ engine: Engine, params: [String: Any]) async {
+    guard !busy else { return }
+    busy = true
+    let identity = project
+    defer { if project == identity { busy = false } }
+    do {
+      let result = try await rpc(engine, "workflow.mutate", params)
+      guard project == identity else { return }
+      if let graph = result["graph"] as? [String: Any] {
+        blueprintGraph = graph
+      }
+      let updatedYAML = string(result, "yaml")
+      if !updatedYAML.isEmpty {
+        text = updatedYAML
+      }
+      failure = ""
+      message = "Blueprint updated and validated against SuperQode Factory schema."
+    } catch {
+      if project == identity { failure = error.localizedDescription }
+    }
+  }
+
+  func revertDelivery(_ engine: Engine, run workOrderID: String) async {
+    guard !busy else { return }
+    busy = true
+    let identity = project
+    defer { if project == identity { busy = false } }
+    do {
+      let result = try await rpc(engine, "delivery.revert", ["run": workOrderID, "actor": "desktop"])
+      guard project == identity else { return }
+      failure = ""
+      message = "Reverted \(workOrderID) on \(string(result, "branch", "main")) via \(string(result, "strategy", "revert"))."
+      await refreshInbox(engine)
+    } catch {
+      if project == identity { failure = error.localizedDescription }
+    }
   }
 
   func enter(_ identity: String) {

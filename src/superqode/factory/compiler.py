@@ -23,8 +23,28 @@ from superqode.workorders.models import (
     generate_work_order_id,
 )
 
-from .definition import project_path
+from .definition import project_path, stage_task_role
 from .snapshot import FactorySnapshot
+
+SUPPORTED_FACTORY_BACKENDS = frozenset(
+    {
+        "builtin",
+        "uhp",
+        "claude-agent-sdk",
+        "codex-cli",
+        "codex-sdk",
+        "copilot-sdk",
+        "openai-agents",
+        "adk",
+        "strands",
+        "pydanticai",
+        "deepagents",
+        "rlm",
+        "rlm-code",
+        "pipy",
+    }
+)
+_RLM_ONLY_BACKENDS = frozenset({"rlm", "rlm-code", "pipy"})
 
 
 def _snapshot_directory(root, snapshot):
@@ -149,12 +169,23 @@ def _compile_factory(
                 raise ValueError(
                     "Protected evaluators cannot also be worker instructions, skills or roles"
                 )
+        mapped_role = stage_task_role(stage)
+        backend = (spec.runtime.backend or "builtin").strip().lower()
+        if backend not in SUPPORTED_FACTORY_BACKENDS:
+            raise ValueError(
+                f"Stage {stage['id']}: unsupported runtime backend '{backend}'; "
+                "supported backends require adapter contracts"
+            )
+        if (backend in _RLM_ONLY_BACKENDS or spec.recursion.enabled) and (
+            mapped_role == WorkTaskRole.IMPLEMENTER and spec.recursion.write_policy == "deny"
+        ):
+            raise ValueError(
+                f"Stage {stage['id']}: read-only RLM/Monty backend cannot run a write stage"
+            )
         if (
-            spec.runtime.backend != "builtin"
-            or spec.runtime.fallback_backends
-            or spec.runtime.config
+            spec.runtime.fallback_backends
+            or (spec.runtime.config and backend == "builtin")
             or spec.hooks.rules
-            or spec.recursion.enabled
             or spec.remote_harness.enabled
             or spec.tool_discovery.enabled
             or spec.systemone.enabled
@@ -171,12 +202,20 @@ def _compile_factory(
             or spec.observability.config
         ):
             raise ValueError(
-                f"Stage {stage['id']}: first factory compiler supports simple native builtin "
-                "harnesses; advanced runtime, hooks, checks and delegation require adapter contracts"
+                f"Stage {stage['id']}: hooks, checks, memory and multi-agent delegation "
+                "require adapter contracts"
             )
-        if not spec.model_policy.primary:
+        if not spec.model_policy.primary and backend not in {
+            "uhp",
+            "codex-cli",
+            "claude-agent-sdk",
+            "codex-sdk",
+            "copilot-sdk",
+        }:
             raise ValueError(f"Stage {stage['id']} requires an explicit primary model binding")
-        for model in (spec.model_policy.primary, *spec.model_policy.fallbacks):
+        for model in tuple(
+            m for m in (spec.model_policy.primary, *spec.model_policy.fallbacks) if m
+        ):
             classification = classify_model_ref(model)
             local = (
                 "LOCAL" in classification["tags"]
@@ -201,7 +240,7 @@ def _compile_factory(
             and local.get(key, True)
             for key in ("allow_read", "allow_write", "allow_shell", "allow_network")
         }
-        if stage["role"] != "implementer":
+        if mapped_role != WorkTaskRole.IMPLEMENTER:
             permissions["allow_write"] = False
         context = spec.context
         project_path(root, context.session_storage)
@@ -235,13 +274,16 @@ def _compile_factory(
                 task_id=stage["id"],
                 title=stage.get("title", stage["id"]),
                 goal=stage["goal"],
-                role=WorkTaskRole(stage["role"]),
+                role=mapped_role,
                 dependencies=tuple(stage.get("depends_on", ())),
                 harness=str(harness_path),
+                runtime=backend if backend != "builtin" else "",
                 acceptance_tests=tuple(checks[key]["command"] for key in stage.get("checks", ())),
                 metadata={
                     "factory_snapshot": snapshot.digest,
                     "factory_stage": stage.get("_origin", stage["id"]),
+                    "factory_role": stage["role"],
+                    "factory_backend": backend,
                     "human_gate": stage.get("human_gate", False),
                     **(
                         {

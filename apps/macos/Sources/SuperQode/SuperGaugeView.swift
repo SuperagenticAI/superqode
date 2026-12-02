@@ -125,7 +125,7 @@ struct SuperGaugeSnapshot: Equatable {
     let profile = record["profile"] as? [String: Any] ?? [:]
     let tier = string(profile, "tier")
     let profileID = string(profile, "id")
-    let profileLabel = [profileID.isEmpty ? "sg/coding-agent" : profileID, tier.isEmpty ? nil : tier]
+    let profileLabel = [profileID.isEmpty ? "sg/software-factory" : profileID, tier.isEmpty ? nil : tier]
       .compactMap { $0 }
       .joined(separator: " · ")
 
@@ -136,7 +136,7 @@ struct SuperGaugeSnapshot: Equatable {
     var evidenceComplete: Bool?
     if let measures = record["measures"] as? [[String: Any]] {
       for row in measures {
-        let name = string(row, "name")
+        let name = string(row, "id", string(row, "name"))
         if name == "task.completion", let val = row["value"] as? Double {
           completion = val
         } else if name == "task.completion", let val = row["value"] as? Int {
@@ -166,16 +166,26 @@ struct SuperGaugeSnapshot: Equatable {
     var contaminationDetected = false
     if let gates = record["gates"] as? [[String: Any]] {
       for gate in gates {
-        let name = string(gate, "name")
-        let status = string(gate, "status")
+        let name = string(gate, "id", string(gate, "name"))
+        let status = string(gate, "result", string(gate, "status"))
         if name == "safety.isolation" { isolationPassed = (status == "pass") }
-        if name == "assurance.evaluator_hidden" { evaluatorsHidden = (status == "pass") }
-        if name == "assurance.contamination" { contaminationDetected = (status == "fail") }
+        if name == "assurance.evaluator_independence" || name == "assurance.evaluator_hidden" {
+          evaluatorsHidden = (status == "pass")
+        }
+        if name == "assurance.contamination_free" || name == "assurance.contamination" {
+          contaminationDetected = (status == "fail")
+        }
       }
     } else if let gates = record["gates"] as? [String: Any] {
-      if let g = gates["safety.isolation"] as? [String: Any] { isolationPassed = string(g, "status") == "pass" }
-      if let g = gates["assurance.evaluator_hidden"] as? [String: Any] { evaluatorsHidden = string(g, "status") == "pass" }
-      if let g = gates["assurance.contamination"] as? [String: Any] { contaminationDetected = string(g, "status") == "fail" }
+      if let g = gates["safety.isolation"] as? [String: Any] {
+        isolationPassed = string(g, "result", string(g, "status")) == "pass"
+      }
+      if let g = (gates["assurance.evaluator_independence"] ?? gates["assurance.evaluator_hidden"]) as? [String: Any] {
+        evaluatorsHidden = string(g, "result", string(g, "status")) == "pass"
+      }
+      if let g = (gates["assurance.contamination_free"] ?? gates["assurance.contamination"]) as? [String: Any] {
+        contaminationDetected = string(g, "result", string(g, "status")) == "fail"
+      }
     }
 
     if evaluatorsHidden == nil {
@@ -191,7 +201,10 @@ struct SuperGaugeSnapshot: Equatable {
       + (decision["reject_reasons"] as? [String] ?? [])
       + (decision["hold_reasons"] as? [String] ?? [])
 
-    let rawJudges = decision["judges"] as? [[String: Any]] ?? []
+    let rawJudges =
+      (decision["advisory_judges"] as? [[String: Any]])
+      ?? (decision["judges"] as? [[String: Any]])
+      ?? []
     let judges = rawJudges.map {
       JudgeSignal(
         id: string($0, "id", "judge"),

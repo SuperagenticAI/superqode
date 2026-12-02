@@ -45,7 +45,7 @@ def test_init_policy_writes_factory_spec_by_default_and_routes_only_on_request(
     (tmp_path / ".superqode").mkdir()
     path = SoftwareFactory(storage_dir=".superqode/sessions").init_policy()
     data = yaml.safe_load(path.read_text())
-    assert data["kind"] == "Factory" and data["default_route"] == "no-subscription"
+    assert data["kind"] == "Factory" and data["default_route"] == "best"
     assert SoftwareFactory(storage_dir=".superqode/sessions").policy()["routes"]
     legacy = SoftwareFactory(storage_dir=".superqode/sessions").init_policy(
         force=True, routes_only=True

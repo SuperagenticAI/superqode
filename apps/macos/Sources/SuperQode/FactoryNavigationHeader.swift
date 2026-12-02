@@ -51,6 +51,15 @@ struct FactoryNavigationHeader: View {
             HStack(spacing: 8) {
               FactoryGroupMark(id: group.id, selected: selected, size: 20)
               Text(group.title).font(.system(size: 13, weight: .semibold))
+              Spacer(minLength: 4)
+              if group.id == "inbox", badges.inboxCount > 0 {
+                Text("\(badges.inboxCount)")
+                  .font(.system(size: 10, weight: .bold).monospacedDigit())
+                  .foregroundStyle(.white)
+                  .padding(.horizontal, 6)
+                  .padding(.vertical, 1.5)
+                  .background(Brand.orange, in: Capsule())
+              }
             }
               .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.vertical, 6)
               .background(selected && group.destinations.count == 1 ? Color.primary.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 6))

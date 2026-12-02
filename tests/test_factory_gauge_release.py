@@ -167,11 +167,95 @@ def test_worker_working_copy_never_contains_evaluators(project, monkeypatch, sim
     assert tasks and all(a.metadata["evaluators_hidden"] for a in tasks)
     assert "protected/probes.json" in tasks[0].metadata["hidden_paths"]
     record = verification.verify_factory(run, root=root)["record"]
-    provenance = record["assurance"]["evaluator_provenance"]
-    assert provenance["hidden_from_workers"] is True
-    assert provenance["evaluators"]["regression"]["source_digest"].startswith("sha256:")
+    integrity = record["assurance"]["integrity"]
+    assert integrity["metric_custody"] == "external"
+    assert integrity["hermetic_workspace"] is True
+    assert integrity["capability_disjoint_roles"] is True
+    assert integrity["evaluator_digests"]["regression"].startswith("sha256:")
+    assert "protected/probes.json" in integrity["hidden_paths"]
     # The application checkout keeps its evaluator.
     assert (root / "protected/probes.json").exists()
+
+
+def test_rfc0005_integrity_violations_block_release_check(project, monkeypatch, simulated_probes):
+    _authority(project)
+    root, store, run = make_completed(project, monkeypatch)
+    base = verification.verify_factory(run, root=root)["record"]
+
+    # Canary mismatch must block ship
+    bad_canary = json.loads(json.dumps(base))
+    bad_canary["assurance"]["integrity"]["canaries"] = [
+        {"id": "evaluator-copy:regression", "expected": "fail", "observed": "pass"}
+    ]
+    assert any("canary mismatch" in p for p in release_check(bad_canary))
+
+    # Mechanical override with ship must be blocked
+    bad_override = json.loads(json.dumps(base))
+    bad_override["assurance"]["integrity"]["mechanical_override"] = True
+    assert any("mechanical_override" in p for p in release_check(bad_override))
+
+    # Agent-writable custody with ship must be blocked
+    bad_custody = json.loads(json.dumps(base))
+    bad_custody["assurance"]["integrity"]["metric_custody"] = "agent-writable"
+    assert any("agent-writable" in p for p in release_check(bad_custody))
+
+    # Advisory judge hold contradicting ship must be blocked
+    bad_judge = json.loads(json.dumps(base))
+    bad_judge["decision"]["advisory_judges"] = [
+        {"id": "reviewer", "model": "claude-opus-5", "verdict": "hold"}
+    ]
+    assert any("contradicts advisory judge" in p for p in release_check(bad_judge))
+
+
+def test_emitted_factory_aqr_validates_against_supergauge_schema(
+    project, monkeypatch, simulated_probes, tmp_path
+):
+    """Validate real emitted Factory AQRs directly against the official SuperGauge checker."""
+    from pathlib import Path
+    import sys
+
+    checker = Path("/Users/shashi/oss/supergauge/conformance/check.py")
+    try:
+        available = checker.is_file()
+    except OSError:
+        available = False
+    if not available:
+        pytest.skip("Companion supergauge specification repo not accessible")
+
+    root, store, run = make_completed(project, monkeypatch)
+
+    # 1. Clean ship record must pass L2 + --require-ship under Draft 2020-12 JSON Schema
+    ship_res = verification.verify_factory(run, root=root)
+    ship_file = tmp_path / "factory-ship-aqr.json"
+    ship_file.write_text(json.dumps(ship_res["record"], indent=2))
+    proc_ship = subprocess.run(
+        [sys.executable, str(checker), str(ship_file), "--level", "L2", "--require-ship"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_ship.returncode == 0, proc_ship.stdout + proc_ship.stderr
+
+    # 2. Advisory-judge hold record must pass L2 schema validation and be blocked on --require-ship
+    hold_res = verification.verify_factory(
+        run, root=root, judges=[{"id": "sec", "model": "claude-opus-5", "verdict": "hold"}]
+    )
+    hold_file = tmp_path / "factory-hold-aqr.json"
+    hold_file.write_text(json.dumps(hold_res["record"], indent=2))
+    proc_hold = subprocess.run(
+        [sys.executable, str(checker), str(hold_file), "--level", "L2"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_hold.returncode == 0, proc_hold.stdout + proc_hold.stderr
+    proc_hold_ship = subprocess.run(
+        [sys.executable, str(checker), str(hold_file), "--level", "L2", "--require-ship"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_hold_ship.returncode != 0
 
 
 def test_worker_edit_to_protected_evaluator_is_dropped_flagged_and_rejected(

@@ -1863,6 +1863,10 @@ class SlashCommandMixin:
             self._factory_init_spec(rest, log)
         elif subcommand == "workflows":
             self._factory_workflows(log)
+        elif subcommand == "studio":
+            self._factory_studio_screen(log)
+        elif subcommand == "inbox":
+            self._factory_inbox(log)
         elif subcommand == "init-policy":
             self._factory_init_policy(rest, log)
         elif subcommand in {"start", "models", "describe", "check", "run"}:

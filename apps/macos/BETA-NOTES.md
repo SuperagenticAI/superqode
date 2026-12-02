@@ -1,4 +1,14 @@
-# SuperQode for macOS public beta 0.7.8
+# SuperQode for macOS public beta 0.8.0
+
+Version 0.8.0 (build 77) bundles Python engine 2.37.0.
+
+- **Interactive Visual Software Factory Builder.** Upgraded the Factory Studio Blueprint canvas into a live workflow builder where you can switch between 4 ready-to-run industry archetypes (**Amp Ship -> Main**, **Issue -> PR**, **Parallel Security + QA**, and **7-Stage Full Loop**), add custom stages with parallel upstream branches inline, toggle Human Gates, edit stage goals, and pick your delivery mode (**Ship -> Main**, **Show**, **Ask -> PR**, or **Local Apply**) with every change validated and saved straight to `.superqode/factory.yaml`.
+- **Unified Attention Inbox with Live Sidebar Badge.** Added **Inbox** as the top Factory Studio workspace with live pending counts and 1-click actions for **Needs Answer**, **Needs Gate**, **Needs Release**, **Post-Ship Monitor Regressions** (with **1-Click Revert**), and **Learn Proposals**.
+- **Native Swift Charts Economics Control Room.** Added **Economics** in Factory Studio tracking verified ship rate, cost per verified change, median cycle time, human attention minutes, daily throughput trends, and multi-harness Pareto comparisons.
+- **SuperGauge `checker-v0.2.0` & Fixed SuperGauge Inspector.** Aligned Factory verification with `sg/software-factory` (test-preservation checks, property & invariant probes, workflow path adherence, and RFC 0005 mechanical integrity) and fixed `SuperGaugeView` to display canonical check `id`/`result` values and advisory judges accurately.
+- **Frontier-first Factory defaults & multi-harness stages.** New factories default to frontier models (`default_route: best`) and support mixing built-in harnesses, ACP agents, Claude Agent SDK, Codex, Copilot SDK, OpenAI Agents, ADK, Strands, PydanticAI, DeepAgents, and read-only RLM stages in one workflow.
+
+## 0.7.8 (build 76)
 
 Version 0.7.8 (build 76) bundles Python engine 2.36.6.
 

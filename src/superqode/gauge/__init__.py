@@ -19,8 +19,14 @@ from .record import (
     build_record,
     record_from_eval,
 )
-from .levels import LEVELS, check_levels, highest_level
-from .verdict import binding_failures, decide, judge_effect, release_check
+from .levels import LEVELS, check_levels, highest_level, integrity_failures
+from .verdict import (
+    binding_failures,
+    decide,
+    judge_effect,
+    record_factory_digest,
+    release_check,
+)
 from .sources import (
     ledger_evidence,
     policy_decisions,
@@ -36,9 +42,11 @@ __all__ = [
     "LEVELS",
     "check_levels",
     "highest_level",
+    "integrity_failures",
     "binding_failures",
     "decide",
     "judge_effect",
+    "record_factory_digest",
     "release_check",
     "ledger_evidence",
     "policy_decisions",

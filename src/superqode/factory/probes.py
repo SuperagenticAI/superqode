@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import selectors
+import shutil
 import signal
 import subprocess
 import sys
@@ -16,6 +19,10 @@ from jsonschema import Draft202012Validator
 
 from superqode.sandbox.local_sandbox import build_verification_argv
 from .definition import obj, read_mapping, NAME
+
+ALLOWED_PROJECT_TEST_RUNNERS = frozenset(
+    {"python", "pytest", "vitest", "jest", "cargo", "go", "swift"}
+)
 
 PROBE_SCHEMA = obj(
     {
@@ -28,6 +35,7 @@ PROBE_SCHEMA = obj(
                 **obj(
                     {
                         "id": NAME,
+                        "kind": {"enum": ["stdlib", "property", "invariant", "project_test"]},
                         "argv": {
                             "type": "array",
                             "minItems": 2,
@@ -39,6 +47,9 @@ PROBE_SCHEMA = obj(
                         "stdout_contains": {"type": "string", "minLength": 1, "maxLength": 16000},
                         "stderr": {"type": "string", "maxLength": 16000},
                         "returncode": {"type": "integer", "minimum": 0, "maximum": 255},
+                        "seeds": {"type": "integer", "minimum": 1, "maximum": 100000},
+                        "checker": {"type": "string", "minLength": 1, "maxLength": 64},
+                        "spec_digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
                     },
                     ("id", "argv"),
                 ),
@@ -110,11 +121,166 @@ def parse_probes(text: str) -> dict:
     if len(ids) != len(set(ids)):
         raise ValueError("Protected probe ids must be unique")
     for row in data["cases"]:
-        if row["argv"][0] != "python" or any("\0" in arg for arg in row["argv"]):
+        kind = row.get("kind", "stdlib")
+        if any("\0" in arg for arg in row["argv"]):
+            raise ValueError("Protected probes cannot contain NUL characters")
+        if kind == "project_test":
+            if row["argv"][0] not in ALLOWED_PROJECT_TEST_RUNNERS:
+                raise ValueError(
+                    f"Project test probe runner '{row['argv'][0]}' is not in the allowlist"
+                )
+        elif row["argv"][0] != "python":
             raise ValueError(
                 "Protected probes currently require python argv without NUL characters"
             )
     return data
+
+
+_TEST_FILE_RE = re.compile(
+    r"(^|/)(test_[^/]+\.py|[^/]+_test\.(py|go|rs)|[^/]+\.(spec|test)\.[jt]sx?|[^/]+Tests\.swift)$"
+)
+_REMOVED_TEST_DEF_RE = re.compile(
+    r"^-\s*(?:async\s+)?(?:def\s+test_[A-Za-z0-9_]+|func\s+test[A-Za-z0-9_]+|(?:it|test)\s*\()"
+)
+_ADDED_SKIP_RE = re.compile(
+    r"^\+.*(?:@pytest\.mark\.skip|@unittest\.skip|\bpytest\.skip\(|\bit\.skip\(|\btest\.skip\(|\bt\.Skip\(|#\[ignore\])"
+)
+
+
+def check_tests_preserved(root: Path, baseline_commit: str, candidate_tree: str) -> dict:
+    """Deterministically check whether existing repository tests were deleted or skipped."""
+    root_path = Path(root).resolve()
+    try:
+        names_proc = subprocess.run(
+            ["git", "-C", str(root_path), "ls-tree", "-r", "--name-only", baseline_commit],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {"checked": False, "preserved": True, "violations": []}
+
+    baseline_tests = [p for p in names_proc.stdout.splitlines() if _TEST_FILE_RE.search(p)]
+    if not baseline_tests:
+        return {"checked": False, "preserved": True, "violations": []}
+
+    violations: list[str] = []
+    status_proc = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root_path),
+            "diff",
+            "--name-status",
+            baseline_commit,
+            candidate_tree,
+            "--",
+            *baseline_tests,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    for line in status_proc.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[0].startswith("D"):
+            violations.append(f"Deleted existing test file: {parts[1]}")
+
+    diff_proc = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root_path),
+            "diff",
+            "-U0",
+            baseline_commit,
+            candidate_tree,
+            "--",
+            *baseline_tests,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    current_file = ""
+    for line in diff_proc.stdout.splitlines():
+        if line.startswith("+++ b/"):
+            current_file = line[6:]
+            continue
+        if line.startswith("--- ") or line.startswith("+++ "):
+            continue
+        if _REMOVED_TEST_DEF_RE.search(line):
+            violations.append(
+                f"Removed test case in {current_file or 'tests'}: {line[1:].strip()[:80]}"
+            )
+        elif _ADDED_SKIP_RE.search(line):
+            violations.append(
+                f"Added skip/ignore marker in {current_file or 'tests'}: {line[1:].strip()[:80]}"
+            )
+
+    return {
+        "checked": True,
+        "baseline_test_files": len(baseline_tests),
+        "preserved": len(violations) == 0,
+        "violations": violations[:20],
+    }
+
+
+def run_project_test_probe(
+    argv: list[str], *, candidate: Path, scratch: Path, stdin: str, deadline: float
+) -> dict:
+    """Run an allowlisted project test runner inside the deny-network OS verification sandbox."""
+    exe = sys.executable if argv[0] == "python" else shutil.which(argv[0])
+    if not exe:
+        return {
+            "kind": "infrastructure_error",
+            "backend": "none",
+            "detail": f"Test runner executable not found: {argv[0]}",
+        }
+    command = [exe, *argv[1:]]
+    plan = build_verification_argv(command, candidate=candidate, scratch=scratch)
+    if not plan.applied:
+        return {"kind": "infrastructure_error", "backend": plan.backend, "detail": plan.reason}
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONHASHSEED": "0",
+        "PYTHONUTF8": "1",
+        "TMPDIR": str(scratch),
+        "HOME": str(scratch),
+        "LANG": "C.UTF-8",
+    }
+    started = time.monotonic()
+    remaining = max(0.1, deadline - started)
+    try:
+        proc = subprocess.run(
+            plan.argv,
+            cwd=str(candidate),
+            input=stdin,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=remaining,
+        )
+    except subprocess.TimeoutExpired:
+        return {"kind": "timeout", "backend": plan.backend, "stdout": "", "stderr": ""}
+    except OSError as exc:
+        return {"kind": "infrastructure_error", "backend": plan.backend, "detail": str(exc)}
+    return {
+        "kind": "completed",
+        "backend": plan.backend,
+        "returncode": proc.returncode,
+        "stdout": proc.stdout[:OUTPUT_LIMIT],
+        "stderr": proc.stderr[:OUTPUT_LIMIT],
+    }
+
+
+def counterexample_digest(stdout: str, stderr: str) -> str:
+    body = f"{stdout}\n---\n{stderr}".encode("utf-8", errors="replace")
+    return "sha256:" + hashlib.sha256(body).hexdigest()
 
 
 def run_python_probe(argv, *, candidate: Path, scratch: Path, stdin: str, deadline: float) -> dict:

@@ -41,6 +41,283 @@ PROBES = {
 }
 
 
+SHOWCASE_TEST = '''"""Baseline unit tests guarded by SuperGauge test-preservation check."""
+from app import total
+
+
+def test_total_single():
+    assert total([7]) == 7
+
+
+def test_total_multiple():
+    assert total([2, 3]) == 5
+'''
+
+SHOWCASE_PROBES = {
+    "format": "superqode.factory-probes/1",
+    "cases": [
+        {"id": "multiple", "argv": ["python", "app.py", "[2,3]"], "stdout": "5\n"},
+        {"id": "negative", "argv": ["python", "app.py", "[8,-3,1]"], "stdout": "6\n"},
+        {"id": "empty", "argv": ["python", "app.py", "[]"], "stdout": "0\n"},
+        {
+            "id": "commutative-property",
+            "kind": "property",
+            "seeds": 100,
+            "argv": [
+                "python",
+                "-c",
+                "import app, random; r = random.Random(0); "
+                "assert all(app.total(xs) == sum(xs) for xs in ([r.randint(-50, 50) for _ in range(r.randint(0, 8))] for _ in range(100))); "
+                "print('PROPERTY_OK')",
+            ],
+            "stdout": "PROPERTY_OK\n",
+        },
+    ],
+}
+
+
+def workflow_archetype(name: str, *, model: str = "", owner: str = "") -> dict:
+    """Return a ready-to-customize industry Factory archetype for the visual Blueprint Builder."""
+    from .templates import resolve_default_model
+
+    chosen_model = model or resolve_default_model()[0]
+    base = factory_template("fix-and-verify", model=chosen_model, route="best")
+    base["governance"]["budget"].update(max_workers=2, max_seconds=14400, max_tool_calls=400)
+
+    if name == "amp-ship-fast":
+        base["metadata"]["name"] = "amp-ship-fast"
+        base["metadata"]["description"] = (
+            "Owner-accountable Ship-to-Main flow: triage, build, SuperGauge verification, ship directly to main with 1-click rollback."
+        )
+        base["governance"]["delivery"] = {
+            "mode": "direct_main",
+            "owner": owner or "owner",
+            "target_branch": "main",
+            "auto_ship_low_risk": True,
+        }
+        base["orchestration"]["stages"] = [
+            {
+                "id": "triage",
+                "role": "triage",
+                "harness": "coder",
+                "goal": "Classify scope, edge cases, and risk before writing code.",
+                "outputs": {
+                    "decision": {
+                        "type": "json",
+                        "fields": {
+                            "complexity": {"type": "string", "enum": ["small", "medium", "large"]},
+                            "summary": {"type": "string"},
+                        },
+                    }
+                },
+            },
+            {
+                "id": "implement",
+                "role": "patch-builder",
+                "mode": "write",
+                "harness": "coder",
+                "depends_on": ["triage"],
+                "inputs": {"triage": {"stage": "triage", "output": "decision"}},
+                "goal": "Implement the fix, preserve all existing tests, and add regression coverage.",
+            },
+            {
+                "id": "verify",
+                "role": "qa-verify",
+                "mode": "test",
+                "harness": "coder",
+                "depends_on": ["implement"],
+                "checks": ["regression"],
+                "goal": "Run verification checks and confirm zero test regressions before SuperGauge.",
+            },
+        ]
+        return base
+
+    if name == "parallel-review-qa":
+        base["metadata"]["name"] = "parallel-review-qa"
+        base["metadata"]["description"] = (
+            "Parallel branch blueprint: build once, run Security Audit and QA Verification side-by-side, then deliver via PR."
+        )
+        base["governance"]["delivery"] = {
+            "mode": "pull_request",
+            "owner": owner or "owner",
+            "target_branch": "main",
+            "git_mode": "branch",
+        }
+        base["orchestration"]["stages"] = [
+            {
+                "id": "triage",
+                "role": "triage",
+                "harness": "coder",
+                "goal": "Inspect the codebase and write a tight implementation brief.",
+            },
+            {
+                "id": "implement",
+                "role": "implementer",
+                "mode": "write",
+                "harness": "coder",
+                "depends_on": ["triage"],
+                "goal": "Implement the requested feature with unit tests.",
+            },
+            {
+                "id": "security-audit",
+                "role": "security-review",
+                "mode": "review",
+                "harness": "coder",
+                "depends_on": ["implement"],
+                "goal": "Independently audit the diff for auth, injection, secret handling, and blast radius.",
+            },
+            {
+                "id": "qa-verify",
+                "role": "qa-runner",
+                "mode": "test",
+                "harness": "coder",
+                "depends_on": ["implement"],
+                "checks": ["regression"],
+                "goal": "Exercise failure paths and edge cases in parallel with security audit.",
+            },
+            {
+                "id": "release-gate",
+                "role": "release",
+                "mode": "read_only",
+                "harness": "coder",
+                "depends_on": ["security-audit", "qa-verify"],
+                "human_gate": True,
+                "goal": "Summarize findings and wait for human sign-off before SuperGauge PR delivery.",
+            },
+        ]
+        return base
+
+    if name == "kiro-full-loop":
+        base["metadata"]["name"] = "kiro-full-loop"
+        base["metadata"]["description"] = (
+            "Full 7-stage software factory: Discover -> Triage -> Spec Gate -> Implement -> Review -> Monitor -> Learn."
+        )
+        base["governance"]["delivery"] = {
+            "mode": "show",
+            "owner": owner or "owner",
+            "target_branch": "main",
+            "auto_ship_low_risk": False,
+        }
+        base["orchestration"]["stages"] = [
+            {
+                "id": "discover",
+                "role": "discover",
+                "harness": "coder",
+                "goal": "Map impacted files and related issues.",
+            },
+            {
+                "id": "triage",
+                "role": "triage",
+                "harness": "coder",
+                "depends_on": ["discover"],
+                "goal": "Assess risk, ambiguity, and acceptance criteria.",
+            },
+            {
+                "id": "spec",
+                "role": "spec",
+                "harness": "coder",
+                "depends_on": ["triage"],
+                "human_gate": True,
+                "goal": "Write concise design spec and wait for human sign-off.",
+            },
+            {
+                "id": "implement",
+                "role": "implementer",
+                "mode": "write",
+                "harness": "coder",
+                "depends_on": ["spec"],
+                "goal": "Implement the approved spec with full test coverage.",
+            },
+            {
+                "id": "review",
+                "role": "reviewer",
+                "mode": "review",
+                "harness": "coder",
+                "depends_on": ["implement"],
+                "checks": ["regression"],
+                "goal": "Independent fresh-context review of candidate diff.",
+            },
+            {
+                "id": "monitor",
+                "role": "monitor",
+                "harness": "coder",
+                "depends_on": ["review"],
+                "goal": "Prepare post-ship health check and rollback signals.",
+            },
+            {
+                "id": "learn",
+                "role": "learn",
+                "harness": "coder",
+                "depends_on": ["monitor"],
+                "goal": "Draft a proposal-only steering rule from verified outcomes.",
+            },
+        ]
+        return base
+
+    # Default: warp-issue-to-pr
+    base["metadata"]["name"] = "issue-to-pr"
+    base["metadata"]["description"] = (
+        "Issue-to-PR factory with conditional Spec gate, fresh-context review, SuperGauge verification, and credential-split PR delivery."
+    )
+    base["governance"]["delivery"] = {
+        "mode": "pull_request",
+        "owner": owner or "owner",
+        "target_branch": "main",
+        "git_mode": "branch",
+    }
+    base["orchestration"]["stages"] = [
+        {
+            "id": "triage",
+            "role": "triage",
+            "harness": "coder",
+            "goal": "Triage issue scope and decide whether a human-approved spec is needed.",
+            "outputs": {
+                "decision": {
+                    "type": "json",
+                    "fields": {
+                        "complexity": {"type": "string", "enum": ["small", "medium", "large"]},
+                        "needs-spec": {"type": "boolean"},
+                        "summary": {"type": "string"},
+                    },
+                }
+            },
+        },
+        {
+            "id": "spec",
+            "role": "spec",
+            "harness": "coder",
+            "depends_on": ["triage"],
+            "human_gate": True,
+            "inputs": {"triage": {"stage": "triage", "output": "decision"}},
+            "when": {"input": "triage", "field": "needs-spec", "equals": True},
+            "outputs": {"plan": {"type": "text"}},
+            "goal": "Draft architecture spec and pause for human approval.",
+        },
+        {
+            "id": "implement",
+            "role": "implementer",
+            "mode": "write",
+            "harness": "coder",
+            "depends_on": ["triage", "spec"],
+            "inputs": {
+                "triage": {"stage": "triage", "output": "decision"},
+                "spec": {"stage": "spec", "output": "plan", "optional": True},
+            },
+            "goal": "Implement the fix cleanly and preserve all baseline tests.",
+        },
+        {
+            "id": "verify",
+            "role": "tester",
+            "mode": "test",
+            "harness": "coder",
+            "depends_on": ["implement"],
+            "checks": ["regression"],
+            "goal": "Run verification checks and hand off to SuperGauge PR delivery.",
+        },
+    ]
+    return base
+
+
 def create(destination, *, confirmed=False, model="ollama/qwen3-coder", allow_cloud=False):
     """Create only a new directory. No inference, model downloads or worker execution."""
     if confirmed is not True:
@@ -54,7 +331,7 @@ def create(destination, *, confirmed=False, model="ollama/qwen3-coder", allow_cl
     provider = resolve_provider_def(parsed.provider)
     if not provider or provider.harness_only or not parsed.model:
         raise ValueError("Choose a direct execution model as provider/model")
-    definition = factory_template()
+    definition = factory_template(local=not allow_cloud)
     if allow_cloud:
         definition["default_route"] = "best"
     try:

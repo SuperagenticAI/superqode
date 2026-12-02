@@ -52,13 +52,20 @@ def parse(root, text):
 
 def template_text(root, name="fix-and-verify"):
     """A full FactorySpec from a template, keeping any existing route policy."""
-    data = factory_template(name)
     path = target(root)
-    if path.is_file():
-        existing = read_mapping(read_text(path))
-        for key in ("default_route", "routes"):
-            if key in existing:
-                data[key] = existing[key]
+    existing = read_mapping(read_text(path)) if path.is_file() else {}
+    local_only = False
+    if existing:
+        from superqode.session.factory import default_policy
+
+        routes = {**default_policy().get("routes", {}), **(existing.get("routes") or {})}
+        route_name = existing.get("default_route")
+        if route_name and routes.get(route_name, {}).get("allow_cloud") is False:
+            local_only = True
+    data = factory_template(name, local=local_only)
+    for key in ("default_route", "routes"):
+        if key in existing:
+            data[key] = existing[key]
     return yaml.safe_dump(data, sort_keys=False)
 
 

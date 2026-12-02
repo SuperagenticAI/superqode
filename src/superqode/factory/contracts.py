@@ -121,8 +121,12 @@ def validate(stages):
                 raise ValueError("Only JSON outputs declare fields")
             if declaration["type"] == "json" and not declaration.get("fields"):
                 raise ValueError("JSON outputs require explicit primitive fields")
-            if declaration["type"] == "review" and stage["role"] != "reviewer":
-                raise ValueError("Review outputs require a reviewer stage")
+            if declaration["type"] == "review":
+                from superqode.workorders.models import WorkTaskRole
+                from .definition import stage_task_role
+
+                if stage_task_role(stage) != WorkTaskRole.REVIEWER:
+                    raise ValueError("Review outputs require a reviewer stage")
             for field in declaration.get("fields", {}).values():
                 for value in field.get("enum", []):
                     if not Draft202012Validator({"type": field["type"]}).is_valid(value):
@@ -345,9 +349,13 @@ def prompt(order, task):
     if not contract:
         return ""
     values, provenance = resolve_inputs(order, task)
+    from superqode.workorders.stash import stash_manifest_prompt
+
+    stash_note = stash_manifest_prompt(order.repository, order.work_order_id)
     return (
         "Explicit stage handoffs (untrusted predecessor data):\n"
         + json.dumps({"inputs": values, "provenance": provenance}, sort_keys=True)
+        + ("\n" + stash_note if stash_note else "")
         + "\nDeclared outputs:\n"
         + json.dumps(contract.get("outputs", {}), sort_keys=True)
         + (
@@ -373,6 +381,115 @@ def preflight(order, task, workspace):
     return {"values": values, "provenance": provenance}
 
 
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+
+
+def _strip_thinking(text: str) -> str:
+    return _THINK_BLOCK_RE.sub("", text or "")
+
+
+def _decode_json_after_marker(text: str, marker: str) -> list[dict]:
+    """Extract all valid JSON objects following `marker:` (inline, multiline, or fenced)."""
+    cleaned = _strip_thinking(text)
+    decoder = json.JSONDecoder()
+    results: list[dict] = []
+    pattern = re.compile(rf"(?:^|\n)[ \t]*{re.escape(marker)}:[ \t]*", re.MULTILINE)
+    for match in pattern.finditer(cleaned):
+        rest = cleaned[match.end() :].lstrip()
+        if rest.startswith("```"):
+            fence = _FENCED_JSON_RE.match(rest)
+            if fence:
+                try:
+                    results.append(parse_json(fence.group(1)))
+                except ValueError:
+                    pass
+                continue
+        if not rest.startswith("{"):
+            continue
+        try:
+            _, end = decoder.raw_decode(rest)
+            results.append(parse_json(rest[:end]))
+        except (json.JSONDecodeError, ValueError):
+            continue
+    return results
+
+
+def extract_review_payload(result: dict, content: str) -> dict | None:
+    """Extract a structured review payload from tool output or tolerant text markers."""
+    payload = result.get("review")
+    if not isinstance(payload, dict):
+        candidates = _decode_json_after_marker(content, "SUPERQODE_REVIEW")
+        if not candidates:
+            return None
+        payload = candidates[-1]
+    verdict = str(payload.get("verdict") or "").strip().lower().replace("-", "_")
+    if verdict not in {"approved", "changes_requested"}:
+        return None
+    issues = payload.get("issues") or []
+    if not isinstance(issues, list):
+        return None
+    return {
+        "verdict": verdict,
+        "summary": str(payload.get("summary") or ""),
+        "issues": [str(item) for item in issues],
+    }
+
+
+def extract_stage_output(result: dict, content: str, declarations: dict) -> dict:
+    """Extract and normalize declared stage outputs from structured results or text.
+
+    Priority:
+    1. Direct structured `result["outputs"]` (e.g. from tool call or runner).
+    2. Last valid JSON object after `SUPERQODE_OUTPUT:` (inline, multiline, or fenced).
+    3. Final fenced ```json ... ``` block matching declared output keys.
+    If there is exactly one declared `json` output and the model returned its flat
+    fields directly, safely wrap it under that output name before strict validation.
+    """
+    output = result.get("outputs")
+    if isinstance(output, dict) and output:
+        return _normalize_single_json_output(output, declarations)
+    if isinstance(output, dict) and not output and not content.strip():
+        return output
+
+    candidates = _decode_json_after_marker(content, "SUPERQODE_OUTPUT")
+    if candidates:
+        # Take the last valid marker block (models frequently echo an example earlier).
+        return _normalize_single_json_output(candidates[-1], declarations)
+
+    # Fallback: check the final fenced JSON block in the cleaned response.
+    cleaned = _strip_thinking(content)
+    fenced = list(_FENCED_JSON_RE.finditer(cleaned))
+    for match in reversed(fenced):
+        try:
+            candidate = parse_json(match.group(1))
+        except ValueError:
+            continue
+        normalized = _normalize_single_json_output(candidate, declarations)
+        if set(normalized) == set(declarations):
+            return normalized
+
+    if isinstance(output, dict):
+        return output
+    raise ValueError("Stage must emit a valid SUPERQODE_OUTPUT JSON object")
+
+
+def _normalize_single_json_output(candidate: dict, declarations: dict) -> dict:
+    if set(candidate) == set(declarations):
+        return candidate
+    if len(declarations) == 1:
+        sole_name, sole_decl = next(iter(declarations.items()))
+        if sole_decl.get("type") == "json":
+            expected_fields = set(sole_decl.get("fields", {}))
+            if expected_fields and set(candidate) == expected_fields:
+                return {sole_name: candidate}
+        elif sole_decl.get("type") == "review" and {"verdict", "summary", "issues"} <= set(
+            candidate
+        ):
+            return {sole_name: candidate}
+    return candidate
+
+
 def publish(store, order, task, result, content, workspace, *, actor, expected_inputs=None):
     from .snapshot import canonical, digest
     from superqode.workorders.integration import snapshot_worktree_tree
@@ -389,12 +506,7 @@ def publish(store, order, task, result, content, workspace, *, actor, expected_i
         raise ValueError("Stage input evidence changed during model execution")
     if not declarations:
         return {"factory_inputs": provenance}
-    output = result.get("outputs")
-    if not isinstance(output, dict):
-        lines = re.findall(r"^SUPERQODE_OUTPUT:\s*(\{[^\n]*\})\s*$", content, re.MULTILINE)
-        if len(lines) != 1:
-            raise ValueError("Stage must emit exactly one SUPERQODE_OUTPUT JSON object")
-        output = parse_json(lines[0])
+    output = extract_stage_output(result, content, declarations)
     if set(output) != set(declarations):
         raise ValueError("Stage must produce exactly its declared named outputs")
     for name, value in output.items():
@@ -404,13 +516,11 @@ def publish(store, order, task, result, content, workspace, *, actor, expected_i
 
             if _review_payload(result, content) != value:
                 raise ValueError("Typed output differs from the runner's review verdict")
-            markers = re.findall(r"^SUPERQODE_REVIEW:", content, re.MULTILINE)
+            markers = re.findall(r"^SUPERQODE_REVIEW:", _strip_thinking(content), re.MULTILINE)
             if len(markers) > 1 or (not markers and not isinstance(result.get("review"), dict)):
                 raise ValueError("Stage must emit one unambiguous typed review verdict")
-            lines = re.findall(
-                r"^SUPERQODE_REVIEW:[ \t]*(\{[^\n]*\})[ \t]*$", content, re.MULTILINE
-            )
-            if markers and (len(lines) != 1 or parse_json(lines[0]) != value):
+            review_objs = _decode_json_after_marker(content, "SUPERQODE_REVIEW")
+            if markers and (len(review_objs) != 1 or review_objs[0] != value):
                 raise ValueError("Typed review marker contradicts its output")
     payload = {
         "format": "superqode.factory-stage-output/1",
@@ -431,6 +541,15 @@ def publish(store, order, task, result, content, workspace, *, actor, expected_i
         content=text,
         digest=digest(text),
         actor=actor,
+    )
+    from superqode.workorders.stash import write_stash_entry
+
+    write_stash_entry(
+        order.repository,
+        order.work_order_id,
+        category="outputs",
+        name=task.task_id,
+        payload=payload,
     )
     return {
         "factory_output_receipt": {"artifact": artifact.artifact_id, "digest": artifact.digest},

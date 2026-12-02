@@ -133,6 +133,11 @@ def _authority_from_spec(spec: Any) -> dict[str, Any]:
     if capabilities:
         authority["capabilities"] = capabilities
 
+    if authority and not authority.get("grant_digest") and not authority.get("acs_policy_version"):
+        authority["grant_digest"] = sha256_bytes(
+            json.dumps(authority, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
+
     return authority
 
 

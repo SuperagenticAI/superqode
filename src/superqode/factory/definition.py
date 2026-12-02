@@ -158,6 +158,18 @@ SCHEMA = obj(
         "data_context": obj(
             {
                 "repository": {"const": "."},
+                "repositories": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "items": obj(
+                        {
+                            "id": NAME,
+                            "path": TEXT,
+                            "role": TEXT,
+                        },
+                        ("id", "path"),
+                    ),
+                },
                 "requirements": {
                     **named(
                         obj(
@@ -259,7 +271,8 @@ SCHEMA = obj(
                             "title": TEXT,
                             "goal": TEXT,
                             "harness": NAME,
-                            "role": {"enum": ["investigator", "implementer", "reviewer", "tester"]},
+                            "role": NAME,
+                            "mode": {"enum": ["read_only", "write", "review", "test"]},
                             "depends_on": strings(NAME),
                             "checks": strings(NAME),
                             "permissions": PERMISSIONS,
@@ -311,6 +324,16 @@ SCHEMA = obj(
                         "challenge_ttl_seconds": {"type": "integer", "minimum": 30, "maximum": 300},
                     },
                     ("method", "keys"),
+                ),
+                "delivery": obj(
+                    {
+                        "mode": {"enum": ["local_apply", "pull_request", "direct_main", "show"]},
+                        "owner": TEXT,
+                        "target_branch": TEXT,
+                        "branch_prefix": TEXT,
+                        "git_mode": {"enum": ["branch", "fork"]},
+                        "auto_ship_low_risk": {"type": "boolean"},
+                    }
                 ),
             },
             ("permissions", "budget", "release"),
@@ -408,6 +431,41 @@ class FactoryDefinition:
     path: Path
     data: dict
     legacy: bool = False
+
+
+def stage_task_role(stage: dict):
+    """Map any built-in or user-defined stage role/mode onto a WorkTaskRole.
+
+    Unknown custom roles default to read-only INVESTIGATOR so user-defined
+    workflows fail closed unless explicitly marked as write/review/test.
+    """
+    from superqode.workorders.models import WorkTaskRole
+
+    builtin = {
+        "investigator": WorkTaskRole.INVESTIGATOR,
+        "implementer": WorkTaskRole.IMPLEMENTER,
+        "reviewer": WorkTaskRole.REVIEWER,
+        "tester": WorkTaskRole.TESTER,
+    }
+    role = str(stage.get("role") or "").strip().lower()
+    mode = str(stage.get("mode") or "").strip().lower()
+    if mode == "write":
+        return WorkTaskRole.IMPLEMENTER
+    if mode == "review":
+        return WorkTaskRole.REVIEWER
+    if mode == "test":
+        return WorkTaskRole.TESTER
+    if mode == "read_only":
+        return WorkTaskRole.INVESTIGATOR
+    if role in builtin:
+        return builtin[role]
+    if any(token in role for token in ("review", "audit", "critic")):
+        return WorkTaskRole.REVIEWER
+    if any(token in role for token in ("test", "qa", "verify")):
+        return WorkTaskRole.TESTER
+    if any(token in role for token in ("impl", "build", "code", "fix", "patch")):
+        return WorkTaskRole.IMPLEMENTER
+    return WorkTaskRole.INVESTIGATOR
 
 
 def validate_definition(data: dict) -> None:
@@ -518,11 +576,6 @@ def validate_definition(data: dict) -> None:
     from .workflow import validate_composition
 
     validate_composition(data)
-    if (
-        any(s.get("inputs") or s.get("outputs") for s in stages)
-        and data["governance"]["budget"]["max_workers"] != 1
-    ):
-        raise ValueError("Explicit stage handoffs currently require one worker per Factory")
 
 
 def load_factory(path=".superqode/factory.yaml", *, root=".") -> FactoryDefinition:

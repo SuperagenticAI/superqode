@@ -1196,26 +1196,9 @@ async def _enforce_role_contract(
 
 
 def _review_payload(result: dict[str, Any], content: str) -> dict[str, Any] | None:
-    payload = result.get("review")
-    if not isinstance(payload, dict):
-        match = re.search(r"^SUPERQODE_REVIEW:\s*(\{.*\})\s*$", content, re.MULTILINE)
-        if not match:
-            return None
-        try:
-            payload = json.loads(match.group(1))
-        except json.JSONDecodeError:
-            return None
-    verdict = str(payload.get("verdict") or "").strip().lower().replace("-", "_")
-    if verdict not in {"approved", "changes_requested"}:
-        return None
-    issues = payload.get("issues") or []
-    if not isinstance(issues, list):
-        return None
-    return {
-        "verdict": verdict,
-        "summary": str(payload.get("summary") or ""),
-        "issues": [str(item) for item in issues],
-    }
+    from superqode.factory.contracts import extract_review_payload
+
+    return extract_review_payload(result, content)
 
 
 async def _prepare_task_workspace(

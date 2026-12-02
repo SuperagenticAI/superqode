@@ -369,6 +369,7 @@ struct FactoryStatusBadge: View {
 
 /// Sidebar status summary badges for FactoryNavigationHeader.
 struct FactorySidebarBadges: Equatable {
+  var inboxCount: Int = 0
   var isRunning: Bool = false
   var pendingGates: Int = 0
   var readyToShip: Bool = false

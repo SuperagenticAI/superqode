@@ -546,6 +546,185 @@ def handle(service, method, params):
             "status": order.status.value,
             "actor": order.decision.actor,
         }
+    if method == "factory.inbox.list":
+        from superqode.factory.inbox import collect_inbox
+
+        return collect_inbox(root, limit=int(params.get("limit", 50)))
+    if method == "factory.delivery.preview":
+        from superqode.factory.delivery import build_delivery_preview
+
+        return build_delivery_preview(params["run"], root=root)
+    if method == "factory.delivery.pr":
+        from superqode.factory.delivery import deliver_pull_request
+
+        return deliver_pull_request(
+            params["run"],
+            root=root,
+            title=str(params.get("title") or ""),
+            branch=str(params.get("branch") or ""),
+            base_branch=str(params.get("base_branch") or ""),
+            remote=str(params.get("remote") or "origin"),
+            draft=bool(params.get("draft", False)),
+            push=bool(params.get("push", True)),
+            open_pr=bool(params.get("open_pr", True)),
+            require_approval=bool(params.get("require_approval", False)),
+            owner=str(params.get("owner") or ""),
+        )
+    if method == "factory.delivery.direct_main":
+        from superqode.factory.delivery import deliver_direct_main
+
+        return deliver_direct_main(
+            params["run"],
+            root=root,
+            owner=str(params.get("owner") or ""),
+            title=str(params.get("title") or ""),
+            target_branch=str(params.get("target_branch") or ""),
+            show_mode=bool(params.get("show_mode", False)),
+            push=bool(params.get("push", False)),
+            remote=str(params.get("remote") or "origin"),
+            require_approval=bool(params.get("require_approval", True)),
+        )
+    if method == "factory.delivery.revert":
+        from superqode.factory.delivery import revert_delivery
+
+        return revert_delivery(
+            params["run"], root=root, actor=str(params.get("actor") or "desktop")
+        )
+    if method == "factory.economics.summary":
+        from superqode.factory.economics import compute_economics
+
+        return compute_economics(
+            root,
+            days=int(params.get("days", 30)),
+            limit=int(params.get("limit", 200)),
+        )
+    if method == "factory.blueprint.graph":
+        from superqode.factory.telemetry import blueprint_graph
+
+        return blueprint_graph(root, work_order_id=str(params.get("run") or ""))
+    if method == "factory.workflow.mutate":
+        from superqode.factory.demo import workflow_archetype
+        from superqode.factory.telemetry import blueprint_graph
+
+        op = str(params.get("op") or "").strip()
+        path = Path(root) / ".superqode" / "factory.yaml"
+        if op == "apply_archetype":
+            archetype_name = str(params.get("archetype") or "issue-to-pr")
+            data = workflow_archetype(
+                archetype_name,
+                model=str(params.get("model") or ""),
+                owner=str(params.get("owner") or ""),
+            )
+            validate_definition(data)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            text = yaml.safe_dump(data, sort_keys=False)
+            path.write_text(text, encoding="utf-8")
+            return {
+                "yaml": text,
+                "graph": blueprint_graph(root, work_order_id=str(params.get("run") or "")),
+            }
+
+        definition = load_factory(root=root)
+        if definition.legacy:
+            raise ValueError("Initialize a versioned FactorySpec before editing stages visually")
+        data = definition.data
+        stages = data["orchestration"]["stages"]
+        if op == "add_stage":
+            stage_id = str(params.get("id") or "").strip()
+            stage: dict[str, object] = {
+                "id": stage_id,
+                "role": str(params.get("role") or stage_id).strip(),
+                "goal": str(params.get("goal") or "").strip(),
+                "harness": str(
+                    params.get("harness") or next(iter(data["inference"]["harnesses"]))
+                ).strip(),
+            }
+            mode = str(params.get("mode") or "").strip()
+            if mode:
+                stage["mode"] = mode
+            deps = [str(d).strip() for d in (params.get("depends_on") or []) if str(d).strip()]
+            if deps:
+                stage["depends_on"] = deps
+            if params.get("human_gate"):
+                stage["human_gate"] = True
+            stages.append(stage)
+        elif op == "remove_stage":
+            target_id = str(params.get("id") or "").strip()
+            remaining = [s for s in stages if s["id"] != target_id]
+            if len(remaining) == len(stages):
+                raise ValueError(f"Stage '{target_id}' not found")
+            data["orchestration"]["stages"] = remaining
+        elif op == "toggle_gate":
+            target_id = str(params.get("id") or "").strip()
+            stage = next((s for s in stages if s["id"] == target_id), None)
+            if stage is None:
+                raise ValueError(f"Stage '{target_id}' not found")
+            stage["human_gate"] = bool(params.get("human_gate", False))
+        elif op == "update_stage":
+            target_id = str(params.get("id") or "").strip()
+            stage = next((s for s in stages if s["id"] == target_id), None)
+            if stage is None:
+                raise ValueError(f"Stage '{target_id}' not found")
+            if params.get("goal") is not None:
+                stage["goal"] = str(params["goal"]).strip()
+            if params.get("role"):
+                stage["role"] = str(params["role"]).strip()
+            if params.get("mode") is not None:
+                if str(params["mode"]).strip():
+                    stage["mode"] = str(params["mode"]).strip()
+                else:
+                    stage.pop("mode", None)
+            if params.get("human_gate") is not None:
+                stage["human_gate"] = bool(params["human_gate"])
+        elif op == "set_delivery":
+            delivery_cfg = dict(data["governance"].get("delivery") or {})
+            if params.get("mode"):
+                delivery_cfg["mode"] = str(params["mode"]).strip()
+            if params.get("owner") is not None and str(params["owner"]).strip():
+                delivery_cfg["owner"] = str(params["owner"]).strip()
+            if params.get("target_branch"):
+                delivery_cfg["target_branch"] = str(params["target_branch"]).strip()
+            if params.get("git_mode"):
+                delivery_cfg["git_mode"] = str(params["git_mode"]).strip()
+            if params.get("auto_ship_low_risk") is not None:
+                delivery_cfg["auto_ship_low_risk"] = bool(params["auto_ship_low_risk"])
+            data["governance"]["delivery"] = delivery_cfg
+        else:
+            raise ValueError(f"Unknown workflow mutation: {op}")
+
+        validate_definition(data)
+        text = yaml.safe_dump(data, sort_keys=False)
+        definition.path.write_text(text, encoding="utf-8")
+        return {
+            "yaml": text,
+            "graph": blueprint_graph(root, work_order_id=str(params.get("run") or "")),
+        }
+    if method == "factory.monitor.check":
+        from superqode.factory.monitor_learn import run_monitor_check
+
+        return run_monitor_check(
+            params["run"],
+            root=root,
+            command=str(params.get("command") or ""),
+            timeout=int(params.get("timeout", 60)),
+            actor="desktop",
+        )
+    if method == "factory.learn.propose":
+        from superqode.factory.monitor_learn import propose_learn_update
+
+        return propose_learn_update(
+            root,
+            from_runs=int(params.get("runs", 20)),
+            target=str(params.get("target") or "workflow"),
+        )
+    if method == "factory.multirepo.discover":
+        from superqode.factory.multirepo import discover_impacted_repositories
+
+        return discover_impacted_repositories(
+            root,
+            str(params.get("goal") or ""),
+            confidence_threshold=float(params.get("threshold", 0.5)),
+        )
     if method == "factory.action.start":
         return service.start(params["project"], "factory", params)
     raise ValueError("Unknown Factory Studio operation")
@@ -1248,6 +1427,7 @@ async def run(request, emit):
         }
     elif action == "verify":
         from superqode.factory.verification import verify_factory
+        from superqode.gauge import record_factory_digest
 
         # A dedicated worker process owns the bounded native verifier.
         verified = verify_factory(request["run"], root=root)
@@ -1258,8 +1438,8 @@ async def run(request, emit):
             "missing_evidence": verified["report"]["missing_evidence"],
             "gauge": {
                 "verdict": verified["record"]["decision"]["verdict"],
-                "reasons": verified["record"]["decision"]["reasons"],
-                "factory_digest": verified["record"]["subject"]["factory_digest"],
+                "reasons": verified["record"]["decision"].get("reasons", []),
+                "factory_digest": record_factory_digest(verified["record"]),
                 "candidate": verified["record"]["subject"]["candidate"],
             },
             "traceability": verified["traceability"],

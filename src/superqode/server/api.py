@@ -80,6 +80,51 @@ def run_session_api(
                 }
             if method == "GET" and parts == ["factory", "routes"]:
                 return {"routes": SoftwareFactory(storage_dir=storage_dir).routes()}
+            if method == "GET" and parts == ["factory", "inbox"]:
+                from superqode.factory.inbox import collect_inbox
+
+                project_root = (query.get("project") or ["."])[0]
+                return collect_inbox(project_root)
+            if (
+                method == "GET"
+                and len(parts) == 3
+                and parts[0] == "factory"
+                and parts[1] == "delivery"
+            ):
+                from superqode.factory.delivery import build_delivery_preview
+
+                project_root = (query.get("project") or ["."])[0]
+                return build_delivery_preview(parts[2], root=project_root)
+            if method == "GET" and parts == ["factory", "economics"]:
+                from superqode.factory.economics import compute_economics
+
+                project_root = (query.get("project") or ["."])[0]
+                days = int((query.get("days") or ["30"])[0])
+                return compute_economics(project_root, days=days)
+            if method == "GET" and parts == ["factory", "blueprint"]:
+                from superqode.factory.telemetry import blueprint_graph
+
+                project_root = (query.get("project") or ["."])[0]
+                run_id = (query.get("run") or [""])[0]
+                return blueprint_graph(project_root, work_order_id=run_id)
+            if method == "POST" and parts == ["factory", "discover"]:
+                from superqode.factory.multirepo import discover_impacted_repositories
+
+                project_root = str(body.get("project") or (query.get("project") or ["."])[0])
+                return discover_impacted_repositories(
+                    project_root,
+                    str(body.get("goal") or ""),
+                    confidence_threshold=float(body.get("threshold", 0.5)),
+                )
+            if method == "POST" and parts == ["factory", "learn", "propose"]:
+                from superqode.factory.monitor_learn import propose_learn_update
+
+                project_root = str(body.get("project") or (query.get("project") or ["."])[0])
+                return propose_learn_update(
+                    project_root,
+                    from_runs=int(body.get("runs", 20)),
+                    target=str(body.get("target") or "workflow"),
+                )
             if len(parts) >= 2 and parts[0] == "sessions":
                 session_id = parts[1]
                 if method == "GET" and len(parts) == 2:

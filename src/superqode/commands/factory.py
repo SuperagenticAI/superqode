@@ -10,6 +10,20 @@ from .factory_intake import intake
 from .factory_benchmarks import benchmark
 from .factory_demo import demo, draft
 from .factory_evidence import evidence, verifier
+from .factory_inbox import (
+    deliver,
+    discover,
+    graph,
+    inbox,
+    learn,
+    metrics,
+    monitor,
+    pr,
+    revert,
+    ship,
+    studio,
+)
+from .factory_workflow import bench, workflow
 from .factory_authoring import (
     init,
     show,
@@ -39,6 +53,10 @@ factory.add_command(demo)
 factory.add_command(draft)
 factory.add_command(evidence)
 factory.add_command(verifier)
+factory.add_command(workflow)
+factory.add_command(bench)
+for _cmd in (inbox, deliver, pr, ship, revert, studio, metrics, graph, monitor, learn, discover):
+    factory.add_command(_cmd)
 for _command in (init, show, workflows, models, start, describe, sources, check, decide, trial):
     factory.add_command(_command)
 

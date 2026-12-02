@@ -9,6 +9,7 @@ import SwiftUI
     let id: String; let title: String; let detail: String; let destinations: [String]
     var mark: String {
       switch id {
+      case "inbox": "📥"
       case "build": "🏗️"
       case "run": "🧪"
       case "improve": "✨"
@@ -19,12 +20,16 @@ import SwiftUI
     }
   }
   static let groups: [Group] = [
-    Group(id: "build", title: "Build", detail: "Describe, configure and review your Factory.", destinations: ["Stack", "Configuration", "Workflow", "Acceptance", "Definition"]),
-    Group(id: "run", title: "Test", detail: "Run a trial and inspect its evidence.", destinations: ["Runs", "Suites"]),
+    Group(id: "inbox", title: "Inbox", detail: "Triage gates, questions, SuperGauge releases (Ship/Show/Ask), and Learn proposals.", destinations: ["Inbox"]),
+    Group(id: "build", title: "Build", detail: "Describe, configure, visualize and review your binding Factory blueprint.", destinations: ["Stack", "Blueprint", "Configuration", "Workflow", "Acceptance", "Definition"]),
+    Group(id: "run", title: "Test", detail: "Run trials, track Economics & Pareto charts, and inspect evidence.", destinations: ["Runs", "Economics", "Suites"]),
     Group(id: "improve", title: "Improve", detail: "Compare proposals before adopting changes.", destinations: ["Improve", "ImproveCandidate", "ImproveEvidence", "Experiments"]),
     Group(id: "export", title: "Export", detail: "Take editable sources to your own environment.", destinations: ["Export"]),
     Group(id: "manage", title: "Manage", detail: "Review versions and source changes, check this host, and prepare recovery or deployment packages.", destinations: ["Sources", "Revisions", "Operations"])]
   static let tabs: [(id: String, title: String)] = [
+    ("Inbox", "Attention Inbox"),
+    ("Blueprint", "Live Blueprint"),
+    ("Economics", "Economics"),
     ("Stack", "Describe"), ("Configuration", "Configuration"), ("Workflow", "Workflow"), ("Acceptance", "Acceptance checks"), ("Definition", "Definition & diff"),
     ("Runs", "Single trial"), ("Revisions", "History"), ("Sources", "Source control"),
     ("Improve", "Set up experiment"), ("ImproveCandidate", "Candidate & diff"), ("ImproveEvidence", "Comparison evidence"), ("Experiments", "Workflow experiment"),

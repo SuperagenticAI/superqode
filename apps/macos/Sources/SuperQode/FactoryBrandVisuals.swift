@@ -73,6 +73,7 @@ struct FactoryGroupMark: View {
 
   private var symbol: String {
     switch id {
+    case "inbox": return "tray.and.arrow.down.fill"
     case "build": return "square.3.layers.3d"
     case "run": return "gauge.with.dots.needle.67percent"
     case "improve": return "sparkles"
@@ -84,6 +85,7 @@ struct FactoryGroupMark: View {
 
   private var accent: Color {
     switch id {
+    case "inbox": return Color(red: 0.12, green: 0.62, blue: 0.56)
     case "build": return Brand.purple
     case "run": return Color(red: 0.14, green: 0.62, blue: 0.42)
     case "improve": return Brand.pink

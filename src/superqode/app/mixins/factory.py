@@ -42,6 +42,11 @@ class FactoryMixin:
                 "check local/frontier model setup separately from execution",
             ),
             (":factory benchmark history", "select past tasks for reviewed local replay"),
+            (
+                ":factory studio",
+                "open full-screen Terminal Factory Studio (Inbox + Live Flowchart)",
+            ),
+            (":factory inbox", "show the Factory Attention Inbox (gates, questions, releases)"),
             (":factory status", "FactorySpec, acceptance checks, release rule and recent runs"),
             (":factory workflows", "list Kanban, Scrum, XP, Lean and the other starters"),
             (":factory init [--template NAME] [--force]", "create a full FactorySpec"),
@@ -243,6 +248,37 @@ class FactoryMixin:
         lines.append('Next: :factory describe "<how the team works>"')
         lines.append("      or :factory init --template NAME")
         self._factory_lines(log, "Factory workflows", lines)
+
+    def _factory_studio_screen(self, log: ConversationLog) -> None:
+        from pathlib import Path
+
+        from superqode.widgets.factory_studio import FactoryStudioScreen
+
+        try:
+            self.push_screen(FactoryStudioScreen(Path.cwd()))
+        except Exception as exc:
+            log.add_error(f"Could not open Factory Studio screen: {exc}")
+
+    def _factory_inbox(self, log: ConversationLog) -> None:
+        from pathlib import Path
+
+        from superqode.factory.inbox import BUCKET_ORDER, collect_inbox
+
+        try:
+            data = collect_inbox(Path.cwd())
+        except Exception as exc:
+            log.add_error(f"Could not load Factory inbox: {exc}")
+            return
+        lines = [f"Total attention items: {data['total']}"]
+        for bucket in BUCKET_ORDER:
+            for item in data["buckets"][bucket]:
+                wo = item.get("work_order_id") or item.get("proposal_id") or ""
+                verdict = f" [{item['verdict'].upper()}]" if item.get("verdict") else ""
+                lines.append(f"[{bucket}] {wo}{verdict} · {item['title']}")
+        if data["total"] == 0:
+            lines.append("Inbox zero — no runs waiting on human attention.")
+        lines.append("Tip: run :factory studio for interactive keyboard triage.")
+        self._factory_lines(log, "Factory Attention Inbox", lines)
 
     def _factory_cli(self, subcommand: str, tokens: list[str], log: ConversationLog) -> None:
         """Commands that may run models, agents or project processes go through the CLI."""

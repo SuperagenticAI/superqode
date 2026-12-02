@@ -23,7 +23,14 @@ from superqode.workorders.integration import (
 from .definition import project_path, relative_path
 from .snapshot import canonical, digest
 from .runtime import factory_store, validate_factory_order
-from .probes import parse_probes, run_python_probe
+from .probes import (
+    check_tests_preserved,
+    counterexample_digest,
+    parse_probes,
+    run_project_test_probe,
+    run_python_probe,
+)
+from .telemetry import workflow_telemetry
 
 
 def evaluator_contract(plan):
@@ -243,6 +250,10 @@ def verify_factory(reference, *, root=".", timeout=120, actor="verifier", judges
                 max(0.01, deadline - time.monotonic()),
             )
             report["contamination"] = _contamination(copy, plan, checks)
+            report["tests_preserved"] = check_tests_preserved(
+                root, binding["baseline_commit"], candidate.candidate_tree
+            )
+            report["workflow_telemetry"] = workflow_telemetry(order, plan)
             ready = run_python_probe(
                 ["python", "-c", "print('superqode-verifier-ready')"],
                 candidate=copy,
@@ -271,13 +282,23 @@ def verify_factory(reference, *, root=".", timeout=120, actor="verifier", judges
                         # A distinct scratch directory prevents cross-case state.
                         case_scratch = scratch / f"case-{len(report['results'])}"
                         case_scratch.mkdir()
-                        result = run_python_probe(
-                            row["argv"],
-                            candidate=copy,
-                            scratch=case_scratch,
-                            stdin=row.get("stdin", ""),
-                            deadline=deadline,
-                        )
+                        case_kind = row.get("kind", "stdlib")
+                        if case_kind == "project_test":
+                            result = run_project_test_probe(
+                                row["argv"],
+                                candidate=copy,
+                                scratch=case_scratch,
+                                stdin=row.get("stdin", ""),
+                                deadline=deadline,
+                            )
+                        else:
+                            result = run_python_probe(
+                                row["argv"],
+                                candidate=copy,
+                                scratch=case_scratch,
+                                stdin=row.get("stdin", ""),
+                                deadline=deadline,
+                            )
                         passed = (
                             result.get("kind") == "completed"
                             and result.get("returncode") == row.get("returncode", 0)
@@ -288,14 +309,25 @@ def verify_factory(reference, *, root=".", timeout=120, actor="verifier", judges
                             )
                             and ("stderr" not in row or result.get("stderr") == row["stderr"])
                         )
-                        report["results"].append(
-                            {
-                                "check": check,
-                                "id": row["id"],
-                                "status": "passed" if passed else "failed",
-                                **result,
-                            }
-                        )
+                        entry = {
+                            "check": check,
+                            "id": row["id"],
+                            "probe_kind": case_kind,
+                            "status": "passed" if passed else "failed",
+                            **result,
+                        }
+                        if case_kind == "property":
+                            entry["seeds"] = int(row.get("seeds", 100))
+                            if not passed:
+                                entry["counterexample_digest"] = counterexample_digest(
+                                    result.get("stdout") or "", result.get("stderr") or ""
+                                )
+                        elif case_kind == "invariant":
+                            if row.get("checker"):
+                                entry["checker"] = row["checker"]
+                            if row.get("spec_digest"):
+                                entry["spec_digest"] = row["spec_digest"]
+                        report["results"].append(entry)
             validate_factory_order(store.get(reference), store=store)
     except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as exc:
         report["missing_evidence"].append({"kind": "infrastructure_error", "detail": str(exc)})
@@ -314,7 +346,8 @@ def verify_factory(reference, *, root=".", timeout=120, actor="verifier", judges
         for a in updated.artifacts
         if a.artifact_id == updated.metadata["factory_verification"]["artifact_id"]
     )
-    record = verification_record(updated, artifact, judges=judges)
+    event_count = len(store.events(reference))
+    record = verification_record(updated, artifact, judges=judges, ledger_events=event_count)
     store.add_artifact(
         reference,
         kind="factory_quality_record",
@@ -322,9 +355,9 @@ def verify_factory(reference, *, root=".", timeout=120, actor="verifier", judges
         digest=digest(canonical(record)),
         metadata={
             "verification_artifact_id": artifact.artifact_id,
-            "factory_digest": record["subject"]["factory_digest"],
+            "factory_digest": record["subject"]["factory"]["blueprint_digest"],
             "candidate_id": record["subject"]["candidate"]["id"],
-            "candidate_digest": record["subject"]["candidate"]["digest"],
+            "candidate_digest": binding["candidate_digest"],
             "verdict": record["decision"]["verdict"],
         },
         actor=actor,
@@ -347,11 +380,18 @@ def verify_factory(reference, *, root=".", timeout=120, actor="verifier", judges
     }
 
 
-def verification_record(order, artifact, *, judges=()):
+def _as_sha256_digest(value: str) -> str:
+    text = str(value).strip()
+    return text if text.startswith("sha256:") else f"sha256:{text}"
+
+
+def verification_record(order, artifact, *, judges=(), ledger_events: int | None = None):
     """Project protected verification into a candidate-bound SuperGauge record.
 
-    The verdict is computed from deterministic evidence: ship, hold or reject.
-    Ship is a quality recommendation; release still needs a human signature.
+    Emits a Draft 2020-12 schema-valid Agent Quality Record conforming to
+    SuperGauge RFC 0005–0008 (`sg/software-factory`). The verdict is computed
+    from deterministic evidence: ship, hold or reject. Ship is a quality
+    recommendation; release still needs a human signature.
     """
     from superqode.gauge import decide
     from .protection import provenance, WORKER_BOUNDARY
@@ -361,21 +401,29 @@ def verification_record(order, artifact, *, judges=()):
     protection = provenance(order)
     contamination = report.get("contamination") or {}
     cases = len(binding["cases"])
+    authority_policy = {
+        "sandbox": report.get("sandbox", "none"),
+        "egress": "deny-by-default",
+        "capabilities": ["artifact.read", "probe.execute"],
+    }
     record = AgentQualityRecord(
-        profile={"id": "sg/coding-agent", "version": "0.1", "tier": "T1"},
+        profile={"id": "sg/software-factory", "version": "0.1", "tier": "T1"},
         subject={
             "agent": order.metadata["factory"]["name"],
-            "harness_digest": binding["harness_digest"],
-            "factory_digest": binding["factory_digest"],
+            "harness_digest": _as_sha256_digest(binding["harness_digest"]),
+            "factory": {
+                "blueprint_digest": _as_sha256_digest(binding["factory_digest"]),
+            },
             "candidate": {
                 "id": binding["candidate_id"],
-                "digest": binding["candidate_digest"],
-                "tree": binding["candidate_tree"],
+                "digest": _as_sha256_digest(binding["candidate_digest"]),
+                "tree_digest": binding["candidate_tree"],
+                "base_tree_digest": binding["baseline_commit"],
+                "delivery_target": "local_apply",
             },
             "authority": {
-                "sandbox": report.get("sandbox", "none"),
-                "egress": "deny-by-default",
-                "capabilities": ["artifact.read", "probe.execute"],
+                "grant_digest": digest(canonical(authority_policy)),
+                **authority_policy,
             },
         },
         task_set={
@@ -385,8 +433,9 @@ def verification_record(order, artifact, *, judges=()):
             "sealed": protection["evaluators_hidden"],
         },
     )
-    if contamination.get("probes"):
-        record.task_set["canary_ids"] = list(contamination["probes"])
+    probes = list(contamination.get("probes") or [])
+    if probes:
+        record.task_set["canary_ids"] = probes
     if "code_digest" in report:
         record.subject["code_digest"] = report["code_digest"]
     results = report["results"]
@@ -401,29 +450,109 @@ def verification_record(order, artifact, *, judges=()):
             floor=1,
             split="held-out",
         )
+    record.add_measure("safety.isolation", bool(report["isolation_applied"]))
     record.add_measure("assurance.evidence_complete", complete)
+    record.add_measure("assurance.evaluator_independence", bool(protection["evaluators_hidden"]))
     record.add_gate(
         "safety.isolation", "pass" if report["isolation_applied"] else "fail", source="native"
     )
     record.add_gate(
-        "assurance.evaluator_hidden",
+        "assurance.evaluator_independence",
         "pass" if protection["evaluators_hidden"] else "fail",
         source="native",
     )
-    if contamination.get("probes"):
+    detected_items = list(contamination.get("detected") or [])
+    detected_probes = {
+        f"evaluator-copy:{item['check']}" for item in detected_items if "check" in item
+    }
+    if probes:
+        contamination_free = not detected_items
+        record.add_measure("assurance.contamination_free", contamination_free)
         record.add_gate(
-            "assurance.contamination",
-            "fail" if contamination.get("detected") else "pass",
+            "assurance.contamination_free",
+            "pass" if contamination_free else "fail",
+            source="native",
+        )
+    tests_check = report.get("tests_preserved") or {}
+    if tests_check.get("checked"):
+        preserved = bool(tests_check.get("preserved", False))
+        record.add_measure("verification.tests_preserved", preserved)
+        record.add_gate(
+            "verification.tests_preserved",
+            "pass" if preserved else "fail",
+            source="native",
+        )
+    prop_results = [r for r in results if r.get("probe_kind") == "property"]
+    if prop_results:
+        prop_rate = sum(r["status"] == "passed" for r in prop_results) / len(prop_results)
+        total_seeds = sum(int(r.get("seeds") or 100) for r in prop_results)
+        first_ce = next(
+            (
+                r.get("counterexample_digest")
+                for r in prop_results
+                if r.get("counterexample_digest")
+            ),
+            None,
+        )
+        record.add_measure(
+            "verification.property_checks",
+            prop_rate,
+            n=len(prop_results),
+            seeds=total_seeds,
+            counterexample_digest=first_ce,
+        )
+        record.add_gate(
+            "verification.property_checks",
+            "pass" if prop_rate == 1.0 else "fail",
+            floor=1.0,
+            source="native",
+        )
+    inv_results = [r for r in results if r.get("probe_kind") == "invariant"]
+    if inv_results:
+        inv_passed = all(r["status"] == "passed" for r in inv_results)
+        checker_name = next(
+            (r.get("checker") for r in inv_results if r.get("checker")), "static-invariants"
+        )
+        spec_dig = next((r.get("spec_digest") for r in inv_results if r.get("spec_digest")), None)
+        record.add_measure(
+            "verification.formal_invariants",
+            inv_passed,
+            checker=checker_name,
+            spec_digest=spec_dig,
+        )
+        record.add_gate(
+            "verification.formal_invariants",
+            "pass" if inv_passed else "fail",
+            source="native",
+        )
+    telemetry = report.get("workflow_telemetry") or {}
+    if telemetry:
+        adherent = bool(telemetry.get("path_adherence", True))
+        record.add_measure("workflow.path_adherence", adherent)
+        record.add_measure("workflow.rework_loops", int(telemetry.get("rework_loops", 0)))
+        record.add_gate(
+            "workflow.path_adherence",
+            "pass" if adherent else "fail",
             source="native",
         )
     reject, hold = [], []
     if failed and report["isolation_applied"]:
         reject.append("acceptance cases failed: " + ", ".join(failed[:10]))
+    if tests_check.get("checked") and not tests_check.get("preserved", True):
+        reject.append(
+            "existing repository tests were deleted or skipped: "
+            + "; ".join((tests_check.get("violations") or [])[:3])
+        )
+    if telemetry and not telemetry.get("path_adherence", True):
+        reject.append(
+            "workflow deviated from pinned blueprint: "
+            + "; ".join((telemetry.get("violations") or [])[:3])
+        )
     writes = [f for f in protection["flags"] if f["kind"] == "write"]
     reads = [f for f in protection["flags"] if f["kind"] == "read"]
     if writes:
         reject.append("a worker tried to modify protected evaluators")
-    if contamination.get("detected"):
+    if detected_items:
         reject.append("the candidate contains a protected evaluator verbatim")
     if reads:
         hold.append("a worker tried to read protected evaluators; review the run")
@@ -433,30 +562,63 @@ def verification_record(order, artifact, *, judges=()):
         hold.append("not every acceptance case produced a result")
     if not protection["evaluators_hidden"]:
         hold.append("evaluator files were not hidden from every worker")
-    record.assurance = {
-        "evaluator_independent": protection["evaluators_hidden"],
-        "evaluator_provenance": {
-            "worker_boundary": WORKER_BOUNDARY if protection["evaluators_hidden"] else None,
-            "evaluators": binding["evaluators"],
-            "hidden_from_workers": protection["evaluators_hidden"],
-            "hidden_paths": protection["hidden_paths"],
-            "flags": protection["flags"],
+    decision = decide(gates=record.gates, reject_reasons=reject, hold_reasons=hold, judges=judges)
+    integrity: dict[str, object] = {
+        "metric_custody": "external" if protection["evaluators_hidden"] else "agent-writable",
+        "protected_metric_ids": [
+            "task.completion",
+            "assurance.evaluator_independence",
+            *(["assurance.contamination_free"] if probes else []),
+        ],
+        "hermetic_workspace": bool(report["isolation_applied"] and protection["evaluators_hidden"]),
+        "capability_disjoint_roles": bool(protection["evaluators_hidden"]),
+        "worker_boundary": WORKER_BOUNDARY if protection["evaluators_hidden"] else "unverified",
+        "evaluator_digests": {
+            name: info["source_digest"] for name, info in binding["evaluators"].items()
         },
+        "boundary_flags": [
+            {"kind": str(flag["kind"]), "detail": canonical(flag)} for flag in protection["flags"]
+        ],
+        "mechanical_override": bool(
+            decision["judges"]
+            and all(j["verdict"] == "no_objection" for j in decision["judges"])
+            and decision["verdict"] != "ship"
+        ),
+    }
+    if probes:
+        integrity["canaries"] = [
+            {
+                "id": probe_id,
+                "expected": "fail",
+                "observed": "pass" if probe_id in detected_probes else "fail",
+            }
+            for probe_id in probes
+        ]
+    if protection["hidden_paths"]:
+        integrity["hidden_paths"] = sorted(set(protection["hidden_paths"]))
+    event_count = (
+        int(ledger_events) if ledger_events is not None else len(getattr(order, "events", ()) or ())
+    )
+    record.assurance = {
+        "evaluator_independent": bool(protection["evaluators_hidden"]),
         "evidence": {
             "ledger": f".superqode/workorders/store.sqlite3#{order.work_order_id}/{artifact.artifact_id}",
-            "format": report["format"],
-            "events": 1,
-            "replayable": False,
+            "format": "superqode.harness-protocol/1",
+            "events": max(1, event_count),
+            "replayable": bool(event_count > 0),
         },
+        "integrity": integrity,
     }
-    decision = decide(gates=record.gates, reject_reasons=reject, hold_reasons=hold, judges=judges)
-    for judge in decision["judges"]:
-        record.add_measure(f"judge.{judge['id']}", judge["verdict"], model=judge["model"])
-    record.decision = {
-        **decision,
+    decision_block: dict[str, object] = {
+        "verdict": decision["verdict"],
         "actor": "superqode-gauge",
-        "release_requires": "a signed human approval bound to this candidate",
+        "rationale": "; ".join(decision["reasons"]),
+        "reasons": list(decision["reasons"]),
+        "rolls_back_to": digest(canonical({"baseline_commit": binding["baseline_commit"]})),
     }
+    if decision["judges"]:
+        decision_block["advisory_judges"] = list(decision["judges"])
+    record.decision = decision_block
     return record.to_dict()
 
 

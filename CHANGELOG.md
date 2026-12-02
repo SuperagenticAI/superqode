@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.0] - 2026-12-02
+
+### Added
+
+- **macOS public beta 0.8.0 (build 77)** bundling Python engine 2.37.0.
+- **Interactive Visual Software Factory Builder & Repo-Baked Custom Workflows.** Teams can now build and customize their own software factories directly in macOS **Factory Studio** or via `sq factory workflow` (`show`, `archetype`, `add-stage`, `remove-stage`, `connect`, `set-gate`). Lifted the fixed 4-role stage limit to arbitrary custom roles with explicit execution modes (`read_only`, `write`, `review`, `test`), parallel branching, and one-click industry archetypes (`amp-ship-fast`, `warp-issue-to-pr`, `parallel-review-qa`, `kiro-full-loop`) saved directly to `.superqode/factory.yaml`.
+- **Owner-Accountable Ship / Show / Ask Delivery & 1-Click Rollback.** Added `governance.delivery` supporting Amp-style direct-to-main (`direct_main` / **Ship**) and **Show** delivery gated by deterministic SuperGauge verification alongside credential-split GitHub PRs (`pull_request` / **Ask**) and `local_apply`, with 1-click rollback via `sq factory ship`, `sq factory pr open`, `sq factory revert`, and macOS Factory Studio.
+- **SuperGauge `checker-v0.2.0` Conformance & Verification 2.0 Probes.** Upgraded Factory verification to emit schema-valid `sg/software-factory` Agent Quality Records with RFC 0005 mechanical integrity enforcement, `sha256:`-prefixed digests, `subject.factory.blueprint_digest`, `subject.authority.grant_digest`, real event-log replay counts, automatic baseline test-preservation checks (`verification.tests_preserved`), property checks (`verification.property_checks`), formal invariants (`verification.formal_invariants`), and workflow path telemetry (`workflow.path_adherence`, `workflow.rework_loops`).
+- **Unified Attention Inbox across macOS, TUI & CLI.** Added a 4-bucket triage queue (`Needs Answer`, `Needs Gate`, `Needs Release`, `Learn Proposals`) with live sidebar counts in macOS Factory Studio, a full-screen Textual Factory Studio (`sq factory studio` / `:factory studio`) with live stage flowchart and keyboard triage, and `sq factory inbox`.
+- **Multi-Harness & Multi-Agent Stage Adapters + Clean-Context Stage Stash.** Factory stages can now bind built-in harnesses, ACP agents (`uhp`), Claude Agent SDK, Codex CLI/SDK, Copilot SDK, OpenAI Agents, ADK, Strands, PydanticAI, DeepAgents, PiPy, or read-only RLM stages, paired with clean-context per-stage handoff artifacts (`.superqode/workorders/<id>/stash/`) and tolerant structured-output extraction.
+- **Economics Control Room, Post-Ship Monitor, Guarded Learn & Multi-Repo Discovery.** Added native Swift Charts Economics dashboards (`FactoryEconomicsView`, `sq factory metrics`, `sq factory graph`, `sq factory bench`), post-ship regression checks (`sq factory monitor`) surfaced directly in the Attention Inbox with 1-click revert, proposal-only steering updates (`sq factory learn propose`), and read-only multi-repo impact discovery (`sq factory discover`).
+
+### Changed
+
+- **Frontier-first Factory defaults.** New Factory templates and archetypes now default to frontier models (`default_route: best`) so teams start with high-reliability planning, coding, and review out of the box.
+
+### Fixed
+
+- **macOS `SuperGaugeView` AQR parsing.** Fixed `SuperGaugeView` to read canonical SuperGauge `id` and `result` fields, render `decision.advisory_judges`, and recognize the `sg/software-factory` profile.
+- **Structured stage handoff extraction.** Stage and review parsers now strip `<think>` blocks, handle multiline or fenced JSON, pick the final valid payload, and auto-wrap flat single-object JSON responses cleanly.
+
 ## [2.36.6] - 2026-12-01
 
 ### Added

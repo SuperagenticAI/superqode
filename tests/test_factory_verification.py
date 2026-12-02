@@ -105,8 +105,16 @@ def test_pinned_evaluators_bind_exact_candidate_and_emit_ship_record(completed, 
     assert record["task_set"]["sealed"] is True
     assert highest_level(record) == "L2"
     assert record["subject"]["code_digest"] == report["code_digest"]
-    assert record["subject"]["factory_digest"] == report["binding"]["factory_digest"]
-    assert record["subject"]["candidate"]["digest"] == report["binding"]["candidate_digest"]
+    assert record["subject"]["factory"]["blueprint_digest"] == report["binding"]["factory_digest"]
+    assert (
+        record["subject"]["candidate"]["digest"]
+        == f"sha256:{report['binding']['candidate_digest']}"
+    )
+    assert record["assurance"]["evidence"]["replayable"] is True
+    assert record["assurance"]["evidence"]["events"] >= 1
+    assert record["subject"]["authority"]["grant_digest"].startswith("sha256:")
+    assert record["profile"]["id"] == "sg/software-factory"
+    assert record["assurance"]["integrity"]["metric_custody"] == "external"
     assert (
         report["binding"]["factory_digest"]
         == store.get(run_id).metadata["factory"]["snapshot_digest"]
