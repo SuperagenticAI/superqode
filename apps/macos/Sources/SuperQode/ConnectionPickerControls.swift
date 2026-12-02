@@ -30,17 +30,26 @@ struct ConnectionCardLabel<Icon: View>: View {
     HStack(spacing: featured ? 16 : 12) {
       icon().accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 3) {
-        HStack(spacing: 5) {
-          Text(title)
-            .font(featured ? .title3.weight(.semibold) : .system(size: 15, weight: .semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-          if showUKFlag {
+        if showUKFlag {
+          HStack(spacing: 5) {
+            Text(title)
+              .font(featured ? .title3.weight(.semibold) : .system(size: 15, weight: .semibold))
+              .lineLimit(1)
+              .minimumScaleFactor(0.85)
             BritishFlagMark(width: 15, height: 9)
           }
+        } else {
+          Text(title)
+            .font(featured ? .title3.weight(.semibold) : .system(size: 15, weight: .semibold))
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
         if !subtitle.isEmpty {
-          Text(subtitle).font(.callout).foregroundStyle(.secondary)
+          Text(subtitle)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
         if !status.isEmpty {
           Text(status).font(.caption).foregroundStyle(.secondary)

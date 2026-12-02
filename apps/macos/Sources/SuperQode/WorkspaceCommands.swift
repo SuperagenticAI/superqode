@@ -38,6 +38,8 @@ import AppKit
         disabledReason: projectReason ?? idleReason),
       .init(action: .section("Models"), title: "Local AI", detail: "Search, download and serve models on this Mac",
         symbol: "cpu", keywords: "ollama hugging face lm studio mlx gguf kv cache models local inference", disabledReason: engineReason ?? idleReason),
+      .init(action: .section("A2A"), title: "A2A", detail: "Inspect the SuperQode Agent Card, A2A Market, Microsoft Foundry, and live A2A calls",
+        symbol: "point.3.connected.trianglepath.dotted", keywords: "a2a agent card market foundry jsonrpc supergauge factory", disabledReason: idleReason),
       .init(action: .section("Local harnesses"), title: "Advanced: Harnesses on local models",
         detail: "Run a supported harness on a loaded Ollama or LM Studio model",
         symbol: "cpu.fill", keywords: "advanced local harness opencode goose codex",
@@ -83,7 +85,7 @@ import AppKit
       .init(action: .learning, title: "Getting Started & Learning", detail: "Open the local learning guide",
         symbol: "book", keywords: "help documentation guide", key: "?"),
     ]
-    commands += Sections.names.enumerated().filter { !["Agent activity", "Models", "Local harnesses", "Recursive agents"].contains($0.element) }.map { index, name in
+    commands += Sections.names.enumerated().filter { !["Agent activity", "Models", "A2A", "Local harnesses", "Recursive agents"].contains($0.element) }.map { index, name in
       WorkspaceCommand(action: .section(name), title: Sections.title(for: name),
         detail: "Navigate to " + Sections.title(for: name), symbol: Sections.icons[index],
         keywords: name == "Workspace" ? "chat conversation coding" : name.lowercased(),

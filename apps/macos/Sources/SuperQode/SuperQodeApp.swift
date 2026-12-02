@@ -180,12 +180,12 @@ enum Sections {
   static let names = [
     "Workspace", "Harness Hub", "Models", "Evaluations", "Optimization", "Files", "Tools",
     "Terminal", "Checkpoints", "Review", "Threads", "Agent activity", "Harness Studio", "Super Agent", "Local harnesses",
-    "Recursive agents", "Factory Studio",
+    "Recursive agents", "Factory Studio", "A2A",
   ]
   static let icons = [
     "chevron.left.forwardslash.chevron.right", "square.stack.3d.up", "cpu", "checkmark.seal",
     "slider.horizontal.3", "folder", "wrench.and.screwdriver", "terminal", "clock.arrow.circlepath", "text.magnifyingglass", "bubble.left.and.bubble.right", "square.stack.3d.up", "hammer",
-    "arrow.triangle.2.circlepath", "cpu.fill", "arrow.triangle.branch", "building.2",
+    "arrow.triangle.2.circlepath", "cpu.fill", "arrow.triangle.branch", "building.2", "point.3.connected.trianglepath.dotted",
   ]
 }
 extension Color {
@@ -297,6 +297,7 @@ struct RootView: View {
     case "Local harnesses": LocalHarnessesView().id(app.projectID)
     case "Recursive agents": RecursiveAgentsView().id(app.projectID)
     case "Super Agent": CreatorModeView().id(app.projectID)
+    case "A2A": A2AView()
     case "Evaluations", "Optimization":
       ExperimentView(optimize: app.section == "Optimization").id(app.projectID)
     default: EmptyView()
@@ -391,7 +392,7 @@ struct RootView: View {
         }
         VStack(spacing: 0) {
           topToolbar(factoryMode: false)
-          if app.project.isEmpty && !["Agent activity", "Models"].contains(app.section) {
+          if app.project.isEmpty && !["Agent activity", "Models", "A2A"].contains(app.section) {
             GettingStartedView(draftStore: app.draftStore)
           } else {
             GeometryReader { geometry in

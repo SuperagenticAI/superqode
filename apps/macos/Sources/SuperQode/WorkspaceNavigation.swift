@@ -63,6 +63,7 @@ struct WorkspaceNavigationGroup: Identifiable {
     .init(id: "quality", title: "Quality", symbol: "checkmark.seal",
       sections: ["Evaluations", "Optimization"]),
     .init(id: "local", title: "Local AI", symbol: "cpu", sections: ["Models"]),
+    .init(id: "a2a", title: "A2A", symbol: "point.3.connected.trianglepath.dotted", sections: ["A2A"]),
     .init(id: "threads", title: "Threads", symbol: "bubble.left.and.bubble.right",
       sections: ["Threads", "Agent activity"]),
     .init(id: "advanced", title: "Advanced", symbol: "slider.horizontal.3",
@@ -83,7 +84,7 @@ struct WorkspaceNavigationGroup: Identifiable {
     Sections.icons[Sections.names.firstIndex(of: section) ?? 0]
   }
   static func available(_ section: String, hasProject: Bool) -> Bool {
-    hasProject || ["Models", "Agent activity", "Workspace"].contains(section)
+    hasProject || ["Models", "A2A", "Agent activity", "Workspace"].contains(section)
   }
 }
 
@@ -91,7 +92,7 @@ struct WorkspaceNavigationRail: View {
   /// Main left-hand tabs. Local harnesses stay in Features → Advanced.
   static let starterSections = [
     "Workspace", "Harness Hub", "Harness Studio", "Factory Studio", "Super Agent", "Recursive agents",
-    "Evaluations", "Optimization", "Models", "Tools",
+    "Evaluations", "Optimization", "Models", "A2A", "Tools",
   ]
   @EnvironmentObject var app: Workspace
   var body: some View {

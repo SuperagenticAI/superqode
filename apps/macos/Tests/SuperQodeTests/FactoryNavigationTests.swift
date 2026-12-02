@@ -4,13 +4,18 @@ import XCTest
 
 final class FactoryNavigationTests: XCTestCase {
   @MainActor func testFiveSidebarSectionsKeepAllToolsDiscoverableWithoutDuplicatingPages() {
-    XCTAssertEqual(FactoryNavigation.groups.map(\.id), ["build", "run", "improve", "export", "manage"])
+    XCTAssertEqual(FactoryNavigation.groups.map(\.id), ["inbox", "build", "run", "improve", "export", "manage"])
     let destinations = FactoryNavigation.groups.flatMap(\.destinations)
     XCTAssertEqual(Set(destinations), Set(FactoryNavigation.tabs.map(\.id)))
     XCTAssertEqual(Set(destinations).count, destinations.count)
     XCTAssertTrue(FactoryNavigation.buildPages.contains("Configuration"))
     XCTAssertTrue(FactoryNavigation.buildPages.contains("Acceptance"))
     XCTAssertTrue(destinations.contains("ImproveEvidence")); XCTAssertTrue(destinations.contains("Export"))
+    let modelsIndex = WorkspaceNavigationRail.starterSections.firstIndex(of: "Models")
+    let a2aIndex = WorkspaceNavigationRail.starterSections.firstIndex(of: "A2A")
+    XCTAssertNotNil(modelsIndex)
+    XCTAssertEqual(a2aIndex, modelsIndex.map { $0 + 1 })
+    XCTAssertTrue(WorkspaceNavigationGroup.available("A2A", hasProject: false))
   }
   @MainActor func testAreaSwitchReturnsToItsLastPageWithinTheSameProject() {
     let navigation = FactoryNavigation(); navigation.enter("first"); navigation.setActive(true)

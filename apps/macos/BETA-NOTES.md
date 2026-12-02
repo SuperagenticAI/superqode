@@ -1,4 +1,11 @@
-# SuperQode for macOS public beta 0.8.2
+# SuperQode for macOS public beta 0.8.3
+
+Version 0.8.3 (build 80) bundles Python engine 2.37.2.
+
+- **New A2A tab in the left sidebar (right after Local AI).** Inspect SuperQode's live **Agent Card (`v1.1`)** fetched from `https://superqode.dev/.well-known/agent-card.json`, browse all 4 public A2A skills (`factory-blueprint`, `factory-validate`, `supergauge-audit`, `harness-shortlist`), open **A2A Market** and **Microsoft Foundry** directly with their logos and endpoint URLs, copy ready-to-run JSON-RPC `curl` snippets, and invoke live A2A calls straight from the built-in playground.
+- **Fixed connection card heading truncation.** Removed unconditional single-line clipping from `ConnectionCardLabel` so multi-word headings in **New Thread / Choose a connection** (such as `"Connect models to SuperQode harness"`, `"Connect to an existing harness"`, and `"Build your own harness (HarnessSpec)"`) wrap cleanly without ellipsis while keeping `"Doubleword"` and its British UK flag badge on one crisp line.
+
+## 0.8.2 (build 79)
 
 Version 0.8.2 (build 79) bundles Python engine 2.37.2.
 
