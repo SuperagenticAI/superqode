@@ -70,17 +70,19 @@ struct FactoryInboxView: View {
         VStack(alignment: .leading, spacing: 3) {
           Text("Attention Inbox")
             .font(.title3.weight(.bold))
-          Text("Every decision requiring your taste or sign-off—backed by SuperGauge verification.")
+          Text("Every decision requiring your taste or sign-off, backed by SuperGauge verification.")
             .font(.caption)
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        Spacer()
+        Spacer(minLength: 12)
         Button {
           Task { await library.proposeLearnUpdate(app.engine) }
         } label: {
           Label("Propose Learn", systemImage: "sparkles")
         }
         .buttonStyle(.bordered)
+        .fixedSize()
         .disabled(library.busy)
         Button {
           Task { await library.refreshInbox(app.engine) }
@@ -88,6 +90,7 @@ struct FactoryInboxView: View {
           Label(library.inboxLoading ? "Refreshing…" : "Refresh", systemImage: "arrow.clockwise")
         }
         .buttonStyle(.bordered)
+        .fixedSize()
         .disabled(library.inboxLoading)
       }
 

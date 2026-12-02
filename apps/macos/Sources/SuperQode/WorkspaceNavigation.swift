@@ -89,10 +89,10 @@ struct WorkspaceNavigationGroup: Identifiable {
 }
 
 struct WorkspaceNavigationRail: View {
-  /// Main left-hand tabs. Local harnesses stay in Features → Advanced.
+  /// Main left-hand tabs. Super Agent, Tools and Local harnesses stay in Features.
   static let starterSections = [
-    "Workspace", "Harness Hub", "Harness Studio", "Factory Studio", "Super Agent", "Recursive agents",
-    "Evaluations", "Optimization", "Models", "A2A", "Tools",
+    "Workspace", "Harness Hub", "Harness Studio", "Factory Studio", "Recursive agents",
+    "Evaluations", "Optimization", "Models", "A2A",
   ]
   @EnvironmentObject var app: Workspace
   var body: some View {

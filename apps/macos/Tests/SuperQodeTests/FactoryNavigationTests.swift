@@ -16,6 +16,15 @@ final class FactoryNavigationTests: XCTestCase {
     XCTAssertNotNil(modelsIndex)
     XCTAssertEqual(a2aIndex, modelsIndex.map { $0 + 1 })
     XCTAssertTrue(WorkspaceNavigationGroup.available("A2A", hasProject: false))
+    XCTAssertFalse(WorkspaceNavigationRail.starterSections.contains("Tools"))
+    XCTAssertFalse(WorkspaceNavigationRail.starterSections.contains("Super Agent"))
+    XCTAssertTrue(WorkspaceNavigationRail.starterSections.contains("Recursive agents"))
+    XCTAssertTrue(WorkspaceNavigationRail.starterSections.contains("Evaluations"))
+    XCTAssertTrue(WorkspaceNavigationRail.starterSections.contains("Optimization"))
+    XCTAssertTrue(WorkspaceNavigationGroup.all.contains { $0.sections.contains("Tools") })
+    XCTAssertTrue(WorkspaceNavigationGroup.all.contains { $0.sections.contains("Super Agent") })
+    XCTAssertEqual(FactoryNavigation.groups.first(where: { $0.id == "run" })?.title, "Evaluate")
+    XCTAssertEqual(FactoryNavigation.groups.first(where: { $0.id == "improve" })?.title, "Optimize")
   }
   @MainActor func testAreaSwitchReturnsToItsLastPageWithinTheSameProject() {
     let navigation = FactoryNavigation(); navigation.enter("first"); navigation.setActive(true)

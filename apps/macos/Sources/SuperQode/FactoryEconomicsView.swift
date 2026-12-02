@@ -85,28 +85,38 @@ struct FactoryEconomicsView: View {
   }
 
   private var headerBar: some View {
-    HStack {
+    HStack(alignment: .center, spacing: 12) {
       VStack(alignment: .leading, spacing: 2) {
         Text("Economics Control Room")
           .font(.title3.weight(.bold))
         Text("Cost per accepted SuperGauge ship, cycle time, blueprint adherence, and harness Pareto frontier.")
           .font(.caption)
           .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
       }
-      Spacer()
-      Picker("Window", selection: $windowDays) {
-        Text("7 days").tag(7)
-        Text("30 days").tag(30)
-        Text("90 days").tag(90)
+      Spacer(minLength: 12)
+      HStack(spacing: 8) {
+        Text("Window")
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary)
+          .fixedSize()
+        Picker("Window", selection: $windowDays) {
+          Text("7 days").tag(7)
+          Text("30 days").tag(30)
+          Text("90 days").tag(90)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .frame(width: 224)
+        .fixedSize()
+        Button {
+          Task { await library.refreshEconomics(app.engine, days: windowDays) }
+        } label: {
+          Label("Refresh", systemImage: "arrow.clockwise")
+        }
+        .buttonStyle(.bordered)
+        .fixedSize()
       }
-      .pickerStyle(.segmented)
-      .frame(width: 210)
-      Button {
-        Task { await library.refreshEconomics(app.engine, days: windowDays) }
-      } label: {
-        Label("Refresh", systemImage: "arrow.clockwise")
-      }
-      .buttonStyle(.bordered)
     }
   }
 
@@ -119,7 +129,7 @@ struct FactoryEconomicsView: View {
     let rework = kpis["avg_rework_loops"] as? Double ?? 0
     let gates = kpis["human_gates_decided"] as? Int ?? 0
 
-    return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
+    return LazyVGrid(columns: [GridItem(.adaptive(minimum: 185), spacing: 12)], spacing: 12) {
       kpiCard(
         title: "Cost / Accepted Ship",
         value: String(format: "$%.2f", costPerShip),

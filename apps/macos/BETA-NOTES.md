@@ -1,4 +1,14 @@
-# SuperQode for macOS public beta 0.8.3
+# SuperQode for macOS public beta 0.8.4
+
+Version 0.8.4 (build 81) bundles Python engine 2.37.3.
+
+- **Cleaner left navigation rail.** Moved **Tools** and **Super Agent** into **Features** while keeping **Recursive agents**, **Evaluations**, **Optimization**, **Local AI**, and **A2A** directly in the left rail.
+- **Factory Studio navigation & clarity improvements.** Clicking **Threads** in the Factory Studio toolbar now returns straight to your project's Threads workspace instead of the Welcome screen, and Factory Studio groups are renamed from **Test** / **Improve** to **Evaluate** / **Optimize**.
+- **Fixed UI wrapping in Economics and Optimizer cards.** Fixed the wrapped `"Win / dow"` segmented control label in **Economics Control Room** (with adaptive KPI cards) and prevented `"MetaHarness"` from hyphenating onto two lines inside **Optimizer engine** cards.
+- **Improved Blueprint `Add Stage` builder.** Auto-slugifies stage IDs and roles (showing a live slug preview), accepts optional goals with sensible defaults, keeps the composer open on validation errors, and renders inline success/error feedback banners directly in **Live Blueprint**.
+- **Bundled Python engine 2.37.3.** Includes safe Factory rollback without clobbering dirty worktrees or wrong branches, enforced signature revalidation on signed deliveries, official SuperGauge `checker-v0.2.0` A2A alignment, and working `sq factory bench --execute`.
+
+## 0.8.3 (build 80)
 
 Version 0.8.3 (build 80) bundles Python engine 2.37.2.
 

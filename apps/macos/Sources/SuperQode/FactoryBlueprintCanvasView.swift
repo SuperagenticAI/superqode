@@ -48,6 +48,7 @@ struct FactoryBlueprintCanvasView: View {
     VStack(alignment: .leading, spacing: 12) {
       headerBar
       archetypeAndDeliveryStrip
+      feedbackBanner
       if showAddStage {
         addStageComposer
       }
@@ -143,21 +144,100 @@ struct FactoryBlueprintCanvasView: View {
     }
   }
 
+  @ViewBuilder private var feedbackBanner: some View {
+    if !library.failure.isEmpty {
+      HStack(spacing: 8) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .foregroundStyle(.red)
+        Text(library.failure)
+          .font(.caption)
+          .foregroundStyle(.primary)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 8)
+        Button {
+          library.failure = ""
+        } label: {
+          Image(systemName: "xmark")
+            .font(.caption2)
+        }
+        .buttonStyle(.borderless)
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
+      .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+          .stroke(Color.red.opacity(0.32), lineWidth: 1)
+      )
+    } else if !library.message.isEmpty {
+      HStack(spacing: 8) {
+        Image(systemName: "checkmark.circle.fill")
+          .foregroundStyle(Color(red: 0.14, green: 0.64, blue: 0.42))
+        Text(library.message)
+          .font(.caption)
+          .foregroundStyle(.primary)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 8)
+        Button {
+          library.message = ""
+        } label: {
+          Image(systemName: "xmark")
+            .font(.caption2)
+        }
+        .buttonStyle(.borderless)
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
+      .background(Color(red: 0.14, green: 0.64, blue: 0.42).opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+          .stroke(Color(red: 0.14, green: 0.64, blue: 0.42).opacity(0.30), lineWidth: 1)
+      )
+    }
+  }
+
+  private func slugifyStageIdentifier(_ raw: String) -> String {
+    let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    var out = ""
+    var lastWasDash = false
+    for scalar in lowered.unicodeScalars {
+      if (scalar.value >= 97 && scalar.value <= 122) || (scalar.value >= 48 && scalar.value <= 57) {
+        out.unicodeScalars.append(scalar)
+        lastWasDash = false
+      } else if !out.isEmpty && !lastWasDash {
+        out.append("-")
+        lastWasDash = true
+      }
+    }
+    out = out.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    guard !out.isEmpty else { return "" }
+    if let first = out.unicodeScalars.first, !(first.value >= 97 && first.value <= 122) {
+      out = "stage-" + out
+    }
+    return String(out.prefix(64))
+  }
+
   private var archetypeAndDeliveryStrip: some View {
     HStack(spacing: 10) {
       Text("Archetypes:")
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
-      archetypeButton(id: "amp-ship-fast", title: "Amp Ship → Main", symbol: "bolt.shield.fill")
-      archetypeButton(id: "warp-issue-to-pr", title: "Issue → PR", symbol: "arrow.triangle.pull")
-      archetypeButton(id: "parallel-review-qa", title: "Parallel Security + QA", symbol: "arrow.triangle.branch")
-      archetypeButton(id: "kiro-full-loop", title: "7-Stage Full Loop", symbol: "arrow.triangle.2.circlepath")
+        .fixedSize()
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          archetypeButton(id: "amp-ship-fast", title: "Amp Ship → Main", symbol: "bolt.shield.fill")
+          archetypeButton(id: "warp-issue-to-pr", title: "Issue → PR", symbol: "arrow.triangle.pull")
+          archetypeButton(id: "parallel-review-qa", title: "Parallel Security + QA", symbol: "arrow.triangle.branch")
+          archetypeButton(id: "kiro-full-loop", title: "7-Stage Full Loop", symbol: "arrow.triangle.2.circlepath")
+        }
+      }
 
-      Spacer()
+      Divider().frame(height: 18)
 
       Text("Delivery:")
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
+        .fixedSize()
       Menu {
         deliveryMenuItem("direct_main", label: "Ship → Main (Amp direct)", autoShip: true)
         deliveryMenuItem("show", label: "Show → Main (Ship + async summary)", autoShip: false)
@@ -168,6 +248,7 @@ struct FactoryBlueprintCanvasView: View {
           .font(.caption.weight(.semibold))
       }
       .menuStyle(.borderedButton)
+      .fixedSize()
       .disabled(library.busy || nodes.isEmpty)
     }
     .padding(.horizontal, 12)
@@ -224,68 +305,94 @@ struct FactoryBlueprintCanvasView: View {
   }
 
   private var addStageComposer: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    let normalizedID = slugifyStageIdentifier(newStageID)
+    let rawTrimmedID = newStageID.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedRole = slugifyStageIdentifier(newStageRole)
+    let canSubmit = !library.busy && !normalizedID.isEmpty
+
+    return VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 10) {
-        TextField("Stage ID (e.g. security-audit)", text: $newStageID)
+        TextField("Stage ID (e.g. perf-probe)", text: $newStageID)
           .textFieldStyle(.roundedBorder)
           .frame(width: 190)
         TextField("Custom Role (e.g. security-review)", text: $newStageRole)
           .textFieldStyle(.roundedBorder)
           .frame(width: 190)
-        Picker("Mode", selection: $newStageMode) {
-          Text("Read-only").tag("read_only")
-          Text("Write code").tag("write")
-          Text("Review").tag("review")
-          Text("Test / QA").tag("test")
+        HStack(spacing: 6) {
+          Text("Mode")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize()
+          Picker("Mode", selection: $newStageMode) {
+            Text("Read-only").tag("read_only")
+            Text("Write code").tag("write")
+            Text("Review").tag("review")
+            Text("Test / QA").tag("test")
+          }
+          .labelsHidden()
+          .frame(width: 120)
         }
-        .frame(width: 150)
         Toggle("Human Gate", isOn: $newStageGate)
           .toggleStyle(.checkbox)
+          .fixedSize()
         Spacer()
       }
 
-      TextField("Stage goal (what this custom stage must accomplish)", text: $newStageGoal)
+      if !normalizedID.isEmpty && normalizedID != rawTrimmedID {
+        Text("Stage ID will be saved as `\(normalizedID)`.")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+      }
+
+      TextField("Stage goal (optional; defaults to role checklist if left blank)", text: $newStageGoal)
         .textFieldStyle(.roundedBorder)
 
       HStack(spacing: 8) {
         Text("Runs after:")
           .font(.caption)
           .foregroundStyle(.secondary)
-        ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in
-          let sid = string(node, "id")
-          let picked = newStageDeps.contains(sid)
-          Button(sid) {
-            if picked { newStageDeps.remove(sid) } else { newStageDeps.insert(sid) }
+          .fixedSize()
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 6) {
+            ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in
+              let sid = string(node, "id")
+              let picked = newStageDeps.contains(sid)
+              Button(sid) {
+                if picked { newStageDeps.remove(sid) } else { newStageDeps.insert(sid) }
+              }
+              .buttonStyle(.bordered)
+              .tint(picked ? Brand.purple : .secondary)
+              .controlSize(.small)
+            }
           }
-          .buttonStyle(.bordered)
-          .tint(picked ? Brand.purple : .secondary)
-          .controlSize(.small)
         }
-        Spacer()
         Button("Add to Blueprint") {
-          let cleanID = newStageID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-          let cleanRole = newStageRole.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-          let cleanGoal = newStageGoal.trimmingCharacters(in: .whitespacesAndNewlines)
-          guard !cleanID.isEmpty, !cleanGoal.isEmpty else { return }
+          guard !normalizedID.isEmpty else { return }
+          let roleValue = normalizedRole.isEmpty ? normalizedID : normalizedRole
+          let typedGoal = newStageGoal.trimmingCharacters(in: .whitespacesAndNewlines)
+          let goalValue = typedGoal.isEmpty ? "Execute \(roleValue) verification and report findings." : typedGoal
           Task {
-            await library.mutateWorkflow(app.engine, params: [
+            let ok = await library.mutateWorkflow(app.engine, params: [
               "op": "add_stage",
-              "id": cleanID,
-              "role": cleanRole.isEmpty ? cleanID : cleanRole,
+              "id": normalizedID,
+              "role": roleValue,
               "mode": newStageMode,
-              "goal": cleanGoal,
+              "goal": goalValue,
               "depends_on": Array(newStageDeps).sorted(),
               "human_gate": newStageGate,
             ])
-            selectedNodeID = cleanID
-            newStageID = ""
-            newStageGoal = ""
-            showAddStage = false
-            syncInspectorGoal()
+            if ok {
+              selectedNodeID = normalizedID
+              newStageID = ""
+              newStageGoal = ""
+              showAddStage = false
+              syncInspectorGoal()
+            }
           }
         }
         .buttonStyle(.borderedProminent)
-        .disabled(library.busy || newStageID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || newStageGoal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .fixedSize()
+        .disabled(!canSubmit)
       }
     }
     .padding(12)
@@ -542,7 +649,7 @@ struct FactoryBlueprintCanvasView: View {
         .foregroundStyle(Brand.purple)
       Text("Pick an Industry Factory Archetype to Start")
         .font(.headline)
-      Text("Choose Amp Ship-to-Main, Issue-to-PR, Parallel Security + QA, or the 7-Stage Full Loop above—then customize any stage visually.")
+      Text("Choose Amp Ship-to-Main, Issue-to-PR, Parallel Security + QA, or the 7-Stage Full Loop above, then customize any stage visually.")
         .font(.caption)
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)

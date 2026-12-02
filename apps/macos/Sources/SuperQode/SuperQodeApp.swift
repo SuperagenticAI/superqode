@@ -307,11 +307,16 @@ struct RootView: View {
     HStack(spacing: 12) {
       if !factoryMode { ThreadsSidebarToggle() }
       Button {
-        app.showWelcome = true
+        if factoryMode {
+          app.showWelcome = false
+          app.section = "Workspace"
+        } else {
+          app.showWelcome = true
+        }
       } label: {
-        Label("Home", systemImage: "house")
+        Label(factoryMode ? "Threads" : "Home", systemImage: factoryMode ? "bubble.left.and.bubble.right" : "house")
       }
-      .help("Return to Welcome").accessibilityIdentifier("workspace.home")
+      .help(factoryMode ? "Return to Threads workspace" : "Return to Welcome").accessibilityIdentifier("workspace.home")
       Button(action: app.goBack) { Image(systemName: "chevron.left") }
         .disabled(app.navigationHistory.isEmpty || app.openingProject || app.restoringNavigation)
         .help("Back (⌘[)").accessibilityLabel("Back")

@@ -201,7 +201,7 @@ struct FactoryImprovementView: View {
             FactoryOptimizerCard(
               id: "evaluator-optimizer",
               title: "Native",
-              subtitle: "Built-in evaluator–optimizer loop",
+              subtitle: "Built-in evaluator-optimizer loop",
               symbol: "wand.and.stars",
               available: engineAvailable("evaluator-optimizer"),
               selected: optimizerEngine == "evaluator-optimizer"
@@ -244,7 +244,7 @@ struct FactoryImprovementView: View {
           Text("One final held-out comparison is allowed per plan. Reusing a suite across new experiments weakens its independence; replace held-out cases deliberately.")
             .font(.caption).foregroundStyle(.secondary)
         }.padding(.trailing, 12)
-      }.frame(minWidth: 230, idealWidth: 280, maxWidth: 390)
+      }.frame(minWidth: 290, idealWidth: 340, maxWidth: 420)
       VStack(alignment: .leading, spacing: 10) {
         HStack {
           Text("Graded evaluation suite").font(.headline); Spacer()

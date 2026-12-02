@@ -648,14 +648,20 @@ struct FactoryOptimizerCard: View {
         }
         .frame(width: 28, height: 28)
 
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 6) {
-            Text(title).font(.caption.weight(.semibold))
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(spacing: 4) {
+            Text(title)
+              .font(.caption.weight(.semibold))
+              .lineLimit(1)
+              .minimumScaleFactor(0.85)
+              .layoutPriority(1)
             Spacer(minLength: 4)
             Text(available ? "Ready" : "Optional")
-              .font(.system(size: 10, weight: .semibold))
+              .font(.system(size: 9.5, weight: .semibold))
+              .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
               .foregroundStyle(available ? Color(red: 0.14, green: 0.62, blue: 0.42) : .secondary)
-              .padding(.horizontal, 6)
+              .padding(.horizontal, 5)
               .padding(.vertical, 2)
               .background((available ? Color(red: 0.14, green: 0.62, blue: 0.42) : Color.secondary).opacity(0.12), in: Capsule())
           }

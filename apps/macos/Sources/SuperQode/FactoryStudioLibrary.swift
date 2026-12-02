@@ -204,14 +204,15 @@ import Combine
     inbox["total"] as? Int ?? 0
   }
 
-  func mutateWorkflow(_ engine: Engine, params: [String: Any]) async {
-    guard !busy else { return }
+  @discardableResult
+  func mutateWorkflow(_ engine: Engine, params: [String: Any]) async -> Bool {
+    guard !busy else { return false }
     busy = true
     let identity = project
     defer { if project == identity { busy = false } }
     do {
       let result = try await rpc(engine, "workflow.mutate", params)
-      guard project == identity else { return }
+      guard project == identity else { return false }
       if let graph = result["graph"] as? [String: Any] {
         blueprintGraph = graph
       }
@@ -221,8 +222,10 @@ import Combine
       }
       failure = ""
       message = "Blueprint updated and validated against SuperQode Factory schema."
+      return true
     } catch {
       if project == identity { failure = error.localizedDescription }
+      return false
     }
   }
 
