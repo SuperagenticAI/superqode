@@ -189,3 +189,40 @@ def test_nvidia_and_poolside_are_first_class_us_byok_providers(provider_id, env_
     assert provider.default_base_url == base_url
     assert env_var in provider.env_vars
     assert provider_id in dynamic.connect_provider_ids()
+
+
+def test_doubleword_uk_and_amazon_ergo_providers():
+    from superqode.desktop_service import connections
+
+    # Doubleword UK ("His Majesty's Token Service")
+    dw = PROVIDERS["doubleword"]
+    assert dw.category == ProviderCategory.OTHER_LABS
+    assert dw.tier == ProviderTier.TIER1
+    assert dw.dynamic is True
+    assert dw.litellm_prefix == "openai/"
+    assert dw.default_base_url == "https://api.doubleword.ai/v1"
+    assert dw.env_vars == ["DOUBLEWORD_API_KEY"]
+    assert connections._accepts_key(dw) is True
+    assert {
+        "moonshotai/Kimi-K3.1-Pro",
+        "zai-org/GLM-5.3",
+        "zai-org/GLM-5.3-Flash",
+        "deepseek-ai/DeepSeek-V4.1-Flash",
+        "meta/muse-spark-open",
+        "Qwen/Qwen3.8-27B-FP8",
+    }.issubset(set(dw.example_models))
+
+    # Amazon US Lab + Ergo availability across supporting providers
+    amz = PROVIDERS["amazon"]
+    assert amz.category == ProviderCategory.US_LABS
+    assert amz.tier == ProviderTier.TIER1
+    assert amz.dynamic is True
+    assert amz.litellm_prefix == "openai/"
+    assert amz.default_base_url == "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"
+    assert amz.env_vars == ["AWS_BEARER_TOKEN_BEDROCK"]
+    assert connections._accepts_key(amz) is True
+    assert "global.amazon.ergo-1.0" in amz.example_models
+    assert "amazon.ergo-1.0" in amz.example_models
+    assert "global.amazon.ergo-1.0" in PROVIDERS["amazon-bedrock"].example_models
+    assert "amazon/ergo-1.0" in PROVIDERS["openrouter"].example_models
+    assert "Amazon-FMR/Ergo" in PROVIDERS["huggingface"].example_models

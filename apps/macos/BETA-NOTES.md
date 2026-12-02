@@ -1,4 +1,12 @@
-# SuperQode for macOS public beta 0.8.0
+# SuperQode for macOS public beta 0.8.1
+
+Version 0.8.1 (build 78) bundles Python engine 2.37.1.
+
+- **Doubleword UK ("His Majesty's Token Service") in Connect.** Added **Doubleword** under **UK & Other Labs** with its official logo, British UK Union Jack badge, `DOUBLEWORD_API_KEY` support (`api.doubleword.ai/v1`), live `/v1/models` discovery, and all 19 announced open-weight models (`Kimi K3.1 Pro`, `GLM 5.3`, `GLM 5.3 Flash`, `DeepSeek V4.1 Flash`, `Muse Spark Open`, `Qwen3.8 27B`, and more).
+- **Amazon US Lab & Amazon Ergo 1.0.** Added **Amazon** directly under **US Labs** with single-key Amazon Bedrock API Key (`AWS_BEARER_TOKEN_BEDROCK`) support preselecting **Amazon Ergo 1.0** (`global.amazon.ergo-1.0`, 1M context, 400+ tok/s on Trainium3), and added Amazon Ergo across Amazon Bedrock, OpenRouter (`amazon/ergo-1.0`), and Hugging Face (`Amazon-FMR/Ergo`).
+- **Software Factory & SuperGauge A2A Service (`Agent Card v1.1`).** Added `factory-blueprint`, `factory-validate`, and `supergauge-audit` stateless A2A skills alongside `harness-shortlist`.
+
+## 0.8.0 (build 77)
 
 Version 0.8.0 (build 77) bundles Python engine 2.37.0.
 

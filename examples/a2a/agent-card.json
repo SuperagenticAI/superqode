@@ -1,6 +1,6 @@
 {
   "name": "SuperQode",
-  "description": "The Harness Layer for Coding Agents",
+  "description": "Software Factory, SuperGauge Verification, and Harness Layer for Coding Agents",
   "supportedInterfaces": [
     {
       "url": "https://a2a.superqode.dev",
@@ -22,19 +22,94 @@
     "url": "https://super-agentic.ai",
     "organization": "Superagentic AI"
   },
-  "version": "1.0",
+  "version": "1.1",
   "documentationUrl": "https://github.com/SuperagenticAI/superqode",
   "capabilities": {
     "streaming": true,
     "pushNotifications": false
   },
   "defaultInputModes": [
-    "text/plain"
+    "text/plain",
+    "application/json"
   ],
   "defaultOutputModes": [
-    "text/plain"
+    "text/plain",
+    "application/json"
   ],
   "skills": [
+    {
+      "id": "factory-blueprint",
+      "name": "Software Factory Blueprint",
+      "description": "Design a schema-validated .superqode/factory.yaml software factory workflow tailored to your stack, frontier models, multi-harness bindings, parallel review/QA stages, and delivery mode (Ship-to-Main direct_main, Show, Ask PR, or local apply).",
+      "tags": [
+        "software-factory",
+        "workflow",
+        "blueprint",
+        "coding",
+        "ci-cd"
+      ],
+      "examples": [
+        "Design an Amp-style Ship-to-Main software factory for a Python FastAPI repo with Claude Sonnet 4.6.",
+        "Build a parallel Security Audit + QA software factory for a TypeScript monorepo.",
+        "Create a 7-stage full-loop software factory with human spec gate and post-ship monitor."
+      ],
+      "inputModes": [
+        "text/plain",
+        "application/json"
+      ],
+      "outputModes": [
+        "text/plain",
+        "application/json"
+      ]
+    },
+    {
+      "id": "factory-validate",
+      "name": "Factory Spec Validator & Governance Audit",
+      "description": "Statically validate a .superqode/factory.yaml definition for schema errors, stage dependency cycles, permission leaks, missing protected SuperGauge evaluators, and release-authority governance gaps.",
+      "tags": [
+        "software-factory",
+        "validation",
+        "governance",
+        "security",
+        "supergauge"
+      ],
+      "examples": [
+        "Validate this .superqode/factory.yaml for missing protected evaluators and stage cycles.",
+        "Audit my factory.yaml delivery governance before enabling direct_main shipping."
+      ],
+      "inputModes": [
+        "text/plain",
+        "application/json"
+      ],
+      "outputModes": [
+        "text/plain",
+        "application/json"
+      ]
+    },
+    {
+      "id": "supergauge-audit",
+      "name": "SuperGauge Quality & Diff Integrity Audit",
+      "description": "Independent third-party verification using SuperGauge checker-v0.2.0: audit an Agent Quality Record (L1-L4 conformance and RFC 0005 mechanical integrity) or inspect a unified git diff for deleted/skipped tests, secret leaks, and merge risk.",
+      "tags": [
+        "supergauge",
+        "verification",
+        "audit",
+        "code-review",
+        "testing"
+      ],
+      "examples": [
+        "Audit this unified git diff for deleted or skipped tests and merge risk.",
+        "Verify this sg/software-factory Agent Quality Record against SuperGauge L2 and RFC 0005."
+      ],
+      "inputModes": [
+        "text/plain",
+        "application/json"
+      ],
+      "outputModes": [
+        "text/plain",
+        "application/json"
+      ]
+    },
     {
       "id": "harness-shortlist",
       "name": "Harness Shortlist",
@@ -48,7 +123,7 @@
       "examples": [
         "Which coding agents in the catalogue are open source?",
         "Which harness should we shortlist for a Python monorepo?",
-        "We run local models only. What are our options?"
+        "Which coding harnesses pair best with multi-stage software factories?"
       ],
       "inputModes": [
         "text/plain"

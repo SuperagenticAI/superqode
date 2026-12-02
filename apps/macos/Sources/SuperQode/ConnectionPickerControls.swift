@@ -23,13 +23,19 @@ struct ConnectionCardLabel<Icon: View>: View {
   var subtitle = ""
   var status = ""
   var featured = false
+  var showUKFlag = false
   @ViewBuilder var icon: () -> Icon
 
   var body: some View {
     HStack(spacing: featured ? 16 : 12) {
       icon().accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 3) {
-        Text(title).font(featured ? .title3.weight(.semibold) : .system(size: 15, weight: .semibold))
+        HStack(spacing: 6) {
+          Text(title).font(featured ? .title3.weight(.semibold) : .system(size: 15, weight: .semibold))
+          if showUKFlag {
+            BritishFlagMark(width: 18, height: 11)
+          }
+        }
         if !subtitle.isEmpty {
           Text(subtitle).font(.callout).foregroundStyle(.secondary)
         }

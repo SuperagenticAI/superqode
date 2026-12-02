@@ -44,7 +44,7 @@ from superqode.a2a.limits import RateLimiter, RateLimitPolicy
 #:
 #: Bump this by hand when the interface URL, capabilities, auth policy, or
 #: skills change.  Nothing else should move it.
-AGENT_CARD_VERSION = "1.0"
+AGENT_CARD_VERSION = "1.1"
 
 
 def _package_version() -> str:
@@ -58,7 +58,9 @@ class A2AServerConfig(BaseModel):
     """Runtime and discovery settings for the A2A bridge."""
 
     name: str = "SuperQode"
-    description: str = "The Harness Layer for Coding Agents"
+    description: str = (
+        "Software Factory, SuperGauge Verification, and Harness Layer for Coding Agents"
+    )
     version: str = AGENT_CARD_VERSION
     url: str = "http://127.0.0.1:8000"
     documentation_url: str = "https://github.com/SuperagenticAI/superqode"
@@ -107,6 +109,10 @@ class A2AServerConfig(BaseModel):
     #: Serve the shortlist skill.  It needs no repository, no model call and no
     #: sandbox, which is what makes it answerable on a public endpoint.
     shortlist_enabled: bool = True
+    #: Serve stateless Software Factory & SuperGauge skills (factory-blueprint,
+    #: factory-validate, supergauge-audit). Pure Python, zero shell execution,
+    #: and zero model spend, so they are safe on public endpoints.
+    factory_skills_enabled: bool = True
     #: Serve the harness skill, which executes a HarnessSpec against
     #: ``working_directory``.
     #:
@@ -247,7 +253,8 @@ class SuperQodeA2AExecutor:
             await updater.failed(updater.new_agent_message([sdk["Part"](text=str(exc))]))
             return
 
-        if self._wants_shortlist(context, user_input):
+        public_skill = self._resolve_public_skill(context, user_input)
+        if public_skill == self.config.shortlist_skill_id:
             await self._answer_shortlist(
                 updater,
                 sdk,
@@ -256,18 +263,33 @@ class SuperQodeA2AExecutor:
                 tier=caller_tier(context),
             )
             return
+        if public_skill in {
+            "factory-blueprint",
+            "factory-validate",
+            "supergauge-audit",
+            "overview",
+        }:
+            await self._answer_factory_skill(
+                updater,
+                sdk,
+                public_skill,
+                user_input,
+                artifact_id=f"{public_skill}-{task_id}",
+            )
+            return
 
         if not self.config.harness_skill_enabled:
             # Refuse rather than fall through.  The card does not advertise
             # the harness skill in this mode, so a request that reaches here
             # asked for work this deployment does not offer.
+            public_list = ", ".join(self._public_skill_ids())
             await updater.failed(
                 updater.new_agent_message(
                     [
                         sdk["Part"](
                             text=(
                                 "This endpoint does not run harnesses. It answers "
-                                f"the '{self.config.shortlist_skill_id}' skill only. "
+                                f"public skills ({public_list}) only. "
                                 "Run SuperQode against your own repository to execute "
                                 "a harness."
                             )
@@ -470,45 +492,183 @@ class SuperQodeA2AExecutor:
             await self.controller.cancel(session)
             raise RuntimeError("Hosted task deadline expired") from None
 
-    def _wants_shortlist(self, context: Any, user_input: str) -> bool:
-        """Decide whether this turn is a shortlist question.
+    def _public_skill_ids(self) -> list[str]:
+        ids: list[str] = []
+        if self.config.factory_skills_enabled:
+            ids.extend(["factory-blueprint", "factory-validate", "supergauge-audit"])
+        if self.config.shortlist_enabled:
+            ids.append(self.config.shortlist_skill_id)
+        return ids
 
-        An explicit skill id in the message metadata always wins, because a
-        calling agent that names the skill should not be second-guessed.  A
-        chat surface sends plain prose instead, so fall back to a deliberately
-        narrow phrase match and let anything ambiguous run the harness, which
-        is the behaviour callers already depend on.
-        """
-        if not self.config.shortlist_enabled:
-            return False
+    def _resolve_public_skill(self, context: Any, user_input: str) -> str | None:
+        """Route a request to one of the stateless public skills when appropriate."""
         requested = _requested_skill(context)
         if requested:
-            return requested == self.config.shortlist_skill_id
+            if requested == self.config.shortlist_skill_id and self.config.shortlist_enabled:
+                return self.config.shortlist_skill_id
+            if (
+                requested in {"factory-blueprint", "factory-validate", "supergauge-audit"}
+                and self.config.factory_skills_enabled
+            ):
+                return requested
+            return None
+
+        lowered = user_input.casefold().strip()
+
+        if self.config.factory_skills_enabled:
+            # 1. Explicit FactorySpec YAML/JSON -> factory-validate
+            if (
+                ("apiversion:" in lowered and "superqode.dev" in lowered)
+                or ("orchestration:" in lowered and "stages:" in lowered)
+                or any(
+                    phrase in lowered
+                    for phrase in (
+                        "validate factory",
+                        "validate my factory",
+                        "audit factory.yaml",
+                        "check factory.yaml",
+                        "lint factory.yaml",
+                    )
+                )
+            ):
+                return "factory-validate"
+
+            # 2. Unified git diff or SuperGauge AQR -> supergauge-audit
+            if (
+                "diff --git" in user_input
+                or ("\n@@ " in user_input and ("\n+" in user_input or "\n-" in user_input))
+                or "sg/software-factory" in lowered
+                or "advisory_judges" in lowered
+                or "advisoryjudges" in lowered
+                or "schema_version" in lowered
+                or any(
+                    phrase in lowered
+                    for phrase in (
+                        "supergauge",
+                        "audit aqr",
+                        "quality record",
+                        "tests_preserved",
+                        "test tampering",
+                        "verify diff",
+                        "audit diff",
+                        "check diff",
+                    )
+                )
+            ):
+                return "supergauge-audit"
+
+            # 3. Software factory design / blueprint request -> factory-blueprint
+            if any(
+                phrase in lowered
+                for phrase in (
+                    "software factory",
+                    "factory blueprint",
+                    "design a factory",
+                    "build a factory",
+                    "create a factory",
+                    "factory.yaml",
+                    "workflow archetype",
+                    "amp-ship-fast",
+                    "warp-issue-to-pr",
+                    "parallel-review-qa",
+                    "kiro-full-loop",
+                    "ship to main",
+                    "ship-to-main",
+                    "direct to main",
+                    "direct_main",
+                    "stage flowchart",
+                )
+            ):
+                return "factory-blueprint"
+
+        if self.config.shortlist_enabled:
+            asks_for_choice = any(
+                phrase in lowered
+                for phrase in (
+                    "which harness",
+                    "what harness",
+                    "which coding agent",
+                    "what coding agent",
+                    "recommend a harness",
+                    "recommend an harness",
+                    "harness recommendation",
+                    "shortlist",
+                    "which runtime",
+                    "what are our options",
+                )
+            )
+            if asks_for_choice:
+                return self.config.shortlist_skill_id
 
         if not self.config.harness_skill_enabled:
-            # Nothing else is served, so there is nothing to route away to.
-            # Phrase matching here would refuse a caller for describing their
-            # situation in their own words rather than using a magic phrase,
-            # which is the opposite of what a shortlist skill is for.
-            return True
+            # On public/remote endpoints, never refuse greetings or free prose.
+            clean_greeting = lowered.strip(" ?!.,")
+            if self.config.factory_skills_enabled and clean_greeting in {
+                "",
+                "hi",
+                "hello",
+                "hey",
+                "help",
+                "ping",
+                "what can you do",
+                "capabilities",
+                "skills",
+            }:
+                return "overview"
+            if self.config.shortlist_enabled:
+                return self.config.shortlist_skill_id
+            if self.config.factory_skills_enabled:
+                return "factory-blueprint"
 
-        lowered = user_input.casefold()
-        asks_for_choice = any(
-            phrase in lowered
-            for phrase in (
-                "which harness",
-                "what harness",
-                "which coding agent",
-                "what coding agent",
-                "recommend a harness",
-                "recommend an harness",
-                "harness recommendation",
-                "shortlist",
-                "which runtime",
-                "what are our options",
+        return None
+
+    async def _answer_factory_skill(
+        self,
+        updater: Any,
+        sdk: dict[str, Any],
+        skill_id: str,
+        user_input: str,
+        *,
+        artifact_id: str,
+    ) -> None:
+        """Execute a stateless Software Factory or SuperGauge skill with zero model calls."""
+        from superqode.a2a.factory_skills import (
+            audit_supergauge,
+            camelize_payload,
+            design_factory_blueprint,
+            render_capabilities_overview,
+            validate_factory_spec,
+        )
+
+        if skill_id == "factory-blueprint":
+            markdown, payload = await asyncio.to_thread(design_factory_blueprint, user_input)
+            title = "Software Factory blueprint"
+        elif skill_id == "factory-validate":
+            markdown, payload = await asyncio.to_thread(validate_factory_spec, user_input)
+            title = "Factory Spec validation report"
+        elif skill_id == "supergauge-audit":
+            markdown, payload = await asyncio.to_thread(audit_supergauge, user_input)
+            title = "SuperGauge audit receipt"
+        else:
+            markdown, payload = render_capabilities_overview()
+            title = "SuperQode A2A capabilities"
+
+        camel_payload = camelize_payload(payload)
+        await updater.add_artifact(
+            [sdk["Part"](text=markdown)],
+            artifact_id=artifact_id,
+            name=title,
+            last_chunk=True,
+        )
+        await updater.complete(
+            updater.new_agent_message(
+                [sdk["Part"](text=markdown)],
+                metadata={
+                    "superqodeSkill": skill_id,
+                    "superqodeResult": camel_payload,
+                },
             )
         )
-        return asks_for_choice
 
     async def _answer_shortlist(
         self,
@@ -978,7 +1138,9 @@ def _agent_card(
     # The bound HarnessSpec still controls execution policy and runtime behavior.
     if not controller.descriptors():
         raise ValueError("A2A serving requires at least one Harness Protocol adapter")
-    if not (config.harness_skill_enabled or config.shortlist_enabled):
+    if not (
+        config.harness_skill_enabled or config.shortlist_enabled or config.factory_skills_enabled
+    ):
         raise ValueError("A2A serving requires at least one enabled skill")
     skill = sdk["AgentSkill"](
         id=config.skill_id,
@@ -994,6 +1156,78 @@ def _agent_card(
         output_modes=["text/plain"],
     )
     skills = [skill] if config.harness_skill_enabled else []
+    if config.factory_skills_enabled:
+        skills.extend(
+            [
+                sdk["AgentSkill"](
+                    id="factory-blueprint",
+                    name="Software Factory Blueprint",
+                    description=(
+                        "Design a schema-validated .superqode/factory.yaml software factory workflow "
+                        "tailored to your stack, frontier models, multi-harness bindings, parallel review/QA "
+                        "stages, and delivery mode (Ship-to-Main direct_main, Show, Ask PR, or local apply)."
+                    ),
+                    tags=[
+                        "software-factory",
+                        "workflow",
+                        "blueprint",
+                        "coding",
+                        "ci-cd",
+                    ],
+                    examples=[
+                        "Design an Amp-style Ship-to-Main software factory for a Python FastAPI repo with Claude Sonnet 4.6.",
+                        "Build a parallel Security Audit + QA software factory for a TypeScript monorepo.",
+                        "Create a 7-stage full-loop software factory with human spec gate and post-ship monitor.",
+                    ],
+                    input_modes=["text/plain", "application/json"],
+                    output_modes=["text/plain", "application/json"],
+                ),
+                sdk["AgentSkill"](
+                    id="factory-validate",
+                    name="Factory Spec Validator & Governance Audit",
+                    description=(
+                        "Statically validate a .superqode/factory.yaml definition for schema errors, "
+                        "stage dependency cycles, permission leaks, missing protected SuperGauge evaluators, "
+                        "and release-authority governance gaps."
+                    ),
+                    tags=[
+                        "software-factory",
+                        "validation",
+                        "governance",
+                        "security",
+                        "supergauge",
+                    ],
+                    examples=[
+                        "Validate this .superqode/factory.yaml for missing protected evaluators and stage cycles.",
+                        "Audit my factory.yaml delivery governance before enabling direct_main shipping.",
+                    ],
+                    input_modes=["text/plain", "application/json"],
+                    output_modes=["text/plain", "application/json"],
+                ),
+                sdk["AgentSkill"](
+                    id="supergauge-audit",
+                    name="SuperGauge Quality & Diff Integrity Audit",
+                    description=(
+                        "Independent third-party verification using SuperGauge checker-v0.2.0: audit an "
+                        "Agent Quality Record (L1-L4 conformance and RFC 0005 mechanical integrity) or "
+                        "inspect a unified git diff for deleted/skipped tests, secret leaks, and merge risk."
+                    ),
+                    tags=[
+                        "supergauge",
+                        "verification",
+                        "audit",
+                        "code-review",
+                        "testing",
+                    ],
+                    examples=[
+                        "Audit this unified git diff for deleted or skipped tests and merge risk.",
+                        "Verify this sg/software-factory Agent Quality Record against SuperGauge L2 and RFC 0005.",
+                    ],
+                    input_modes=["text/plain", "application/json"],
+                    output_modes=["text/plain", "application/json"],
+                ),
+            ]
+        )
     if config.shortlist_enabled:
         skills.append(
             sdk["AgentSkill"](
@@ -1004,7 +1238,7 @@ def _agent_card(
                 examples=[
                     "Which coding agents in the catalogue are open source?",
                     "Which harness should we shortlist for a Python monorepo?",
-                    "We run local models only. What are our options?",
+                    "Which coding harnesses pair best with multi-stage software factories?",
                 ],
                 input_modes=["text/plain"],
                 output_modes=["text/plain", "application/json"],
@@ -1070,8 +1304,8 @@ def _agent_card(
             streaming=config.streaming,
             push_notifications=config.push_notifications,
         ),
-        default_input_modes=["text/plain"],
-        default_output_modes=["text/plain"],
+        default_input_modes=["text/plain", "application/json"],
+        default_output_modes=["text/plain", "application/json"],
         skills=skills,
         **kwargs,
     )

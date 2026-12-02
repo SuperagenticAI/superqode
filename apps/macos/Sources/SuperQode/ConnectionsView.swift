@@ -56,16 +56,21 @@ struct ProviderConnectionView: View {
   private static let chinaOrder = [
     "deepseek", "moonshot", "zai", "minimax", "doubao", "baidu", "siliconflow",
   ]
-  private static let usOrder = ["google", "anthropic", "openai", "xai", "meta", "nvidia", "poolside"]
+  private static let usOrder = ["google", "anthropic", "openai", "amazon", "xai", "meta", "nvidia", "poolside"]
+  private static let otherLabOrder = ["doubleword", "mistral", "cohere"]
   private static let hostOrder = ["baseten", "fireworks", "together", "modal", "openrouter"]
   private static let shortNames = [
     "alibaba-token-plan": "Alibaba Token Plan",
+    "amazon": "Amazon",
+    "doubleword": "Doubleword",
     "xai": "xAI (Grok)", "meta": "Meta", "google": "Google", "siliconflow": "SiliconFlow",
   ]
   private static let apiKeyNotes = [
     "qwen-intl": "Paste the Model Studio API key and the OpenAI-compatible URL from the region you chose.",
     "qwen-cn": "Use a Model Studio API key issued for the China region.",
     "alibaba": "Use a DashScope API key.",
+    "amazon": "Use an Amazon Bedrock API key (AWS_BEARER_TOKEN_BEDROCK). Supports Amazon Ergo 1.0 (1M context, 400+ tok/s on Trainium3, zero data retention) and Nova models.",
+    "doubleword": "Use a Doubleword API key (api.doubleword.ai/v1). UK Sovereign AI ('His Majesty's Token Service') hosting Kimi K3.1 Pro, GLM 5.3, DeepSeek V4.1, Muse Spark Open, and Qwen3.8.",
     "zai": "Use a Z.AI General API key (api.z.ai or open.bigmodel.cn). Supports GLM-5.3 and GLM-5.3-Flash with 1M context and preserved thinking.",
     "xai": "Use an API key from the xAI Console.",
   ]
@@ -282,7 +287,7 @@ struct ProviderConnectionView: View {
             }
             providerSection("China Labs", rows: curated, category: "China Labs", order: Self.chinaOrder)
             providerSection("US Labs", rows: curated, category: "US Labs", order: Self.usOrder)
-            providerSection("Other labs", rows: curated, category: "Other Labs")
+            providerSection("UK & Other Labs", rows: curated, category: "Other Labs", order: Self.otherLabOrder)
             providerSection("Model hosts", rows: curated, category: "Model Hosts", order: Self.hostOrder)
             providerSection("Other providers", rows: curated, category: "Local / Self-Hosted")
           }
@@ -332,7 +337,8 @@ struct ProviderConnectionView: View {
       }
     } label: {
       ConnectionCardLabel(title: entry.name, subtitle: subtitle ?? "",
-        status: keyAvailable ? "Key available" : "", featured: featured) {
+        status: keyAvailable ? "Key available" : "", featured: featured,
+        showUKFlag: entry.id == "doubleword") {
         ProviderMark(providerID: entry.id)
           .frame(width: featured ? 36 : 24, height: featured ? 36 : 24)
       }
@@ -354,6 +360,17 @@ struct ProviderConnectionView: View {
         }.disabled(working)
         ProviderMark(providerID: choice.id).frame(width: 22, height: 22).accessibilityHidden(true)
         Text(choice.name).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+        if choice.id == "doubleword" {
+          HStack(spacing: 5) {
+            BritishFlagMark(width: 20, height: 12)
+            Text("UK Sovereign AI")
+              .font(.caption.weight(.medium))
+              .foregroundStyle(.secondary)
+          }
+          .padding(.horizontal, 8)
+          .padding(.vertical, 3)
+          .background(.primary.opacity(0.06), in: Capsule())
+        }
         Spacer()
         if let url = URL(string: string(provider, "docs_url")), url.scheme == "https" {
           Link(destination: url) { Label("Provider docs", systemImage: "arrow.up.right.square") }
@@ -726,6 +743,10 @@ struct ProviderConnectionView: View {
           selectedModel = "gemini-4-neon"
         } else if id == "zai", ids.contains("glm-5.3") {
           selectedModel = "glm-5.3"
+        } else if id == "amazon", ids.contains("global.amazon.ergo-1.0") {
+          selectedModel = "global.amazon.ergo-1.0"
+        } else if id == "doubleword", ids.contains("moonshotai/Kimi-K3.1-Pro") {
+          selectedModel = "moonshotai/Kimi-K3.1-Pro"
         } else if let first = models.first {
           selectedModel = first.id
         }

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.1] - 2026-12-02
+
+### Added
+
+- **macOS public beta 0.8.1 (build 78)** bundling Python engine 2.37.1.
+- **Software Factory & SuperGauge A2A Service (`Agent Card v1.1`).** Upgraded the public A2A server (`src/superqode/a2a/factory_skills.py`, `src/superqode/a2a/server.py`, `examples/a2a/agent-card.json`) with three stateless, zero-model-spend skills alongside `harness-shortlist`: `factory-blueprint` (designs schema-validated `.superqode/factory.yaml` workflows across all 4 archetypes), `factory-validate` (static FactorySpec schema, stage-graph, and governance audit), and `supergauge-audit` (SuperGauge `checker-v0.2.0` Agent Quality Record conformance + RFC 0005 integrity checks and unified git diff test-preservation/secret/merge-risk auditing), plus friendly capability overview replies for exploratory probes.
+- **Doubleword UK provider ("His Majesty's Token Service").** Added `doubleword` (`DOUBLEWORD_API_KEY`, `https://api.doubleword.ai/v1`, OpenAI-compatible with live `/v1/models` discovery) preloaded with all 19 official models (`moonshotai/Kimi-K3.1-Pro`, `zai-org/GLM-5.3`, `zai-org/GLM-5.3-Flash`, `deepseek-ai/DeepSeek-V4.1-Flash`, `meta/muse-spark-open`, `Qwen/Qwen3.8-27B-FP8`, and more), bundled Doubleword logo, and British UK Union Jack badge in macOS Connect.
+- **Amazon US Lab & Amazon Ergo 1.0.** Added first-class `amazon` under **US Labs** (`AWS_BEARER_TOKEN_BEDROCK` against `https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1`) featuring Amazon Ergo 1.0 (1M context, 128K output, 400+ tok/s on Trainium3), and added Amazon Ergo support across `amazon-bedrock`, `openrouter` (`amazon/ergo-1.0`), and `huggingface` (`Amazon-FMR/Ergo`).
+
 ## [2.37.0] - 2026-12-02
 
 ### Added

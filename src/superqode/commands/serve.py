@@ -476,7 +476,7 @@ def serve_a2a(
             )
         if not harness_skill_enabled:
             console.print(
-                "[yellow]Remote bind: serving the harness shortlist skill only. "
+                "[yellow]Remote bind: serving public Factory, SuperGauge, and shortlist skills only. "
                 "Pass --expose-harness with --spec to also run harnesses.[/yellow]"
             )
             if not token and not key_secret:

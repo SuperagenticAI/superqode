@@ -30,6 +30,8 @@ enum ProviderMarks {
 
   private static let marks: [String: Mark] = [
     "google": Mark(asset: "Provider-google", keepsColour: true),
+    "amazon": Mark(asset: "Provider-amazon-bedrock", keepsColour: true),
+    "doubleword": Mark(asset: "Provider-doubleword", keepsColour: false),
     "typesafe": Mark(asset: "Provider-typesafe", keepsColour: false),
     "anthropic": Mark(asset: "Provider-anthropic", keepsColour: true),
     "openai": Mark(asset: "Provider-openai", keepsColour: false),
@@ -68,4 +70,30 @@ enum ProviderMarks {
   ]
 
   static func mark(_ id: String) -> Mark? { marks[id] }
+}
+
+/// Crisp vector British UK Union Jack badge for UK Sovereign AI providers (e.g. Doubleword).
+struct BritishFlagMark: View {
+  var width: CGFloat = 18
+  var height: CGFloat = 11
+
+  var body: some View {
+    if let image = NSImage(named: "Flag-uk") {
+      Image(nsImage: image)
+        .renderingMode(.original)
+        .resizable()
+        .scaledToFill()
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 2))
+        .overlay(
+          RoundedRectangle(cornerRadius: 2)
+            .strokeBorder(.primary.opacity(0.18), lineWidth: 0.5)
+        )
+        .accessibilityLabel("United Kingdom")
+    } else {
+      Text("🇬🇧")
+        .font(.caption2)
+        .accessibilityLabel("United Kingdom")
+    }
+  }
 }

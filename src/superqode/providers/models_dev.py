@@ -59,10 +59,12 @@ SUPPORTED_PROVIDERS = {
     "anthropic",
     "openai",
     "google",
+    "amazon",
     "xai",
     "nvidia",
     "poolside",
     # Other Labs
+    "doubleword",
     "mistral",
     "cohere",
     # China Labs

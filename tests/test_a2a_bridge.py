@@ -202,6 +202,9 @@ def test_a2a_routes_shortlist_questions_away_from_the_harness(tmp_path: Path):
     card = client.get("/.well-known/agent-card.json").json()
     assert [skill["id"] for skill in card["skills"]] == [
         "superqode-harness",
+        "factory-blueprint",
+        "factory-validate",
+        "supergauge-audit",
         "harness-shortlist",
     ]
 
@@ -332,8 +335,13 @@ def test_remote_serving_does_not_expose_the_harness_by_default():
         assert result.exit_code == 0, result.output
         card = json.loads(Path("card.json").read_text())
 
-    assert [skill["id"] for skill in card["skills"]] == ["harness-shortlist"]
-    assert "shortlist skill only" in result.output
+    assert [skill["id"] for skill in card["skills"]] == [
+        "factory-blueprint",
+        "factory-validate",
+        "supergauge-audit",
+        "harness-shortlist",
+    ]
+    assert "public Factory, SuperGauge, and shortlist skills only" in result.output
 
 
 def test_exposing_the_harness_remotely_requires_an_explicit_spec():
@@ -373,7 +381,12 @@ def test_disabled_harness_skill_refuses_work_rather_than_running_it(tmp_path: Pa
     client = TestClient(rebuilt.app)
 
     card = client.get("/.well-known/agent-card.json").json()
-    assert [skill["id"] for skill in card["skills"]] == ["harness-shortlist"]
+    assert [skill["id"] for skill in card["skills"]] == [
+        "factory-blueprint",
+        "factory-validate",
+        "supergauge-audit",
+        "harness-shortlist",
+    ]
 
     # Free text is answered by the only skill on offer rather than refused.
     answered = client.post(
@@ -567,6 +580,7 @@ def test_a2a_serving_requires_at_least_one_skill(tmp_path: Path):
                 task_store_path=None,
                 harness_skill_enabled=False,
                 shortlist_enabled=False,
+                factory_skills_enabled=False,
             ),
         )
 
@@ -1385,9 +1399,12 @@ def test_a2a_cli_gates_remote_binding_by_what_it_exposes():
             ],
         )
         assert anonymous.exit_code == 0, anonymous.output
-        assert "shortlist skill only" in anonymous.output
+        assert "public Factory, SuperGauge, and shortlist skills only" in anonymous.output
         assert [skill["id"] for skill in json.loads(Path("card.json").read_text())["skills"]] == [
-            "harness-shortlist"
+            "factory-blueprint",
+            "factory-validate",
+            "supergauge-audit",
+            "harness-shortlist",
         ]
 
     spec = Path(__file__).parents[1] / "examples" / "harnesses" / "coding.yaml"
