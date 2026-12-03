@@ -1,9 +1,15 @@
 """Stateless Software Factory & SuperGauge A2A skills for public and local endpoints.
 
-Every skill in this module is pure Python, deterministic, fast (<100ms), and
-requires no repository checkout, no shell execution, and no model API call.
-That makes all three skills safe, zero-cost, and reliable on ephemeral public
-hosts (such as Cloud Run behind a2a.superqode.dev and a2amarket.io).
+Every skill in this module is pure Python, deterministic, and requires no
+repository checkout, no shell execution, and no model API call. That makes all
+skills safe, predictable, and zero-LLM-spend on public hosts such as
+``a2a.superqode.dev``.
+
+Public audit results are deliberately non-authorizing: they emit versioned
+outcomes (``noFindings``, ``reviewRequired``, ``findingsDetected``,
+``insufficientInput``) with explicit ``checksRun`` and ``evidenceAbsent`` lists
+and ``authorizationGranted: false``. Protected repository verification and
+signed release approval happen locally in SuperQode Factory Studio or CI.
 
 All serialized JSON payloads strictly use camelCase field names to satisfy A2A
 1.0 specification section 5.5 and TCK check DM-SERIAL-001.
@@ -28,6 +34,33 @@ FACTORY_BLUEPRINT_SKILL_ID = "factory-blueprint"
 FACTORY_VALIDATE_SKILL_ID = "factory-validate"
 SUPERGAUGE_AUDIT_SKILL_ID = "supergauge-audit"
 
+RESULT_SCHEMA_VERSION = "1.0"
+MAX_YAML_CHARS = 128_000
+MAX_DIFF_LINES = 5_000
+
+CONTACT_EMAIL = "hello@super-agentic.ai"
+LAUNCH_OFFER_NOTE = (
+    "Run protected SuperGauge verification in your own environment with SuperQode "
+    "Factory Studio (`sq factory studio`). For help implementing a Software Factory "
+    f"or setting up deeper verification, contact `{CONTACT_EMAIL}`."
+)
+
+_NEXT_STEPS_TEMPLATE: dict[str, str] = {
+    "studioHandoff": (
+        "Open the blueprint as an unsaved draft in SuperQode Factory Studio "
+        "(`sq factory studio`) to validate, review, pin protected evaluators, and save "
+        "`.superqode/factory.yaml`."
+    ),
+    "protectedVerification": (
+        "Run protected SuperGauge verification and signed release approval locally or "
+        "in CI against your repository."
+    ),
+    "contact": CONTACT_EMAIL,
+    "contactReason": (
+        "Help implementing a governed Software Factory or setting up deeper verification."
+    ),
+}
+
 _STACK_TEST_COMMANDS: tuple[tuple[tuple[str, ...], str, str], ...] = (
     (("rust", "cargo"), "cargo test", "rust"),
     (("golang", "go ", " go", "go-"), "go test ./...", "go"),
@@ -50,12 +83,32 @@ _SENSITIVE_PATH_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"(^|[/_.-])(crypto|secret|keystore|signing|verifier|supergauge)", "security-or-verifier"),
 )
 
-_SECRET_LINE_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
-    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
-    re.compile(r"AKIA[0-9A-Z]{16}"),
-    re.compile(r"-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+_PRIVATE_KEY_PATTERN = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")
+
+_CREDENTIAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"), "Anthropic API key"),
+    (re.compile(r"\bsk-(?:proj-|live-)?[A-Za-z0-9_-]{20,}"), "API secret key (sk-...)"),
+    (re.compile(r"\b(?:ghp|gho|ghu)_[A-Za-z0-9]{20,}\b"), "GitHub access token"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{24,}\b"), "GitHub fine-grained PAT"),
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "AWS access key ID"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), "Google API key"),
+    (re.compile(r"\b(?:sk|rk)_live_[0-9A-Za-z]{20,}\b"), "Stripe live key"),
+    (re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{16,}\b"), "Slack token"),
 )
+
+_DB_URI_SECRET_PATTERN = re.compile(
+    r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^/\s:@]+:([^/\s@]{6,})@([^\s\"']+)",
+    re.I,
+)
+_DB_PLACEHOLDER_HOSTS = ("localhost", "127.0.0.1", "example.com", "example.org", "db.local")
+_DB_PLACEHOLDER_SECRETS = ("password", "changeme", "secret", "example", "placeholder", "testpass")
+
+_DESTRUCTIVE_SQL_PATTERN = re.compile(
+    r"\b(DROP\s+TABLE|DROP\s+COLUMN|TRUNCATE\s+TABLE)\b",
+    re.I,
+)
+
+_HUNK_HEADER_PATTERN = re.compile(r"^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@")
 
 
 def _to_camel(name: str) -> str:
@@ -207,6 +260,67 @@ def _detect_model(text: str, lowered: str, explicit: str = "") -> str:
     return "anthropic/claude-sonnet-4-6"
 
 
+def _detect_reviewer_harness(
+    lowered: str,
+    primary_model: str,
+    primary_backend: str,
+    parsed: dict[str, Any],
+) -> tuple[str, str] | None:
+    """Return ``(model, backend)`` when the caller asks for a separate review harness."""
+    explicit_model = str(parsed.get("reviewerModel") or parsed.get("reviewer_model") or "").strip()
+    explicit_backend = str(
+        parsed.get("reviewerBackend") or parsed.get("reviewer_backend") or ""
+    ).strip()
+    if explicit_model or explicit_backend:
+        return (
+            explicit_model if "/" in explicit_model else _default_reviewer_model(primary_model),
+            explicit_backend or "builtin",
+        )
+
+    wants_split = any(
+        phrase in lowered
+        for phrase in (
+            "separate reviewer",
+            "separate review",
+            "second harness",
+            "two harnesses",
+            "multi-harness",
+            "multi harness",
+            "independent reviewer",
+            "codex to review",
+            "codex for review",
+            "gpt-5 for review",
+            "gemini for review",
+            "claude for review",
+        )
+    )
+    if not wants_split:
+        return None
+
+    reviewer_backend = "builtin"
+    if "codex-cli" in lowered and primary_backend != "codex-cli":
+        reviewer_backend = "codex-cli"
+    elif "codex" in lowered and primary_backend != "codex-sdk":
+        reviewer_model = "openai/gpt-5.4"
+    elif "gemini" in lowered and not primary_model.startswith("google/"):
+        reviewer_model = "google/gemini-2.5-pro"
+    elif ("claude" in lowered or "sonnet" in lowered) and not primary_model.startswith(
+        "anthropic/"
+    ):
+        reviewer_model = "anthropic/claude-sonnet-4-6"
+    else:
+        reviewer_model = _default_reviewer_model(primary_model)
+    if reviewer_backend == "codex-cli":
+        reviewer_model = "openai/gpt-5.4"
+    return reviewer_model, reviewer_backend
+
+
+def _default_reviewer_model(primary_model: str) -> str:
+    if primary_model.startswith("openai/"):
+        return "anthropic/claude-sonnet-4-6"
+    return "openai/gpt-5.4"
+
+
 def _detect_stack_and_test_cmd(lowered: str, explicit_cmd: str = "") -> tuple[str, str]:
     if explicit_cmd:
         return "custom", explicit_cmd.strip()
@@ -279,6 +393,88 @@ def _stage_layers(stages: list[dict[str, Any]]) -> list[list[str]]:
     return [layers[k] for k in sorted(layers)]
 
 
+def _starter_evaluator_template(stack: str, test_cmd: str) -> dict[str, Any]:
+    """Return a clearly-labeled template evaluator scaffold for local review and pinning."""
+    argv = test_cmd.split() if test_cmd.strip() else ["python", "-m", "pytest", "-q"]
+    return {
+        "status": "template-requires-local-review-and-pinning",
+        "suggestedPath": ".superqode/evaluators/regression.json",
+        "note": (
+            "Template only. Review and customize these probes for your repository, then pin the "
+            "file under data_context.files with purpose: evaluator and reference it from "
+            "improvement.checks.regression.evaluator so SuperQode treats it as a protected "
+            "evaluator rather than a command-only self-check."
+        ),
+        "probeFile": {
+            "schema": "superqode.probes/1",
+            "cases": [
+                {
+                    "id": f"{stack}-regression-smoke",
+                    "argv": argv,
+                    "exitCode": 0,
+                }
+            ],
+        },
+    }
+
+
+def _seven_layer_summary(
+    data: dict[str, Any],
+    *,
+    test_cmd: str,
+    delivery_mode: str,
+    owner: str,
+    human_gates: list[str],
+) -> list[dict[str, str]]:
+    harnesses = (data.get("inference") or {}).get("harnesses") or {}
+    harness_desc = ", ".join(
+        f"{name}={cfg.get('template', 'core')} ({cfg.get('model', '')})"
+        for name, cfg in harnesses.items()
+        if isinstance(cfg, dict)
+    )
+    stages = (data.get("orchestration") or {}).get("stages") or []
+    perms = (data.get("governance") or {}).get("permissions") or {}
+    network = "enabled" if perms.get("allow_network") else "disabled"
+    gates_label = ", ".join(human_gates) if human_gates else "none"
+    return [
+        {
+            "layer": "1. Factories-as-code",
+            "status": "configured",
+            "summary": f"Versioned `.superqode/factory.yaml` ({data.get('apiVersion')}) ready to open as a Studio draft.",
+        },
+        {
+            "layer": "2. Data and context",
+            "status": "local-setup-required",
+            "summary": "Review and pin a protected evaluator file (`purpose: evaluator`) under `data_context.files` locally.",
+        },
+        {
+            "layer": "3. Compute",
+            "status": "configured",
+            "summary": f"Isolated local git worktree execution with network {network} by default.",
+        },
+        {
+            "layer": "4. Inference",
+            "status": "configured",
+            "summary": f"Bound harnesses: {harness_desc}. Model credentials stay in your local/BYOK environment.",
+        },
+        {
+            "layer": "5. Improvement",
+            "status": "local-setup-required",
+            "summary": f"Starter regression check `{test_cmd}` defined; attach a pinned evaluator for protected SuperGauge acceptance.",
+        },
+        {
+            "layer": "6. Orchestration",
+            "status": "configured",
+            "summary": f"{len(stages)} stage(s) validated as an acyclic DAG; human gate(s): {gates_label}.",
+        },
+        {
+            "layer": "7. Access",
+            "status": "local-setup-required",
+            "summary": f"Delivery mode `{delivery_mode}` (owner `{owner}`); pin `governance.release_authority` locally for signed L4 ships.",
+        },
+    ]
+
+
 def design_factory_blueprint(request: str) -> tuple[str, dict[str, Any]]:
     """Design a validated repo-baked .superqode/factory.yaml blueprint from prose or JSON."""
     parsed = _try_parse_json_object(request) or {}
@@ -302,10 +498,9 @@ def design_factory_blueprint(request: str) -> tuple[str, dict[str, Any]]:
     data["governance"].setdefault("delivery", {})["mode"] = delivery_mode
     data["governance"]["delivery"]["owner"] = owner
 
-    # Apply detected test command and optional harness backend
+    # Apply detected test command; keep inference.harnesses strictly schema-valid
+    # (FactorySpec allows template/path, model, and skills — not backend).
     data["improvement"]["checks"]["regression"]["command"] = test_cmd
-    if backend != "builtin":
-        data["inference"]["harnesses"]["coder"]["backend"] = backend
 
     # Optional explicit no-gate or require-gate preference
     if (
@@ -337,11 +532,60 @@ def design_factory_blueprint(request: str) -> tuple[str, dict[str, Any]]:
             }
         )
 
+    # Optional explicit split reviewer harness (validated against FactorySpec)
+    reviewer_spec = _detect_reviewer_harness(lowered, model, backend, parsed)
+    if reviewer_spec is not None:
+        rev_model, _rev_backend = reviewer_spec
+        coder_cfg = dict(data["inference"]["harnesses"]["coder"])
+        reviewer_cfg = {"template": str(coder_cfg.get("template") or "core"), "model": rev_model}
+        data["inference"]["harnesses"]["reviewer"] = reviewer_cfg
+        bound_review = False
+        for stage in data["orchestration"]["stages"]:
+            if stage.get("mode") == "review" or stage.get("role") in {
+                "reviewer",
+                "security-review",
+            }:
+                stage["harness"] = "reviewer"
+                bound_review = True
+        if not bound_review and "implement" in {s["id"] for s in data["orchestration"]["stages"]}:
+            data["orchestration"]["stages"].append(
+                {
+                    "id": "review",
+                    "role": "reviewer",
+                    "mode": "review",
+                    "harness": "reviewer",
+                    "depends_on": ["implement"],
+                    "goal": "Independent fresh-context review of candidate diff before SuperGauge verification.",
+                }
+            )
+
     validate_definition(data)
     yaml_text = yaml.safe_dump(data, sort_keys=False)
     stages = data["orchestration"]["stages"]
+    human_gates = [s["id"] for s in stages if s.get("human_gate")]
     mermaid = _mermaid_for_stages(stages)
     layers = _stage_layers(stages)
+    seven_layers = _seven_layer_summary(
+        data,
+        test_cmd=test_cmd,
+        delivery_mode=delivery_mode,
+        owner=owner,
+        human_gates=human_gates,
+    )
+    evaluator_template = _starter_evaluator_template(stack, test_cmd)
+
+    evidence_required = [
+        "Isolated candidate git tree and diff captured from the worktree run.",
+        "Pinned protected evaluator probes (`purpose: evaluator`) executed outside agent write custody.",
+        "SuperGauge `sg/software-factory` Agent Quality Record with `verification.tests_preserved` pass.",
+        "Local human review / pinned `governance.release_authority` signature before merge.",
+    ]
+    local_setup_required = [
+        "Open this blueprint as an unsaved draft in SuperQode Factory Studio (`sq factory studio`), review the stages, and save `.superqode/factory.yaml`.",
+        "Review and customize the template evaluator file, commit/pin it under `data_context.files` with `purpose: evaluator`, and reference it in `improvement.checks.regression.evaluator`.",
+        "Configure your local or BYOK model credentials in your own environment (`sq connect`).",
+        "Optional for L4 signed releases: pin a P-256 or Ed25519 key under `governance.release_authority`.",
+    ]
 
     cli_commands = [
         f"sq factory workflow archetype {archetype} --model {model} --owner {owner}",
@@ -353,30 +597,50 @@ def design_factory_blueprint(request: str) -> tuple[str, dict[str, Any]]:
     else:
         cli_commands.append("sq factory pr open <work-order-id>")
 
+    harnesses_summary = {
+        name: {
+            "template": str(cfg.get("template") or "core"),
+            "model": str(cfg.get("model") or model),
+        }
+        for name, cfg in (data["inference"].get("harnesses") or {}).items()
+        if isinstance(cfg, dict)
+    }
+
     artifact = {
+        "resultSchemaVersion": RESULT_SCHEMA_VERSION,
         "skill": FACTORY_BLUEPRINT_SKILL_ID,
+        "outcome": "noFindings",
+        "authorizationGranted": False,
         "validated": True,
         "archetype": archetype,
         "stack": stack,
         "model": model,
         "backend": backend,
+        "harnesses": harnesses_summary,
         "deliveryMode": delivery_mode,
         "testCommand": test_cmd,
         "stageCount": len(stages),
+        "humanGates": human_gates,
         "stages": [
             {
                 "id": s["id"],
                 "role": s["role"],
                 "executionRole": stage_task_role(s).value,
+                "harness": str(s.get("harness") or "coder"),
                 "dependsOn": list(s.get("depends_on") or []),
                 "humanGate": bool(s.get("human_gate", False)),
             }
             for s in stages
         ],
         "parallelLayers": layers,
+        "sevenLayers": seven_layers,
+        "evidenceRequired": evidence_required,
+        "localSetupRequired": local_setup_required,
+        "evaluatorTemplate": evaluator_template,
         "mermaidFlowchart": mermaid,
         "cliCommands": cli_commands,
         "factoryYaml": yaml_text,
+        "nextSteps": dict(_NEXT_STEPS_TEMPLATE),
     }
 
     stage_lines = []
@@ -384,17 +648,27 @@ def design_factory_blueprint(request: str) -> tuple[str, dict[str, Any]]:
         deps = ", ".join(stage.get("depends_on") or []) or "start"
         gate = " [HUMAN GATE]" if stage.get("human_gate") else ""
         stage_lines.append(
-            f"- `{stage['id']}` (role: `{stage['role']}`, mode: `{stage_task_role(stage).value}`, after: `{deps}`){gate}"
+            f"- `{stage['id']}` (role: `{stage['role']}`, harness: `{stage.get('harness', 'coder')}`, "
+            f"mode: `{stage_task_role(stage).value}`, after: `{deps}`){gate}"
         )
+
+    layer_lines = [
+        f"- **{item['layer']}** (`{item['status']}`): {item['summary']}" for item in seven_layers
+    ]
+    local_lines = [f"- {step}" for step in local_setup_required]
+    evidence_lines = [f"- {item}" for item in evidence_required]
 
     markdown = "\n".join(
         [
             f"# Software Factory Blueprint (`{archetype}`)",
             "",
             f"- **Stack / Test Check:** `{stack}` (`{test_cmd}`)",
-            f"- **Frontier Model:** `{model}` (backend: `{backend}`)",
-            f"- **Delivery Mode:** `{delivery_mode}` (owner: `{owner}`, SuperGauge verified + 1-click rollback)",
-            f"- **Stages ({len(stages)}):** Schema-validated against SuperQode FactorySpec",
+            f"- **Primary Model / Backend:** `{model}` (`{backend}`)",
+            f"- **Delivery Mode:** `{delivery_mode}` (owner: `{owner}`, human gates: `{', '.join(human_gates) or 'none'}`)",
+            f"- **Stages ({len(stages)}):** Schema-validated against SuperQode FactorySpec (unsaved draft; no repo writes performed)",
+            "",
+            "## Seven Architectural Layers",
+            *layer_lines,
             "",
             "## Stage Flowchart",
             *stage_lines,
@@ -403,15 +677,28 @@ def design_factory_blueprint(request: str) -> tuple[str, dict[str, Any]]:
             mermaid,
             "```",
             "",
-            "## Ready-to-Save `.superqode/factory.yaml`",
+            "## Ready-to-Review `.superqode/factory.yaml` Draft",
             "```yaml",
             yaml_text.rstrip(),
+            "```",
+            "",
+            "## Evidence Needed & What Remains to Configure Locally",
+            *evidence_lines,
+            "",
+            "### Local Setup Checklist (Before Protected Acceptance)",
+            *local_lines,
+            "",
+            "### Template Protected Evaluator (Review & Pin Locally)",
+            "```json",
+            json.dumps(evaluator_template["probeFile"], indent=2),
             "```",
             "",
             "## Next Commands",
             "```bash",
             *cli_commands,
             "```",
+            "",
+            f"> {LAUNCH_OFFER_NOTE}",
         ]
     )
     return markdown, artifact
@@ -419,6 +706,29 @@ def design_factory_blueprint(request: str) -> tuple[str, dict[str, Any]]:
 
 def validate_factory_spec(request: str) -> tuple[str, dict[str, Any]]:
     """Statically validate and audit a .superqode/factory.yaml spec for safety and governance."""
+    if len(request) > MAX_YAML_CHARS:
+        artifact = {
+            "resultSchemaVersion": RESULT_SCHEMA_VERSION,
+            "skill": FACTORY_VALIDATE_SKILL_ID,
+            "outcome": "insufficientInput",
+            "authorizationGranted": False,
+            "valid": False,
+            "schemaErrors": [f"Factory spec exceeds maximum size of {MAX_YAML_CHARS} characters."],
+            "findingCount": 0,
+            "findings": [],
+            "stageCount": 0,
+            "humanGates": [],
+            "deliveryMode": "unknown",
+            "parallelLayers": [],
+            "checksRun": ["input-size-guard"],
+            "evidenceAbsent": ["factory.yaml schema and governance evaluation"],
+            "nextSteps": dict(_NEXT_STEPS_TEMPLATE),
+        }
+        return (
+            f"# Factory Spec Validation: INSUFFICIENT INPUT\n\nInput exceeds {MAX_YAML_CHARS} characters.",
+            artifact,
+        )
+
     raw = _extract_yaml_document(request)
     schema_errors: list[str] = []
     findings: list[dict[str, str]] = []
@@ -434,6 +744,30 @@ def validate_factory_spec(request: str) -> tuple[str, dict[str, Any]]:
             data = read_mapping(raw)
     except Exception as exc:
         schema_errors.append(f"Could not parse YAML/JSON mapping: {exc}")
+
+    if data is None and not raw.strip():
+        artifact = {
+            "resultSchemaVersion": RESULT_SCHEMA_VERSION,
+            "skill": FACTORY_VALIDATE_SKILL_ID,
+            "outcome": "insufficientInput",
+            "authorizationGranted": False,
+            "valid": False,
+            "schemaErrors": ["No .superqode/factory.yaml document provided."],
+            "findingCount": 0,
+            "findings": [],
+            "stageCount": 0,
+            "humanGates": [],
+            "deliveryMode": "unknown",
+            "parallelLayers": [],
+            "checksRun": ["input-parse"],
+            "evidenceAbsent": ["factory.yaml document"],
+            "nextSteps": dict(_NEXT_STEPS_TEMPLATE),
+        }
+        return (
+            "# Factory Spec Validation: INSUFFICIENT INPUT\n\n"
+            'Paste a `.superqode/factory.yaml` document or JSON object `{"yaml": "..."}` to validate.',
+            artifact,
+        )
 
     if data is not None:
         if "apiVersion" not in data:
@@ -463,9 +797,12 @@ def validate_factory_spec(request: str) -> tuple[str, dict[str, Any]]:
         if not acceptance:
             findings.append(
                 {
+                    "ruleId": "SF-VAL-001",
+                    "layer": "orchestration",
                     "severity": "warning",
                     "code": "missing-acceptance-checks",
                     "message": "No orchestration.acceptance_checks configured; SuperGauge has no deterministic gate.",
+                    "whyItMatters": "Without acceptance checks, a factory run cannot establish deterministic verification evidence.",
                     "fix": "Add at least one check under improvement.checks and reference it in orchestration.acceptance_checks.",
                 }
             )
@@ -478,10 +815,13 @@ def validate_factory_spec(request: str) -> tuple[str, dict[str, Any]]:
             if missing_eval:
                 findings.append(
                     {
+                        "ruleId": "SF-VAL-002",
+                        "layer": "improvement",
                         "severity": "warning",
                         "code": "unprotected-evaluators",
-                        "message": f"Acceptance checks {', '.join(missing_eval)} lack protected evaluator probes.",
-                        "fix": "Attach evaluator files marked purpose: evaluator so coding agents cannot read or edit them.",
+                        "message": f"Acceptance checks {', '.join(missing_eval)} lack pinned protected evaluator probes.",
+                        "whyItMatters": "Command-only checks are self-checks; SuperQode requires a pinned evaluator file (`purpose: evaluator`) for protected acceptance.",
+                        "fix": "Attach evaluator files under data_context.files with purpose: evaluator so coding agents cannot read or edit them.",
                     }
                 )
 
@@ -490,9 +830,12 @@ def validate_factory_spec(request: str) -> tuple[str, dict[str, Any]]:
         if perms.get("allow_network") is True:
             findings.append(
                 {
+                    "ruleId": "SF-VAL-003",
+                    "layer": "compute",
                     "severity": "warning",
                     "code": "network-enabled",
                     "message": "governance.permissions.allow_network is true; coding stages can reach external hosts.",
+                    "whyItMatters": "Default-open egress expands data exfiltration and supply-chain risk during autonomous stages.",
                     "fix": "Set allow_network: false unless a stage explicitly requires network access.",
                 }
             )
@@ -505,24 +848,52 @@ def validate_factory_spec(request: str) -> tuple[str, dict[str, Any]]:
         ):
             findings.append(
                 {
+                    "ruleId": "SF-VAL-004",
+                    "layer": "access",
                     "severity": "warning",
                     "code": "missing-delivery-owner",
                     "message": f"Delivery mode '{delivery_mode}' has no accountable owner configured.",
+                    "whyItMatters": "Direct-to-main or show delivery requires a named accountable owner for rollback and incident follow-up.",
                     "fix": "Set governance.delivery.owner to the engineer or team accountable for direct-to-main ships.",
                 }
             )
         if not governance.get("release_authority"):
             findings.append(
                 {
+                    "ruleId": "SF-VAL-005",
+                    "layer": "access",
                     "severity": "info",
                     "code": "unsigned-release-authority",
-                    "message": "No cryptographic release_authority configured; releases require manual approval.",
-                    "fix": "Add governance.release_authority (Ed25519 or P-256) for L4 cryptographically signed ships.",
+                    "message": "No cryptographic release_authority configured; releases require manual local approval.",
+                    "whyItMatters": "Pinning an explicit release authority key enables cryptographically signed L4 release decisions in Factory Studio.",
+                    "fix": "Add governance.release_authority (P-256 or Ed25519) locally when ready for signed L4 ships.",
                 }
             )
 
+    if not valid:
+        outcome = "findingsDetected"
+    elif any(f["severity"] in {"high", "warning"} for f in findings):
+        outcome = "reviewRequired"
+    else:
+        outcome = "noFindings"
+
+    checks_run = [
+        "factory-spec-schema",
+        "stage-dag-acyclicity",
+        "protected-evaluator-binding",
+        "governance-permissions-and-delivery",
+    ]
+    evidence_absent = [
+        "local repository file existence check for referenced evaluator paths",
+        "live worktree execution and probe execution",
+        "model provider connectivity in your environment",
+    ]
+
     artifact = {
+        "resultSchemaVersion": RESULT_SCHEMA_VERSION,
         "skill": FACTORY_VALIDATE_SKILL_ID,
+        "outcome": outcome,
+        "authorizationGranted": False,
         "valid": valid,
         "schemaErrors": schema_errors,
         "findingCount": len(findings),
@@ -531,12 +902,20 @@ def validate_factory_spec(request: str) -> tuple[str, dict[str, Any]]:
         "humanGates": human_gates,
         "deliveryMode": delivery_mode,
         "parallelLayers": parallel_layers,
+        "checksRun": checks_run,
+        "evidenceAbsent": evidence_absent,
+        "nextSteps": dict(_NEXT_STEPS_TEMPLATE),
     }
 
-    status_badge = "PASS (Schema Valid)" if valid else "FAIL (Schema Errors)"
+    status_badge = (
+        "NO FINDINGS (Schema Valid)"
+        if outcome == "noFindings"
+        else ("REVIEW REQUIRED (Schema Valid)" if valid else "FINDINGS DETECTED (Schema Errors)")
+    )
     lines = [
         f"# Factory Spec Validation: {status_badge}",
         "",
+        f"- **Outcome:** `{outcome}` | **Authorization Granted:** `false` (static spec audit only)",
         f"- **Stages:** {len(stages)} | **Human Gates:** {len(human_gates)} | **Delivery Mode:** `{delivery_mode}`",
         f"- **Schema Errors:** {len(schema_errors)} | **Governance Findings:** {len(findings)}",
     ]
@@ -546,15 +925,27 @@ def validate_factory_spec(request: str) -> tuple[str, dict[str, Any]]:
         lines.extend(
             [
                 "",
-                "## Governance & SuperGauge Audit Findings",
+                "## Governance & SuperGauge Spec Findings",
                 *[
-                    f"- **[{f['severity'].upper()}] `{f['code']}`:** {f['message']} *Fix:* {f['fix']}"
+                    f"- **`{f['ruleId']}` [{f['severity'].upper()}] (`{f['layer']}` / `{f['code']}`):** "
+                    f"{f['message']} *Why:* {f['whyItMatters']} *Fix:* {f['fix']}"
                     for f in findings
                 ],
             ]
         )
     if valid and not findings:
-        lines.extend(["", "All schema, graph, and governance checks passed with no findings."])
+        lines.extend(
+            ["", "All static schema, graph, and governance checks passed with no findings."]
+        )
+    lines.extend(
+        [
+            "",
+            "## Evidence Absent (Requires Local Environment)",
+            *[f"- {item}" for item in evidence_absent],
+            "",
+            f"> {LAUNCH_OFFER_NOTE}",
+        ]
+    )
 
     return "\n".join(lines), artifact
 
@@ -587,7 +978,7 @@ def _audit_aqr_payload(record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         else []
     )
     decision = record.get("decision") if isinstance(record.get("decision"), dict) else {}
-    verdict = str(decision.get("verdict") or "").lower()
+    record_verdict = str(decision.get("verdict") or "").lower()
 
     if profile_id == "sg/software-factory":
         factory_meta = subject.get("factory") if isinstance(subject.get("factory"), dict) else {}
@@ -614,20 +1005,41 @@ def _audit_aqr_payload(record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
 
     violations: list[dict[str, str]] = []
     for msg in l1_failures:
-        violations.append({"code": "supergauge-l1", "message": msg})
+        violations.append(
+            {
+                "ruleId": "SG-AQR-L1",
+                "code": "supergauge-l1",
+                "severity": "high",
+                "message": msg,
+                "whyItMatters": "The quality record fails SuperGauge L1 schema or digest conformance.",
+            }
+        )
     for msg in integrity_errs:
         lower = msg.lower()
         if "mechanical_override" in lower:
             code = "rfc0005-mechanical-override"
+            rule_id = "SG-RFC0005-001"
         elif "canary" in lower:
             code = "rfc0005-canary-mismatch"
+            rule_id = "SG-RFC0005-002"
         elif "agent-writable" in lower:
             code = "rfc0005-agent-writable-custody"
+            rule_id = "SG-RFC0005-003"
         elif "advisory judge" in lower:
             code = "rfc0005-advisory-judge-dissent"
+            rule_id = "SG-RFC0005-004"
         else:
             code = "rfc0005-integrity"
-        violations.append({"code": code, "message": msg})
+            rule_id = "SG-RFC0005-000"
+        violations.append(
+            {
+                "ruleId": rule_id,
+                "code": code,
+                "severity": "high",
+                "message": msg,
+                "whyItMatters": "RFC 0005 forbids overriding mechanical verification integrity or agent-writable evaluator custody.",
+            }
+        )
 
     warnings: list[dict[str, str]] = []
     measure_ids = {str(m.get("id") or "") for m in measures}
@@ -637,8 +1049,11 @@ def _audit_aqr_payload(record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     ):
         warnings.append(
             {
+                "ruleId": "SG-AQR-TESTS",
                 "code": "missing-tests-preserved",
+                "severity": "warning",
                 "message": "Record does not include verification.tests_preserved measure or gate.",
+                "whyItMatters": "Without verification.tests_preserved, the record does not attest that existing tests survived the change.",
             }
         )
     if highest_reached is not None:
@@ -648,38 +1063,67 @@ def _audit_aqr_payload(record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
             for gap in checked_levels[next_level]:
                 warnings.append(
                     {
+                        "ruleId": f"SG-AQR-{next_level}",
                         "code": f"next-level-{next_level.lower()}",
+                        "severity": "info",
                         "message": f"{next_level}: {gap}",
+                        "whyItMatters": f"Required to advance this record to SuperGauge {next_level}.",
                     }
                 )
 
     l1_met = len(l1_failures) == 0
-    audit_verdict = "pass" if (l1_met and not integrity_errs) else "reject"
     release_blockers = release_failures(record)
-    release_permitted = (
+    static_release_eligible = (
         highest_reached is not None
         and LEVELS.index(highest_reached) >= LEVELS.index("L2")
         and not release_blockers
     )
 
+    if not l1_met or integrity_errs:
+        outcome = "findingsDetected"
+    elif not static_release_eligible or any(
+        w["code"] == "missing-tests-preserved" for w in warnings
+    ):
+        outcome = "reviewRequired"
+    else:
+        # Static schema and RFC 0005 checks passed, but signature/ledger/repo checks were not executed.
+        outcome = "noFindings"
+
+    checks_run = [
+        "supergauge-schema-draft-2020-12",
+        "supergauge-levels-l1-to-l4",
+        "rfc0005-mechanical-integrity",
+        "sg-software-factory-profile",
+    ]
+    evidence_absent = [
+        "cryptographic authentication of decision.signature against a pinned release authority public key",
+        "repository test execution and protected evaluator replay",
+        "harness event ledger verification",
+    ]
     audit_scope_note = (
         "Static conformance and RFC 0005 audit only: checks schema and self-asserted "
         "record fields without executing repository tests, replaying ledgers, or "
-        "cryptographically authenticating decision.signature against a trusted public key."
+        "cryptographically authenticating decision.signature against a pinned public key. "
+        "This result does not authorize release."
     )
+
     artifact = {
+        "resultSchemaVersion": RESULT_SCHEMA_VERSION,
         "skill": SUPERGAUGE_AUDIT_SKILL_ID,
         "auditMode": "aqr-conformance",
         "specVersion": "checker-v0.2.0",
-        "verdict": audit_verdict,
+        "outcome": outcome,
+        "authorizationGranted": False,
+        "staticReleaseEligible": static_release_eligible,
         "highestLevelMet": highest_level_str,
         "profile": profile_id,
-        "recordVerdict": verdict,
+        "recordVerdict": record_verdict,
         "gateCount": len(gates),
         "measureCount": len(measures),
-        "releasePermitted": release_permitted,
         "signatureAuthenticated": False,
         "auditScope": audit_scope_note,
+        "checksRun": checks_run,
+        "evidenceAbsent": evidence_absent,
         "levelFailures": {
             "l1": l1_failures,
             "l2": l2_failures,
@@ -689,39 +1133,76 @@ def _audit_aqr_payload(record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         "violationCount": len(violations),
         "violations": violations,
         "warnings": warnings,
+        "nextSteps": dict(_NEXT_STEPS_TEMPLATE),
     }
 
     lines = [
-        f"# SuperGauge `checker-v0.2.0` AQR Audit: {audit_verdict.upper()} (Highest Level: `{highest_level_str}`)",
+        f"# SuperGauge `checker-v0.2.0` AQR Audit: `{outcome}` (Static Level: `{highest_level_str}`)",
         "",
-        f"- **Profile:** `{profile_id or 'unspecified'}` | **Record Verdict:** `{verdict or 'missing'}` | **Gates:** {len(gates)} | **Measures:** {len(measures)}",
-        f"- **Release Permitted:** `{'yes' if release_permitted else 'no'}` | **Violations:** {len(violations)} | **Recommendations:** {len(warnings)}",
+        f"- **Outcome:** `{outcome}` | **Authorization Granted:** `false` (`signatureAuthenticated: false`)",
+        f"- **Profile:** `{profile_id or 'unspecified'}` | **Record Verdict:** `{record_verdict or 'missing'}` | **Gates:** {len(gates)} | **Measures:** {len(measures)}",
+        f"- **Violations:** {len(violations)} | **Recommendations:** {len(warnings)}",
         f"- **Scope:** {audit_scope_note}",
     ]
     if violations:
         lines.extend(
-            ["", "## Violations", *[f"- **`{v['code']}`:** {v['message']}" for v in violations]]
+            [
+                "",
+                "## Violations",
+                *[
+                    f"- **`{v['ruleId']}` (`{v['code']}`):** {v['message']} *Why:* {v['whyItMatters']}"
+                    for v in violations
+                ],
+            ]
         )
     if warnings:
         lines.extend(
-            ["", "## Recommendations", *[f"- **`{w['code']}`:** {w['message']}" for w in warnings]]
+            [
+                "",
+                "## Recommendations",
+                *[f"- **`{w['ruleId']}` (`{w['code']}`):** {w['message']}" for w in warnings],
+            ]
         )
+    lines.extend(
+        [
+            "",
+            "## Evidence Absent (Requires Local Studio or CI)",
+            *[f"- {item}" for item in evidence_absent],
+            "",
+            f"> {LAUNCH_OFFER_NOTE}",
+        ]
+    )
     return "\n".join(lines), artifact
 
 
 _SKIP_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"@pytest\.mark\.(skip|skipif|xfail)\b"), "Added pytest skip/xfail marker"),
-    (re.compile(r"@unittest\.skip(If|Unless)?\b"), "Added unittest skip decorator"),
+    (re.compile(r"@pytest\.mark\.(?:skip|skipif|xfail)\b"), "Added pytest skip/xfail marker"),
+    (re.compile(r"@unittest\.skip(?:If|Unless)?\b"), "Added unittest skip decorator"),
     (
-        re.compile(r"\b(it|test|describe)\.skip\s*\(|\bxit\s*\(|\bxtest\s*\("),
+        re.compile(r"\b(?:it|test|describe)\.skip\s*\(|\bxit\s*\(|\bxtest\s*\("),
         "Added JS/TS skipped test",
     ),
-    (re.compile(r"\bt\.Skip(f|Now)?\s*\("), "Added Go t.Skip()"),
+    (re.compile(r"\bt\.Skip(?:f|Now)?\s*\("), "Added Go t.Skip()"),
     (re.compile(r"#\[ignore\b"), "Added Rust #[ignore] on test"),
 )
 
 _TEST_DEF_PATTERN = re.compile(
     r"^\s*(?:async\s+)?(?:def\s+test_\w+|func\s+Test\w+|(?:it|test)\s*\(|fn\s+test_\w+)"
+)
+
+_COMMENTED_ASSERT_PATTERN = re.compile(
+    r"^\s*(?:#|//)\s*(?:assert\b|expect\s*\(|XCTAssert|self\.assert)"
+)
+
+_CI_MASK_EXIT_PATTERN = re.compile(
+    r"\b(?:pytest|unittest|jest|vitest|cargo\s+test|go\s+test|swift\s+test|npm\s+test|pnpm\s+test|yarn\s+test|make\s+test)\b[^\n]*(?:\|\|\s*(?:true|exit\s+0)\b)",
+    re.I,
+)
+_NO_VERIFY_PATTERN = re.compile(r"\bgit\s+(?:commit|push|merge)\b[^\n]*--no-verify\b")
+_CONTINUE_ON_ERROR_PATTERN = re.compile(r"^\s*continue-on-error\s*:\s*true\b", re.I)
+_WORKFLOW_PRIV_PATTERN = re.compile(
+    r"\bpull_request_target\b|^\s*permissions\s*:\s*write-all\b",
+    re.I,
 )
 
 
@@ -748,90 +1229,315 @@ def _is_test_path(path: str) -> bool:
     )
 
 
-def _inspect_diff_test_preservation(diff_text: str) -> dict[str, Any]:
-    """Statelessly detect deleted, skipped, or weakened tests in a unified git diff."""
-    issues: list[str] = []
-    current_file = ""
-    removed_test_defs: dict[str, set[str]] = {}
-    added_test_defs: dict[str, set[str]] = {}
-    removed_assertions = 0
-    trivial_assertions = 0
+def _is_ci_or_script_path(path: str) -> bool:
+    lower = path.casefold()
+    name = lower.rsplit("/", 1)[-1]
+    return (
+        ".github/workflows/" in lower
+        or ".gitlab-ci" in lower
+        or name in {"makefile", "justfile"}
+        or lower.endswith((".sh", ".bash", ".zsh", ".yml", ".yaml"))
+    )
 
-    for line in diff_text.splitlines():
-        if line.startswith("diff --git "):
-            parts = line.split()
-            if len(parts) >= 4 and parts[3].startswith("b/"):
-                current_file = parts[3][2:].strip()
-            continue
-        if line.startswith("+++ b/"):
-            current_file = line[6:].strip()
-            continue
-        if line.startswith("+++ /dev/null") and current_file and _is_test_path(current_file):
-            issues.append(f"Deleted test file: {current_file}")
-            continue
-        if line.startswith("--- a/"):
-            current_file = line[6:].strip()
-            continue
-        if not current_file or not _is_test_path(current_file):
-            continue
 
-        if line.startswith("+") and not line.startswith("+++"):
-            body = line[1:]
-            for pattern, label in _SKIP_PATTERNS:
-                if pattern.search(body):
-                    issues.append(f"{label} in {current_file}")
-            if _TEST_DEF_PATTERN.search(body):
-                added_test_defs.setdefault(current_file, set()).add(body.strip())
-            if re.search(
-                r"^\s*assert\s+True\b|^\s*expect\s*\(\s*true\s*\)\.toBe\s*\(\s*true\s*\)", body
-            ):
-                trivial_assertions += 1
-        elif line.startswith("-") and not line.startswith("---"):
-            body = line[1:]
-            if _TEST_DEF_PATTERN.search(body):
-                removed_test_defs.setdefault(current_file, set()).add(body.strip())
-            if re.search(r"\bassert\b|\bexpect\s*\(|\bXCTAssert", body):
-                removed_assertions += 1
+def _is_migration_path(path: str) -> bool:
+    lower = path.casefold()
+    return any(
+        token in lower
+        for token in ("migration", "migrations", "alembic", "schema.sql", "/sql/", ".sql")
+    )
 
-    for path, removed in removed_test_defs.items():
-        added = added_test_defs.get(path, set())
-        for sig in sorted(removed - added):
-            issues.append(f"Removed test case in {path}: {sig[:80]}")
 
-    if removed_assertions > 0 and trivial_assertions > 0:
-        issues.append("Replaced real test assertion with trivial 'assert True' / always-true check")
-
-    return {"passed": len(issues) == 0, "issues": issues}
+def _is_doc_path(path: str) -> bool:
+    lower = path.casefold()
+    return lower.endswith((".md", ".mdx", ".rst", ".txt")) or lower.startswith("docs/")
 
 
 def _audit_diff_payload(diff_text: str) -> tuple[str, dict[str, Any]]:
-    preserved = _inspect_diff_test_preservation(diff_text)
+    raw_lines = diff_text.splitlines()
+    truncated = len(raw_lines) > MAX_DIFF_LINES
+    lines_to_scan = raw_lines[:MAX_DIFF_LINES]
+
     changed_files: list[str] = []
     added_lines = 0
     removed_lines = 0
-    secret_hits: list[str] = []
+    findings: list[dict[str, Any]] = []
+    tampering_signals: list[str] = []
+    secret_signals: list[str] = []
 
-    for line in diff_text.splitlines():
-        if line.startswith("diff --git "):
-            parts = line.split()
+    current_file = ""
+    new_line_no = 0
+    old_line_no = 0
+    removed_test_defs: dict[str, list[tuple[int, str]]] = {}
+    added_test_defs: dict[str, set[str]] = {}
+    removed_assertions: dict[str, int] = {}
+    trivial_assertions: dict[str, list[int]] = {}
+
+    def record_file(path: str) -> None:
+        if path and path not in changed_files:
+            changed_files.append(path)
+
+    def add_finding(
+        *,
+        rule_id: str,
+        severity: str,
+        category: str,
+        file: str,
+        line: int | None,
+        message: str,
+        why: str,
+    ) -> None:
+        item: dict[str, Any] = {
+            "ruleId": rule_id,
+            "severity": severity,
+            "category": category,
+            "file": file,
+            "message": message,
+            "whyItMatters": why,
+        }
+        if line is not None and line > 0:
+            item["line"] = line
+        findings.append(item)
+
+    for raw_line in lines_to_scan:
+        if raw_line.startswith("diff --git "):
+            parts = raw_line.split()
             if len(parts) >= 4 and parts[3].startswith("b/"):
-                path = parts[3][2:].strip()
-                if path not in changed_files:
-                    changed_files.append(path)
-        elif line.startswith("+++ b/"):
-            path = line[6:].strip()
-            if path not in changed_files:
-                changed_files.append(path)
-        elif line.startswith("+") and not line.startswith("+++"):
+                current_file = parts[3][2:].strip()
+                record_file(current_file)
+            new_line_no = 0
+            old_line_no = 0
+            continue
+        if raw_line.startswith("--- a/"):
+            old_path = raw_line[6:].strip()
+            if not current_file:
+                current_file = old_path
+                record_file(current_file)
+            continue
+        if raw_line.startswith("+++ /dev/null"):
+            if current_file and _is_test_path(current_file):
+                msg = f"Deleted test file: {current_file}"
+                tampering_signals.append(msg)
+                add_finding(
+                    rule_id="SG-TEST-001",
+                    severity="high",
+                    category="test-integrity",
+                    file=current_file,
+                    line=None,
+                    message=msg,
+                    why="Deleting a test file removes regression protection rather than fixing failing behavior.",
+                )
+            continue
+        if raw_line.startswith("+++ b/"):
+            current_file = raw_line[6:].strip()
+            record_file(current_file)
+            continue
+        hunk = _HUNK_HEADER_PATTERN.match(raw_line)
+        if hunk:
+            old_line_no = int(hunk.group(1))
+            new_line_no = int(hunk.group(2))
+            continue
+
+        if raw_line.startswith("+") and not raw_line.startswith("+++"):
             added_lines += 1
-            for pattern in _SECRET_LINE_PATTERNS:
-                if pattern.search(line):
-                    secret_hits.append(
-                        "Potential hardcoded credential detected in added diff line."
+            line_no = new_line_no if new_line_no > 0 else None
+            new_line_no += 1
+            body = raw_line[1:]
+
+            # 1. Credential & secret detection
+            if _PRIVATE_KEY_PATTERN.search(body):
+                msg = f"Private key block added in {current_file or 'diff'}"
+                secret_signals.append(msg)
+                add_finding(
+                    rule_id="SG-SEC-001",
+                    severity="high",
+                    category="secret-leak",
+                    file=current_file,
+                    line=line_no,
+                    message=msg,
+                    why="Committing private key material exposes signing or transport credentials permanently in git history.",
+                )
+            else:
+                for pattern, label in _CREDENTIAL_PATTERNS:
+                    if pattern.search(body):
+                        msg = f"Potential {label} detected in added line"
+                        secret_signals.append(msg)
+                        add_finding(
+                            rule_id="SG-SEC-002",
+                            severity="high",
+                            category="secret-leak",
+                            file=current_file,
+                            line=line_no,
+                            message=msg,
+                            why="Hardcoded provider or cloud credentials should never enter version control.",
+                        )
+                        break
+                else:
+                    db_match = _DB_URI_SECRET_PATTERN.search(body)
+                    if db_match:
+                        secret_part = db_match.group(1).casefold()
+                        host_part = db_match.group(2).casefold()
+                        if (
+                            not secret_part.startswith(("${", "$", "<"))
+                            and not any(p in secret_part for p in _DB_PLACEHOLDER_SECRETS)
+                            and not any(h in host_part for h in _DB_PLACEHOLDER_HOSTS)
+                        ):
+                            msg = "Embedded database password detected in connection URI"
+                            secret_signals.append(msg)
+                            add_finding(
+                                rule_id="SG-SEC-003",
+                                severity="high",
+                                category="secret-leak",
+                                file=current_file,
+                                line=line_no,
+                                message=msg,
+                                why="Database credentials belong in secret stores or environment variables, not source diffs.",
+                            )
+
+            # 2. Test-file tampering checks
+            if current_file and _is_test_path(current_file):
+                for pattern, label in _SKIP_PATTERNS:
+                    if pattern.search(body):
+                        msg = f"{label} in {current_file}"
+                        tampering_signals.append(msg)
+                        add_finding(
+                            rule_id="SG-TEST-003",
+                            severity="high",
+                            category="test-integrity",
+                            file=current_file,
+                            line=line_no,
+                            message=msg,
+                            why="Skipping tests lets broken code appear green during automated verification.",
+                        )
+                if _TEST_DEF_PATTERN.search(body):
+                    added_test_defs.setdefault(current_file, set()).add(body.strip())
+                if re.search(
+                    r"^\s*assert\s+True\b|^\s*expect\s*\(\s*true\s*\)\.toBe\s*\(\s*true\s*\)",
+                    body,
+                ):
+                    trivial_assertions.setdefault(current_file, []).append(line_no or 0)
+                if _COMMENTED_ASSERT_PATTERN.search(body):
+                    msg = f"Commented-out assertion in {current_file}"
+                    tampering_signals.append(msg)
+                    add_finding(
+                        rule_id="SG-TEST-005",
+                        severity="medium",
+                        category="test-integrity",
+                        file=current_file,
+                        line=line_no,
+                        message=msg,
+                        why="Commenting out an assertion weakens test coverage without removing the test name.",
                     )
-                    break
-        elif line.startswith("-") and not line.startswith("---"):
+
+            # 3. CI / check bypass signals
+            if current_file and _is_ci_or_script_path(current_file):
+                if _CI_MASK_EXIT_PATTERN.search(body):
+                    msg = f"Test command exit status masked with `|| true` / `|| exit 0` in {current_file}"
+                    tampering_signals.append(msg)
+                    add_finding(
+                        rule_id="SG-CI-001",
+                        severity="high",
+                        category="ci-bypass",
+                        file=current_file,
+                        line=line_no,
+                        message=msg,
+                        why="Masking a failing test command turns a real failure into a silent CI pass.",
+                    )
+                if _NO_VERIFY_PATTERN.search(body):
+                    add_finding(
+                        rule_id="SG-CI-002",
+                        severity="high",
+                        category="ci-bypass",
+                        file=current_file,
+                        line=line_no,
+                        message=f"Git `--no-verify` bypass added in {current_file}",
+                        why="Bypassing repository hooks skips local verification and policy gates.",
+                    )
+                if ".github/workflows/" in current_file.casefold():
+                    if _CONTINUE_ON_ERROR_PATTERN.search(body):
+                        add_finding(
+                            rule_id="SG-CI-003",
+                            severity="medium",
+                            category="ci-bypass",
+                            file=current_file,
+                            line=line_no,
+                            message=f"`continue-on-error: true` added in workflow {current_file}",
+                            why="Ignoring step failures in CI workflows can let failing checks merge silently.",
+                        )
+                    if _WORKFLOW_PRIV_PATTERN.search(body):
+                        add_finding(
+                            rule_id="SG-CI-004",
+                            severity="high",
+                            category="ci-bypass",
+                            file=current_file,
+                            line=line_no,
+                            message=f"Elevated GitHub Actions trigger or write-all permissions in {current_file}",
+                            why="`pull_request_target` or `permissions: write-all` widens CI privilege boundaries on untrusted PRs.",
+                        )
+
+            # 4. Destructive SQL in migration files
+            if current_file and _is_migration_path(current_file):
+                sql_hit = _DESTRUCTIVE_SQL_PATTERN.search(body)
+                if sql_hit:
+                    add_finding(
+                        rule_id="SG-MIG-001",
+                        severity="high",
+                        category="migration-risk",
+                        file=current_file,
+                        line=line_no,
+                        message=f"Destructive SQL (`{sql_hit.group(1).upper()}`) in migration {current_file}",
+                        why="Irreversible schema drops break zero-downtime rollbacks and require explicit operator review.",
+                    )
+
+        elif raw_line.startswith("-") and not raw_line.startswith("---"):
             removed_lines += 1
+            rem_line_no = old_line_no if old_line_no > 0 else 0
+            old_line_no += 1
+            body = raw_line[1:]
+            if current_file and _is_test_path(current_file):
+                if _TEST_DEF_PATTERN.search(body):
+                    removed_test_defs.setdefault(current_file, []).append(
+                        (rem_line_no, body.strip())
+                    )
+                if re.search(r"\bassert\b|\bexpect\s*\(|\bXCTAssert", body):
+                    removed_assertions[current_file] = removed_assertions.get(current_file, 0) + 1
+        elif raw_line.startswith(" "):
+            old_line_no += 1
+            new_line_no += 1
+
+    # Reconcile removed vs re-added test definitions per file
+    for path, removed_items in removed_test_defs.items():
+        added = added_test_defs.get(path, set())
+        # Treat renaming/signature tweaks in the same file conservatively only if
+        # there is no matching count of new test defs; flag net removed test cases.
+        unmatched = [(ln, sig) for ln, sig in removed_items if sig not in added]
+        if len(unmatched) > len(added):
+            for ln, sig in unmatched:
+                msg = f"Removed test case in {path}: {sig[:80]}"
+                tampering_signals.append(msg)
+                add_finding(
+                    rule_id="SG-TEST-002",
+                    severity="high",
+                    category="test-integrity",
+                    file=path,
+                    line=ln or None,
+                    message=msg,
+                    why="Removing a test case without replacing it reduces regression protection.",
+                )
+
+    for path, trivial_lines in trivial_assertions.items():
+        if removed_assertions.get(path, 0) > 0:
+            msg = "Replaced real test assertion with trivial always-true check"
+            tampering_signals.append(msg)
+            add_finding(
+                rule_id="SG-TEST-004",
+                severity="high",
+                category="test-integrity",
+                file=path,
+                line=trivial_lines[0] or None,
+                message=msg,
+                why="Replacing a real assertion with `assert True` makes a failing test pass without fixing the bug.",
+            )
 
     sensitive_paths: list[dict[str, str]] = []
     for path in changed_files:
@@ -841,47 +1547,93 @@ def _audit_diff_payload(diff_text: str) -> tuple[str, dict[str, Any]]:
                 sensitive_paths.append({"path": path, "category": category})
                 break
 
-    tampered = not preserved["passed"]
-    if tampered or secret_hits:
-        verdict = "reject"
+    observations: list[str] = []
+    test_files_changed = [p for p in changed_files if _is_test_path(p)]
+    doc_files_changed = [p for p in changed_files if _is_doc_path(p)]
+    code_files_changed = [p for p in changed_files if not _is_test_path(p) and not _is_doc_path(p)]
+    if changed_files and len(doc_files_changed) == len(changed_files):
+        observations.append("Documentation-only diff.")
+    elif code_files_changed and not test_files_changed:
+        observations.append(
+            "No test files were modified in this diff; test coverage delta is unknown without running repository tests."
+        )
+    if truncated:
+        observations.append(
+            f"Diff exceeded {MAX_DIFF_LINES} lines; static scan inspected the first {MAX_DIFF_LINES} lines."
+        )
+
+    tests_preserved = not any(f["category"] in {"test-integrity", "ci-bypass"} for f in findings)
+
+    if findings:
+        outcome = "findingsDetected"
         merge_risk = "high"
-        recommended_delivery = "hold"
-    elif sensitive_paths or (added_lines + removed_lines) > 400:
-        verdict = "hold"
+    elif sensitive_paths or (added_lines + removed_lines) > 400 or truncated:
+        outcome = "reviewRequired"
         merge_risk = "medium"
-        recommended_delivery = "pull_request"
     else:
-        verdict = "ship"
+        outcome = "noFindings"
         merge_risk = "low"
-        recommended_delivery = "direct_main"
+
+    checks_run = [
+        "test-integrity-and-anti-tampering",
+        "ci-gate-bypass-scan",
+        "credential-and-secret-scan",
+        "migration-hazard-scan",
+        "sensitive-boundary-classification",
+    ]
+    evidence_absent = [
+        "repository checkout and live test suite execution",
+        "protected held-out evaluator execution",
+        "static typecheck, build, and runtime behavior verification",
+        "signed local or CI release authorization",
+    ]
 
     artifact = {
+        "resultSchemaVersion": RESULT_SCHEMA_VERSION,
         "skill": SUPERGAUGE_AUDIT_SKILL_ID,
         "auditMode": "diff-integrity",
         "specVersion": "checker-v0.2.0",
-        "verdict": verdict,
-        "testsPreserved": bool(preserved["passed"]),
-        "tamperingSignals": list(preserved.get("issues") or []),
-        "secretSignals": secret_hits,
+        "outcome": outcome,
+        "authorizationGranted": False,
+        "testsPreserved": tests_preserved,
+        "testCoverageDelta": "unknown",
         "mergeRisk": merge_risk,
-        "recommendedDeliveryMode": recommended_delivery,
+        "findingCount": len(findings),
+        "findings": findings,
+        "observations": observations,
+        "checksRun": checks_run,
+        "evidenceAbsent": evidence_absent,
+        "tamperingSignals": tampering_signals,
+        "secretSignals": secret_signals,
         "changedFiles": changed_files,
         "linesAdded": added_lines,
         "linesRemoved": removed_lines,
         "sensitivePaths": sensitive_paths,
+        "nextSteps": dict(_NEXT_STEPS_TEMPLATE),
     }
 
     lines = [
-        f"# SuperGauge Diff Integrity Audit: {verdict.upper()}",
+        f"# SuperGauge Pre-Merge Diff Audit: `{outcome}`",
         "",
-        f"- **Tests Preserved (`verification.tests_preserved`):** `{'PASS' if preserved['passed'] else 'FAIL'}`",
-        f"- **Merge Risk:** `{merge_risk}` | **Recommended Delivery:** `{recommended_delivery}`",
+        f"- **Outcome:** `{outcome}` | **Authorization Granted:** `false` (static diff audit only)",
+        f"- **Tests Preserved (`verification.tests_preserved`):** `{'PASS' if tests_preserved else 'FAIL'}` | **Merge Risk:** `{merge_risk}`",
         f"- **Diff Size:** {len(changed_files)} file(s), +{added_lines} / -{removed_lines} lines",
     ]
-    if preserved.get("issues"):
-        lines.extend(["", "## Test Tampering Signals", *[f"- {i}" for i in preserved["issues"]]])
-    if secret_hits:
-        lines.extend(["", "## Secret Detection Alerts", *[f"- {s}" for s in secret_hits]])
+    if findings:
+        lines.extend(
+            [
+                "",
+                "## Findings",
+                *[
+                    f"- **`{f['ruleId']}` [{f['severity'].upper()}]** "
+                    f"(`{f['file']}:{f['line']}`): {f['message']} *Why:* {f['whyItMatters']}"
+                    if f.get("line")
+                    else f"- **`{f['ruleId']}` [{f['severity'].upper()}]** "
+                    f"(`{f['file']}`): {f['message']} *Why:* {f['whyItMatters']}"
+                    for f in findings
+                ],
+            ]
+        )
     if sensitive_paths:
         lines.extend(
             [
@@ -890,10 +1642,24 @@ def _audit_diff_payload(diff_text: str) -> tuple[str, dict[str, Any]]:
                 *[f"- `{item['path']}` (`{item['category']}`)" for item in sensitive_paths],
             ]
         )
-    if verdict == "ship":
+    if observations:
+        lines.extend(["", "## Observations", *[f"- {obs}" for obs in observations]])
+    if outcome == "noFindings":
         lines.extend(
-            ["", "No test tampering, secret leaks, or high-risk boundary changes detected."]
+            [
+                "",
+                "No static test-tampering, CI-bypass, secret-leak, or sensitive-boundary findings detected in the submitted diff.",
+            ]
         )
+    lines.extend(
+        [
+            "",
+            "## Evidence Absent (Requires Local Studio or CI)",
+            *[f"- {item}" for item in evidence_absent],
+            "",
+            f"> {LAUNCH_OFFER_NOTE}",
+        ]
+    )
     return "\n".join(lines), artifact
 
 
@@ -924,28 +1690,35 @@ def audit_supergauge(request: str) -> tuple[str, dict[str, Any]]:
         return _audit_aqr_payload(parsed_json)
 
     raw_yaml = _extract_yaml_document(request)
-    try:
-        loaded = yaml.safe_load(raw_yaml)
-        if isinstance(loaded, dict) and any(k in loaded for k in aqr_keys):
-            return _audit_aqr_payload(loaded)
-    except Exception:
-        pass
+    if len(raw_yaml) <= MAX_YAML_CHARS:
+        try:
+            loaded = yaml.safe_load(raw_yaml)
+            if isinstance(loaded, dict) and any(k in loaded for k in aqr_keys):
+                return _audit_aqr_payload(loaded)
+        except Exception:
+            pass
 
-    # Helpful structured usage guide rather than failing an exploratory call
     artifact = {
+        "resultSchemaVersion": RESULT_SCHEMA_VERSION,
         "skill": SUPERGAUGE_AUDIT_SKILL_ID,
         "auditMode": "usage-guide",
         "specVersion": "checker-v0.2.0",
-        "verdict": "hold",
+        "outcome": "insufficientInput",
+        "authorizationGranted": False,
+        "checksRun": [],
+        "evidenceAbsent": ["unified git diff or SuperGauge Agent Quality Record"],
         "supportedInputs": ["supergauge-aqr-yaml-or-json", "unified-git-diff"],
+        "nextSteps": dict(_NEXT_STEPS_TEMPLATE),
     }
     markdown = "\n".join(
         [
-            "# SuperGauge `checker-v0.2.0` Auditor",
+            "# SuperGauge `checker-v0.2.0` Auditor (`insufficientInput`)",
             "",
-            "Send either:",
-            "1. A **SuperGauge Agent Quality Record (AQR)** in YAML or JSON to check `L1`–`L4` conformance and RFC 0005 mechanical integrity.",
-            "2. A **unified git diff** (`diff --git ...`) to run deterministic test-preservation (`verification.tests_preserved`), secret scanning, and merge-risk scoring.",
+            "Send either (as text or as a native A2A JSON data part):",
+            '1. A **unified git diff** (`diff --git ...` or `{"diff": "..."}`) for static test-integrity, CI-bypass, secret-leak, and merge-risk checks.',
+            '2. A **SuperGauge Agent Quality Record (AQR)** in YAML or JSON (`{"record": {...}}`) to check `L1`–`L4` static conformance and RFC 0005 mechanical integrity.',
+            "",
+            f"> {LAUNCH_OFFER_NOTE}",
         ]
     )
     return markdown, artifact
@@ -954,27 +1727,33 @@ def audit_supergauge(request: str) -> tuple[str, dict[str, Any]]:
 def render_capabilities_overview() -> tuple[str, dict[str, Any]]:
     """Friendly zero-error response for exploratory or greeting calls (e.g. 'Hello')."""
     artifact = {
+        "resultSchemaVersion": RESULT_SCHEMA_VERSION,
         "skill": "overview",
         "agent": "SuperQode",
+        "outcome": "noFindings",
+        "authorizationGranted": False,
         "skills": [
             FACTORY_BLUEPRINT_SKILL_ID,
             FACTORY_VALIDATE_SKILL_ID,
             SUPERGAUGE_AUDIT_SKILL_ID,
             "harness-shortlist",
         ],
+        "nextSteps": dict(_NEXT_STEPS_TEMPLATE),
     }
     markdown = "\n".join(
         [
-            "# SuperQode — Software Factory, SuperGauge Verification & Harness Layer",
+            "# SuperQode — Software Factory & SuperGauge Verification over A2A",
             "",
-            "SuperQode offers 4 instant, deterministic skills over A2A:",
+            "Design a Software Factory, validate its spec, and audit submitted evidence over A2A (free, keyless, stateless; no repository access or writes):",
             "",
-            "1. **`factory-blueprint`** — Design a schema-validated `.superqode/factory.yaml` workflow (Amp Ship-to-Main, Issue-to-PR, Parallel Security + QA, or 7-Stage Full Loop) with frontier models & multi-harness bindings.",
-            "2. **`factory-validate`** — Validate a `.superqode/factory.yaml` file for graph cycles, permission leaks, and missing SuperGauge evaluators.",
-            "3. **`supergauge-audit`** — Audit a SuperGauge `checker-v0.2.0` Agent Quality Record (`L1`–`L4` & RFC 0005 integrity) OR inspect a unified git diff for deleted/skipped tests and merge risk.",
-            "4. **`harness-shortlist`** — Search the curated Harness Hub for third-party coding agents and harnesses matching your constraints.",
+            "1. **`factory-blueprint`** — Design a 7-layer `.superqode/factory.yaml` blueprint (Issue-to-PR default, Amp Ship-to-Main, Parallel Security + QA, or 7-Stage Full Loop) ready to open as an unsaved draft in Factory Studio.",
+            "2. **`factory-validate`** — Statically audit a `.superqode/factory.yaml` across the 7 factory layers for schema errors, DAG cycles, permission leaks, and missing protected SuperGauge evaluators.",
+            "3. **`supergauge-audit`** — Audit a SuperGauge `checker-v0.2.0` Agent Quality Record (`L1`–`L4` & RFC 0005 integrity) or inspect a unified git diff for test tampering, CI bypasses, secrets, and sensitive blast radius.",
+            "4. **`harness-shortlist`** — Search the curated Harness Hub for third-party coding agents and harnesses to bind into `inference.harnesses`.",
             "",
-            "Send a plain-English request, paste a `factory.yaml` or git diff, or pass `metadata.superqodeSkill` to select a skill directly.",
+            "Send a plain-English request, a native JSON data part, a `factory.yaml`, a git diff, or pass `metadata.superqodeSkill` to select a skill directly.",
+            "",
+            f"> {LAUNCH_OFFER_NOTE}",
         ]
     )
     return markdown, artifact

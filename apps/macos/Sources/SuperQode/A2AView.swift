@@ -38,8 +38,8 @@ struct A2AAgentCard: Decodable, Equatable {
 
   static let fallback = A2AAgentCard(
     name: "SuperQode",
-    description: "Software Factory, SuperGauge Verification, and Harness Layer for Coding Agents",
-    version: "1.1",
+    description: "Design a Software Factory, validate its spec, and audit submitted evidence over A2A. Free keyless trial (10 req/min, single-turn, no repository access, no code execution, no release authorization). Run protected SuperGauge verification locally in Factory Studio or contact hello@super-agentic.ai.",
+    version: "1.2",
     documentationUrl: "https://github.com/SuperagenticAI/superqode",
     provider: Provider(url: "https://super-agentic.ai", organization: "Superagentic AI"),
     capabilities: Capabilities(streaming: true, pushNotifications: false),
@@ -52,17 +52,17 @@ struct A2AAgentCard: Decodable, Equatable {
       Skill(
         id: "factory-blueprint",
         name: "Software Factory Blueprint",
-        description: "Design a schema-validated .superqode/factory.yaml software factory workflow tailored to your stack, frontier models, multi-harness bindings, parallel review/QA stages, and delivery mode (Ship-to-Main direct_main, Show, Ask PR, or local apply).",
+        description: "Design a 7-layer, schema-validated .superqode/factory.yaml Software Factory blueprint (Issue-to-PR default, Amp Ship-to-Main, Parallel Security + QA, or 7-Stage Full Loop) with optional separate review harness, local setup checklist, and template evaluator scaffold ready to open as a draft in Factory Studio.",
         tags: ["software-factory", "workflow", "blueprint", "coding", "ci-cd"],
         examples: [
+          "Design an Issue-to-PR software factory for a Python FastAPI repo with a human spec gate and a separate review harness.",
           "Design an Amp-style Ship-to-Main software factory for a Python FastAPI repo with Claude Sonnet 4.6.",
-          "Build a parallel Security Audit + QA software factory for a TypeScript monorepo.",
         ]
       ),
       Skill(
         id: "factory-validate",
         name: "Factory Spec Validator & Governance Audit",
-        description: "Statically validate a .superqode/factory.yaml definition for schema errors, stage dependency cycles, permission leaks, missing protected SuperGauge evaluators, and release-authority governance gaps.",
+        description: "Statically validate a .superqode/factory.yaml definition across the 7 factory layers for schema errors, stage dependency cycles, permission leaks, missing pinned SuperGauge evaluators, and release-authority governance gaps.",
         tags: ["software-factory", "validation", "governance", "security", "supergauge"],
         examples: [
           "Validate this .superqode/factory.yaml for missing protected evaluators and stage cycles.",
@@ -71,10 +71,10 @@ struct A2AAgentCard: Decodable, Equatable {
       Skill(
         id: "supergauge-audit",
         name: "SuperGauge Quality & Diff Integrity Audit",
-        description: "Independent third-party verification using SuperGauge checker-v0.2.0: audit an Agent Quality Record (L1-L4 conformance and RFC 0005 mechanical integrity) or inspect a unified git diff for deleted/skipped tests, secret leaks, and merge risk.",
+        description: "Independent non-authorizing static audit using SuperGauge checker-v0.2.0: audit a submitted Agent Quality Record (L1-L4 conformance and RFC 0005 mechanical integrity) or inspect a unified git diff for test tampering, CI check bypasses, credential leaks, migration hazards, and sensitive blast radius.",
         tags: ["supergauge", "verification", "audit", "code-review", "testing"],
         examples: [
-          "Audit this unified git diff for deleted or skipped tests and merge risk.",
+          "Audit this unified git diff for deleted or skipped tests, CI bypasses, and merge risk.",
         ]
       ),
       Skill(
@@ -91,19 +91,23 @@ struct A2AAgentCard: Decodable, Equatable {
 }
 
 private enum A2ACallTarget: String, CaseIterable, Identifiable {
-  case direct = "Direct (SuperQode A2A)"
-  case a2aMarket = "A2A Market Gateway"
+  case direct = "Direct (Free Trial)"
   case foundry = "Microsoft Foundry"
+  case gemini = "Gemini Enterprise"
+  case a2aMarket = "A2A Market"
 
   var id: String { rawValue }
 }
 
 struct A2AView: View {
+  @EnvironmentObject var app: Workspace
+
   private static let cardURLString = "https://superqode.dev/.well-known/agent-card.json"
   private static let endpointURLString = "https://a2a.superqode.dev"
   private static let a2aMarketURLString = "https://a2amarket.io/agents/superqode"
   private static let a2aMarketGatewayString = "https://a2amarket.io/a2a/superqode"
   private static let foundryGuideURLString = "https://super-agentic.ai/resources/super-posts/superqode-a2a-in-microsoft-foundry"
+  private static let geminiGuideURLString = "https://docs.cloud.google.com/gemini/enterprise/docs/register-and-manage-an-a2a-agent"
   private static let superGaugeSpecURLString = "https://github.com/SuperagenticAI/supergauge"
 
   @State private var card: A2AAgentCard = .fallback
@@ -114,9 +118,10 @@ struct A2AView: View {
   @State private var showRawJSON = false
 
   @State private var callTarget: A2ACallTarget = .direct
-  @State private var testPrompt = "Design an Amp-style Ship-to-Main software factory for a Python FastAPI repo with Claude Sonnet 4.6."
+  @State private var testPrompt = "Design an Issue-to-PR software factory for a Python FastAPI repo with a human spec gate and a separate review harness."
   @State private var invoking = false
   @State private var liveResponse = ""
+  @State private var liveBlueprintYAML = ""
   @State private var liveMeta = ""
   @State private var liveError = ""
   @State private var copiedID = ""
@@ -206,36 +211,51 @@ struct A2AView: View {
 
       LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 14)], spacing: 14) {
         platformCard(
-          logoName: "Logo-a2amarket",
-          title: "A2A Market",
-          badge: "OPEN MARKETPLACE",
-          badgeColor: Color(red: 0.78, green: 0.64, blue: 0.29),
-          description: "Discover and call SuperQode on the open A2A marketplace via pay-per-call gateway or inspect its verified Agent Card listing.",
-          endpointLabel: "Gateway URL",
-          endpointValue: Self.a2aMarketGatewayString,
-          copyID: "market-gateway",
-          primaryLinkTitle: "Open on A2A Market",
-          primaryLinkURL: Self.a2aMarketURLString
-        )
-
-        platformCard(
           logoName: "Logo-microsoft-foundry",
           title: "Microsoft Foundry",
-          badge: "AZURE AI AGENT",
+          badge: "KEYLESS TRIAL · AUTH NONE",
           badgeColor: Color(red: 0.0, green: 0.47, blue: 0.83),
-          description: "Connect SuperQode as a remote A2A tool in Microsoft Foundry. All v\(card.version) Software Factory and SuperGauge skills load automatically.",
+          description: "Connect SuperQode as a remote A2A tool with Authentication set to None. Foundry runs a single text turn across all v\(card.version) Software Factory and SuperGauge skills with no repository access.",
           endpointLabel: "Target A2A URL",
           endpointValue: Self.endpointURLString,
           copyID: "foundry-endpoint",
           primaryLinkTitle: "Foundry Setup Guide",
           primaryLinkURL: Self.foundryGuideURLString
         )
+
+        platformCard(
+          logoName: nil,
+          systemIcon: "sparkles",
+          title: "Gemini Enterprise",
+          badge: "PILOT · SKIP & FINISH",
+          badgeColor: Color(red: 0.16, green: 0.52, blue: 0.96),
+          description: "Register https://a2a.superqode.dev in Gemini Enterprise using Skip & Finish (no static API key required). Pilot path — verify transport binding in your tenant.",
+          endpointLabel: "Agent Endpoint",
+          endpointValue: Self.endpointURLString,
+          copyID: "gemini-endpoint",
+          primaryLinkTitle: "Gemini Registration Docs",
+          primaryLinkURL: Self.geminiGuideURLString
+        )
+
+        platformCard(
+          logoName: "Logo-a2amarket",
+          title: "A2A Market",
+          badge: "OPEN DIRECTORY",
+          badgeColor: Color(red: 0.78, green: 0.64, blue: 0.29),
+          description: "Try free directly at a2a.superqode.dev first, or inspect the SuperQode Software Factory & SuperGauge listing on A2A Market (no repository access).",
+          endpointLabel: "Gateway URL",
+          endpointValue: Self.a2aMarketGatewayString,
+          copyID: "market-gateway",
+          primaryLinkTitle: "Open on A2A Market",
+          primaryLinkURL: Self.a2aMarketURLString
+        )
       }
     }
   }
 
   private func platformCard(
-    logoName: String,
+    logoName: String?,
+    systemIcon: String? = nil,
     title: String,
     badge: String,
     badgeColor: Color,
@@ -248,11 +268,22 @@ struct A2AView: View {
   ) -> some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(alignment: .center, spacing: 12) {
-        Image(logoName)
-          .resizable()
-          .scaledToFit()
-          .frame(width: 38, height: 38)
-          .clipShape(RoundedRectangle(cornerRadius: 8))
+        if let logoName {
+          Image(logoName)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 38, height: 38)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        } else if let systemIcon {
+          ZStack {
+            RoundedRectangle(cornerRadius: 8)
+              .fill(badgeColor.opacity(0.14))
+              .frame(width: 38, height: 38)
+            Image(systemName: systemIcon)
+              .font(.system(size: 18, weight: .semibold))
+              .foregroundStyle(badgeColor)
+          }
+        }
         VStack(alignment: .leading, spacing: 3) {
           Text(title)
             .font(.system(size: 17, weight: .semibold))
@@ -539,13 +570,30 @@ struct A2AView: View {
 
           if !liveResponse.isEmpty {
             VStack(alignment: .trailing, spacing: 6) {
-              Button {
-                copyToClipboard(liveResponse, id: "live-response")
-              } label: {
-                Label(copiedID == "live-response" ? "Copied Output" : "Copy Output", systemImage: copiedID == "live-response" ? "checkmark" : "doc.on.doc")
-                  .font(.caption)
+              HStack(spacing: 10) {
+                if !liveBlueprintYAML.isEmpty {
+                  Button {
+                    let yaml = liveBlueprintYAML
+                    Task {
+                      app.section = "Factory Studio"
+                      await app.factoryStudio.importBlueprintDraft(yaml, engine: app.engine)
+                    }
+                  } label: {
+                    Label("Open Draft in Factory Studio", systemImage: "square.and.pencil")
+                      .font(.caption.weight(.semibold))
+                  }
+                  .buttonStyle(.borderedProminent)
+                  .help("Import this blueprint as an unsaved Factory Studio draft for validation, review, and local evaluator pinning.")
+                }
+                Spacer()
+                Button {
+                  copyToClipboard(liveResponse, id: "live-response")
+                } label: {
+                  Label(copiedID == "live-response" ? "Copied Output" : "Copy Output", systemImage: copiedID == "live-response" ? "checkmark" : "doc.on.doc")
+                    .font(.caption)
+                }
+                .buttonStyle(.borderless)
               }
-              .buttonStyle(.borderless)
               CodeBlock(text: liveResponse)
                 .frame(height: 240)
             }
@@ -560,11 +608,13 @@ struct A2AView: View {
   private var snippetHeaderTitle: String {
     switch callTarget {
     case .direct:
-      return "JSON-RPC 2.0 (A2A message/send) -> \(Self.endpointURLString)"
+      return "JSON-RPC 2.0 (Free keyless trial) -> \(Self.endpointURLString)"
     case .a2aMarket:
       return "A2A Market Gateway -> \(Self.a2aMarketGatewayString)"
     case .foundry:
       return "Microsoft Foundry -> Add Tool -> Custom -> Agent2Agent (A2A)"
+    case .gemini:
+      return "Gemini Enterprise -> Register A2A Agent -> Skip & Finish"
     }
   }
 
@@ -614,10 +664,20 @@ struct A2AView: View {
       # 1. Open your Agent -> Tools -> + Add -> Custom -> Agent2Agent (A2A)
       # 2. Target URL:     \(Self.endpointURLString)
       # 3. Agent Card URL: \(Self.endpointURLString)/.well-known/agent-card.json
-      # 4. Authentication: None (public stateless skills)
+      # 4. Authentication: None (free keyless trial; single text turn)
       #
-      # Foundry automatically discovers all v\(card.version) skills:
+      # Foundry discovers all v\(card.version) skills:
       #   factory-blueprint | factory-validate | supergauge-audit | harness-shortlist
+      """
+    case .gemini:
+      return """
+      # In Gemini Enterprise (pilot — verify transport binding in your tenant):
+      # 1. Open Agent Gallery / Register A2A Agent
+      # 2. Agent Endpoint: \(Self.endpointURLString)
+      # 3. Auth step:      Choose "Skip & Finish" (no static API key needed)
+      #
+      # Static, stateless skills with no repository access.
+      # Run protected SuperGauge checks locally in Factory Studio.
       """
     }
   }
@@ -720,9 +780,49 @@ struct A2AView: View {
       }
 
       liveResponse = Self.extractResponseText(from: data)
+      liveBlueprintYAML = Self.extractBlueprintYAML(from: data, fallbackMarkdown: liveResponse)
     } catch {
       liveError = error.localizedDescription
     }
+  }
+
+  private static func extractBlueprintYAML(from data: Data, fallbackMarkdown: String) -> String {
+    if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+       let result = json["result"] as? [String: Any]
+    {
+      if let artifacts = result["artifacts"] as? [[String: Any]] {
+        for artifact in artifacts {
+          if let parts = artifact["parts"] as? [[String: Any]] {
+            for part in parts {
+              if let payload = part["data"] as? [String: Any],
+                 let yaml = payload["factoryYaml"] as? String,
+                 !yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              {
+                return yaml
+              }
+            }
+          }
+        }
+      }
+      if let status = result["status"] as? [String: Any],
+         let message = status["message"] as? [String: Any],
+         let metadata = message["metadata"] as? [String: Any],
+         let payload = metadata["superqodeResult"] as? [String: Any],
+         let yaml = payload["factoryYaml"] as? String,
+         !yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      {
+        return yaml
+      }
+    }
+    if let range = fallbackMarkdown.range(of: "```yaml\n"),
+       let end = fallbackMarkdown[range.upperBound...].range(of: "\n```")
+    {
+      let candidate = String(fallbackMarkdown[range.upperBound..<end.lowerBound])
+      if candidate.contains("apiVersion:") {
+        return candidate
+      }
+    }
+    return ""
   }
 
   private static func extractResponseText(from data: Data) -> String {

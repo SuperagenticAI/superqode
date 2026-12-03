@@ -1,4 +1,4 @@
-"""Tests for stateless Software Factory and SuperGauge A2A skills."""
+"""Tests for stateless Software Factory and SuperGauge A2A skills and public host hardening."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from superqode.a2a.factory_skills import (
+    RESULT_SCHEMA_VERSION,
     audit_supergauge,
     camelize_payload,
     design_factory_blueprint,
@@ -29,6 +30,30 @@ def _snake_keys(value: object, path: str = "") -> list[str]:
         for idx, item in enumerate(value):
             found.extend(_snake_keys(item, f"{path}[{idx}]"))
     return found
+
+
+def test_factory_blueprint_launch_workflow_seven_layers_and_split_reviewer():
+    md, data = design_factory_blueprint(
+        "Design an Issue-to-PR software factory for a Python FastAPI repo with a human spec gate and a separate review harness."
+    )
+    assert data["resultSchemaVersion"] == RESULT_SCHEMA_VERSION
+    assert data["outcome"] == "noFindings"
+    assert data["authorizationGranted"] is False
+    assert data["validated"] is True
+    assert data["archetype"] == "warp-issue-to-pr"
+    assert data["deliveryMode"] == "pull_request"
+    assert data["testCommand"] == "python -m pytest -q"
+    assert "spec" in data["humanGates"]
+    assert set(data["harnesses"]) == {"coder", "reviewer"}
+    assert len(data["sevenLayers"]) == 7
+    assert data["evidenceRequired"]
+    assert data["localSetupRequired"]
+    assert data["evaluatorTemplate"]["status"] == "template-requires-local-review-and-pinning"
+    assert any(s["harness"] == "reviewer" for s in data["stages"])
+    assert "```yaml" in md
+    assert "Seven Architectural Layers" in md
+    assert "hello@super-agentic.ai" in md
+    assert _snake_keys(camelize_payload(data)) == []
 
 
 def test_factory_blueprint_designs_validated_archetypes_in_camel_case():
@@ -61,20 +86,34 @@ def test_factory_blueprint_designs_validated_archetypes_in_camel_case():
 
 
 def test_factory_validate_catches_errors_and_governance_gaps():
-    _, blueprint = design_factory_blueprint("Design an Amp ship-to-main factory for Python")
+    _, blueprint = design_factory_blueprint("Design an Issue-to-PR factory for Python")
     md, report = validate_factory_spec(blueprint["factoryYaml"])
+    assert report["resultSchemaVersion"] == RESULT_SCHEMA_VERSION
     assert report["valid"] is True
+    assert report["outcome"] == "reviewRequired"
+    assert report["authorizationGranted"] is False
     assert report["schemaErrors"] == []
-    assert "PASS" in md
-    assert any(f["code"] == "unprotected-evaluators" for f in report["findings"])
+    assert "REVIEW REQUIRED" in md
+    assert any(
+        f["ruleId"] == "SF-VAL-002" and f["code"] == "unprotected-evaluators"
+        for f in report["findings"]
+    )
+    assert report["checksRun"]
+    assert report["evidenceAbsent"]
     assert _snake_keys(camelize_payload(report)) == []
 
     # Broken YAML with cycle / unknown dependency
     broken = yaml.safe_load(blueprint["factoryYaml"])
-    broken["orchestration"]["stages"][0]["depends_on"] = ["verify"]
+    broken["orchestration"]["stages"][0]["depends_on"] = ["review"]
     _, bad_report = validate_factory_spec(yaml.safe_dump(broken, sort_keys=False))
     assert bad_report["valid"] is False
+    assert bad_report["outcome"] == "findingsDetected"
     assert bad_report["schemaErrors"]
+
+    # Empty input -> insufficientInput
+    _, empty_report = validate_factory_spec("   ")
+    assert empty_report["outcome"] == "insufficientInput"
+    assert empty_report["authorizationGranted"] is False
 
 
 def test_supergauge_audit_aqr_conformance_and_rfc0005_integrity():
@@ -136,23 +175,28 @@ def test_supergauge_audit_aqr_conformance_and_rfc0005_integrity():
         },
     }
     md, receipt = audit_supergauge(json.dumps(valid_l4_aqr))
-    assert receipt["verdict"] == "pass"
+    assert receipt["resultSchemaVersion"] == RESULT_SCHEMA_VERSION
+    assert receipt["outcome"] == "noFindings"
     assert receipt["highestLevelMet"] == "L4"
-    assert receipt["releasePermitted"] is True
+    assert receipt["authorizationGranted"] is False
+    assert receipt["signatureAuthenticated"] is False
+    assert "releasePermitted" not in receipt
     assert receipt["profile"] == "sg/software-factory"
-    assert "PASS" in md
+    assert receipt["checksRun"]
+    assert receipt["evidenceAbsent"]
+    assert "noFindings" in md
     assert _snake_keys(camelize_payload(receipt)) == []
 
-    # Valid official L2 Factory record (without pass^k / signature) passes at L2
+    # Valid official L2 Factory record (without pass^k / signature)
     l2_aqr = json.loads(json.dumps(valid_l4_aqr))
     l2_aqr["measures"] = [m for m in l2_aqr["measures"] if m["id"] != "reliability.pass_hat_k"]
     l2_aqr["decision"].pop("signature")
     _, l2_receipt = audit_supergauge(json.dumps(l2_aqr))
-    assert l2_receipt["verdict"] == "pass"
+    assert l2_receipt["outcome"] == "noFindings"
     assert l2_receipt["highestLevelMet"] == "L2"
-    assert l2_receipt["releasePermitted"] is True
+    assert l2_receipt["authorizationGranted"] is False
 
-    # Malformed fake record with top-level "signature": "fake" must be rejected at L0
+    # Malformed fake record with top-level "signature": "fake" must fail at L0
     malformed = {
         "schema_version": "0.2.0",
         "profile": "sg/software-factory",
@@ -162,35 +206,34 @@ def test_supergauge_audit_aqr_conformance_and_rfc0005_integrity():
         "signature": "fake",
     }
     _, malformed_receipt = audit_supergauge(json.dumps(malformed))
-    assert malformed_receipt["verdict"] == "reject"
+    assert malformed_receipt["outcome"] == "findingsDetected"
     assert malformed_receipt["highestLevelMet"] == "L0"
-    assert malformed_receipt["releasePermitted"] is False
+    assert malformed_receipt["authorizationGranted"] is False
 
     # Decision signature "fake" (no algorithm prefix) also cannot pass L1 or L4
     fake_sig = json.loads(json.dumps(valid_l4_aqr))
     fake_sig["decision"]["signature"] = "fake"
     _, fake_sig_receipt = audit_supergauge(json.dumps(fake_sig))
-    assert fake_sig_receipt["verdict"] == "reject"
+    assert fake_sig_receipt["outcome"] == "findingsDetected"
     assert fake_sig_receipt["highestLevelMet"] == "L0"
 
     # record_id: null violates official JSON Schema and must NOT reach L4
     null_record_id = json.loads(json.dumps(valid_l4_aqr))
     null_record_id["record_id"] = None
     _, null_id_receipt = audit_supergauge(json.dumps(null_record_id))
-    assert null_id_receipt["verdict"] == "reject"
+    assert null_id_receipt["outcome"] == "findingsDetected"
     assert null_id_receipt["highestLevelMet"] == "L0"
-    assert null_id_receipt["releasePermitted"] is False
 
     # Malformed string assurance must fail cleanly at L0 without crashing
     bad_assurance = json.loads(json.dumps(valid_l4_aqr))
     bad_assurance["assurance"] = "not-an-object"
     _, bad_assurance_receipt = audit_supergauge(json.dumps(bad_assurance))
-    assert bad_assurance_receipt["verdict"] == "reject"
+    assert bad_assurance_receipt["outcome"] == "findingsDetected"
     assert bad_assurance_receipt["highestLevelMet"] == "L0"
     assert bad_assurance_receipt["signatureAuthenticated"] is False
     assert "Static conformance" in bad_assurance_receipt["auditScope"]
 
-    # RFC 0005 tampered AQR must be rejected with specific codes
+    # RFC 0005 tampered AQR must report findingsDetected with specific codes
     tampered = json.loads(json.dumps(valid_l4_aqr))
     tampered["assurance"]["integrity"]["mechanical_override"] = True
     tampered["assurance"]["integrity"]["canaries"] = [
@@ -201,9 +244,8 @@ def test_supergauge_audit_aqr_conformance_and_rfc0005_integrity():
         {"id": "llm-judge", "model": "judge-1", "verdict": "hold"}
     ]
     _, bad_receipt = audit_supergauge(json.dumps(tampered))
-    assert bad_receipt["verdict"] == "reject"
+    assert bad_receipt["outcome"] == "findingsDetected"
     assert bad_receipt["highestLevelMet"] == "L0"
-    assert bad_receipt["releasePermitted"] is False
     codes = {v["code"] for v in bad_receipt["violations"]}
     assert {
         "rfc0005-mechanical-override",
@@ -213,8 +255,27 @@ def test_supergauge_audit_aqr_conformance_and_rfc0005_integrity():
     }.issubset(codes)
 
 
-def test_supergauge_audit_diff_catches_test_tampering_and_secrets():
-    clean_diff = """diff --git a/src/math_utils.py b/src/math_utils.py
+def test_supergauge_audit_diff_precision_true_and_false_positives():
+    # 1. Benign docs diff -> noFindings, authorizationGranted: false, NO ship/direct_main
+    docs_diff = """diff --git a/docs/readme.md b/docs/readme.md
+--- a/docs/readme.md
++++ b/docs/readme.md
+@@ -1,2 +1,3 @@
+ # Guide
++Run `sq factory studio` locally.
+"""
+    _, docs_res = audit_supergauge(docs_diff)
+    assert docs_res["auditMode"] == "diff-integrity"
+    assert docs_res["outcome"] == "noFindings"
+    assert docs_res["authorizationGranted"] is False
+    assert "verdict" not in docs_res
+    assert "recommendedDeliveryMode" not in docs_res
+    assert docs_res["testsPreserved"] is True
+    assert docs_res["observations"] == ["Documentation-only diff."]
+    assert _snake_keys(camelize_payload(docs_res)) == []
+
+    # 2. Benign code change without test edits -> noFindings + neutral observation (no false alarm)
+    code_diff = """diff --git a/src/math_utils.py b/src/math_utils.py
 --- a/src/math_utils.py
 +++ b/src/math_utils.py
 @@ -1,2 +1,3 @@
@@ -222,29 +283,101 @@ def test_supergauge_audit_diff_catches_test_tampering_and_secrets():
 +    # safe addition
      return a + b
 """
-    _, clean = audit_supergauge(clean_diff)
-    assert clean["auditMode"] == "diff-integrity"
-    assert clean["verdict"] == "ship"
-    assert clean["testsPreserved"] is True
-    assert _snake_keys(camelize_payload(clean)) == []
+    _, code_res = audit_supergauge(code_diff)
+    assert code_res["outcome"] == "noFindings"
+    assert code_res["testCoverageDelta"] == "unknown"
+    assert any("No test files were modified" in obs for obs in code_res["observations"])
 
+    # 3. Legitimate test rename + localhost placeholder DB URL -> zero false positives
+    legit_diff = """diff --git a/tests/test_math.py b/tests/test_math.py
+--- a/tests/test_math.py
++++ b/tests/test_math.py
+@@ -1,3 +1,3 @@
+-def test_add_old():
++def test_add_new():
+     assert add(1, 2) == 3
+diff --git a/src/config.py b/src/config.py
+--- a/src/config.py
++++ b/src/config.py
+@@ -1 +1 @@
++DEFAULT_DEV_DB = "postgres://dev:password@localhost/app"
+"""
+    _, legit_res = audit_supergauge(legit_diff)
+    assert legit_res["outcome"] == "noFindings"
+    assert legit_res["findings"] == []
+
+    # 4. Tampered diff: skip marker, trivial assertion, commented assert, secret, CI bypass, DROP TABLE
     tampered_diff = """diff --git a/tests/test_auth.py b/tests/test_auth.py
 --- a/tests/test_auth.py
 +++ b/tests/test_auth.py
-@@ -1,4 +1,5 @@
+@@ -1,5 +1,7 @@
 +import pytest
 +API_KEY = "sk-live-1234567890abcdefghijklmnop"
 +@pytest.mark.skip(reason="flaky")
  def test_login():
 -    assert verify_token("bad") is False
++    # assert verify_token("bad") is False
 +    assert True
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -5,2 +5,4 @@
++on: pull_request_target
++      - run: pytest -q || true
++        continue-on-error: true
+diff --git a/migrations/002_drop.sql b/migrations/002_drop.sql
+--- a/migrations/002_drop.sql
++++ b/migrations/002_drop.sql
+@@ -1 +1 @@
++DROP TABLE legacy_users;
 """
     _, bad = audit_supergauge(tampered_diff)
-    assert bad["verdict"] == "reject"
+    assert bad["outcome"] == "findingsDetected"
+    assert bad["authorizationGranted"] is False
     assert bad["testsPreserved"] is False
-    assert bad["tamperingSignals"]
-    assert bad["secretSignals"]
-    assert bad["sensitivePaths"]
+    rule_ids = {f["ruleId"] for f in bad["findings"]}
+    assert {
+        "SG-SEC-002",
+        "SG-TEST-003",
+        "SG-TEST-004",
+        "SG-TEST-005",
+        "SG-CI-001",
+        "SG-CI-003",
+        "SG-CI-004",
+        "SG-MIG-001",
+    }.issubset(rule_ids)
+    # Verify exact file + line numbers are populated
+    skip_finding = next(f for f in bad["findings"] if f["ruleId"] == "SG-TEST-003")
+    assert skip_finding["file"] == "tests/test_auth.py"
+    assert skip_finding["line"] == 3
+
+
+def test_checked_in_synthetic_fixtures_match_expected_outcomes():
+    root = Path(__file__).parents[1] / "examples" / "a2a" / "fixtures"
+    expected = json.loads((root / "expected-outcomes.json").read_text(encoding="utf-8"))
+
+    _, bp = design_factory_blueprint((root / "sample-blueprint-request.json").read_text())
+    assert bp["outcome"] == expected["blueprint"]["outcome"]
+    assert bp["archetype"] == expected["blueprint"]["archetype"]
+    assert bp["harnesses"] == expected["blueprint"]["harnesses"]
+    assert bp["humanGates"] == expected["blueprint"]["humanGates"]
+
+    _, val = validate_factory_spec(bp["factoryYaml"])
+    assert val["outcome"] == expected["validate"]["outcome"]
+    assert [f["ruleId"] for f in val["findings"]] == expected["validate"]["findingRuleIds"]
+
+    _, tamp = audit_supergauge((root / "sample-tampered.diff").read_text())
+    assert tamp["outcome"] == expected["tamperedDiff"]["outcome"]
+    assert [f["ruleId"] for f in tamp["findings"]] == expected["tamperedDiff"]["findingRuleIds"]
+
+    _, benign = audit_supergauge((root / "sample-benign-docs.diff").read_text())
+    assert benign["outcome"] == expected["benignDocsDiff"]["outcome"]
+    assert benign["authorizationGranted"] is False
+
+    _, aqr = audit_supergauge((root / "sample-aqr-l2.json").read_text())
+    assert aqr["outcome"] == expected["aqrL2"]["outcome"]
+    assert aqr["highestLevelMet"] == expected["aqrL2"]["highestLevelMet"]
+    assert aqr["signatureAuthenticated"] is False
 
 
 def test_capabilities_overview_is_camel_case_and_lists_all_skills():
@@ -252,10 +385,11 @@ def test_capabilities_overview_is_camel_case_and_lists_all_skills():
     assert "factory-blueprint" in md
     assert "supergauge-audit" in md
     assert "Harness Hub" in md
+    assert data["authorizationGranted"] is False
     assert _snake_keys(camelize_payload(data)) == []
 
 
-def test_a2a_server_routes_all_factory_and_supergauge_skills(tmp_path: Path):
+def test_a2a_server_routes_text_and_native_json_parts_with_dual_artifacts_and_caps():
     pytest.importorskip("a2a.server.routes", reason="Requires a2a extra")
     pytest.importorskip("fastapi", reason="Requires FastAPI")
     from fastapi.testclient import TestClient
@@ -279,16 +413,19 @@ def test_a2a_server_routes_all_factory_and_supergauge_skills(tmp_path: Path):
             working_directory=Path("."),
             task_store_path=None,
             harness_skill_enabled=False,
+            understand_requests=False,
+            max_request_bytes=4096,
+            memory_task_store_max_tasks=3,
         ),
     )
     client = TestClient(server.app)
 
-    def send(text: str, skill: str = ""):
-        payload = {
+    def send_parts(parts: list[dict], *, msg_id: str, skill: str = ""):
+        payload: dict = {
             "message": {
-                "messageId": f"msg-{abs(hash((text, skill))) % 100000}",
+                "messageId": msg_id,
                 "role": "ROLE_USER",
-                "parts": [{"text": text}],
+                "parts": parts,
             },
             "configuration": {"acceptedOutputModes": ["text/plain", "application/json"]},
         }
@@ -300,30 +437,66 @@ def test_a2a_server_routes_all_factory_and_supergauge_skills(tmp_path: Path):
         assert _snake_keys(body) == [], f"Found snake_case keys: {_snake_keys(body)}"
         return body["task"]
 
-    # 1. Greeting ("Hello" from a2amarket.io) succeeds with overview
-    hello_task = send("Hello")
+    # 1. Greeting succeeds with overview + dual Markdown and JSON artifacts
+    hello_task = send_parts([{"text": "Hello"}], msg_id="m-hello")
     assert hello_task["status"]["state"] == "TASK_STATE_COMPLETED"
     assert "factory-blueprint" in hello_task["artifacts"][0]["parts"][0]["text"]
+    assert hello_task["artifacts"][1]["parts"][0]["data"]["skill"] == "overview"
 
-    # 2. Factory blueprint via prose
-    bp_task = send("Design a software factory with Amp ship-to-main for Python")
-    assert bp_task["status"]["state"] == "TASK_STATE_COMPLETED"
-    assert bp_task["status"]["message"]["metadata"]["superqodeSkill"] == "factory-blueprint"
-    yaml_out = bp_task["status"]["message"]["metadata"]["superqodeResult"]["factoryYaml"]
-
-    # 3. Factory validate via pasted YAML
-    val_task = send(yaml_out)
-    assert val_task["status"]["state"] == "TASK_STATE_COMPLETED"
-    assert val_task["status"]["message"]["metadata"]["superqodeSkill"] == "factory-validate"
-    assert val_task["status"]["message"]["metadata"]["superqodeResult"]["valid"] is True
-
-    # 4. SuperGauge audit via unified diff
-    diff_task = send(
-        "diff --git a/tests/test_x.py b/tests/test_x.py\n@@ -1 +1,2 @@\n+@pytest.mark.skip\n def test_x(): pass\n"
+    # 2. Native JSON DataPart blueprint request -> returns YAML in JSON artifact
+    bp_task = send_parts(
+        [
+            {
+                "data": {
+                    "archetype": "warp-issue-to-pr",
+                    "model": "anthropic/claude-sonnet-4-6",
+                    "reviewerModel": "openai/gpt-5.4",
+                }
+            }
+        ],
+        msg_id="m-bp-json",
     )
+    assert bp_task["status"]["state"] == "TASK_STATE_COMPLETED"
+    bp_json = bp_task["artifacts"][1]["parts"][0]["data"]
+    assert bp_json["skill"] == "factory-blueprint"
+    assert bp_json["archetype"] == "warp-issue-to-pr"
+    assert set(bp_json["harnesses"]) == {"coder", "reviewer"}
+    yaml_out = bp_json["factoryYaml"]
+
+    # 3. Native JSON DataPart validate request
+    val_task = send_parts([{"data": {"yaml": yaml_out}}], msg_id="m-val-json")
+    assert val_task["status"]["state"] == "TASK_STATE_COMPLETED"
+    val_json = val_task["artifacts"][1]["parts"][0]["data"]
+    assert val_json["skill"] == "factory-validate"
+    assert val_json["valid"] is True
+    assert val_json["outcome"] == "reviewRequired"
+
+    # 4. Native JSON DataPart diff audit request (previously fell through to usage guide!)
+    diff_text = (
+        "diff --git a/tests/test_x.py b/tests/test_x.py\n"
+        "@@ -1 +1,2 @@\n"
+        "+@pytest.mark.skip\n"
+        " def test_x(): pass\n"
+    )
+    diff_task = send_parts([{"data": {"diff": diff_text}}], msg_id="m-diff-json")
     assert diff_task["status"]["state"] == "TASK_STATE_COMPLETED"
-    assert diff_task["status"]["message"]["metadata"]["superqodeSkill"] == "supergauge-audit"
-    assert diff_task["status"]["message"]["metadata"]["superqodeResult"]["verdict"] == "reject"
+    diff_json = diff_task["artifacts"][1]["parts"][0]["data"]
+    assert diff_json["skill"] == "supergauge-audit"
+    assert diff_json["auditMode"] == "diff-integrity"
+    assert diff_json["outcome"] == "findingsDetected"
+    assert diff_json["authorizationGranted"] is False
+
+    # 5. Pre-parse body size cap returns 413 before JSON/YAML parsing
+    oversized = client.post(
+        "/message:send",
+        headers={"A2A-Version": "1.0", "Content-Type": "application/json"},
+        content=b"{" + b"a" * 5000 + b"}",
+    )
+    assert oversized.status_code == 413
+
+    # 6. Bounded in-memory task store evicted oldest task (max_tasks=3, we ran 4 tasks)
+    evicted = client.get(f"/tasks/{hello_task['id']}", headers={"A2A-Version": "1.0"})
+    assert evicted.status_code in {404, 400}
 
 
 def test_supergauge_audit_rejects_nested_malformed_pass_hat_k_and_unhashable_ids():
@@ -360,9 +533,9 @@ def test_supergauge_audit_rejects_nested_malformed_pass_hat_k_and_unhashable_ids
         "decision": {"verdict": "ship", "actor": "owner"},
     }
     _, data = audit_supergauge(json.dumps(payload))
-    assert data["verdict"] == "reject"
+    assert data["outcome"] == "findingsDetected"
     assert data["highestLevelMet"] == "L0"
-    assert data["releasePermitted"] is False
+    assert data["authorizationGranted"] is False
     from superqode.gauge.levels import check_levels
 
     assert any("reliability.pass_hat_k.k" in msg for msg in check_levels(payload)["L3"])

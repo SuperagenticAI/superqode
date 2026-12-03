@@ -416,6 +416,17 @@ def serve_acp(
     type=click.IntRange(min=1),
     help="Bounded hosted task credit tariff",
 )
+@click.option(
+    "--no-understand",
+    is_flag=True,
+    help="Disable model-backed shortlist query interpretation (keeps public host strictly zero-LLM).",
+)
+@click.option(
+    "--max-request-bytes",
+    type=int,
+    default=None,
+    help="Pre-parse HTTP request body size cap in bytes (default 262144; 0 disables).",
+)
 def serve_a2a(
     spec_path: Optional[Path],
     provider: str,
@@ -437,6 +448,8 @@ def serve_a2a(
     credit_store: Optional[Path],
     paid_harness: bool,
     task_credits: int,
+    no_understand: bool,
+    max_request_bytes: Optional[int],
 ):
     """Expose a HarnessSpec as an A2A 1.0 HTTP+JSON agent."""
     import asyncio
@@ -514,6 +527,8 @@ def serve_a2a(
                 credit_store_path=credit_store,
                 require_harness_entitlement=paid_harness,
                 harness_credit_cost=task_credits,
+                understand_requests=not no_understand,
+                max_request_bytes=max_request_bytes,
             )
         )
     except (RuntimeError, ValueError) as exc:
