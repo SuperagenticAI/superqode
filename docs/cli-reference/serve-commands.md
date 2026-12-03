@@ -351,6 +351,8 @@ superqode serve a2a \
 | `--harness-store` / `--store` | SQLite harness sessions, runs, evidence |
 | `--task-store` | SQLite A2A task records (survives restart) |
 | `--no-task-store` | Keep A2A task records in memory |
+| `--no-understand` | Use keyword matching for Harness Shortlist requests, including keyed calls |
+| `--max-request-bytes` | Request body limit in bytes (default `262144`, env: `SUPERQODE_A2A_MAX_REQUEST_BYTES`). Zero disables the limit |
 | `--token` | Operator token (env: `SUPERQODE_A2A_TOKEN`). Required with `--expose-harness` unless paid customer-key admission is configured |
 | `--allow-remote` | Allow binding outside localhost |
 | `--expose-harness` | Serve the harness skill on a remote bind. Requires `--spec` and a token, or paid customer-key admission |

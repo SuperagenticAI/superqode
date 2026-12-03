@@ -91,6 +91,8 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_UHP_HARNESS` | harness id | unset | Harness on the UHP server to select. |
 | `SUPERQODE_UHP_MAX_OUTPUT_TOKENS` | int | unset | Cap the token budget for one UHP task. Useful where a provider checks affordability against the reserved budget rather than usage. |
 | `SUPERQODE_A2A_TOKEN` | bearer token | unset | Operator token for `superqode serve a2a`, and a fallback client token for `superqode connect a2a`. |
+| `SUPERQODE_A2A_MAX_REQUEST_BYTES` | integer from 0 to 16,000,000 | `262144` | Maximum request body size for `superqode serve a2a`. Oversized requests return HTTP `413`. Zero disables the limit. |
+| `SUPERQODE_A2A_UNDERSTAND_REQUESTS` | `0`, `false`, `no`, or `off` to disable | enabled | Disable model-backed Harness Shortlist interpretation for keyed callers. Anonymous calls use keyword matching. |
 | `SUPERQODE_A2A_URL` | URL | unset | A2A agent origin used by `superqode connect a2a`. |
 | `SUPERQODE_A2A_CLIENT_TOKEN` | bearer token | unset | Bearer for `superqode connect a2a`. A value set here is never copied into the saved connection file. |
 | `SUPERQODE_A2A_KEY` | bearer token | unset | Example key variable name in the optional RLM A2A setup screen. It is used only when a peer's `credential_env` names it. Other variable names are supported; setting a key never enables routing or paid fallback. |
