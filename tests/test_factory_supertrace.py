@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import sqlite3
 import threading
 import time
 from dataclasses import replace
@@ -20,10 +21,15 @@ from superqode.factory.optimizer_engines import search_budget
 from superqode.factory.runtime import admit_factory, factory_store
 from superqode.factory.telemetry import blueprint_graph, workflow_telemetry
 from superqode.harness.events import HarnessEvent
-from superqode.workorders.models import WorkOrder, WorkTaskStatus
+from superqode.workorders.models import WorkOrder, WorkOrderStatus, WorkTaskStatus
 
 CANARY = "PRIVATE_INPUT_CANARY"
-MODEL, PROVIDER, TOOL, HARNESS = "test-model-1", "test-provider", "read_file", "workbench"
+MODEL = f"{CANARY}/internal-model"
+PROVIDER = f"{CANARY}/internal-provider"
+HARNESS = f"{CANARY}/internal-harness"
+RUNTIME = f"{CANARY}/internal-runtime"
+TOOL = f"{CANARY}/internal-tool"
+STATUS = f"{CANARY}/internal-status"
 
 
 def record_run(root, *, retry=True):
@@ -50,7 +56,7 @@ def record_run(root, *, retry=True):
         usage={"input_tokens": 4, "output_tokens": 2, "cost_usd": 0.25},
     )
     event("tool_call", tool_name=TOOL, call_id="tool-1")
-    event("tool_result", call_id="tool-1", ok=False, output=CANARY)
+    event("tool_result", call_id="tool-1", ok=False, output=CANARY, status=STATUS)
     event("run_end", status="failed")
     store.fail_task(reference, task.task_id, worker_id="trace-worker", error=CANARY, retry=retry)
     if retry:
@@ -59,7 +65,7 @@ def record_run(root, *, retry=True):
         event("run_start")  # previous attempt's callback must not attach to the new lease
         capture = supertrace.observer(store, order, second)
         event("run_start")
-        event("run_end", status="failed")
+        event("run_end", runtime=RUNTIME, status="failed")
         store.fail_task(
             reference, second.task_id, worker_id="trace-worker", error=CANARY, retry=False
         )
@@ -87,6 +93,17 @@ def test_trace_pages_keep_attempt_history_and_pinned_blueprint(project):
     assert len(observations) == 8
     assert [r["attempt"] for r in observations if r["phase"] == "harness.started"] == [1, 2]
     assert not {"prompt", "arguments", "output"} & set(observations[3])
+    assert all(
+        any(row.get(key) == label for row in observations)
+        for key, label in (
+            ("model", MODEL),
+            ("provider", PROVIDER),
+            ("harness", HARNESS),
+            ("runtime", RUNTIME),
+            ("tool", TOOL),
+            ("status", STATUS),
+        )
+    )
     old_graph = blueprint_graph(str(project), work_order_id=run)
     rewrite(
         project, lambda data: data["orchestration"]["stages"][0].update(title="Changed locally")
@@ -111,11 +128,11 @@ def test_otlp_retains_nesting_without_content(project):
     assert CANARY not in json.dumps(payload)
     spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
     groups = {span["spanId"]: span for span in spans}
-    model = next(span for span in spans if span["name"] == f"chat {MODEL}")
+    model = next(span for span in spans if span["name"] == "chat")
     harness = groups[model["parentSpanId"]]
     stage = groups[harness["parentSpanId"]]
     assert groups[stage["parentSpanId"]]["name"] == "invoke_workflow superqode-factory"
-    tool = next(span for span in spans if span["name"] == f"execute_tool {TOOL}")
+    tool = next(span for span in spans if span["name"] == "execute_tool")
     assert tool["status"]["code"] == 2
     assert model["parentSpanId"] == tool["parentSpanId"]
     assert all(int(s["startTimeUnixNano"]) <= int(s["endTimeUnixNano"]) for s in spans)
@@ -123,7 +140,9 @@ def test_otlp_retains_nesting_without_content(project):
     pytest.importorskip("opentelemetry.proto")
     from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
-    wire = ExportTraceServiceRequest.FromString(supertrace_otlp._protobuf(payload))
+    protobuf = supertrace_otlp._protobuf(payload)
+    assert CANARY.encode() not in protobuf
+    wire = ExportTraceServiceRequest.FromString(protobuf)
     assert wire.resource_spans[0].scope_spans[0].spans[0].trace_id.hex() == model["traceId"]
 
 
@@ -162,7 +181,7 @@ def _attrs(span):
     return {item["key"]: next(iter(item["value"].values())) for item in span["attributes"]}
 
 
-def test_otlp_follows_genai_conventions_with_names_but_no_content(project):
+def test_otlp_retains_genai_usage_and_controlled_names(project):
     run, _ = record_run(project)
     payload = supertrace_otlp.project(project, run)
     text = json.dumps(payload)
@@ -180,29 +199,27 @@ def test_otlp_follows_genai_conventions_with_names_but_no_content(project):
     spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
     by_name = {span["name"]: span for span in spans}
 
-    model = _attrs(by_name[f"chat {MODEL}"])
-    assert by_name[f"chat {MODEL}"]["kind"] == 3
+    model = _attrs(by_name["chat"])
+    assert by_name["chat"]["kind"] == 3
     assert model["gen_ai.operation.name"] == "chat"
-    assert model["gen_ai.provider.name"] == model["llm.provider"] == PROVIDER
-    assert model["gen_ai.request.model"] == model["llm.model_name"] == MODEL
     assert model["gen_ai.usage.input_tokens"] == model["llm.token_count.prompt"] == "4"
     assert model["gen_ai.usage.output_tokens"] == model["llm.token_count.completion"] == "2"
     assert model["llm.token_count.total"] == "6"
     assert model["llm.cost.total"] == 0.25
     assert model["openinference.span.kind"] == "LLM"
 
-    tool_span = by_name[f"execute_tool {TOOL}"]
+    tool_span = by_name["execute_tool"]
     tool = _attrs(tool_span)
     assert tool_span["kind"] == 1
     assert tool["gen_ai.operation.name"] == "execute_tool"
-    assert tool["gen_ai.tool.name"] == tool["tool.name"] == TOOL
-    assert tool["error.type"] and tool_span["status"]["code"] == 2
+    assert tool["error.type"] == "error" and tool_span["status"]["code"] == 2
 
-    agent_span = by_name[f"invoke_agent {HARNESS}"]
+    agent_span = by_name["invoke_agent superqode"]
     agent = _attrs(agent_span)
     assert agent_span["kind"] == 3
     assert agent["gen_ai.operation.name"] == "invoke_agent"
-    assert agent["gen_ai.agent.name"] == HARNESS
+    assert agent["gen_ai.agent.name"] == "superqode"
+    assert agent["error.type"] == "failed"
 
     root_span = by_name["invoke_workflow superqode-factory"]
     root = _attrs(root_span)
@@ -221,14 +238,75 @@ def test_otlp_follows_genai_conventions_with_names_but_no_content(project):
     )
 
 
+@pytest.mark.parametrize("active_attempt", [False, True])
+def test_cancelled_workorder_exports_error_even_with_unstarted_stages(project, active_attempt):
+    plan = compile_factory(resolved(project), root=project, goal="Run the Factory")
+    materialize_snapshot(plan)
+    run = admit_factory(plan, request_id="cancel-supertrace", actor="operator").work_order_id
+    store = factory_store(project)
+    _, first = store.claim_next_task(reference=run, worker_id="worker")
+    store.complete_task(run, first.task_id, worker_id="worker")
+    if active_attempt:
+        assert store.claim_next_task(reference=run, worker_id="worker") is not None
+    order = store.cancel(run, reason=CANARY)
+    assert order.status == WorkOrderStatus.CANCELLED
+    assert any(
+        task.status == WorkTaskStatus.CANCELLED and not task.attempts for task in order.tasks
+    )
+    event = next(event for event in store.events(run) if event.type == "work.cancelled")
+
+    service = DesktopService(project.parent / "trace-desktop")
+    try:
+        project_id = service.open_project(str(project))["id"]
+        download = service.dispatch(
+            "factory.supertrace.download", {"project": project_id, "run": run}
+        )["json"]
+    finally:
+        service.close()
+    assert CANARY not in download
+    spans = json.loads(download)["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    root = next(span for span in spans if span["name"] == "invoke_workflow superqode-factory")
+    assert root["status"]["code"] == 2
+    assert _attrs(root)["error.type"] == "work_order_cancelled"
+    assert root["endTimeUnixNano"] == str(round(event.created_at * 1_000_000_000))
+    attempts = [span for span in spans if span["name"] == "factory.stage_attempt"]
+    assert [span["status"]["code"] for span in attempts] == ([1, 2] if active_attempt else [1])
+
+
+def test_completed_workorder_exports_success_after_retry(project):
+    rewrite(
+        project,
+        lambda data: data["orchestration"]["stages"][-1].update(human_gate=False),
+    )
+    plan = compile_factory(resolved(project), root=project, goal="Run the Factory")
+    materialize_snapshot(plan)
+    order = admit_factory(plan, request_id="completed-supertrace", actor="operator")
+    run = order.work_order_id
+    store = factory_store(project)
+    _, task = store.claim_next_task(reference=run, worker_id="worker")
+    store.fail_task(run, task.task_id, worker_id="worker", error=CANARY, retry=True)
+    for _ in order.tasks:
+        _, task = store.claim_next_task(reference=run, worker_id="worker")
+        order = store.complete_task(run, task.task_id, worker_id="worker")
+    assert order.status == WorkOrderStatus.REVIEWING
+
+    payload = supertrace_otlp.project(project, run)
+    spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    root = next(span for span in spans if span["name"] == "invoke_workflow superqode-factory")
+    assert root["status"]["code"] == 1
+    assert "error.type" not in _attrs(root)
+    attempts = [span for span in spans if span["name"] == "factory.stage_attempt"]
+    assert [span["status"]["code"] for span in attempts] == [2, 1, 1, 1]
+
+
 def test_langfuse_types_follow_span_kind_not_span_names(project):
     run, _ = record_run(project)
     _, body = supertrace_export._prepare(project, run, "langfuse", "", "")
     spans = json.loads(body)["resourceSpans"][0]["scopeSpans"][0]["spans"]
     kinds = {span["name"]: _attrs(span)["langfuse.observation.type"] for span in spans}
-    assert kinds[f"chat {MODEL}"] == "generation"
-    assert kinds[f"execute_tool {TOOL}"] == "tool"
-    assert kinds[f"invoke_agent {HARNESS}"] == "agent"
+    assert kinds["chat"] == "generation"
+    assert kinds["execute_tool"] == "tool"
+    assert kinds["invoke_agent superqode"] == "agent"
     assert kinds["invoke_workflow superqode-factory"] == "chain"
 
 
@@ -251,6 +329,33 @@ def test_outbox_retries_conservatively_and_recovers_across_calls(project, receiv
     assert CANARY.encode() not in handler.calls[0][2]
     path = project / ".superqode/supertrace/outbox.sqlite3"
     assert CANARY.encode() not in path.read_bytes()
+
+
+@pytest.mark.parametrize("key", ["gen_ai.request.model", "error.type"])
+def test_outbox_rejects_older_payload_with_private_labels(project, receiver, key):
+    run, _ = record_run(project)
+    endpoint, handler = receiver
+    options = {"destination": "otlp", "endpoint": endpoint}
+    draft = supertrace_export.preview(project, run, **options)
+    delivery = supertrace_export.enqueue(project, run, **options, approved_digest=draft["id"])
+    with sqlite3.connect(project / ".superqode/supertrace/outbox.sqlite3") as conn:
+        payload = supertrace_otlp.project(project, run)
+        spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        span = next(span for span in spans if span["name"] == "chat")
+        span["attributes"].append(supertrace_otlp._attribute(key, CANARY))
+        conn.execute(
+            "update deliveries set body = ? where id = ?",
+            (json.dumps(payload).encode(), delivery["id"]),
+        )
+
+    result = supertrace_export.send(project, delivery["id"])
+    assert result["state"] == "rejected" and result["attempts"] == 0
+    assert "Preview and queue" in result["detail"] and handler.calls == []
+    assert supertrace_export.queue(project)["items"] == [result]
+    requeued = supertrace_export.enqueue(project, run, **options, approved_digest=draft["id"])
+    handler.responses.append((200, {}))
+    assert supertrace_export.send(project, requeued["id"])["state"] == "delivered"
+    assert CANARY.encode() not in handler.calls[0][2]
 
 
 def test_export_headers_and_redirect_protection(project, receiver):

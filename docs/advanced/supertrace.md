@@ -32,14 +32,15 @@ metadata only:
 | Attribute group | Examples |
 | --- | --- |
 | Span structure | trace and span IDs, parent links, start and end times, status |
-| Names | provider, model, harness and tool labels |
+| Operations | fixed names for workflow, harness, model and tool activity |
 | Usage | input and output token counts, cost |
 | Identity | the WorkOrder ID as the conversation and session ID, a hashed stage key, the attempt number |
 | Failures | an `error.type` value such as `stage_failed` or `task.failed` |
 | Resource | `service.name`, `service.version` and the SuperTrace scope |
 
-The export never includes prompts, tool arguments, tool output, source code,
-error text, the WorkOrder task text or protected check definitions.
+Provider, model, runtime, harness and tool labels stay in the local trace.
+Prompts, tool arguments, tool output, source code, error text, WorkOrder task
+text and protected check definitions stay on the machine.
 
 ## Export is opt-in
 
@@ -58,6 +59,7 @@ payload. Redirects are not followed.
 
 Use **Save JSON** in the app, or `sq factory traces export`, to get the same
 metadata-only payload as a local file without any network request.
+Run `:factory traces --help` in the terminal UI to see the available commands.
 
 ## Span conventions
 
@@ -69,14 +71,17 @@ read them.
 | --- | --- | --- |
 | Run | `invoke_workflow superqode-factory` | `gen_ai.operation.name`, `gen_ai.conversation.id`, `session.id` |
 | Stage attempt | `factory.stage_attempt` | `superqode.attempt`, `superqode.stage.key` |
-| Harness | `invoke_agent {harness}` | `gen_ai.agent.name` |
-| Model | `chat {model}` | `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `llm.model_name`, `llm.provider`, `llm.token_count.*` |
-| Tool | `execute_tool {tool}` | `gen_ai.tool.name` |
+| Harness | `invoke_agent superqode` | `gen_ai.agent.name` |
+| Model | `chat` | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `llm.token_count.*`, `llm.cost.total` |
+| Tool | `execute_tool` | `gen_ai.operation.name` |
 | Verification | `factory.verification` | linked to the run span |
 
 Every span carries `openinference.span.kind`. Failed spans carry `error.type`
 and an error status. Model and harness spans are `CLIENT` spans. All other spans
 are `INTERNAL`.
+The workflow span reports successful execution after all stages succeed or are
+skipped. It reports an error for a failed or cancelled WorkOrder, including a
+cancellation between stages. Verification has its own span and outcome.
 
 ## Destinations
 

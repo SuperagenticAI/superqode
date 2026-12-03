@@ -15,13 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **SuperTrace OTLP spans follow the OpenTelemetry GenAI conventions (`src/superqode/factory/supertrace_otlp.py`).** Model spans are `CLIENT` spans named `chat {model}` with provider, model, token usage and cost. Tool spans are `execute_tool {tool}`, harness spans are `invoke_agent {harness}` and the run span is `invoke_workflow`. Spans carry `error.type` on failure, a run status, the conversation and session ID, `service.version` and a real scope version. OpenInference `llm.*` attributes are added for model spans. Names and counts are metadata, and prompts, arguments and output are still never exported.
+- **SuperTrace OTLP spans use OpenTelemetry GenAI and OpenInference attributes.** Spans use fixed operation names and report usage, cost, timing and controlled failure types. Provider, model, runtime, harness and tool labels stay in the local trace. Cancelled WorkOrders report an error even when their last attempted stage succeeded.
 - **Langfuse observation types are chosen from the span kind (`src/superqode/factory/supertrace_export.py`).** Verification spans now map to the evaluator type.
 - **SuperTrace text uses "task" in place of "goal" (`apps/macos/Sources/SuperQode/FactorySuperTraceView.swift`, `apps/macos/Sources/SuperQode/SuperTraceRolloutView.swift`, `docs/cli-reference/factory-commands.md`).**
 
 ### Fixed
 
-- **CLI contract baseline for the `sq factory traces` commands (`tests/test_cli_contract.py`).** Rebaselined the command count and help digests so main CI passes again.
+- **SuperTrace command discovery.** Added the trace commands to terminal completion and updated the CLI command count and help digests.
 
 ## [2.37.4] - 2026-12-02
 

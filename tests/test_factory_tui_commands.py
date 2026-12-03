@@ -98,12 +98,15 @@ def test_onboarding_model_setup_and_benchmarks_use_shared_cli():
         "demo check --execute",
         "draft show",
         "evidence summary work-example",
+        "traces list",
+        "traces rollout inspect rollout-example",
     ):
         host.factory(command)
         assert host.passthrough[-1] == ["factory", *command.split()]
     host.factory("help")
     assert ":factory start" in host.shown[-1]
     assert ":factory models" in host.shown[-1]
+    assert ":factory traces --help" in host.shown[-1]
 
 
 def test_onboarding_commands_have_discoverable_completion_descriptions():
@@ -117,5 +120,8 @@ def test_onboarding_commands_have_discoverable_completion_descriptions():
         ":factory demo",
         ":factory draft show",
         ":factory evidence summary",
+        ":factory traces",
+        ":factory traces send",
+        ":factory traces rollout inspect",
     ):
         assert commands[command]

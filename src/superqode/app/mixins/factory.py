@@ -60,6 +60,7 @@ class FactoryMixin:
             (':factory trial "<goal>"', "queue one WorkOrder from the Factory; no agent runs"),
             (":factory run <work-order-id>", "run the queued WorkOrder with live agents"),
             (":factory evidence <work-order-id>", "checks and requirements by status"),
+            (":factory traces --help", "inspect SuperTrace runs, exports and rollout commands"),
             (":factory decide <work-order-id>", "SuperGauge verdict and release blockers"),
             (":factory session", "show current model/harness/route lineage"),
             (":factory init-policy [--routes-only]", "create .superqode/factory.yaml"),
