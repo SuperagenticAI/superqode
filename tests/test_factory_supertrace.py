@@ -23,6 +23,7 @@ from superqode.harness.events import HarnessEvent
 from superqode.workorders.models import WorkOrder, WorkTaskStatus
 
 CANARY = "PRIVATE_INPUT_CANARY"
+MODEL, PROVIDER, TOOL, HARNESS = "test-model-1", "test-provider", "read_file", "workbench"
 
 
 def record_run(root, *, retry=True):
@@ -39,15 +40,16 @@ def record_run(root, *, retry=True):
             HarnessEvent(kind, {"prompt": CANARY, "arguments": CANARY, **data}, run_id="run-first")
         )
 
-    event("run_start")
-    event("model_request", model=CANARY, request_id="model-1")
+    event("run_start", harness=HARNESS)
+    event("model_request", model=MODEL, provider=PROVIDER, request_id="model-1")
     event(
         "model_result",
-        model=CANARY,
+        model=MODEL,
+        provider=PROVIDER,
         request_id="model-1",
-        usage={"input_tokens": 4, "output_tokens": 2},
+        usage={"input_tokens": 4, "output_tokens": 2, "cost_usd": 0.25},
     )
-    event("tool_call", tool_name=CANARY, call_id="tool-1")
+    event("tool_call", tool_name=TOOL, call_id="tool-1")
     event("tool_result", call_id="tool-1", ok=False, output=CANARY)
     event("run_end", status="failed")
     store.fail_task(reference, task.task_id, worker_id="trace-worker", error=CANARY, retry=retry)
@@ -109,11 +111,11 @@ def test_otlp_retains_nesting_without_content(project):
     assert CANARY not in json.dumps(payload)
     spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
     groups = {span["spanId"]: span for span in spans}
-    model = next(span for span in spans if span["name"] == "factory.model")
+    model = next(span for span in spans if span["name"] == f"chat {MODEL}")
     harness = groups[model["parentSpanId"]]
     stage = groups[harness["parentSpanId"]]
-    assert groups[stage["parentSpanId"]]["name"] == "factory.execution"
-    tool = next(span for span in spans if span["name"] == "factory.tool")
+    assert groups[stage["parentSpanId"]]["name"] == "invoke_workflow superqode-factory"
+    tool = next(span for span in spans if span["name"] == f"execute_tool {TOOL}")
     assert tool["status"]["code"] == 2
     assert model["parentSpanId"] == tool["parentSpanId"]
     assert all(int(s["startTimeUnixNano"]) <= int(s["endTimeUnixNano"]) for s in spans)
@@ -154,6 +156,80 @@ def receiver():
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def _attrs(span):
+    return {item["key"]: next(iter(item["value"].values())) for item in span["attributes"]}
+
+
+def test_otlp_follows_genai_conventions_with_names_but_no_content(project):
+    run, _ = record_run(project)
+    payload = supertrace_otlp.project(project, run)
+    text = json.dumps(payload)
+    assert CANARY not in text
+    resource = {
+        a["key"]: a["value"]["stringValue"]
+        for a in payload["resourceSpans"][0]["resource"]["attributes"]
+    }
+    assert resource["service.name"] == "superqode-factory"
+    from superqode import __version__
+
+    assert resource["service.version"] == __version__
+    scope = payload["resourceSpans"][0]["scopeSpans"][0]["scope"]
+    assert scope == {"name": "superqode.supertrace", "version": __version__}
+    spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    by_name = {span["name"]: span for span in spans}
+
+    model = _attrs(by_name[f"chat {MODEL}"])
+    assert by_name[f"chat {MODEL}"]["kind"] == 3
+    assert model["gen_ai.operation.name"] == "chat"
+    assert model["gen_ai.provider.name"] == model["llm.provider"] == PROVIDER
+    assert model["gen_ai.request.model"] == model["llm.model_name"] == MODEL
+    assert model["gen_ai.usage.input_tokens"] == model["llm.token_count.prompt"] == "4"
+    assert model["gen_ai.usage.output_tokens"] == model["llm.token_count.completion"] == "2"
+    assert model["llm.token_count.total"] == "6"
+    assert model["llm.cost.total"] == 0.25
+    assert model["openinference.span.kind"] == "LLM"
+
+    tool_span = by_name[f"execute_tool {TOOL}"]
+    tool = _attrs(tool_span)
+    assert tool_span["kind"] == 1
+    assert tool["gen_ai.operation.name"] == "execute_tool"
+    assert tool["gen_ai.tool.name"] == tool["tool.name"] == TOOL
+    assert tool["error.type"] and tool_span["status"]["code"] == 2
+
+    agent_span = by_name[f"invoke_agent {HARNESS}"]
+    agent = _attrs(agent_span)
+    assert agent_span["kind"] == 3
+    assert agent["gen_ai.operation.name"] == "invoke_agent"
+    assert agent["gen_ai.agent.name"] == HARNESS
+
+    root_span = by_name["invoke_workflow superqode-factory"]
+    root = _attrs(root_span)
+    assert root["gen_ai.operation.name"] == "invoke_workflow"
+    assert root_span["status"]["code"] == 2 and root["error.type"] == "stage_failed"
+    stage = next(span for span in spans if span["name"] == "factory.stage_attempt")
+    assert _attrs(stage)["error.type"] == "task.retry_scheduled"
+
+    sessions = {_attrs(span)["gen_ai.conversation.id"] for span in spans}
+    assert len(sessions) == 1 and sessions == {_attrs(span)["session.id"] for span in spans}
+    assert all(
+        {"prompt", "arguments", "output", "gen_ai.input.messages", "input.value"}.isdisjoint(
+            _attrs(s)
+        )
+        for s in spans
+    )
+
+
+def test_langfuse_types_follow_span_kind_not_span_names(project):
+    run, _ = record_run(project)
+    _, body = supertrace_export._prepare(project, run, "langfuse", "", "")
+    spans = json.loads(body)["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    kinds = {span["name"]: _attrs(span)["langfuse.observation.type"] for span in spans}
+    assert kinds[f"chat {MODEL}"] == "generation"
+    assert kinds[f"execute_tool {TOOL}"] == "tool"
+    assert kinds[f"invoke_agent {HARNESS}"] == "agent"
+    assert kinds["invoke_workflow superqode-factory"] == "chain"
 
 
 def test_outbox_retries_conservatively_and_recovers_across_calls(project, receiver):

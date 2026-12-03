@@ -87,15 +87,23 @@ def _prepare(root, reference, destination, endpoint, routing):
     spans = resource["scopeSpans"][0]["spans"]
     if destination == "langfuse":
         types = {
-            "factory.execution": "chain",
-            "factory.stage_attempt": "agent",
-            "factory.harness": "agent",
-            "factory.model": "generation",
-            "factory.tool": "tool",
+            "CHAIN": "chain",
+            "AGENT": "agent",
+            "LLM": "generation",
+            "TOOL": "tool",
+            "EVALUATOR": "evaluator",
         }
         for span in spans:
+            kind = next(
+                (
+                    next(iter(item["value"].values()))
+                    for item in span["attributes"]
+                    if item["key"] == "openinference.span.kind"
+                ),
+                "",
+            )
             span["attributes"].append(
-                _attribute("langfuse.observation.type", types.get(span["name"], "event"))
+                _attribute("langfuse.observation.type", types.get(kind, "event"))
             )
     span_count = len(spans)
     if not span_count:

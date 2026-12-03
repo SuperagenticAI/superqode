@@ -78,7 +78,7 @@ def observation(event):
         return None
     if phase == "harness.finished" and data.get("status") == "completed" and "backend" not in data:
         return None
-    for key in ("provider", "runtime", "model", "status"):
+    for key in ("provider", "runtime", "harness", "model", "status"):
         value = _label(data.get(key))
         if value:
             result[key] = value

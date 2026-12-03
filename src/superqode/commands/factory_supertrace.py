@@ -190,15 +190,18 @@ def inspect_rollout(project, identity):
 @rollout.command("queue")
 @project_option
 @click.argument("identity")
-@click.option("--goal", required=True)
+@click.option("--task", "task_text", help="Task for the new WorkOrder")
+@click.option("--goal", "legacy_task", hidden=True, help="Alias for --task")
 @click.option("--request-id", required=True)
 @click.option("--cohort", required=True, type=click.Choice(["baseline", "candidate"]))
 @click.option("--confirm", "confirmed", is_flag=True)
 @output
-def queue_rollout(project, identity, **options):
+def queue_rollout(project, identity, task_text, legacy_task, **options):
     from superqode.factory.supertrace_rollout import admit
 
-    return admit(project, identity, **options)
+    if bool(task_text) == bool(legacy_task):
+        raise click.UsageError("Pass the task text with --task")
+    return admit(project, identity, goal=task_text or legacy_task, **options)
 
 
 @rollout.command("rollback")

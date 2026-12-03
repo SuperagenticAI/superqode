@@ -54,7 +54,7 @@ struct SuperTraceRolloutView: View {
             Text("Candidate").tag("candidate")
             Text("Baseline").tag("baseline")
           }.pickerStyle(.segmented)
-          TextField("WorkOrder goal", text: $goal).textFieldStyle(.roundedBorder)
+          TextField("WorkOrder task", text: $goal).textFieldStyle(.roundedBorder)
           Button("Queue WorkOrder…") { confirming = "admit" }.disabled(!canQueue)
         }
         if state != "rolled_back" {

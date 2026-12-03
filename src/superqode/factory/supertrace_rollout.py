@@ -198,7 +198,7 @@ def admit(root, identity, *, goal, request_id, cohort, confirmed):
     if not isinstance(request_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{8,80}", request_id):
         raise ValueError("Choose a stable rollout request identity")
     if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 4000:
-        raise ValueError("Enter a WorkOrder goal")
+        raise ValueError("Enter a WorkOrder task")
     root = Path(root).resolve()
     request_id = identity + "-" + request_id
     with ownership(root):
@@ -207,10 +207,10 @@ def admit(root, identity, *, goal, request_id, cohort, confirmed):
         store = factory_store(root)
         if request_id in requests:
             if requests[request_id] != {"cohort": cohort, "goal_digest": digest(goal.strip())}:
-                raise ValueError("This rollout request already binds another goal or cohort")
+                raise ValueError("This rollout request already binds another task or cohort")
             if old := store.find_submission(request_id):
                 if old.goal != goal.strip():
-                    raise ValueError("This rollout request already binds another goal")
+                    raise ValueError("This rollout request already binds another task")
                 return {"run": old.work_order_id, "cohort": cohort, "status": old.status.value}
         state = _state(root, rollout, requests)
         if cohort == "candidate" and state["state"] == "rolled_back":

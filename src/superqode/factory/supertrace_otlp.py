@@ -4,6 +4,8 @@ from collections import defaultdict
 import json
 import re
 
+from superqode import __version__
+
 from .runtime import factory_store
 from .supertrace import RECEIPTS, _identity, _number, _order
 
@@ -29,14 +31,17 @@ def _attribute(key, value):
     return {"key": key, "value": value}
 
 
-def _span(trace_id, key, name, start, end, *, parent="", status=None, attrs=None):
+INTERNAL, CLIENT = 1, 3
+
+
+def _span(trace_id, key, name, start, end, *, parent="", status=None, attrs=None, kind=INTERNAL):
     if _number(start) is None or _number(end) is None or end < start:
         return None
     value = {
         "traceId": trace_id,
         "spanId": _identity(trace_id, key, length=16),
         "name": name,
-        "kind": 1,  # INTERNAL
+        "kind": kind,
         "startTimeUnixNano": str(round(start * 1_000_000_000)),
         "endTimeUnixNano": str(round(end * 1_000_000_000)),
         "attributes": [_attribute(k, v) for k, v in (attrs or {}).items()],
@@ -45,6 +50,8 @@ def _span(trace_id, key, name, start, end, *, parent="", status=None, attrs=None
         value["parentSpanId"] = parent
     if status is not None:
         value["status"] = {"code": 1 if status else 2}
+        if not status and not any(a["key"] == "error.type" for a in value["attributes"]):
+            value["attributes"].append(_attribute("error.type", "_OTHER"))
     return value
 
 
@@ -66,40 +73,78 @@ def _observation_spans(trace_id, parent, events):
                 None,
             )
             own_parent = owning or parent
-        # Protocol identifiers are useful locally. Keep user-controlled labels out of exports.
-        attrs = {
-            "openinference.span.kind": {"harness": "AGENT", "model": "LLM", "tool": "TOOL"}[kind]
-        }
-        if kind == "model":
-            attrs["gen_ai.operation.name"] = "chat"
-        for label, keys in (
-            ("input", ("input_tokens", "prompt_tokens", "tokens_in")),
-            ("output", ("output_tokens", "completion_tokens", "tokens_out")),
-        ):
-            count = next(
-                (
-                    last[key]
-                    for key in keys
-                    if type(last.get(key)) is int and _number(last[key]) is not None
-                ),
-                None,
-            )
-            if count is not None:
-                attrs[f"gen_ai.usage.{label}_tokens"] = count
+
+        # Names and token counts are metadata. Prompts, arguments and output never
+        # reach this projection because the observation allowlist drops them.
+        def label(key):
+            return last.get(key) or first.get(key)
+
+        model, provider = label("model"), label("provider")
         status = last.get("ok")
         if last.get("status") in {"failed", "error", "cancelled", "timeout"}:
             status = False
         elif last.get("status") == "succeeded":
             status = True
+        attrs = {
+            "openinference.span.kind": {"harness": "AGENT", "model": "LLM", "tool": "TOOL"}[kind]
+        }
+        span_kind, name = INTERNAL, f"factory.{kind}"
+        if kind == "harness":
+            agent = label("harness") or label("runtime") or "superqode"
+            span_kind, name = CLIENT, f"invoke_agent {agent}"
+            attrs |= {"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": agent}
+            attrs["agent.name"] = agent
+        elif kind == "tool":
+            tool = label("tool")
+            name = f"execute_tool {tool}" if tool else "execute_tool"
+            attrs["gen_ai.operation.name"] = "execute_tool"
+            if tool:
+                attrs |= {"gen_ai.tool.name": tool, "tool.name": tool}
+        else:
+            span_kind, name = CLIENT, f"chat {model}" if model else "chat"
+            attrs["gen_ai.operation.name"] = "chat"
+            if model:
+                attrs |= {"gen_ai.request.model": model, "llm.model_name": model}
+            counts = {}
+            for token_label, keys in (
+                ("input", ("input_tokens", "prompt_tokens", "tokens_in")),
+                ("output", ("output_tokens", "completion_tokens", "tokens_out")),
+            ):
+                counts[token_label] = next(
+                    (
+                        last[key]
+                        for key in keys
+                        if type(last.get(key)) is int and _number(last[key]) is not None
+                    ),
+                    None,
+                )
+            if counts["input"] is not None:
+                attrs["gen_ai.usage.input_tokens"] = counts["input"]
+                attrs["llm.token_count.prompt"] = counts["input"]
+            if counts["output"] is not None:
+                attrs["gen_ai.usage.output_tokens"] = counts["output"]
+                attrs["llm.token_count.completion"] = counts["output"]
+            if None not in counts.values():
+                attrs["llm.token_count.total"] = counts["input"] + counts["output"]
+            cost = last.get("cost_usd")
+            if type(cost) in {int, float} and _number(cost) is not None:
+                attrs["llm.cost.total"] = float(cost)
+        if provider and kind != "tool":
+            attrs["gen_ai.provider.name"] = provider
+            if kind == "model":
+                attrs["llm.provider"] = provider
+        if status is False:
+            attrs["error.type"] = last.get("status") or "error"
         span = _span(
             trace_id,
             begin.event_id,
-            f"factory.{kind}",
+            name,
             first["timestamp"],
             last["timestamp"],
             parent=own_parent,
             status=status if type(status) is bool else None,
             attrs=attrs,
+            kind=span_kind,
         )
         if span:
             spans.append(span)
@@ -134,15 +179,21 @@ def project(root, reference):
     if attempts and finished:
         start = min(attempt.start.created_at for attempt in attempts)
         finish = max(attempt.end.created_at for attempt in attempts)
+        # The run succeeds when the final attempt of every stage succeeded.
+        final = {attempt.start.task_id: attempt for attempt in attempts}
+        succeeded = all(OUTCOMES[attempt.end.type] for attempt in final.values())
         execution = _span(
             trace_id,
             "execution",
-            "factory.execution",
+            "invoke_workflow superqode-factory",
             start,
             finish,
+            status=succeeded,
             attrs={
                 "superqode.work_order.id": order_key,
                 "openinference.span.kind": "CHAIN",
+                "gen_ai.operation.name": "invoke_workflow",
+                **({} if succeeded else {"error.type": "stage_failed"}),
             },
         )
         if execution:
@@ -165,6 +216,7 @@ def project(root, reference):
                 "superqode.attempt": attempt,
                 "superqode.stage.key": _identity(trace_id, first.task_id, length=16),
                 "openinference.span.kind": "AGENT",
+                **({} if OUTCOMES[last.type] else {"error.type": last.type}),
             },
         )
         if span:
@@ -184,7 +236,10 @@ def project(root, reference):
                 verification.created_at,
                 event.created_at,
                 status=event.data.get("passed"),
-                attrs={"openinference.span.kind": "EVALUATOR"},
+                attrs={
+                    "openinference.span.kind": "EVALUATOR",
+                    **({} if event.data.get("passed") else {"error.type": "verification_failed"}),
+                },
             )
             if span:
                 if has_root:
@@ -209,8 +264,19 @@ def project(root, reference):
             if has_root:
                 linked["links"] = [{"traceId": trace_id, "spanId": workflow}]
             spans.append(linked)
-    resource = {"attributes": [_attribute("service.name", "superqode-factory")]}
-    scope = {"name": "superqode.supertrace", "version": "1"}
+    # One WorkOrder is one conversation. Both spellings let each destination group runs.
+    for span in spans:
+        span["attributes"] += [
+            _attribute("gen_ai.conversation.id", order_key),
+            _attribute("session.id", order_key),
+        ]
+    resource = {
+        "attributes": [
+            _attribute("service.name", "superqode-factory"),
+            _attribute("service.version", __version__),
+        ]
+    }
+    scope = {"name": "superqode.supertrace", "version": __version__}
     return {
         "resourceSpans": [{"resource": resource, "scopeSpans": [{"scope": scope, "spans": spans}]}]
     }

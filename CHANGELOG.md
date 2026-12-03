@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **SuperTrace observability guide (`docs/advanced/supertrace.md`).** Documents what SuperTrace records, what an export contains, the opt-in preview, queue and send steps, the supported destinations and how to pass credentials through environment variables.
+- **`--task` option on `sq factory traces rollout queue` (`src/superqode/commands/factory_supertrace.py`).** Names the task for the queued WorkOrder. `--goal` remains as a hidden alias.
+- **Destination mark notice (`apps/macos/resources/SUPERTRACE-LOGOS-NOTICE.txt`).** States that destination names and logos belong to their owners, implies no affiliation, and is bundled into the macOS app.
+
+### Changed
+
+- **SuperTrace OTLP spans follow the OpenTelemetry GenAI conventions (`src/superqode/factory/supertrace_otlp.py`).** Model spans are `CLIENT` spans named `chat {model}` with provider, model, token usage and cost. Tool spans are `execute_tool {tool}`, harness spans are `invoke_agent {harness}` and the run span is `invoke_workflow`. Spans carry `error.type` on failure, a run status, the conversation and session ID, `service.version` and a real scope version. OpenInference `llm.*` attributes are added for model spans. Names and counts are metadata, and prompts, arguments and output are still never exported.
+- **Langfuse observation types are chosen from the span kind (`src/superqode/factory/supertrace_export.py`).** Verification spans now map to the evaluator type.
+- **SuperTrace text uses "task" in place of "goal" (`apps/macos/Sources/SuperQode/FactorySuperTraceView.swift`, `apps/macos/Sources/SuperQode/SuperTraceRolloutView.swift`, `docs/cli-reference/factory-commands.md`).**
+
+### Fixed
+
+- **CLI contract baseline for the `sq factory traces` commands (`tests/test_cli_contract.py`).** Rebaselined the command count and help digests so main CI passes again.
+
 ## [2.37.4] - 2026-12-02
 
 ### Fixed
