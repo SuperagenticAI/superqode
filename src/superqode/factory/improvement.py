@@ -1232,6 +1232,49 @@ async def _compare(root, identity, token, expected=""):
     }
 
 
+def comparison_history(root, identity, *, plan=None):
+    """Read the committed comparison evidence for display without granting adoption."""
+    if plan is None:
+        root = Path(root).resolve()
+        plan = json.loads(_read(project_path(root, f"{PREFIX}/{identity}/plan.json"), 250_000))
+        pinned = plan.get("digest")
+        if (
+            plan.get("id") != identity
+            or plan.get("repository") != str(root)
+            or digest(canonical({k: v for k, v in plan.items() if k != "digest"})) != pinned
+        ):
+            raise ValueError("Experiment plan changed")
+    directory = folder(root, identity)
+    path = directory / "comparison" / "receipt.json"
+    if not path.is_file():
+        return {}
+    raw = _read(path)
+    receipt = json.loads(raw)
+    token = receipt.get("candidate")
+    if (
+        receipt.get("plan_digest") != plan["digest"]
+        or receipt.get("tasks_digest") != plan["tasks_digest"]
+        or not token
+        or _read(directory / "comparison.claim", 256) != token
+    ):
+        raise ValueError("Comparison receipt does not match the pinned experiment")
+    gate = receipt.get("gate") or {}
+    return {
+        "plan": identity,
+        "candidate": token,
+        "receipt_digest": digest(raw),
+        "baseline_score": gate.get("baseline_score"),
+        "candidate_score": gate.get("candidate_score"),
+        "recorded_eligible": gate.get("accepted") is True,
+        "eligible": False,
+        "issues": gate.get("issues", []),
+        "scope": receipt.get("scope"),
+        "case_replay": receipt.get("case_replay"),
+        "history_only": True,
+        "source_case": plan.get("source_case"),
+    }
+
+
 def evidence(root, identity, token, expected):
     plan, _ = load(root, identity, fresh=True)
     candidate, text = get_candidate(root, plan, token)

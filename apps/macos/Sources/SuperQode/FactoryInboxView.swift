@@ -193,12 +193,14 @@ struct FactoryInboxView: View {
             .padding(.vertical, 2)
             .background(Color.primary.opacity(0.06), in: Capsule())
         }
-        Text(deliveryModeLabel(deliveryMode))
-          .font(.system(size: 10, weight: .medium))
-          .foregroundStyle(.secondary)
-          .padding(.horizontal, 7)
-          .padding(.vertical, 2)
-          .background(Color.primary.opacity(0.05), in: Capsule())
+        if bucket != "learn_proposals" {
+          Text(deliveryModeLabel(deliveryMode))
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Color.primary.opacity(0.05), in: Capsule())
+        }
         Spacer()
         if !woID.isEmpty {
           Text(woID)
@@ -223,6 +225,7 @@ struct FactoryInboxView: View {
         if !woID.isEmpty {
           Button("Inspect trace") {
             library.traceFocus = string(item, "task_id")
+            library.traceReceipt = string(item, "receipt_id")
             library.traceRun = woID
             library.navigation.select("SuperTrace")
           }
@@ -248,9 +251,19 @@ struct FactoryInboxView: View {
         }
         if bucket == "learn_proposals" {
           Button {
-            library.navigation.select("Improve")
+            let ticket = library.navigation.ticket()
+            let plan = string(item, "proposal_id")
+            if plan.hasPrefix("learn_") {
+              library.navigation.select("Improve")
+              return
+            }
+            Task {
+              await library.openImprovement(engine: app.engine, id: plan)
+              guard library.navigation.isCurrent(ticket), string(library.improvementPlan, "id") == plan else { return }
+              library.navigation.select("ImproveEvidence")
+            }
           } label: {
-            Label("Review in Improve", systemImage: "sparkles")
+            Label(string(item, "proposal_id").hasPrefix("learn_") ? "Review in Improve" : "Review comparison", systemImage: "sparkles")
           }
           .buttonStyle(.borderedProminent)
         }

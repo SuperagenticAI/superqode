@@ -100,4 +100,24 @@ with Monty() as pool, pool.checkout() as session:
     if session.feed_run("20 + 22") != 42:
         raise SystemExit("The bundled Monty worker did not execute the smoke check.")
 PY
+# Check the compiled app catalog and the exact engine payload shipped with it.
+CATALOG="$DEST/Contents/Resources/Assets.car"
+xcrun assetutil --info "$CATALOG" | PYTHONPATH="$DEST/Contents/Resources/runtime/backend" "$RUNTIME_PYTHON" -c '
+import json
+import sys
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+from superqode.desktop_service.factory_supertrace import handle
+
+presets = handle(None, "factory.supertrace.presets", {})["destinations"]
+expected = {"otlp", "langsmith", "langfuse", "phoenix", "logfire", "mlflow"}
+configured = {row["id"] for row in presets}
+if configured != expected:
+    raise SystemExit("SuperTrace destination presets are incomplete.")
+assets = {item.get("Name") for item in json.load(sys.stdin)}
+missing = {"SuperTrace-" + name for name in expected - {"otlp"}} - assets
+if missing:
+    raise SystemExit("Missing SuperTrace assets: " + ", ".join(sorted(missing)))
+assert ExportTraceServiceRequest().SerializeToString() == b"", "OTLP protobuf is unavailable."
+print("Verified SuperTrace presets, logos and the bundled OTLP runtime.")
+'
 echo "$DEST"

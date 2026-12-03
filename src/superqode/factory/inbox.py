@@ -12,7 +12,7 @@ from superqode.workorders.models import COMPLETED_TASK_STATUSES, WorkOrderStatus
 from .delivery import delivery_policy
 from .merge_risk import assess_merge_risk
 from .release import gauge_evidence
-from .runtime import _pinned_plan, factory_store, is_factory_order
+from .runtime import _pinned_plan, factory_store
 from .visual_proof import collect_visual_proof
 
 BUCKET_ORDER = ("needs_answer", "needs_gate", "needs_release", "learn_proposals")
@@ -32,20 +32,14 @@ def collect_inbox(root: str | Path = ".", *, limit: int = 50) -> dict[str, Any]:
     now = time.time()
     buckets: dict[str, list[dict[str, Any]]] = {name: [] for name in BUCKET_ORDER}
     db_path = root_path / ".superqode" / "workorders" / "store.sqlite3"
-    if not db_path.is_file():
-        return {
-            "project": str(root_path),
-            "total": 0,
-            "counts": {name: 0 for name in BUCKET_ORDER},
-            "buckets": buckets,
-            "items": [],
-        }
-
-    store = factory_store(root_path, read_only=True)
-    orders = [o for o in store.list(limit=limit) if is_factory_order(o)]
+    orders = (
+        factory_store(root_path, read_only=True).list(limit=limit, factory_only=True)
+        if db_path.is_file()
+        else []
+    )
 
     for order in orders:
-        if order.status in {WorkOrderStatus.CANCELLED, WorkOrderStatus.MERGED}:
+        if order.status in {WorkOrderStatus.CANCELLED, WorkOrderStatus.ROLLED_BACK}:
             continue
         age_seconds = max(0, int(now - float(order.updated_at or order.created_at or now)))
         plan = None
@@ -73,6 +67,7 @@ def collect_inbox(root: str | Path = ".", *, limit: int = 50) -> dict[str, Any]:
                         "id": f"monitor:{order.work_order_id}",
                         "bucket": "needs_answer",
                         "work_order_id": order.work_order_id,
+                        "receipt_id": mon_art.artifact_id,
                         "title": "Post-ship Monitor regression detected",
                         "goal": order.goal,
                         "detail": str(mon_art.metadata.get("error") or "Post-ship check failed"),
@@ -81,6 +76,8 @@ def collect_inbox(root: str | Path = ".", *, limit: int = 50) -> dict[str, Any]:
                         "actions": ["revert_delivery", "inspect"],
                     }
                 )
+            continue
+        if order.status == WorkOrderStatus.MERGED:
             continue
 
         # 1. Human gate items
@@ -181,6 +178,7 @@ def collect_inbox(root: str | Path = ".", *, limit: int = 50) -> dict[str, Any]:
                     "id": f"release:{order.work_order_id}",
                     "bucket": "needs_release",
                     "work_order_id": order.work_order_id,
+                    "receipt_id": verification_id,
                     "title": title,
                     "goal": order.goal,
                     "detail": "; ".join(reasons) if reasons else f"{len(files)} file(s) changed",
@@ -195,30 +193,79 @@ def collect_inbox(root: str | Path = ".", *, limit: int = 50) -> dict[str, Any]:
                 }
             )
 
-    # 4. Learn proposals (guarded improvement proposals ready for adoption)
-    imp_dir = root_path / ".superqode" / "factory-improvements"
-    if imp_dir.is_dir():
-        for plan_file in sorted(imp_dir.glob("*/plan.json")):
-            try:
-                data = json.loads(plan_file.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
-            if data.get("status") in {"compared", "candidate_ready", "proposed"}:
-                buckets["learn_proposals"].append(
-                    {
-                        "id": f"learn:{plan_file.parent.name}",
-                        "bucket": "learn_proposals",
-                        "proposal_id": plan_file.parent.name,
-                        "title": f"Learn proposal: {data.get('target', 'workflow')}",
-                        "goal": data.get("summary")
-                        or data.get("objective")
-                        or "Guarded improvement proposal",
-                        "detail": f"Status: {data.get('status')}",
-                        "delivery_mode": "pull_request",
-                        "age_seconds": 0,
-                        "actions": ["review_proposal", "adopt_proposal"],
-                    }
+    # Comparisons commit a receipt; the immutable plan has no mutable status.
+    from .improvement import _read, comparison_history
+    from .definition import project_path
+
+    imp_dir = project_path(root_path, ".superqode/factory-improvements")
+    folders = [*imp_dir.glob("improve_*"), *imp_dir.glob("learn_*")]
+    for folder in sorted(folders, key=lambda path: path.stat().st_mtime, reverse=True)[:limit]:
+        try:
+            if folder.name.startswith("learn_"):
+                proposal = json.loads(
+                    _read(
+                        project_path(
+                            root_path, (folder / "plan.json").relative_to(root_path).as_posix()
+                        ),
+                        250_000,
+                    )
                 )
+                if (
+                    proposal.get("format") == "superqode.factory-learn-proposal/1"
+                    and proposal.get("status") == "proposed"
+                ):
+                    source = next(iter(proposal.get("evidence_runs") or []), {})
+                    buckets["learn_proposals"].append(
+                        {
+                            "id": "learn:" + folder.name,
+                            "bucket": "learn_proposals",
+                            "proposal_id": folder.name,
+                            "work_order_id": source.get("work_order_id", ""),
+                            "title": "Learn proposal · " + str(proposal.get("target", "workflow")),
+                            "goal": proposal.get("summary", ""),
+                            "detail": "Review suggested improvements",
+                            "delivery_mode": "",
+                            "age_seconds": 0,
+                            "actions": ["review_proposal"],
+                        }
+                    )
+                continue
+            comparison = comparison_history(root_path, folder.name)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if not comparison:
+            continue
+        source = comparison.get("source_case") or {}
+        run = source.get("run", "")
+        stage = ""
+        if run:
+            try:
+                from .supertrace_learning import load
+
+                case = load(root_path, source["id"], source["digest"])
+                stage = case["source"]["task"]
+            except (OSError, ValueError, KeyError, TypeError):
+                run = ""
+        title = (
+            "Review eligible comparison"
+            if comparison["recorded_eligible"]
+            else "Review held comparison"
+        )
+        buckets["learn_proposals"].append(
+            {
+                "id": f"learn:{folder.name}",
+                "bucket": "learn_proposals",
+                "proposal_id": folder.name,
+                "work_order_id": run,
+                "task_id": stage,
+                "title": title,
+                "goal": comparison["scope"] or "",
+                "detail": " · ".join(str(issue) for issue in comparison["issues"][:2]),
+                "delivery_mode": "",
+                "age_seconds": 0,
+                "actions": ["review_proposal"],
+            }
+        )
 
     flat_items = [item for name in BUCKET_ORDER for item in buckets[name]]
     return {

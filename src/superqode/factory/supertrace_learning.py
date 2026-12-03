@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import re
+import time
 
 from .definition import project_path
 from .runtime import _pinned_plan, factory_store
@@ -16,7 +17,7 @@ OPTIMIZABLE = {"application_defect", "model_protocol"}
 CATEGORIES = OPTIMIZABLE | {"authentication", "infrastructure", "policy", "evaluator"}
 
 
-def _source(root, reference, task_id, kind):
+def _source(root, reference, task_id, kind, event_id):
     store = factory_store(root, read_only=True)
     order = _order(store, reference, root)
     plan = _pinned_plan(order)
@@ -33,7 +34,9 @@ def _source(root, reference, task_id, kind):
         (
             item
             for item in reversed(store.events(order.work_order_id))
-            if item.task_id == task_id and item.type in eligible
+            if item.task_id == task_id
+            and item.type in eligible
+            and (not event_id or item.event_id == event_id)
         ),
         None,
     )
@@ -42,7 +45,7 @@ def _source(root, reference, task_id, kind):
     return order, plan, stage, binding, event
 
 
-def draft(root, reference, *, task_id, kind, expected, category=""):
+def draft(root, reference, *, task_id, kind, expected, category="", event_id=""):
     if kind not in KINDS:
         raise ValueError("Choose a regression or benchmark case")
     if not isinstance(expected, str) or not 1 <= len(expected.strip()) <= 2000:
@@ -50,7 +53,7 @@ def draft(root, reference, *, task_id, kind, expected, category=""):
     if kind == "regression" and category not in CATEGORIES:
         raise ValueError("Classify the observed failure before saving a regression case")
     category = category if kind == "regression" else "benchmark"
-    order, plan, stage, binding, event = _source(root, reference, task_id, kind)
+    order, plan, stage, binding, event = _source(root, reference, task_id, kind, event_id)
     candidate = next(
         (item for item in reversed(order.artifacts) if item.kind == "integration_candidate"), None
     )
@@ -108,6 +111,30 @@ def draft(root, reference, *, task_id, kind, expected, category=""):
     return {**value, "path": path.relative_to(Path(root).resolve()).as_posix()}
 
 
+def _withdrawal_path(root, identity):
+    return project_path(
+        Path(root).resolve(), f".superqode/supertrace/case-withdrawals/{identity}.json"
+    )
+
+
+def withdraw(root, identity, *, expected_digest, reason, confirmed):
+    if confirmed is not True or not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 1000:
+        raise ValueError("Confirm withdrawal and record the reason")
+    if not expected_digest:
+        raise ValueError("Supply the digest of the reviewed case")
+    from .improvement import _write
+    from .operations import ownership
+
+    with ownership(root):
+        case = load(root, identity, expected_digest)
+        if not case.get("withdrawn"):
+            _write(
+                _withdrawal_path(root, identity),
+                canonical({"digest": expected_digest, "reason": reason.strip(), "at": time.time()}),
+            )
+    return load(root, identity, expected_digest)
+
+
 def load(root, identity, expected_digest=""):
     if not isinstance(identity, str) or not re.fullmatch(r"case_[0-9a-f]{24}", identity):
         raise ValueError("Choose a valid SuperTrace learning case")
@@ -123,6 +150,12 @@ def load(root, identity, expected_digest=""):
         or (expected_digest and expected_digest != token)
     ):
         raise ValueError("The SuperTrace learning case changed after review")
+    marker = _withdrawal_path(root, identity)
+    if marker.is_file():
+        withdrawal = json.loads(_read(marker, 4096))
+        if withdrawal.get("digest") != token:
+            raise ValueError("The withdrawal no longer matches the saved case")
+        value.update(withdrawn=True, withdrawal_reason=withdrawal.get("reason", ""))
     return {**value, "digest": token, "path": path.relative_to(root).as_posix()}
 
 
@@ -137,8 +170,8 @@ def list_cases(root, reference):
     ]:
         row = load(root, entry.stem)
         source_run = row["source"]["run"]
-        if family := row.get("family"):
-            family_runs.setdefault(family, set()).add(source_run)
+        if row.get("family") and not row.get("withdrawn"):
+            family_runs.setdefault(row["family"], set()).add(source_run)
         if source_run == run.work_order_id:
             rows.append(row)
     for row in rows:
@@ -164,6 +197,8 @@ def list_cases(root, reference):
 
 def review(root, *, identity, expected_digest, suite, case_task):
     value = load(root, identity, expected_digest)
+    if value.get("withdrawn"):
+        raise ValueError("The reviewed SuperTrace case was withdrawn")
     if not value.get("optimizable", value["kind"] == "benchmark"):
         raise ValueError(
             "Only reviewed application defects and model protocol failures can tune this Factory"
@@ -199,9 +234,10 @@ def require_sealed(root, source_case, suite, *, claim=""):
     """Keep overlapping held-out examples sealed across plans for one case family."""
     from contextlib import closing
     import sqlite3
-    import time
 
     case = load(root, source_case["id"], source_case["digest"])
+    if case.get("withdrawn"):
+        raise ValueError("The reviewed SuperTrace case was withdrawn")
     family = case.get("family") or case["id"]
     keys = {
         digest(canonical({k: v for k, v in row.items() if k not in {"id", "split"}}))

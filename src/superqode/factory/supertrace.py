@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import re
 import sqlite3
+import time
 
 from .evidence import _usage
 from .runtime import factory_store, is_factory_order
@@ -151,14 +152,30 @@ def _order(store, reference, root):
     return order
 
 
-def runs(root, *, limit=40, offset=0, status=None):
+def runs(root, *, limit=40, offset=0, status=None, search="", revision="", hours=0):
     if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
         raise ValueError("Choose a page of 1 to 100 runs")
+    if not isinstance(search, str) or len(search) > 200 or not isinstance(revision, str):
+        raise ValueError("Enter a valid WorkOrder search or Factory revision")
+    if type(hours) is not int or hours not in {0, 24, 168, 720}:
+        raise ValueError("Choose the last day, week, month or all activity")
+    revision = revision.strip().lower().removeprefix("sha256:")
+    if revision and not re.fullmatch(r"[0-9a-f]{1,64}", revision):
+        raise ValueError("Enter a Factory revision digest prefix")
     store = factory_store(root, read_only=True)
     if not store.path.is_file():
         return {"items": [], "next_offset": None}
+    waiting = status == "waiting_for_human"
     rows = store.list(
-        status=status, limit=limit + 1, offset=offset, factory_only=True, include_artifacts=False
+        status=None if waiting else status,
+        limit=limit + 1,
+        offset=offset,
+        factory_only=True,
+        include_artifacts=False,
+        search=search.strip(),
+        factory_revision=("sha256:" + revision) if revision else "",
+        task_status="waiting_for_human" if waiting else "",
+        updated_since=time.time() - hours * 3600 if hours else None,
     )
     return {
         "items": [_summary(order, include_usage=False) for order in rows[:limit]],
@@ -176,7 +193,12 @@ def _summary(order, *, include_usage=True):
         "revision": (order.metadata.get("factory") or {}).get("snapshot_digest"),
         "rollout": order.metadata.get("supertrace_rollout"),
         "attention": [
-            {"task": task.task_id, "role": task.role.value, "status": task.status.value}
+            {
+                "task": task.task_id,
+                "role": task.role.value,
+                "status": task.status.value,
+                "reason": task.error[:600] if include_usage else "",
+            }
             for task in order.tasks
             if task.status.value in {"waiting_for_human", "blocked", "failed"}
         ],
@@ -232,6 +254,70 @@ def inspect(root, reference, *, after=0, limit=250):
         "cursor": page[-1].sequence if page else after,
         "has_more": len(events) > limit,
     }
+
+
+def _window(start, end):
+    return (
+        end - start
+        if _number(start) is not None and _number(end) is not None and end >= start
+        else None
+    )
+
+
+def stage_activity(root, reference, task_id):
+    """Read bounded per-attempt intervals, including open and older attempts."""
+    from .supertrace_activity import MAX_EVENTS, OUTCOMES, attempt_activity, observation_activity
+
+    store = factory_store(root, read_only=True)
+    order = _order(store, reference, root)
+    if not any(task.task_id == task_id for task in order.tasks):
+        raise ValueError("Choose a stage from the selected Factory WorkOrder")
+    events = store.events(order.work_order_id, task_id=task_id, limit=MAX_EVENTS + 1)
+    truncated = len(events) > MAX_EVENTS
+    attempts, recorded = attempt_activity(events[-MAX_EVENTS:])
+    rows = []
+    for attempt in attempts:
+        start, end = attempt.start, attempt.end
+        intervals, unmatched = observation_activity(recorded[(task_id, attempt.number)])
+        activities = []
+        for kind, begin, finish in intervals[-300:]:
+            data = begin.data
+            terminal = finish.data if finish else {}
+            status = terminal.get("status")
+            if status is None and "ok" in terminal:
+                status = "succeeded" if terminal["ok"] else "failed"
+            if status is None:
+                status = "recorded" if finish else "open"
+            activities.append(
+                {
+                    "id": begin.event_id,
+                    "kind": kind,
+                    "run": data["run"],
+                    "name": data.get("tool") or data.get("model") or data.get("runtime"),
+                    "start_offset": _window(start.created_at, data.get("timestamp")),
+                    "duration": _window(data.get("timestamp"), terminal.get("timestamp")),
+                    "status": status,
+                }
+            )
+        rows.append(
+            {
+                "id": start.event_id,
+                "attempt": attempt.number,
+                "start": start.created_at,
+                "duration": _window(start.created_at, end.created_at if end else None),
+                "worker": start.actor,
+                "status": end.type if end else "task.running",
+                "ok": OUTCOMES[end.type] if end else None,
+                "end_event": end.event_id if end else None,
+                "reused_from": attempt.reused.data.get("source_attempt")
+                if attempt.reused
+                else None,
+                "activities": activities,
+                "unmatched_ends": unmatched,
+                "earlier_activities": max(0, len(intervals) - len(activities)),
+            }
+        )
+    return {"task": task_id, "attempts": rows[-20:], "truncated": truncated or len(rows) > 20}
 
 
 def _timeline(event):

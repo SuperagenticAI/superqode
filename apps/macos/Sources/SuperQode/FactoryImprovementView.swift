@@ -87,7 +87,8 @@ struct FactoryImprovementView: View {
         Text("External search is not launched or metered by Factory. Its proposals still require the same protected surface checks and fresh native comparison.")
           .font(.caption).foregroundStyle(.secondary)
       }.font(.caption)
-      FactoryCampaignView(studio: library, active: active)
+      Button("Open improvement campaigns") { library.navigation.select("Campaigns") }
+        .buttonStyle(.borderless)
       if tab == "Inputs" { inputs }
       else if tab == "Candidate" { candidate }
       else { evidence }
@@ -340,6 +341,10 @@ struct FactoryImprovementView: View {
             FactoryScoreDeltaCard(baseline: before, candidate: after, eligible: eligible)
           } else {
             Pill(title: eligible ? "Eligible for draft review" : "Hold", color: eligible ? .green : .orange)
+          }
+          if library.improvementResult["history_only"] as? Bool == true {
+            Text("Saved comparison receipt. Review its recorded results here.")
+              .font(.caption).foregroundStyle(.secondary)
           }
           Text("Eligibility requires a strictly higher pass rate with no baseline successes regressed and complete pinned grading and required budget evidence.")
             .font(.caption).foregroundStyle(.secondary)

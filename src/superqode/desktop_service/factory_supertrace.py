@@ -13,11 +13,18 @@ def handle(root, method, params):
             limit=params.get("limit", 40),
             offset=params.get("offset", 0),
             status=params.get("status"),
+            search=params.get("search", ""),
+            revision=params.get("revision", ""),
+            hours=params.get("hours", 0),
         )
     if action == "inspect":
         return supertrace.inspect(
             root, params["run"], after=params.get("after", 0), limit=params.get("limit", 250)
         )
+    if action == "stage":
+        return supertrace.stage_activity(root, params["run"], params["task"])
+    if action == "download":
+        return supertrace_export.download(root, params["run"])
     if action == "receipt":
         return supertrace.receipt(root, params["run"], params["receipt"])
     if action == "queue":
@@ -73,6 +80,18 @@ def handle(root, method, params):
             kind=params["kind"],
             expected=params["expected"],
             category=params.get("category", ""),
+            event_id=params.get("event", ""),
+        )
+    if action == "case.withdraw":
+        case = supertrace_learning.load(root, params["id"], params["digest"])
+        if case["source"]["run"] != params["run"]:
+            raise ValueError("Choose a case from the selected WorkOrder")
+        return supertrace_learning.withdraw(
+            root,
+            params["id"],
+            expected_digest=params["digest"],
+            reason=params["reason"],
+            confirmed=params.get("confirmed"),
         )
     if action == "case.list":
         return supertrace_learning.list_cases(root, params["run"])

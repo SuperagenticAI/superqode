@@ -1,28 +1,20 @@
 """OTLP projection of committed Factory execution and receipt evidence."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
 import json
 import re
 
 from .runtime import factory_store
 from .supertrace import RECEIPTS, _identity, _number, _order
 
-OUTCOMES = {
-    "task.completed": True,
-    "task.retry_scheduled": False,
-    "task.failed": False,
-    "task.blocked": False,
-    "task.recovery_blocked": False,
-    "task.recovered": False,
-    "task.lease_failed": False,
-}
+from .supertrace_activity import MAX_EVENTS, OUTCOMES, attempt_activity, observation_activity
+
 RECEIPT_ACTIVITY = {
     "factory_verification",
     "factory_delivery",
     "factory_monitor_receipt",
     "factory_quality_record",
 }
-MAX_EVENTS = 30_000
 
 
 def _attribute(key, value):
@@ -57,18 +49,8 @@ def _span(trace_id, key, name, start, end, *, parent="", status=None, attrs=None
 
 
 def _observation_spans(trace_id, parent, events):
-    starts = defaultdict(deque)
-    completed = []
-    for event in events:
-        data = event.data
-        kind, separator, phase = str(data.get("phase", "")).partition(".")
-        if not separator or kind not in {"harness", "model", "tool"}:
-            continue
-        key = (data.get("run"), kind, data.get("correlation") or data.get("tool"))
-        if phase == "started":
-            starts[key].append(event)
-        elif phase == "finished" and starts[key]:
-            completed.append((kind, starts[key].popleft(), event))
+    intervals, _ = observation_activity(events)
+    completed = [(kind, start, end) for kind, start, end in intervals if end is not None]
     harnesses = defaultdict(list)
     spans = []
     for kind, begin, end in sorted(completed, key=lambda pair: pair[0] != "harness"):
@@ -142,22 +124,16 @@ def project(root, reference):
         if re.fullmatch(r"work_[0-9]{13}[0-9a-f]{12}", order.work_order_id)
         else trace_id
     )
-    claims, observations, attempts = {}, defaultdict(list), []
-    for event in events:
-        if event.type == "task.claimed":
-            claims[event.task_id] = event
-        elif event.type in OUTCOMES and event.task_id in claims:
-            attempts.append((claims.pop(event.task_id), event, OUTCOMES[event.type]))
-        elif event.type == "factory.harness_observation":
-            observations[(event.task_id, event.data.get("attempt"))].append(event)
-        elif event.type == "work.cancelled":
-            attempts.extend((first, event, False) for first in claims.values())
-            claims.clear()
+    attempts, observations = attempt_activity(events)
     spans = []
-    finished = not claims and order.status.value not in {"draft", "queued", "running"}
+    finished = all(attempt.end is not None for attempt in attempts) and order.status.value not in {
+        "draft",
+        "queued",
+        "running",
+    }
     if attempts and finished:
-        start = min(claim.created_at for claim, _, _ in attempts)
-        finish = max(stop.created_at for _, stop, _ in attempts)
+        start = min(attempt.start.created_at for attempt in attempts)
+        finish = max(attempt.end.created_at for attempt in attempts)
         execution = _span(
             trace_id,
             "execution",
@@ -172,8 +148,10 @@ def project(root, reference):
         if execution:
             spans.append(execution)
     has_root = bool(spans)
-    for first, last, completed in attempts if finished else ():
-        attempt = first.data.get("attempt", 0)
+    for row in attempts if finished else ():
+        first, last = row.start, row.end
+        attempt = row.number
+        attr = {"superqode.reused_invocation": True} if row.reused else {}
         span = _span(
             trace_id,
             first.event_id,
@@ -181,8 +159,9 @@ def project(root, reference):
             first.created_at,
             last.created_at,
             parent=workflow if has_root else "",
-            status=completed,
+            status=OUTCOMES[last.type],
             attrs={
+                **attr,
                 "superqode.attempt": attempt,
                 "superqode.stage.key": _identity(trace_id, first.task_id, length=16),
                 "openinference.span.kind": "AGENT",
@@ -193,6 +172,25 @@ def project(root, reference):
             spans += _observation_spans(
                 trace_id, span["spanId"], observations[(first.task_id, attempt)]
             )
+    verification = None
+    for event in events:
+        if event.type == "factory.verification_started":
+            verification = event
+        elif event.type == "factory.verification_completed" and verification is not None:
+            span = _span(
+                trace_id,
+                verification.event_id,
+                "factory.verification",
+                verification.created_at,
+                event.created_at,
+                status=event.data.get("passed"),
+                attrs={"openinference.span.kind": "EVALUATOR"},
+            )
+            if span:
+                if has_root:
+                    span["links"] = [{"traceId": trace_id, "spanId": workflow}]
+                spans.append(span)
+            verification = None
     for item in order.artifacts:
         if item.kind not in RECEIPTS or item.kind not in RECEIPT_ACTIVITY:
             continue

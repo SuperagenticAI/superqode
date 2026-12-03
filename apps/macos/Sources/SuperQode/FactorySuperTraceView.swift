@@ -8,6 +8,9 @@ struct FactorySuperTraceView: View {
   @State private var runs: [[String: Any]] = []
   @State private var nextOffset: Int?
   @State private var statusFilter = ""
+  @State private var query = ""
+  @State private var revision = ""
+  @State private var hours = 0
   @State private var trace: [String: Any] = [:]
   @State private var events: [[String: Any]] = []
   @State private var stageFilter = ""
@@ -18,6 +21,9 @@ struct FactorySuperTraceView: View {
   @State private var expected = ""
   @State private var caseKind = ""
   @State private var caseCategory = ""
+  @State private var caseEvent = ""
+  @State private var withdrawing: [String: Any] = [:]
+  @State private var withdrawalReason = ""
   @State private var exporting = false
   @State private var loading = false
   @State private var error = ""
@@ -46,8 +52,10 @@ struct FactorySuperTraceView: View {
       runList.frame(minWidth: 210, idealWidth: 245, maxWidth: 325)
       runDetail.frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
     }
-    .task(id: library.project + String(active) + statusFilter) {
-      if active { await loadRuns() }
+    .task(id: [library.project, String(active), statusFilter, query, revision, String(hours)]) {
+      guard active else { return }
+      do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+      await loadRuns()
     }
     .task(id: library.project + String(active) + selection) {
       guard active else { return }
@@ -58,7 +66,13 @@ struct FactorySuperTraceView: View {
       }
     }
     .onChange(of: library.traceFocus) { _, focus in stageFilter = focus }
-    .onChange(of: selection) { _, _ in stageFilter = library.traceFocus; receipt = nil; cases = [] }
+    .task(id: "\(library.project)\n\(active)\n\(selection)\n\(library.traceReceipt)") {
+      guard active, !selection.isEmpty, !library.traceReceipt.isEmpty else { return }
+      let target = library.traceReceipt
+      await openReceipt(target)
+      if !Task.isCancelled, library.traceReceipt == target { library.traceReceipt = "" }
+    }
+    .onChange(of: selection) { _, _ in stageFilter = library.traceFocus; receipt = nil; cases = []; withdrawing = [:] }
     .onChange(of: active) { _, shown in if !shown { exporting = false; caseKind = "" } }
     .sheet(isPresented: $exporting) {
       SuperTraceExportSheet(library: library, run: selection)
@@ -85,6 +99,9 @@ struct FactorySuperTraceView: View {
     .sheet(isPresented: Binding(get: { !caseKind.isEmpty }, set: { if !$0 { caseKind = "" } })) {
       caseSheet
     }
+    .sheet(isPresented: Binding(get: { !withdrawing.isEmpty }, set: { if !$0 { withdrawing = [:] } })) {
+      withdrawalSheet
+    }
   }
 
   private var runList: some View {
@@ -98,15 +115,26 @@ struct FactorySuperTraceView: View {
           Image(systemName: "arrow.clockwise")
         }.help("Refresh Factory runs").accessibilityLabel("Refresh Factory runs")
       }
+      TextField("Search goals or WorkOrder IDs", text: $query).textFieldStyle(.roundedBorder)
       Picker("Status", selection: $statusFilter) {
         Text("All statuses").tag("")
+        Text("Queued").tag("queued")
         Text("Running").tag("running")
+        Text("Waiting for approval").tag("waiting_for_human")
+        Text("Checking").tag("checking")
         Text("Reviewing").tag("reviewing")
         Text("Blocked").tag("blocked")
         Text("Failed").tag("failed")
         Text("Merged").tag("merged")
-      }
-      .pickerStyle(.menu)
+        Text("Cancelled").tag("cancelled")
+      }.pickerStyle(.menu)
+      Picker("Activity", selection: $hours) {
+        Text("All activity").tag(0)
+        Text("Last day").tag(24)
+        Text("Last week").tag(168)
+        Text("Last 30 days").tag(720)
+      }.pickerStyle(.menu)
+      TextField("Factory revision prefix", text: $revision).textFieldStyle(.roundedBorder)
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 6) {
           ForEach(runs, id: \.traceRowID) { run in
@@ -156,6 +184,12 @@ struct FactorySuperTraceView: View {
           } else {
             runHeader
             stageSection
+            if !stageFilter.isEmpty {
+              SuperTraceAttemptsView(library: library, run: selection, stage: stageFilter, cursor: cursor) { event in
+                startCase("regression", event: event)
+              }
+                .id(selection + "\n" + stageFilter)
+            }
             if !receipts.isEmpty { evidenceSection }
             timelineSection
           }
@@ -172,6 +206,21 @@ struct FactorySuperTraceView: View {
         Label(state.label, systemImage: state.symbol).foregroundStyle(state.color)
         Text(selection).font(.caption.monospaced()).textSelection(.enabled)
       }.font(.callout)
+      if let attention = selectedRun["attention"] as? [[String: Any]], !attention.isEmpty {
+        let first = attention[0]
+        let id = string(first, "task")
+        let status = FactoryStatus(raw: string(first, "status")).label
+        HStack {
+          Button(status + " · " + id) { library.traceFocus = id; stageFilter = id }
+            .buttonStyle(.borderless)
+          Text(string(first, "reason")).lineLimit(2)
+        }.font(.caption).foregroundStyle(.secondary)
+      }
+      let revisionDigest = string(selectedRun, "revision")
+      if !revisionDigest.isEmpty {
+        Text("Factory revision " + String(revisionDigest.prefix(19)))
+          .font(.caption2.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+      }
       let usage = selectedRun["usage"] as? [String: Any] ?? [:]
       let cost = (usage["cost_usd"] as? NSNumber).map { $0.doubleValue.formatted(.currency(code: "USD")) } ?? "unknown"
       let tokens = (usage["total_tokens"] as? NSNumber).map { $0.intValue.formatted() } ?? "unknown"
@@ -238,14 +287,7 @@ struct FactorySuperTraceView: View {
       Text("Evidence").font(.headline)
       ForEach(receipts, id: \.traceRowID) { item in
         Button {
-          let run = selection
-          let identity = library.project
-          Task {
-            do {
-              let result = try await library.rpc(app.engine, "supertrace.receipt", ["run": run, "receipt": string(item, "id")])
-              if selection == run && library.project == identity { receipt = result }
-            } catch { if selection == run && library.project == identity { self.error = error.localizedDescription } }
-          }
+          Task { await openReceipt(string(item, "id")) }
         } label: {
           HStack {
             Image(systemName: "doc.text.magnifyingglass")
@@ -263,6 +305,19 @@ struct FactorySuperTraceView: View {
     }
   }
 
+  private func openReceipt(_ id: String) async {
+    let run = selection
+    let identity = library.project
+    do {
+      let result = try await library.rpc(app.engine, "supertrace.receipt", ["run": run, "receipt": id])
+      if selection == run, library.project == identity, !Task.isCancelled { receipt = result }
+    } catch {
+      if selection == run, library.project == identity, !Task.isCancelled {
+        self.error = error.localizedDescription
+      }
+    }
+  }
+
   private var timelineSection: some View {
     VStack(alignment: .leading, spacing: 7) {
       HStack {
@@ -272,9 +327,9 @@ struct FactorySuperTraceView: View {
       if canDraft {
         HStack {
           if canRegress {
-            Button("Create regression case…") { expected = ""; caseCategory = ""; caseKind = "regression" }
+            Button("Create regression case…") { startCase("regression") }
           }
-          Button("Save as benchmark task…") { expected = ""; caseKind = "benchmark" }
+          Button("Save as benchmark task…") { startCase("benchmark") }
         }.buttonStyle(.bordered)
       }
       let relatedCases = cases.filter {
@@ -288,8 +343,12 @@ struct FactorySuperTraceView: View {
             if count > 1 { Text("Observed in \(count) reviewed runs").font(.caption2).foregroundStyle(.secondary) }
           }
           Spacer()
-          if draft["optimizable"] as? Bool == true {
+          if draft["withdrawn"] as? Bool == true {
+            Text("Withdrawn").font(.caption).foregroundStyle(.secondary)
+              .help(string(draft, "withdrawal_reason"))
+          } else if draft["optimizable"] as? Bool == true {
             Button("Set up experiment") { openCase(draft) }
+            Button("Withdraw…") { withdrawing = draft; withdrawalReason = "" }.buttonStyle(.borderless)
           } else {
             Text(string(draft, "category").capitalized).font(.caption).foregroundStyle(.secondary)
           }
@@ -345,6 +404,10 @@ struct FactorySuperTraceView: View {
     }
   }
 
+  private func startCase(_ kind: String, event: String = "") {
+    expected = ""; caseCategory = ""; caseEvent = event; caseKind = kind
+  }
+
   private var caseSheet: some View {
     VStack(alignment: .leading, spacing: 14) {
       Text(caseKind == "regression" ? "Create regression case" : "Save as benchmark task").font(.title2.bold())
@@ -373,6 +436,40 @@ struct FactorySuperTraceView: View {
     }.padding(24).frame(minWidth: 430)
   }
 
+  private var withdrawalSheet: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Withdraw learning case").font(.title2.bold())
+      Text("Future experiments and candidate admissions will pause. The case and its past evidence remain available.")
+        .font(.caption).foregroundStyle(.secondary)
+      TextField("Reason", text: $withdrawalReason, axis: .vertical).lineLimit(2...4)
+      if !error.isEmpty { FactoryNoticeBanner(text: error, isFailure: true) }
+      HStack {
+        Button("Cancel") { withdrawing = [:] }.keyboardShortcut(.cancelAction)
+        Spacer()
+        Button("Withdraw", role: .destructive) { Task { await withdrawCase() } }
+          .disabled(loading || withdrawalReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
+    }.padding(24).frame(minWidth: 430)
+  }
+
+  private func withdrawCase() async {
+    let run = selection
+    let project = library.project
+    let id = string(withdrawing, "id")
+    error = ""
+    do {
+      _ = try await library.rpc(app.engine, "supertrace.case.withdraw", [
+        "run": run, "id": id, "digest": string(withdrawing, "digest"),
+        "reason": withdrawalReason, "confirmed": true
+      ])
+      let refreshed = try await library.rpc(app.engine, "supertrace.case.list", ["run": run])
+      guard project == library.project, run == selection else { return }
+      cases = refreshed["items"] as? [[String: Any]] ?? []
+      if string(library.traceLearningCase, "id") == id { library.traceLearningCase = [:] }
+      withdrawing = [:]
+    } catch { if project == library.project, run == selection { self.error = error.localizedDescription } }
+  }
+
   private func openCase(_ draft: [String: Any]) {
     library.traceLearningCase = draft
     library.navigation.select("Improve")
@@ -387,13 +484,13 @@ struct FactorySuperTraceView: View {
 
   private func loadRuns(offset: Int = 0) async {
     let identity = library.project
-    let filter = statusFilter
+    let filter = (statusFilter, query, revision, hours)
     guard !identity.isEmpty else { return }
     do {
-      var params: [String: Any] = ["offset": offset]
-      if !filter.isEmpty { params["status"] = filter }
+      var params: [String: Any] = ["offset": offset, "search": filter.1, "revision": filter.2, "hours": filter.3]
+      if !filter.0.isEmpty { params["status"] = filter.0 }
       let reply = try await library.rpc(app.engine, "supertrace.runs", params)
-      guard library.project == identity, statusFilter == filter, !Task.isCancelled else { return }
+      guard library.project == identity, filter == (statusFilter, query, revision, hours), !Task.isCancelled else { return }
       let items = reply["items"] as? [[String: Any]] ?? []
       runs = offset == 0 ? items : runs + items.filter { item in !runs.contains { $0.traceRowID == item.traceRowID } }
       nextOffset = reply["next_offset"] as? Int
@@ -447,7 +544,7 @@ struct FactorySuperTraceView: View {
     do {
       let reply = try await library.rpc(app.engine, "supertrace.case.draft",
         ["run": run, "task": stageFilter, "kind": kind, "expected": expected,
-         "category": kind == "regression" ? caseCategory : ""])
+         "category": kind == "regression" ? caseCategory : "", "event": caseEvent])
       guard selection == run, library.project == identity, caseKind == kind else { return }
       cases.removeAll { $0.traceRowID == reply.traceRowID }
       cases.insert(reply, at: 0)

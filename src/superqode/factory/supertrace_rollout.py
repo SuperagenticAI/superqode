@@ -84,6 +84,7 @@ def prepare(root, *, plan_id, candidate, receipt, cap, failure_limit, confirmed)
             "cap": cap,
             "failure_limit": failure_limit,
             "stage": stage,
+            "source_case": source,
         }
         for name, frozen in (("baseline", baseline), ("candidate", snapshot)):
             improvement._write(_file(root, identity, f"{name}.json"), canonical(frozen.to_dict()))
@@ -143,9 +144,17 @@ def _state(root, rollout, requests):
     reason = ""
     if rollback_path.exists():
         reason = json.loads(improvement._read(rollback_path, 4096))["reason"]
-    elif protected_failure:
+    elif source := rollout.get("source_case"):
+        from .supertrace_learning import load
+
+        try:
+            if load(root, source["id"], source["digest"]).get("withdrawn"):
+                reason = "The reviewed source case was withdrawn"
+        except (OSError, ValueError):
+            reason = "The reviewed source case could not be verified"
+    if not reason and protected_failure:
         reason = "A candidate run has a verification hold or failed monitor check"
-    elif failures >= rollout["failure_limit"]:
+    if not reason and failures >= rollout["failure_limit"]:
         reason = "Candidate stage failure limit reached"
     used = sum(row["cohort"] == "candidate" for row in records)
     if reason:

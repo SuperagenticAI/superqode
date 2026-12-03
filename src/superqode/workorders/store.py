@@ -554,6 +554,10 @@ class WorkOrderStore:
         offset: int = 0,
         factory_only: bool = False,
         include_artifacts: bool = True,
+        search: str = "",
+        factory_revision: str = "",
+        task_status: str = "",
+        updated_since: float | None = None,
     ) -> list[WorkOrder]:
         if offset < 0:
             raise ValueError("WorkOrder list offset must not be negative")
@@ -576,9 +580,29 @@ class WorkOrderStore:
                     where json_type(value, '$.metadata.factory_snapshot') is not null
                 )
             )""")
+        if search:
+            filters.append("(instr(lower(goal), lower(?)) > 0 or instr(work_order_id, ?) > 0)")
+            params = (*params, search, search)
+        if factory_revision:
+            filters.append(
+                "instr(json_extract(payload, '$.metadata.factory.snapshot_digest'), ?) = 1"
+            )
+            params = (*params, factory_revision)
+        if task_status:
+            filters.append(
+                "exists (select 1 from json_each(payload, '$.tasks') where json_extract(value, '$.status') = ?)"
+            )
+            params = (*params, task_status)
+        if updated_since is not None:
+            filters.append("updated_at >= ?")
+            params = (*params, updated_since)
         if filters:
             query += " where " + " and ".join(filters)
-        query += " order by created_at desc, work_order_id"
+        query += (
+            " order by updated_at desc, work_order_id"
+            if updated_since is not None
+            else " order by created_at desc, work_order_id"
+        )
         if limit is not None:
             if limit < 1:
                 raise ValueError("WorkOrder list limit must be positive")
@@ -596,7 +620,12 @@ class WorkOrderStore:
             ]
 
     def events(
-        self, reference: str, *, limit: int | None = None, after_sequence: int | None = None
+        self,
+        reference: str,
+        *,
+        limit: int | None = None,
+        after_sequence: int | None = None,
+        task_id: str | None = None,
     ) -> list[WorkOrderEvent]:
         """Read committed lifecycle events, optionally paging after a cursor.
 
@@ -618,6 +647,9 @@ class WorkOrderStore:
                 from work_order_events where work_order_id = ?
             """
             params: list[Any] = [order.work_order_id]
+            if task_id is not None:
+                query += " and (task_id = ? or type = 'work.cancelled')"
+                params.append(task_id)
             if after_sequence is not None:
                 query += " and sequence > ? order by sequence asc"
                 params.append(after_sequence)

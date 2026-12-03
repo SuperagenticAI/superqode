@@ -67,6 +67,25 @@ import Foundation
       for _ in 0..<2 {
         for item in FactoryNavigation.tabs { try await click(item.id) }
       }
+      try await click("SuperTrace")
+      let traceRuns = try await studio.rpc(engine, "supertrace.runs")
+      let traceDestinations = try await studio.rpc(engine, "supertrace.presets")
+      let destinationIDs = (traceDestinations["destinations"] as? [[String: Any]] ?? []).map { string($0, "id") }
+      guard Set(destinationIDs) == Set(["otlp", "langsmith", "langfuse", "phoenix", "logfire", "mlflow"]) else {
+        throw EngineError(message: "Native SuperTrace destination presets are incomplete")
+      }
+      var traceLoaded = false
+      if let first = (traceRuns["items"] as? [[String: Any]])?.first {
+        let run = string(first, "id")
+        studio.traceRun = run
+        let details = try await studio.rpc(engine, "supertrace.inspect", ["run": run])
+        if let stage = (details["stages"] as? [[String: Any]])?.first {
+          let stageID = string(stage, "id")
+          studio.traceFocus = stageID
+          _ = try await studio.rpc(engine, "supertrace.stage", ["run": run, "task": stageID])
+        }
+        traceLoaded = true
+      }
       try await click("Definition")
       let sameEditor = find(SourceEditor.Editor.self, matching: { $0.sourceDocumentID == documentID })
       guard sameEditor === editor, editor.string == draft, editor.selectedRange() == caret else {
@@ -177,6 +196,7 @@ import Foundation
       report = ["passed": true, "native_tab_clicks": nativeActions, "form_preserved": true,
         "source_editor_and_caret_preserved": true, "hidden_editor_disabled": true,
         "stale_completion_rejected": true, "new_jobs": 0, "source_files_written": false,
+        "supertrace_destinations": destinationIDs, "supertrace_run_loaded": traceLoaded,
         "primary_areas": FactoryNavigation.groups.map(\.title), "checked_window_widths": layoutWidths,
         "main_navigation_sections": mainSections, "screenshots": screenshots,
         "empty_draft_starter_flow": starterChecked, "configuration_fields_preserved": fieldsChecked]

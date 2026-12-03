@@ -490,3 +490,150 @@ def test_infrastructure_finding_is_available_for_review_without_tuning(prepared)
             fixture="fixture",
             source_case={"id": case["id"], "digest": case["digest"], "suite_task": "train"},
         )
+
+
+def test_native_stage_activity_and_offline_export_share_trace_boundaries(project):
+    run, stage = record_run(project)
+    service = DesktopService(project.parent / "native-supertrace")
+    try:
+        identity = service.open_project(str(project))["id"]
+        params = {"project": identity, "run": run}
+        attempts = service.dispatch("factory.supertrace.stage", {**params, "task": stage})[
+            "attempts"
+        ]
+        assert [row["attempt"] for row in attempts] == [1, 2]
+        assert all(row["duration"] >= 0 for row in attempts)
+        model = next(row for row in attempts[0]["activities"] if row["kind"] == "model")
+        assert model["duration"] >= 0 and model["start_offset"] >= 0
+        response = service.dispatch("factory.supertrace.download", params)
+        assert json.loads(response["json"]) == supertrace_otlp.project(project, run)
+        assert CANARY not in response["json"]
+        assert supertrace_export.queue(project) == {"items": []}
+        with pytest.raises(ValueError, match="Choose a stage"):
+            service.dispatch("factory.supertrace.stage", {**params, "task": "missing"})
+    finally:
+        service.close()
+
+
+def test_completed_case_comparison_links_from_inbox_and_reads_in_studio(prepared, fake_eval):
+    from superqode.factory import inbox
+
+    root, plan = prepared
+    candidate = proposed(root, plan)["candidate"]
+    result = asyncio.run(improvement.compare(root, plan["id"], candidate))
+    assert result["eligible"]
+    row = inbox.collect_inbox(root)["buckets"]["learn_proposals"][0]
+    assert row["proposal_id"] == plan["id"]
+    assert row["title"] == "Review eligible comparison"
+
+    service = DesktopService(root.parent / "comparison-history")
+    try:
+        identity = service.open_project(str(root))["id"]
+        value = service.dispatch(
+            "factory.improvement.open", {"project": identity, "plan": plan["id"]}
+        )
+        assert value["comparison"]["candidate"] == candidate
+        assert value["comparison"]["history_only"] and not value["comparison"]["eligible"]
+    finally:
+        service.close()
+
+
+def test_merged_workorder_monitor_receipt_opens_from_inbox(project):
+    from superqode.factory import inbox
+    from superqode.workorders.models import WorkOrderStatus
+
+    plan = compile_factory(resolved(project), root=project, goal="Verify health")
+    materialize_snapshot(plan)
+    store = factory_store(project)
+    order = store.create(replace(plan.work_order, status=WorkOrderStatus.MERGED))
+    store.add_artifact(order.work_order_id, kind="factory_delivery", content="{}")
+    receipt = store.add_artifact(
+        order.work_order_id,
+        kind="factory_monitor_receipt",
+        content='{"passed": false}',
+        metadata={"passed": False},
+    )
+    alert = inbox.collect_inbox(project)["buckets"]["needs_answer"][0]
+    assert alert["receipt_id"] == receipt.artifact_id
+    assert alert["work_order_id"] == order.work_order_id
+    assert (
+        supertrace.receipt(project, order.work_order_id, alert["receipt_id"])["receipt"]["passed"]
+        is False
+    )
+
+
+def test_factory_run_search_combines_revision_recent_activity_and_waiting_status(project):
+    plan = compile_factory(resolved(project), root=project, goal="Review the release gate")
+    materialize_snapshot(plan)
+    store = factory_store(project)
+    task = replace(plan.work_order.tasks[0], status=WorkTaskStatus.WAITING)
+    order = store.create(replace(plan.work_order, tasks=(task, *plan.work_order.tasks[1:])))
+    args = {"revision": plan.snapshot.digest[7:19], "search": "release GATE", "hours": 24}
+    assert [
+        row["id"] for row in supertrace.runs(project, status="waiting_for_human", **args)["items"]
+    ] == [
+        order.work_order_id,
+    ]
+    assert not supertrace.runs(project, search="unrelated", hours=24)["items"]
+
+
+def test_attempt_regression_draft_keeps_the_selected_failure_event(project):
+    run, stage = record_run(project)
+    rows = supertrace.stage_activity(project, run, stage)["attempts"]
+    first = rows[0]["end_event"]
+    draft = supertrace_learning.draft(
+        project,
+        run,
+        task_id=stage,
+        kind="regression",
+        expected="Report the first failure",
+        category="model_protocol",
+        event_id=first,
+    )
+    assert draft["source"]["event"] == first
+    assert draft["source"]["event"] != rows[1]["end_event"]
+
+
+def test_withdrawal_is_bound_to_review_and_preserves_trace(prepared):
+    root, original = prepared
+    run, stage = record_run(root)
+    case = supertrace_learning.draft(
+        root,
+        run,
+        task_id=stage,
+        kind="regression",
+        expected="Emit a valid handoff.",
+        category="model_protocol",
+    )
+    options = {
+        "binding": "coder",
+        "tasks": original["tasks"],
+        "fixture": "fixture",
+        "source_case": {"id": case["id"], "digest": case["digest"], "suite_task": "train"},
+    }
+    pinned = improvement.prepare(root, **options)
+    service = DesktopService(root.parent / "withdrawal")
+    try:
+        identity = service.open_project(str(root))["id"]
+        params = {
+            "project": identity,
+            "run": run,
+            "id": case["id"],
+            "digest": case["digest"],
+            "reason": "The contract changed",
+            "confirmed": True,
+        }
+        with pytest.raises(ValueError, match="changed"):
+            service.dispatch("factory.supertrace.case.withdraw", {**params, "digest": "stale"})
+        row = service.dispatch("factory.supertrace.case.withdraw", params)
+        assert row["withdrawn"] and row["digest"] == case["digest"]
+        assert (
+            supertrace_learning.load(root, case["id"])["withdrawal_reason"]
+            == "The contract changed"
+        )
+        assert supertrace.inspect(root, run)["run"]["id"] == run
+        assert improvement.load(root, pinned["id"])[0]["source_case"]["id"] == case["id"]
+        with pytest.raises(ValueError, match="withdrawn"):
+            improvement.load(root, pinned["id"], fresh=True)
+    finally:
+        service.close()

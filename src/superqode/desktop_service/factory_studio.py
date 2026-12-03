@@ -1071,6 +1071,8 @@ def _improvement(service, root, method, params):
                     ],
                 }
             break
+        if not comparison:
+            comparison = improvement.comparison_history(root, plan["id"], plan=plan)
         return {
             **plan,
             "baseline_yaml": improvement.baseline_proposal(root, plan),

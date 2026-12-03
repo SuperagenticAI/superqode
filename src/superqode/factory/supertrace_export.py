@@ -116,6 +116,12 @@ def _prepare(root, reference, destination, endpoint, routing):
     }, body
 
 
+def download(root, reference):
+    """Produce a bounded portable trace without opening a network connection."""
+    _, body = _prepare(root, reference, "otlp", "", "")
+    return {"json": body.decode("utf-8") + "\n"}
+
+
 def preview(root, reference, *, destination, endpoint="", routing=""):
     metadata, _ = _prepare(root, reference, destination, endpoint, routing)
     return metadata
@@ -254,7 +260,7 @@ def _transmit(metadata, body, headers):
                     return "partial", f"Receiver rejected {rejected} spans"
             return "delivered", "Receiver accepted the OTLP request"
     except HTTPError as error:
-        state = "retry" if error.code in {408, 429} or error.code >= 500 else "rejected"
+        state = "retry" if error.code in {429, 502, 503, 504} else "rejected"
         return state, f"Receiver returned HTTP {error.code}"
     except (URLError, OSError):
         return "retry", "Receiver could not be reached or delivery was interrupted"

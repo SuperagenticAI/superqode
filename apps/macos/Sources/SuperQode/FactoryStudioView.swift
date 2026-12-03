@@ -157,6 +157,11 @@ struct FactoryStudioView: View {
             .id(library.project)
             .modifier(FactoryPaneVisibility(active: active && tab == "SuperTrace"))
         }
+        if library.navigation.mounted.contains("Campaigns") {
+          FactoryCampaignView(studio: library, active: active && tab == "Campaigns")
+            .id(library.project)
+            .modifier(FactoryPaneVisibility(active: active && tab == "Campaigns"))
+        }
         if tab == "Runs" { runs }
         if tab == "Revisions" { revisions }
         if tab == "Experiments" { ScrollView { workflowExperiment } }

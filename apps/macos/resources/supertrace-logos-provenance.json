@@ -3,7 +3,9 @@
     {
       "file": "icon.svg",
       "url": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/langsmith-color.svg",
-      "sha256": "7cb7852a25becfaf3b7bbe6179b379352be5efdd347546adc6b09059b1d35cfe"
+      "sha256": "1e9af865057665bd581faa80e8d978dec2f53033579bf0d97ae521504f3c0f6b",
+      "upstream_sha256": "7cb7852a25becfaf3b7bbe6179b379352be5efdd347546adc6b09059b1d35cfe",
+      "note": "Declared intrinsic dimensions for the macOS asset compiler."
     }
   ],
   "langfuse": [
@@ -24,12 +26,16 @@
     {
       "file": "light.svg",
       "url": "https://raw.githubusercontent.com/pydantic/pydantic-media-kit/main/Pydantic%20logo/pydantic-name-dark.svg",
-      "sha256": "339cd97bcccf390c79674180dbdc325aa376cbdda12f473503e3f3cc84166701"
+      "sha256": "20e36343425c442ffee031cb06408a33258f0eeaffb1b7e65935799432640d93",
+      "upstream_sha256": "339cd97bcccf390c79674180dbdc325aa376cbdda12f473503e3f3cc84166701",
+      "note": "Declared intrinsic dimensions for the macOS asset compiler."
     },
     {
       "file": "dark.svg",
       "url": "https://raw.githubusercontent.com/pydantic/pydantic-media-kit/main/Pydantic%20logo/pydantic-name-light.svg",
-      "sha256": "cec6e1dfa58c3beabffd03015d15aefb73c71fcef85b355e5f7f62e9d2572cf1"
+      "sha256": "dd2331d5425c0e7e73b9b68b60df96925ab15e79effb2c8d820c1369a7afdc13",
+      "upstream_sha256": "cec6e1dfa58c3beabffd03015d15aefb73c71fcef85b355e5f7f62e9d2572cf1",
+      "note": "Declared intrinsic dimensions for the macOS asset compiler."
     }
   ],
   "mlflow": [

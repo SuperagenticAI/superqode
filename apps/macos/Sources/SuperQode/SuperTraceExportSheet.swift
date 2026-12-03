@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SuperTraceExportSheet: View {
   @EnvironmentObject private var app: Workspace
@@ -29,6 +31,7 @@ struct SuperTraceExportSheet: View {
   @State private var deliveries: [[String: Any]] = []
   @State private var busy = false
   @State private var error = ""
+  @State private var savedName = ""
 
   private var destination: Destination? { destinations.first { $0.id == selected } }
   private var missingCredential: Bool {
@@ -49,9 +52,18 @@ struct SuperTraceExportSheet: View {
       HStack {
         Text("Export trace").font(.title2.bold())
         Spacer()
-        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("superTraceExportDone")
       }
-      Text("Send timing, span relationships, status and recorded token counts.").font(.callout).foregroundStyle(.secondary)
+      HStack {
+        Text("Export timing, span relationships, status and recorded token counts.")
+          .font(.callout).foregroundStyle(.secondary)
+        Spacer()
+        Button("Save JSON…") { Task { await download() } }
+          .accessibilityIdentifier("superTraceSaveJSON").disabled(busy)
+      }
+      if !savedName.isEmpty {
+        Label("Saved " + savedName, systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+      }
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
           LazyVGrid(columns: [GridItem(.adaptive(minimum: 142), spacing: 8)], spacing: 8) {
@@ -210,6 +222,28 @@ struct SuperTraceExportSheet: View {
     await perform {
       _ = try await library.rpc(app.engine, "supertrace.discard", ["delivery": id])
       try await refreshQueue()
+    }
+  }
+
+  private func download() async {
+    let identity = library.project
+    await perform {
+      let result = try await library.rpc(app.engine, "supertrace.download", ["run": run])
+      guard identity == library.project, let payload = result["json"] as? String, !Task.isCancelled else { return }
+      let panel = NSSavePanel()
+      panel.allowedContentTypes = [.json]
+      panel.nameFieldStringValue = "supertrace.json"
+      panel.canCreateDirectories = true
+      panel.begin { choice in
+        guard choice == .OK, let url = panel.url else { return }
+        Task { @MainActor in
+          guard library.project == identity else { return }
+          do {
+            try Data(payload.utf8).write(to: url, options: .atomic)
+            savedName = url.lastPathComponent
+          } catch { self.error = error.localizedDescription }
+        }
+      }
     }
   }
 

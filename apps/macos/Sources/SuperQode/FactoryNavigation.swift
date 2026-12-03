@@ -23,7 +23,7 @@ import SwiftUI
     Group(id: "inbox", title: "Inbox", detail: "Triage gates, questions, SuperGauge releases (Ship/Show/Ask), and Learn proposals.", destinations: ["Inbox"]),
     Group(id: "build", title: "Build", detail: "Describe, configure, visualize and review your binding Factory blueprint.", destinations: ["Stack", "Blueprint", "Configuration", "Workflow", "Acceptance", "Definition"]),
     Group(id: "run", title: "Evaluate", detail: "Run trials, track Economics & Pareto charts, and inspect evidence.", destinations: ["Runs", "SuperTrace", "Economics", "Suites"]),
-    Group(id: "improve", title: "Optimize", detail: "Compare proposals before adopting changes.", destinations: ["Improve", "ImproveCandidate", "ImproveEvidence", "Experiments"]),
+    Group(id: "improve", title: "Optimize", detail: "Compare proposals before adopting changes.", destinations: ["Improve", "ImproveCandidate", "ImproveEvidence", "Experiments", "Campaigns"]),
     Group(id: "export", title: "Export", detail: "Take editable sources to your own environment.", destinations: ["Export"]),
     Group(id: "manage", title: "Manage", detail: "Review versions and source changes, check this host, and prepare recovery or deployment packages.", destinations: ["Sources", "Revisions", "Operations"])]
   static let tabs: [(id: String, title: String)] = [
@@ -32,7 +32,7 @@ import SwiftUI
     ("Economics", "Economics"),
     ("Stack", "Describe"), ("Configuration", "Configuration"), ("Workflow", "Workflow"), ("Acceptance", "Acceptance checks"), ("Definition", "Definition & diff"),
     ("Runs", "Single trial"), ("SuperTrace", "SuperTrace"), ("Revisions", "History"), ("Sources", "Source control"),
-    ("Improve", "Set up experiment"), ("ImproveCandidate", "Candidate & diff"), ("ImproveEvidence", "Comparison evidence"), ("Experiments", "Workflow experiment"),
+    ("Improve", "Set up experiment"), ("ImproveCandidate", "Candidate & diff"), ("ImproveEvidence", "Comparison evidence"), ("Experiments", "Workflow experiment"), ("Campaigns", "Campaigns"),
     ("Export", "Portable package"), ("Suites", "Trial suites"), ("Operations", "Operations")]
   static let buildPages: Set<String> = ["Stack", "Configuration", "Workflow", "Acceptance", "Definition"]
   static let improvementPages: Set<String> = ["Improve", "ImproveCandidate", "ImproveEvidence"]

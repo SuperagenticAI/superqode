@@ -27,7 +27,9 @@ final class FactoryNavigationTests: XCTestCase {
     XCTAssertEqual(evaluate?.title, "Evaluate")
     XCTAssertTrue(evaluate?.destinations.contains("SuperTrace") == true)
     XCTAssertEqual(FactoryNavigation.tabs.first { $0.id == "Runs" }?.title, "Single trial")
-    XCTAssertEqual(FactoryNavigation.groups.first(where: { $0.id == "improve" })?.title, "Optimize")
+    let optimize = FactoryNavigation.groups.first { $0.id == "improve" }
+    XCTAssertEqual(optimize?.title, "Optimize")
+    XCTAssertTrue(optimize?.destinations.contains("Campaigns") == true)
   }
   @MainActor func testAreaSwitchReturnsToItsLastPageWithinTheSameProject() {
     let navigation = FactoryNavigation(); navigation.enter("first"); navigation.setActive(true)

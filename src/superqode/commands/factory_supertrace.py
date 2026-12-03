@@ -15,11 +15,14 @@ def traces():
 @click.option("--limit", default=40, type=click.IntRange(1, 100))
 @click.option("--offset", default=0, type=click.IntRange(min=0))
 @click.option("--status")
+@click.option("--search", default="")
+@click.option("--revision", default="")
+@click.option("--hours", default=0, type=int)
 @output
-def list_runs(project, limit, offset, status):
+def list_runs(project, **options):
     from superqode.factory.supertrace import runs
 
-    return runs(project, limit=limit, offset=offset, status=status)
+    return runs(project, **options)
 
 
 @traces.command("show")
@@ -116,6 +119,9 @@ def discard(project, delivery):
 @project_option
 @click.argument("run")
 @click.option("--task", "task_id", required=True)
+@click.option(
+    "--event", "event_id", default="", help="Exact WorkOrder event from the selected attempt"
+)
 @click.option("--kind", type=click.Choice(["benchmark", "regression"]), required=True)
 @click.option("--expected", required=True)
 @click.option(
@@ -136,6 +142,19 @@ def draft_case(project, run, **options):
     from superqode.factory.supertrace_learning import draft
 
     return draft(project, run, **options)
+
+
+@traces.command("withdraw-case")
+@project_option
+@click.argument("identity")
+@click.option("--digest", "expected_digest", required=True)
+@click.option("--reason", required=True)
+@click.option("--confirm", "confirmed", is_flag=True)
+@output
+def withdraw_case(project, identity, **options):
+    from superqode.factory.supertrace_learning import withdraw
+
+    return withdraw(project, identity, **options)
 
 
 @traces.group("rollout")
