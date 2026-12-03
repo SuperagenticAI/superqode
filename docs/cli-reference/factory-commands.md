@@ -958,6 +958,43 @@ See [operations contracts, upgrade procedure and limits](../../examples/factory/
 Runtime images use the separate encrypted checkpoint protocol described below.
 Validate Linux execution on the actual Linux host before enabling its worker.
 
+## SuperTrace
+
+Use `sq factory traces` to inspect local WorkOrder history and export execution
+metadata. In Factory Studio, open **Evaluate → SuperTrace** for the same run history.
+
+| Command | Purpose |
+| --- | --- |
+| `sq factory traces list` | List runs. Filter with `--status`, `--search`, `--revision`, or `--hours`. |
+| `sq factory traces show WORK_ID` | Read stages, evidence and events. Use `--after` with the returned cursor to continue. |
+| `sq factory traces export WORK_ID` | Write metadata-only OTLP JSON to standard output. |
+| `sq factory traces preview WORK_ID` | Review the span count, payload size and digest for a destination. |
+| `sq factory traces enqueue WORK_ID` | Queue an export using the exact digest and destination settings from its preview. |
+| `sq factory traces queue` | Inspect pending deliveries, attempts and receiver acknowledgements. |
+| `sq factory traces send DELIVERY_ID` | Send a queued delivery. Pass credential environment variable names with `--credential-env` and, for Langfuse, `--public-key-env`. |
+| `sq factory traces discard DELIVERY_ID` | Discard a pending or retryable delivery. |
+| `sq factory traces draft-case WORK_ID` | Record a benchmark or regression case with `--task`, `--kind` and `--expected`. Use `--event` to pin a specific attempt's evidence. Regression cases require `--category`. |
+| `sq factory traces withdraw-case CASE_ID` | Withdraw a case using its `--digest`, a `--reason` and `--confirm`. Existing evidence remains readable. |
+
+Preview and enqueue accept `--destination`, `--endpoint` and `--routing`.
+Destinations are `otlp`, `langsmith`, `langfuse`, `phoenix`, `logfire` and
+`mlflow`. MLflow requires an experiment ID in `--routing`. The preview returns
+an `id` to pass to enqueue as `--digest`. Enqueue writes to the local delivery
+queue. Send makes the network request. Install the `observability` extra for
+CLI destinations that use OTLP protobuf.
+
+### Scoped rollout
+
+Use `sq factory traces rollout` to review and monitor baseline and candidate
+cohorts tied to a completed comparison.
+
+| Command | Purpose |
+| --- | --- |
+| `sq factory traces rollout prepare` | Pin an approved comparison with `--plan`, `--candidate` and `--receipt`. Set the cohort size and failure threshold with `--cap` and `--failure-limit`, then pass `--confirm`. |
+| `sq factory traces rollout inspect ROLLOUT_ID` | Read the pinned snapshots, admission state and cohort history. |
+| `sq factory traces rollout queue ROLLOUT_ID` | Queue a WorkOrder using `--goal`, `--request-id`, `--cohort baseline\|candidate` and `--confirm`. |
+| `sq factory traces rollout rollback ROLLOUT_ID` | Pause candidate admissions using `--reason` and `--confirm`. |
+
 ## Factory improvement
 
 The same engine is available outside Studio:
