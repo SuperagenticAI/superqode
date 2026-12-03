@@ -5,6 +5,7 @@ import click
 
 from .factory_operations import operations
 from .factory_improvement import improve
+from .factory_supertrace import traces
 from .factory_campaigns import campaign
 from .factory_intake import intake
 from .factory_benchmarks import benchmark
@@ -46,6 +47,7 @@ def factory():
 
 factory.add_command(operations)
 factory.add_command(improve)
+factory.add_command(traces)
 factory.add_command(campaign)
 factory.add_command(intake)
 factory.add_command(benchmark)

@@ -221,9 +221,10 @@ struct FactoryInboxView: View {
 
       HStack(spacing: 8) {
         if !woID.isEmpty {
-          Button("Inspect") {
-            library.run = woID
-            library.navigation.select("Runs")
+          Button("Inspect trace") {
+            library.traceFocus = string(item, "task_id")
+            library.traceRun = woID
+            library.navigation.select("SuperTrace")
           }
           .buttonStyle(.bordered)
         }

@@ -347,6 +347,11 @@ async def _execute_claimed_task(
                     boundary = worker_scope(workspace.path, order.repository, allow_network=network)
                 else:
                     boundary = contextlib.nullcontext()
+                trace_kwargs = {}
+                if is_factory_order(order):
+                    from superqode.factory.supertrace import observer
+
+                    trace_kwargs["event_callback"] = observer(store, order, task)
                 with hidden_paths_scope(masked), boundary:
                     outcome = await _execute_harness_task(
                         order,
@@ -356,6 +361,7 @@ async def _execute_claimed_task(
                         runtime=runtime,
                         sandbox=sandbox,
                         working_directory=workspace.path,
+                        **trace_kwargs,
                     )
                 if outcome.get("protected_access"):
                     store.add_artifact(
@@ -828,6 +834,7 @@ async def _execute_harness_task(
     runtime: str,
     sandbox: str,
     working_directory: Path,
+    event_callback=None,
 ) -> dict[str, Any]:
     from superqode.harness import (
         WorkflowMode,
@@ -894,7 +901,7 @@ async def _execute_harness_task(
         store_kind,
         session_root / "store.sqlite3" if store_kind == "sqlite" else session_root,
     )
-    kernel = await init_harness(spec, store=harness_store)
+    kernel = await init_harness(spec, store=harness_store, event_callback=event_callback)
     prompt = _task_prompt(order, task, working_directory=repository)
     from .evidence import collect_supporting_evidence
     from superqode.governance import governance_scope

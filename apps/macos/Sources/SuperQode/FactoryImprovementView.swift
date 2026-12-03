@@ -20,6 +20,8 @@ struct FactoryImprovementView: View {
   @State private var enableSearch = false
   @State private var optimizerEngine = "evaluator-optimizer"
   @State private var maxEvals = 4
+  @State private var caseTask = ""
+  @State private var searchEstimate: [String: Any] = [:]
   @State private var seconds = 120
   @State private var suiteText = ""
   @State private var suiteDigest = ""
@@ -121,6 +123,7 @@ struct FactoryImprovementView: View {
         let bindings = result["bindings"] as? [String] ?? []
         if !bindings.contains(binding), let first = bindings.first { binding = first; syncTargets() }
         else { reconcileTargets() }
+        applyTraceCaseBinding()
         await library.refreshImprovements(engine: app.engine)
       } catch { if library.project == identity, !Task.isCancelled { library.failure = error.localizedDescription } }
     }
@@ -128,6 +131,14 @@ struct FactoryImprovementView: View {
     .onChange(of: candidateText) { _, _ in candidateVersion += 1 }
     .onChange(of: tasksPath) { _, _ in suiteVersion += 1; suiteDigest = ""; suiteText = "" }
     .onChange(of: binding) { _, _ in syncTargets() }
+    .onChange(of: string(library.traceLearningCase, "id")) { _, _ in
+      caseTask = ""
+      applyTraceCaseBinding()
+    }
+    .onChange(of: maxEvals) { _, _ in searchEstimate = [:] }
+    .onChange(of: optimizerEngine) { _, _ in searchEstimate = [:] }
+    .onChange(of: tasksPath) { _, _ in searchEstimate = [:] }
+    .onChange(of: suiteDigest) { _, _ in searchEstimate = [:] }
     .onChange(of: active) { _, visible in if !visible { confirmation = ""; creatingSkill = false } }
     .onChange(of: tab) { _, _ in tabGeneration = UUID(); confirmation = "" }
     .onChange(of: library.project) { _, _ in confirmation = ""; creatingSkill = false; capabilities = [:]; skill = ""; stage = ""; routeModelsText = ""; suiteText = ""; candidateText = ""; selectedPlan = "" }
@@ -155,6 +166,9 @@ struct FactoryImprovementView: View {
           Text("Experiment contract").font(.headline)
           Text("Preparation reads the saved Factory. Commit application changes first. Existing trials and the draft are not modified.")
             .font(.caption).foregroundStyle(.secondary)
+          if !library.traceLearningCase.isEmpty {
+            traceCaseInputs
+          }
           Picker("Harness binding", selection: $binding) {
             ForEach(capabilities["bindings"] as? [String] ?? [], id: \.self) { Text($0).tag($0) }
           }
@@ -233,7 +247,10 @@ struct FactoryImprovementView: View {
           }
           Toggle("Prepare metered search", isOn: $enableSearch).disabled(!engineAvailable(optimizerEngine))
           Text("Evaluation model comes from the pinned harness. Reflection model: \(reflection)").font(.caption).foregroundStyle(.secondary)
-          Button("Prepare experiment") { execute("prepare") }.disabled(!idle || binding.isEmpty || tasksPath.isEmpty || fixture.isEmpty || (targetKind == "skill" && skill.isEmpty) || (targetKind == "workflow" && stage.isEmpty) || (targetKind == "route" && routeModelsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+          Button("Preview search budget") { Task { await previewSearchBudget() } }
+            .disabled(!idle || tasksPath.isEmpty)
+          if !searchEstimate.isEmpty { searchBudgetDetails }
+          Button("Prepare experiment") { execute("prepare") }.disabled(!idle || binding.isEmpty || (!library.traceLearningCase.isEmpty && caseTask.isEmpty) || tasksPath.isEmpty || fixture.isEmpty || (targetKind == "skill" && skill.isEmpty) || (targetKind == "workflow" && stage.isEmpty) || (targetKind == "route" && routeModelsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
           if capabilities["gepa"] as? Bool != true {
             Text("GEPA is unavailable. Native evaluator–optimizer and manual candidate import use the same metered comparison contract. Nothing is installed automatically.")
               .font(.caption).foregroundStyle(.orange)
@@ -326,7 +343,17 @@ struct FactoryImprovementView: View {
           }
           Text("Eligibility requires a strictly higher pass rate with no baseline successes regressed and complete pinned grading and required budget evidence.")
             .font(.caption).foregroundStyle(.secondary)
+          if let replay = library.improvementResult["case_replay"] as? [String: Any] {
+            let baseline = string(replay["baseline"] as? [String: Any] ?? [:], "status")
+            let candidate = string(replay["candidate"] as? [String: Any] ?? [:], "status")
+            Text("Source case replay · Baseline " + baseline + " · Candidate " + candidate)
+              .font(.caption).foregroundStyle(.secondary)
+          }
           DisclosureGroup("Raw comparison receipt") { CodeBlock(text: pretty(library.improvementResult)) }.font(.caption)
+        }
+        if !planID.isEmpty {
+          Divider()
+          SuperTraceRolloutView(library: library, eligible: eligible)
         }
         if !library.job.isEmpty { DisclosureGroup("Latest engine job") { CodeBlock(text: pretty(library.job)) } }
         Text("Adoption loads a Factory draft; harness and skill proposals also create an immutable component. Review the diff, save a revision, commit sources and prepare a new trial explicitly. Application release approval remains separate.")
@@ -353,12 +380,17 @@ struct FactoryImprovementView: View {
       switch action {
       case "external-import": await library.importOptimizerCandidate(engine: app.engine, optimizer: externalEngine, path: externalPath)
       case "prepare":
-        await library.prepareImprovement(engine: app.engine, params: ["binding": binding, "tasks": tasksPath,
+        var params: [String: Any] = ["binding": binding, "tasks": tasksPath,
           "target_kind": targetKind, "skill": skill, "objective": objective,
           "stage": stage, "route_models": targetKind == "route" ? routeModelsText.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } : [],
           "fixture": fixture, "max_evals": maxEvals, "max_seconds": seconds,
           "optimizer_engine": optimizerEngine,
-          "reflection_model": !enableSearch || app.model.isEmpty ? "" : reflection])
+          "reflection_model": !enableSearch || app.model.isEmpty ? "" : reflection]
+        let source = library.traceLearningCase
+        if !source.isEmpty {
+          params["source_case"] = ["id": string(source, "id"), "digest": string(source, "digest"), "suite_task": caseTask]
+        }
+        await library.prepareImprovement(engine: app.engine, params: params)
         guard library.navigation.isCurrent(ticket), tabGeneration == tabToken else { return }
         candidateText = string(library.improvementPlan, "baseline_yaml"); selectedPlan = planID
       case "search", "compare":
@@ -370,6 +402,66 @@ struct FactoryImprovementView: View {
       }
     }
   }
+  private var traceCaseInputs: some View {
+    let draft = library.traceLearningCase
+    let source = draft["source"] as? [String: Any] ?? [:]
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Label("SuperTrace case", systemImage: "doc.badge.plus").font(.callout.weight(.semibold))
+        Spacer()
+        Button("Remove") { library.traceLearningCase = [:] }.buttonStyle(.borderless)
+      }
+      Text(string(draft, "expected")).font(.caption).textSelection(.enabled)
+      Text(string(source, "stage") + " · " + string(source, "run")).font(.caption2.monospaced()).foregroundStyle(.secondary)
+      TextField("Reviewed held-in suite task ID", text: $caseTask).textFieldStyle(.roundedBorder)
+      if let siblings = draft["successful_siblings"] as? [String], !siblings.isEmpty {
+        Menu("Successful runs") {
+          ForEach(siblings, id: \.self) { run in
+            Button(run) {
+              library.traceRun = run
+              library.traceFocus = ""
+              library.navigation.select("SuperTrace")
+            }
+          }
+        }
+      }
+    }.padding(10).background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+  }
+
+  private var searchBudgetDetails: some View {
+    let phases = searchEstimate["phases"] as? [[String: Any]] ?? []
+    return VStack(alignment: .leading, spacing: 4) {
+      ForEach(Array(phases.enumerated()), id: \.offset) { _, phase in
+        Text("\(string(phase, "engine")) · \(phase["metric_calls"] as? Int ?? 0) calls").font(.caption.monospacedDigit())
+      }
+      Text("Held-out comparison · \(searchEstimate["held_out_model_evaluations"] as? Int ?? 0) evaluations")
+        .font(.caption).foregroundStyle(.secondary)
+      if searchEstimate["can_test_candidate"] as? Bool == false {
+        Text("Allow at least \(searchEstimate["minimum_search_metric_calls"] as? Int ?? 0) calls to score a baseline and candidate.")
+          .font(.caption).foregroundStyle(.orange)
+      }
+    }
+  }
+
+  private func previewSearchBudget() async {
+    let token = library.navigation.ticket()
+    let requested = (tasksPath, optimizerEngine, maxEvals)
+    do {
+      let value = try await library.rpc(app.engine, "improvement.search_budget",
+        ["tasks": requested.0, "optimizer_engine": requested.1, "max_evals": requested.2])
+      guard library.navigation.isCurrent(token), requested == (tasksPath, optimizerEngine, maxEvals) else { return }
+      searchEstimate = value
+    } catch {
+      if library.navigation.isCurrent(token) { library.failure = error.localizedDescription }
+    }
+  }
+
+  private func applyTraceCaseBinding() {
+    let source = library.traceLearningCase["source"] as? [String: Any] ?? [:]
+    let proposed = string(source, "binding")
+    if (capabilities["bindings"] as? [String] ?? []).contains(proposed) { binding = proposed }
+  }
+
   private func syncTargets() {
     skill = boundSkills.first ?? ""; stage = stages.first.map { string($0, "id") } ?? ""
     routeModelsText = ((capabilities["route_models"] as? [String: [String]])?[binding] ?? []).joined(separator: "\n")

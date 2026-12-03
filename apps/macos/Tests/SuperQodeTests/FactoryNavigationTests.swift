@@ -23,7 +23,10 @@ final class FactoryNavigationTests: XCTestCase {
     XCTAssertTrue(WorkspaceNavigationRail.starterSections.contains("Optimization"))
     XCTAssertTrue(WorkspaceNavigationGroup.all.contains { $0.sections.contains("Tools") })
     XCTAssertTrue(WorkspaceNavigationGroup.all.contains { $0.sections.contains("Super Agent") })
-    XCTAssertEqual(FactoryNavigation.groups.first(where: { $0.id == "run" })?.title, "Evaluate")
+    let evaluate = FactoryNavigation.groups.first { $0.id == "run" }
+    XCTAssertEqual(evaluate?.title, "Evaluate")
+    XCTAssertTrue(evaluate?.destinations.contains("SuperTrace") == true)
+    XCTAssertEqual(FactoryNavigation.tabs.first { $0.id == "Runs" }?.title, "Single trial")
     XCTAssertEqual(FactoryNavigation.groups.first(where: { $0.id == "improve" })?.title, "Optimize")
   }
   @MainActor func testAreaSwitchReturnsToItsLastPageWithinTheSameProject() {

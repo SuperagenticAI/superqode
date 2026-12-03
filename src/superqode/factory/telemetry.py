@@ -54,16 +54,16 @@ def workflow_telemetry(order: WorkOrder, plan: Any = None) -> dict[str, Any]:
                     f"Stage '{task.task_id}' completed without human gate approval ({gate_state})"
                 )
 
-        duration = 0.0
-        started = getattr(task, "started_at", None)
-        finished = getattr(task, "completed_at", None) or getattr(task, "finished_at", None)
-        if started and finished and finished >= started:
+        duration = None
+        started, finished = task.started_at, task.ended_at
+        if started is not None and finished is not None and finished >= started:
             duration = round(float(finished - started), 2)
 
         stages_out.append(
             {
                 "id": task.task_id,
                 "origin": origin,
+                "iteration": loop_meta.get("iteration") if isinstance(loop_meta, dict) else None,
                 "role": str(task.metadata.get("factory_role") or task.role.value),
                 "execution_role": task.role.value,
                 "backend": str(task.metadata.get("factory_backend") or task.runtime or "builtin"),
@@ -90,26 +90,29 @@ def blueprint_graph(root: str, *, work_order_id: str = "") -> dict[str, Any]:
     from pathlib import Path
 
     from .definition import load_factory, stage_task_role
-    from .runtime import factory_store
+    from .runtime import _pinned_plan, factory_store
 
     root_path = Path(root).resolve()
-    definition = load_factory(root=root_path)
-    if definition.legacy:
-        raise ValueError("Routing-only factory.yaml has no stage blueprint")
-    data = definition.data
+    live_by_stage: dict[str, list[dict[str, Any]]] = {}
+    telemetry = None
+    if work_order_id:
+        order = factory_store(root_path, read_only=True).get(work_order_id)
+        if order.repository != str(root_path):
+            raise ValueError("Factory run belongs to a different project")
+        plan = _pinned_plan(order)
+        data = plan.snapshot.payload["definition"]
+        telemetry = workflow_telemetry(order, plan)
+        for row in telemetry["stages"]:
+            live_by_stage.setdefault(row["origin"], []).append(row)
+    else:
+        definition = load_factory(root=root_path)
+        if definition.legacy:
+            raise ValueError("Routing-only factory.yaml has no stage blueprint")
+        data = definition.data
+
     stages = data["orchestration"]["stages"]
     harnesses = data["inference"]["harnesses"]
     delivery = data["governance"].get("delivery") or {}
-
-    live_by_id: dict[str, dict[str, Any]] = {}
-    telemetry: dict[str, Any] | None = None
-    if work_order_id:
-        try:
-            order = factory_store(root_path, read_only=True).get(work_order_id)
-            telemetry = workflow_telemetry(order)
-            live_by_id = {row["id"]: row for row in telemetry["stages"]}
-        except Exception:
-            pass
 
     # Assign topological columns so parallel branches sit in the same column
     depth: dict[str, int] = {}
@@ -134,7 +137,19 @@ def blueprint_graph(root: str, *, work_order_id: str = "") -> dict[str, Any]:
         col = depth[sid]
         row = column_counts.get(col, 0)
         column_counts[col] = row + 1
-        live = live_by_id.get(sid, {})
+        iterations = live_by_stage.get(sid, [])
+        active = next((row for row in iterations if row["status"] == "running"), None)
+        if active is None:
+            active = next(
+                (
+                    row
+                    for row in reversed(iterations)
+                    if row["status"] not in {"pending", "skipped"}
+                ),
+                iterations[-1] if iterations else {},
+            )
+        durations = [row["duration_seconds"] for row in iterations if row["attempts"]]
+        duration = sum(durations) if durations and None not in durations else None
         binding = harnesses.get(s["harness"], {})
         nodes.append(
             {
@@ -149,9 +164,10 @@ def blueprint_graph(root: str, *, work_order_id: str = "") -> dict[str, Any]:
                 "when": s.get("when"),
                 "column": col,
                 "row": row,
-                "status": live.get("status", "pending"),
-                "attempts": live.get("attempts", 0),
-                "duration_seconds": live.get("duration_seconds", 0.0),
+                "status": active.get("status", "pending"),
+                "attempts": sum(row["attempts"] for row in iterations),
+                "duration_seconds": duration,
+                "iterations": iterations,
             }
         )
         for dep in s.get("depends_on") or []:

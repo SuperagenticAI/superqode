@@ -45,6 +45,9 @@ def capabilities():
     default="quality",
     show_default=True,
 )
+@click.option("--source-case", help="Reviewed SuperTrace case id")
+@click.option("--source-case-digest", help="Digest of the reviewed case")
+@click.option("--source-case-task", help="Held-in evaluation task that reproduces the case")
 @click.option("--max-evals", type=click.IntRange(1, 20), default=4)
 @click.option("--max-seconds", type=click.IntRange(1, 600), default=120)
 @output
@@ -52,6 +55,10 @@ def prepare(project, **options):
     from superqode.factory.improvement import prepare
 
     options["route_models"] = list(options["route_models"]) or None
+    keys = {"id": "source_case", "digest": "source_case_digest", "suite_task": "source_case_task"}
+    source_case = {attribute: options.pop(option) for attribute, option in keys.items()}
+    if any(source_case.values()):
+        options["source_case"] = source_case
     return prepare(project, **options)
 
 

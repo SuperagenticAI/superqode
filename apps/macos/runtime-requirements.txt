@@ -7,6 +7,10 @@ authlib==1.9.1 --hash=sha256:8b9be8b1e5174dcbf5520e984f1a22dc2edae5b6e40a61d4ced
 opentelemetry-api==1.45.1 --hash=sha256:b31553efa588ae44bc306f863c785c5333a9ecc091248c6ee68b4b6c87fdedfb
 filelock==4.2.1 --hash=sha256:7be2662e9e826b9bba28afc0f843a123280d799a2ea44bb5d35ccec67905ae44
 
+# OTLP/HTTP protobuf for the SuperTrace destination presets.
+opentelemetry-proto==1.44.0 --hash=sha256:898b155a0e1557afd867478fb6158e8122a46329ca0bb8dc53cc55e98f017f56
+protobuf==7.35.1 --hash=sha256:24f857477359a85c0c235261b8ba905fd51b2562f4a64ca1df5473f29850cbf6 --hash=sha256:4bc97768d8fe4ad6743c8a19403e314511ed9f6d13205b687e52421c023ac1b9
+
 # Monty 1.x for Silicon code mode. The native hashes are for the arm64 Mac app's Python 3.13.
 pydantic-monty==1.0.0 --hash=sha256:8146c699ec66e619013780d05193bf097ea6508dcaaca2a2dd19f8a382a0a286
 pydantic-monty-client==1.0.0 --hash=sha256:65ab53d4d54d9c645402d24835ed1e6afa17b0304c8cf30b0d6c13f8f351617b

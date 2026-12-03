@@ -152,6 +152,11 @@ struct FactoryStudioView: View {
           FactorySourceControlView(library: library, active: active && tab == "Sources")
             .modifier(FactoryPaneVisibility(active: active && tab == "Sources"))
         }
+        if library.navigation.mounted.contains("SuperTrace") {
+          FactorySuperTraceView(library: library, active: active && tab == "SuperTrace")
+            .id(library.project)
+            .modifier(FactoryPaneVisibility(active: active && tab == "SuperTrace"))
+        }
         if tab == "Runs" { runs }
         if tab == "Revisions" { revisions }
         if tab == "Experiments" { ScrollView { workflowExperiment } }

@@ -35,6 +35,7 @@ cp "$APP_DIR/resources/ACP-REGISTRY-LICENSE.txt" "$DEST/Contents/Resources/"
 cp "$APP_DIR/resources/agent-icons-provenance.json" "$DEST/Contents/Resources/"
 cp "$APP_DIR/resources/PROVIDER-ICONS-LICENSE.txt" "$DEST/Contents/Resources/"
 cp "$APP_DIR/resources/provider-icons-provenance.json" "$DEST/Contents/Resources/"
+cp "$APP_DIR/resources/supertrace-logos-provenance.json" "$DEST/Contents/Resources/"
 if [ -f "$APP_DIR/resources/icon.icns" ]; then cp "$APP_DIR/resources/icon.icns" "$DEST/Contents/Resources/icon.icns"; fi
 rm -rf "$DEST/Contents/Resources/swift-mlx"
 if [ "${SUPERQODE_INCLUDE_SWIFT_MLX:-0}" = "1" ]; then
