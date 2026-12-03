@@ -349,15 +349,30 @@ import Combine
       review = result; failure = ""; message = "Validated without model calls. Review the workflow, warnings and definition diff."
     } catch { if project == identity, version == token { failure = error.localizedDescription; review = [:] } }
   }
-  func importBlueprintDraft(_ yaml: String, engine: Engine) async {
+  @discardableResult
+  func importBlueprintDraft(
+    _ yaml: String,
+    projectID: String,
+    engine: Engine,
+    replaceExisting: Bool = false
+  ) async -> Bool {
     let trimmed = yaml.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return }
+    guard !trimmed.isEmpty, !projectID.isEmpty else { return false }
+    enter(projectID)
+    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      await load(engine: engine)
+    }
+    let current = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !current.isEmpty, current != trimmed, !replaceExisting {
+      return false
+    }
     text = trimmed
     proposal = [:]
     failure = ""
     navigation.select("Definition")
     message = "Imported A2A blueprint as an unsaved draft. Validate, review, and pin protected evaluators before saving `.superqode/factory.yaml`."
     await validate(engine: engine)
+    return true
   }
   func edit(engine: Engine, controls: [String: Any]) async {
     version += 1

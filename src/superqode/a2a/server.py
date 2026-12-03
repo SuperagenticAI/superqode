@@ -967,35 +967,6 @@ class A2AServer:
             if request.url.path in {"/health", "/docs", "/openapi.json"}:
                 return await call_next(request)
 
-            # Enforce pre-parse body byte bound before any JSON, YAML, or diff parsing.
-            if config.max_request_bytes > 0 and request.method in {"POST", "PUT", "PATCH"}:
-                raw_cl = request.headers.get("content-length")
-                if raw_cl:
-                    try:
-                        if int(raw_cl) > config.max_request_bytes:
-                            return sdk["JSONResponse"](
-                                status_code=413,
-                                content={
-                                    "detail": (
-                                        f"Request body exceeds maximum size of "
-                                        f"{config.max_request_bytes} bytes"
-                                    )
-                                },
-                            )
-                    except ValueError:
-                        pass
-                body_bytes = await request.body()
-                if len(body_bytes) > config.max_request_bytes:
-                    return sdk["JSONResponse"](
-                        status_code=413,
-                        content={
-                            "detail": (
-                                f"Request body exceeds maximum size of "
-                                f"{config.max_request_bytes} bytes"
-                            )
-                        },
-                    )
-
             # A JSON-RPC caller that sends the wrong media type gets the
             # spec's ContentTypeNotSupportedError. Without this the body was
             # parsed anyway and the failure surfaced as ParseError (-32700),
@@ -1034,6 +1005,11 @@ class A2AServer:
 
         if self._task_engine is not None:
             app.router.add_event_handler("shutdown", self._task_engine.dispose)
+
+        # Streaming ASGI body size cap runs before request parsing and rejects
+        # oversized payloads mid-stream without buffering the full body.
+        if config.max_request_bytes > 0:
+            app.add_middleware(_BodySizeLimitMiddleware, max_bytes=config.max_request_bytes)
 
         # Outermost so OPTIONS preflight never hits auth or the SDK catch-all.
         # Browser clients, and the marketing site fetching the operational
@@ -1497,6 +1473,94 @@ def _try_parse_json_dict(text: str) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _restore_protobuf_ints(value: Any) -> Any:
+    """Restore whole-number floats produced by protobuf ``Value`` back to ``int``."""
+    import math
+
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        if math.isfinite(value) and value.is_integer():
+            return int(value)
+        return value
+    if isinstance(value, dict):
+        return {k: _restore_protobuf_ints(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_restore_protobuf_ints(item) for item in value]
+    return value
+
+
+class _PayloadTooLargeError(Exception):
+    """Raised mid-stream by ``_BodySizeLimitMiddleware`` when a body exceeds the limit."""
+
+
+class _BodySizeLimitMiddleware:
+    """Pure ASGI middleware that rejects oversized bodies while streaming chunks."""
+
+    def __init__(self, app: Any, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if (
+            self.max_bytes <= 0
+            or scope.get("type") != "http"
+            or scope.get("method") not in {"POST", "PUT", "PATCH"}
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        for raw_key, raw_val in scope.get("headers") or ():
+            if raw_key.lower() == b"content-length":
+                try:
+                    if int(raw_val.decode("ascii")) > self.max_bytes:
+                        await self._send_413(send)
+                        return
+                except ValueError:
+                    pass
+
+        received = 0
+        response_started = False
+
+        async def guarded_send(message: Any) -> None:
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
+        async def bounded_receive() -> Any:
+            nonlocal received
+            message = await receive()
+            if message.get("type") == "http.request":
+                chunk = message.get("body") or b""
+                received += len(chunk)
+                if received > self.max_bytes:
+                    raise _PayloadTooLargeError()
+            return message
+
+        try:
+            await self.app(scope, bounded_receive, guarded_send)
+        except _PayloadTooLargeError:
+            if not response_started:
+                await self._send_413(send)
+
+    async def _send_413(self, send: Any) -> None:
+        payload = json.dumps(
+            {"detail": f"Request body exceeds maximum size of {self.max_bytes} bytes"}
+        ).encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(payload)).encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": payload, "more_body": False})
+
+
 def _extract_request_input(context: Any) -> str:
     """Extract text AND native JSON DataPart payloads from an A2A message.
 
@@ -1515,7 +1579,8 @@ def _extract_request_input(context: Any) -> str:
         except Exception:
             continue
         if "data" in as_dict and as_dict["data"] is not None:
-            data_chunks.append(json.dumps(as_dict["data"], ensure_ascii=False))
+            normalized = _restore_protobuf_ints(as_dict["data"])
+            data_chunks.append(json.dumps(normalized, ensure_ascii=False))
     if data_chunks and not text_input:
         return "\n".join(data_chunks)
     if data_chunks and text_input:

@@ -311,11 +311,14 @@ def test_a2a_supergauge_audit_accepts_superqode_emitted_l2_record(
     verified = verification.verify_factory(run, root=root)
     record = verified["record"]
     md, receipt = audit_supergauge(json.dumps(record))
-    assert receipt["verdict"] == "pass", receipt
+    assert receipt["outcome"] in {"noFindings", "reviewRequired"}, receipt
+    assert receipt["violationCount"] == 0
     assert receipt["highestLevelMet"] == "L2"
-    assert receipt["releasePermitted"] is True
+    assert receipt["authorizationGranted"] is False
+    assert receipt["signatureAuthenticated"] is False
+    assert receipt["staticReleaseEligible"] is True
     assert receipt["profile"] == "sg/software-factory"
-    assert "PASS" in md
+    assert receipt["outcome"] in md
 
 
 def test_published_delivery_rollback_uses_revert_commit_not_rewind(

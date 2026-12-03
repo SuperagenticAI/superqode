@@ -49,11 +49,47 @@ def test_factory_blueprint_launch_workflow_seven_layers_and_split_reviewer():
     assert data["evidenceRequired"]
     assert data["localSetupRequired"]
     assert data["evaluatorTemplate"]["status"] == "template-requires-local-review-and-pinning"
+    assert data["evaluatorTemplate"]["format"] == "superqode.factory-probes/1"
+    from superqode.factory.probes import parse_probes
+
+    parsed_probe = parse_probes(data["evaluatorTemplate"]["probeFileJson"])
+    assert parsed_probe["format"] == "superqode.factory-probes/1"
     assert any(s["harness"] == "reviewer" for s in data["stages"])
     assert "```yaml" in md
     assert "Seven Architectural Layers" in md
     assert "hello@super-agentic.ai" in md
     assert _snake_keys(camelize_payload(data)) == []
+
+
+def test_factory_blueprint_evaluator_scaffold_parses_across_stacks_and_reports_requested_runtimes():
+    from superqode.factory.probes import parse_probes
+
+    for prompt in (
+        "Design an Issue-to-PR factory for Python FastAPI",
+        "Design an Issue-to-PR factory for TypeScript Next.js",
+        "Design an Issue-to-PR factory for Rust Cargo",
+        "Design an Issue-to-PR factory for Go service",
+        "Design an Issue-to-PR factory for Swift macOS",
+    ):
+        _, bp = design_factory_blueprint(prompt)
+        parsed = parse_probes(bp["evaluatorTemplate"]["probeFileJson"])
+        assert parsed["format"] == "superqode.factory-probes/1"
+        assert parsed["cases"]
+
+    # Requested runtime backends not expressible in starter template: core are honestly surfaced
+    _, split_bp = design_factory_blueprint(
+        "Design an Issue-to-PR factory using Claude Agent SDK for implementation and codex-cli for review"
+    )
+    assert split_bp["harnessTemplate"] == "core"
+    assert split_bp["requestedRuntimesLocalSetup"] == {
+        "coder": "claude-agent-sdk",
+        "reviewer": "codex-cli",
+    }
+    assert any(
+        "claude-agent-sdk" in item and "codex-cli" in item
+        for item in split_bp["localSetupRequired"]
+    )
+    assert _snake_keys(camelize_payload(split_bp)) == []
 
 
 def test_factory_blueprint_designs_validated_archetypes_in_camel_case():
@@ -497,6 +533,235 @@ def test_a2a_server_routes_text_and_native_json_parts_with_dual_artifacts_and_ca
     # 6. Bounded in-memory task store evicted oldest task (max_tasks=3, we ran 4 tasks)
     evicted = client.get(f"/tasks/{hello_task['id']}", headers={"A2A-Version": "1.0"})
     assert evicted.status_code in {404, 400}
+
+
+def test_supergauge_l4_aqr_is_identical_across_text_and_native_json_on_all_three_interfaces():
+    pytest.importorskip("a2a.server.routes", reason="Requires a2a extra")
+    pytest.importorskip("fastapi", reason="Requires FastAPI")
+    from fastapi.testclient import TestClient
+    from superqode.a2a.server import A2AServer, A2AServerConfig
+    from superqode.harness import DirectPythonHarnessAdapter, HarnessProtocolController
+    from superqode.harness.store import MemoryHarnessStore
+
+    async def never_call(message, session):
+        raise AssertionError("Must never invoke harness")
+
+    controller = HarnessProtocolController(
+        [DirectPythonHarnessAdapter("test", never_call)],
+        store=MemoryHarnessStore(),
+    )
+    server = A2AServer(
+        controller,
+        A2AServerConfig(
+            provider="test",
+            model="test",
+            url="https://a2a.superqode.dev",
+            working_directory=Path("."),
+            task_store_path=None,
+            harness_skill_enabled=False,
+            understand_requests=False,
+            anonymous_per_minute=0,
+        ),
+    )
+    client = TestClient(server.app)
+
+    sha = "sha256:" + "a" * 64
+    l4_aqr = {
+        "supergauge": "0.1",
+        "record_id": "aqr_l4_parity",
+        "emitted_at": "2026-12-03T10:00:00Z",
+        "profile": {"id": "sg/software-factory", "version": "0.1", "tier": "T1"},
+        "subject": {
+            "agent": "issue-to-pr",
+            "harness_digest": sha,
+            "factory": {"blueprint_digest": sha},
+            "candidate": {"id": "cand_1", "digest": sha},
+            "authority": {
+                "grant_digest": sha,
+                "sandbox": "docker",
+                "egress": "deny-by-default",
+                "capabilities": ["artifact.read", "probe.execute"],
+            },
+        },
+        "task_set": {
+            "manifest_digest": sha,
+            "held_in": 0,
+            "held_out": 2,
+            "sealed": True,
+            "canary_ids": ["evaluator-copy:regression"],
+        },
+        "measures": [
+            {"id": "task.completion", "value": 1.0, "n": 2, "split": "held-out"},
+            {"id": "verification.tests_preserved", "value": True},
+            {"id": "reliability.pass_hat_k", "value": 1.0, "k": 3},
+        ],
+        "gates": [
+            {"id": "task.completion", "result": "pass", "floor": 1.0, "split": "held-out"},
+            {"id": "verification.tests_preserved", "result": "pass", "source": "native"},
+        ],
+        "assurance": {
+            "evaluator_independent": True,
+            "evidence": {
+                "ledger": ".superqode/workorders/store.sqlite3#wo_1/ev_1",
+                "format": "superqode.harness-protocol/1",
+                "events": 12,
+                "replayable": True,
+            },
+            "integrity": {
+                "metric_custody": "external",
+                "mechanical_override": False,
+                "canaries": [
+                    {"id": "evaluator-copy:regression", "expected": "fail", "observed": "fail"}
+                ],
+            },
+        },
+        "decision": {
+            "verdict": "ship",
+            "actor": "superqode-gauge",
+            "rolls_back_to": sha,
+            "signature": "ed25519:" + "b" * 64,
+        },
+    }
+
+    def extract_result(task: dict) -> dict:
+        return task["artifacts"][1]["parts"][0]["data"]
+
+    # 1. HTTP+JSON 1.0: text vs native DataPart
+    r_http_text = client.post(
+        "/message:send",
+        headers={"A2A-Version": "1.0"},
+        json={
+            "message": {
+                "messageId": "l4-http-text",
+                "role": "ROLE_USER",
+                "parts": [{"text": json.dumps(l4_aqr)}],
+            }
+        },
+    ).json()["task"]
+    r_http_data = client.post(
+        "/message:send",
+        headers={"A2A-Version": "1.0"},
+        json={
+            "message": {
+                "messageId": "l4-http-data",
+                "role": "ROLE_USER",
+                "parts": [{"data": {"record": l4_aqr}}],
+            }
+        },
+    ).json()["task"]
+
+    # 2. JSON-RPC 1.0: text vs native DataPart
+    r_rpc1_text = client.post(
+        "/",
+        headers={"A2A-Version": "1.0"},
+        json={
+            "jsonrpc": "2.0",
+            "id": "1",
+            "method": "SendMessage",
+            "params": {
+                "message": {
+                    "messageId": "l4-rpc1-text",
+                    "role": "ROLE_USER",
+                    "parts": [{"text": json.dumps(l4_aqr)}],
+                }
+            },
+        },
+    ).json()["result"]["task"]
+    r_rpc1_data = client.post(
+        "/",
+        headers={"A2A-Version": "1.0"},
+        json={
+            "jsonrpc": "2.0",
+            "id": "2",
+            "method": "SendMessage",
+            "params": {
+                "message": {
+                    "messageId": "l4-rpc1-data",
+                    "role": "ROLE_USER",
+                    "parts": [{"data": {"record": l4_aqr}}],
+                }
+            },
+        },
+    ).json()["result"]["task"]
+
+    # 3. JSON-RPC 0.3: text vs native DataPart
+    r_rpc03_text = client.post(
+        "/",
+        json={
+            "jsonrpc": "2.0",
+            "id": "3",
+            "method": "message/send",
+            "params": {
+                "message": {
+                    "messageId": "l4-rpc03-text",
+                    "role": "user",
+                    "parts": [{"kind": "text", "text": json.dumps(l4_aqr)}],
+                }
+            },
+        },
+    ).json()["result"]
+    r_rpc03_data = client.post(
+        "/",
+        json={
+            "jsonrpc": "2.0",
+            "id": "4",
+            "method": "message/send",
+            "params": {
+                "message": {
+                    "messageId": "l4-rpc03-data",
+                    "role": "user",
+                    "parts": [{"kind": "data", "data": {"record": l4_aqr}}],
+                }
+            },
+        },
+    ).json()["result"]
+
+    results = [
+        extract_result(t)
+        for t in (r_http_text, r_http_data, r_rpc1_text, r_rpc1_data, r_rpc03_text, r_rpc03_data)
+    ]
+    for res in results:
+        assert res["highestLevelMet"] == "L4", res
+        assert res["outcome"] == "noFindings", res
+        assert res["authorizationGranted"] is False
+        assert res["signatureAuthenticated"] is False
+        assert res["violationCount"] == 0
+    # Every interface and input mode produces the exact same structured audit payload
+    assert all(res == results[0] for res in results[1:])
+
+
+def test_streaming_body_size_middleware_aborts_before_buffering_full_payload():
+    import asyncio
+    from superqode.a2a.server import _BodySizeLimitMiddleware
+
+    chunks_read = 0
+
+    async def inner_app(scope, receive, send):
+        while True:
+            msg = await receive()
+            if not msg.get("more_body", False):
+                break
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok", "more_body": False})
+
+    mw = _BodySizeLimitMiddleware(inner_app, max_bytes=1024)
+    sent: list[dict] = []
+
+    async def receive():
+        nonlocal chunks_read
+        chunks_read += 1
+        # Simulate a 10-chunk stream (10 * 512 = 5120 bytes) with no Content-Length header
+        return {"type": "http.request", "body": b"x" * 512, "more_body": chunks_read < 10}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": "/message:send", "headers": []}
+    asyncio.run(mw(scope, receive, send))
+
+    assert sent[0]["status"] == 413
+    # Aborted on chunk 3 (1536 > 1024) without reading chunks 4..10!
+    assert chunks_read == 3
 
 
 def test_supergauge_audit_rejects_nested_malformed_pass_hat_k_and_unhashable_ids():

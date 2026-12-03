@@ -289,6 +289,8 @@ def _detect_reviewer_harness(
             "independent reviewer",
             "codex to review",
             "codex for review",
+            "codex-cli for review",
+            "codex cli for review",
             "gpt-5 for review",
             "gemini for review",
             "claude for review",
@@ -298,8 +300,9 @@ def _detect_reviewer_harness(
         return None
 
     reviewer_backend = "builtin"
-    if "codex-cli" in lowered and primary_backend != "codex-cli":
+    if ("codex-cli" in lowered or "codex cli" in lowered) and primary_backend != "codex-cli":
         reviewer_backend = "codex-cli"
+        reviewer_model = "openai/gpt-5.4"
     elif "codex" in lowered and primary_backend != "codex-sdk":
         reviewer_model = "openai/gpt-5.4"
     elif "gemini" in lowered and not primary_model.startswith("google/"):
@@ -310,8 +313,6 @@ def _detect_reviewer_harness(
         reviewer_model = "anthropic/claude-sonnet-4-6"
     else:
         reviewer_model = _default_reviewer_model(primary_model)
-    if reviewer_backend == "codex-cli":
-        reviewer_model = "openai/gpt-5.4"
     return reviewer_model, reviewer_backend
 
 
@@ -336,8 +337,10 @@ def _detect_backend(lowered: str, explicit: str = "") -> str:
         return explicit.strip()
     mapping = (
         ("claude-agent-sdk", "claude-agent-sdk"),
+        ("claude agent sdk", "claude-agent-sdk"),
         ("claude code", "claude-agent-sdk"),
         ("codex-cli", "codex-cli"),
+        ("codex cli", "codex-cli"),
         ("codex sdk", "codex-sdk"),
         ("copilot-sdk", "copilot-sdk"),
         ("openai-agents", "openai-agents"),
@@ -394,27 +397,56 @@ def _stage_layers(stages: list[dict[str, Any]]) -> list[list[str]]:
 
 
 def _starter_evaluator_template(stack: str, test_cmd: str) -> dict[str, Any]:
-    """Return a clearly-labeled template evaluator scaffold for local review and pinning."""
-    argv = test_cmd.split() if test_cmd.strip() else ["python", "-m", "pytest", "-q"]
+    """Return a schema-valid template evaluator scaffold that passes ``parse_probes()``."""
+    from superqode.factory.probes import ALLOWED_PROJECT_TEST_RUNNERS, parse_probes
+
+    stack_runner_map: dict[str, tuple[list[str], str]] = {
+        "python": (["python", "-m", "pytest", "-q"], "passed"),
+        "rust": (["cargo", "test"], "test result: ok"),
+        "go": (["go", "test", "./..."], "ok"),
+        "typescript": (["vitest", "run"], "passed"),
+        "swift": (["swift", "test"], "Executed"),
+    }
+    raw_argv = test_cmd.split() if test_cmd.strip() else []
+    if len(raw_argv) >= 2 and raw_argv[0] in ALLOWED_PROJECT_TEST_RUNNERS:
+        argv = raw_argv
+        stdout_hint = stack_runner_map.get(stack, (raw_argv, "passed"))[1]
+    else:
+        argv, stdout_hint = stack_runner_map.get(
+            stack, (["python", "-m", "pytest", "-q"], "passed")
+        )
+
+    case_id = re.sub(r"[^a-z0-9-]+", "-", f"{stack}-regression-smoke".lower()).strip("-")
+    if not case_id or not case_id[0].isalpha():
+        case_id = "regression-smoke"
+
+    probe_doc = {
+        "format": "superqode.factory-probes/1",
+        "cases": [
+            {
+                "id": case_id[:64],
+                "kind": "project_test",
+                "argv": argv,
+                "returncode": 0,
+                "stdout_contains": stdout_hint,
+            }
+        ],
+    }
+    probe_json = json.dumps(probe_doc, indent=2)
+    # Guarantee at generation time that the exact emitted scaffold parses cleanly.
+    parse_probes(probe_json)
     return {
         "status": "template-requires-local-review-and-pinning",
+        "format": "superqode.factory-probes/1",
         "suggestedPath": ".superqode/evaluators/regression.json",
         "note": (
-            "Template only. Review and customize these probes for your repository, then pin the "
-            "file under data_context.files with purpose: evaluator and reference it from "
-            "improvement.checks.regression.evaluator so SuperQode treats it as a protected "
+            "Template only. Review and customize these probes and expected stdout for your "
+            "repository, save the JSON to `.superqode/evaluators/regression.json`, pin it under "
+            "`data_context.files` with `purpose: evaluator`, and reference it from "
+            "`improvement.checks.regression.evaluator` so SuperQode treats it as a protected "
             "evaluator rather than a command-only self-check."
         ),
-        "probeFile": {
-            "schema": "superqode.probes/1",
-            "cases": [
-                {
-                    "id": f"{stack}-regression-smoke",
-                    "argv": argv,
-                    "exitCode": 0,
-                }
-            ],
-        },
+        "probeFileJson": probe_json,
     }
 
 
@@ -534,8 +566,13 @@ def design_factory_blueprint(request: str) -> tuple[str, dict[str, Any]]:
 
     # Optional explicit split reviewer harness (validated against FactorySpec)
     reviewer_spec = _detect_reviewer_harness(lowered, model, backend, parsed)
+    requested_runtimes: dict[str, str] = {}
+    if backend != "builtin":
+        requested_runtimes["coder"] = backend
     if reviewer_spec is not None:
-        rev_model, _rev_backend = reviewer_spec
+        rev_model, rev_backend = reviewer_spec
+        if rev_backend != "builtin":
+            requested_runtimes["reviewer"] = rev_backend
         coder_cfg = dict(data["inference"]["harnesses"]["coder"])
         reviewer_cfg = {"template": str(coder_cfg.get("template") or "core"), "model": rev_model}
         data["inference"]["harnesses"]["reviewer"] = reviewer_cfg
@@ -582,10 +619,19 @@ def design_factory_blueprint(request: str) -> tuple[str, dict[str, Any]]:
     ]
     local_setup_required = [
         "Open this blueprint as an unsaved draft in SuperQode Factory Studio (`sq factory studio`), review the stages, and save `.superqode/factory.yaml`.",
-        "Review and customize the template evaluator file, commit/pin it under `data_context.files` with `purpose: evaluator`, and reference it in `improvement.checks.regression.evaluator`.",
+        "Review and customize the template evaluator file (`superqode.factory-probes/1`), save and pin it under `data_context.files` with `purpose: evaluator`, and reference it in `improvement.checks.regression.evaluator`.",
         "Configure your local or BYOK model credentials in your own environment (`sq connect`).",
         "Optional for L4 signed releases: pin a P-256 or Ed25519 key under `governance.release_authority`.",
     ]
+    if requested_runtimes:
+        bindings_note = ", ".join(
+            f"`{role}` -> `{rt}`" for role, rt in sorted(requested_runtimes.items())
+        )
+        local_setup_required.insert(
+            2,
+            f"Requested runtime binding ({bindings_note}) is not applied in the starter `template: core` YAML; "
+            "bind a local harness spec via `inference.harnesses.<name>.path` in Factory Studio.",
+        )
 
     cli_commands = [
         f"sq factory workflow archetype {archetype} --model {model} --owner {owner}",
@@ -615,7 +661,8 @@ def design_factory_blueprint(request: str) -> tuple[str, dict[str, Any]]:
         "archetype": archetype,
         "stack": stack,
         "model": model,
-        "backend": backend,
+        "harnessTemplate": "core",
+        "requestedRuntimesLocalSetup": requested_runtimes,
         "harnesses": harnesses_summary,
         "deliveryMode": delivery_mode,
         "testCommand": test_cmd,
@@ -663,7 +710,7 @@ def design_factory_blueprint(request: str) -> tuple[str, dict[str, Any]]:
             f"# Software Factory Blueprint (`{archetype}`)",
             "",
             f"- **Stack / Test Check:** `{stack}` (`{test_cmd}`)",
-            f"- **Primary Model / Backend:** `{model}` (`{backend}`)",
+            f"- **Primary Model / Harness Template:** `{model}` (`template: core`)",
             f"- **Delivery Mode:** `{delivery_mode}` (owner: `{owner}`, human gates: `{', '.join(human_gates) or 'none'}`)",
             f"- **Stages ({len(stages)}):** Schema-validated against SuperQode FactorySpec (unsaved draft; no repo writes performed)",
             "",
@@ -690,7 +737,7 @@ def design_factory_blueprint(request: str) -> tuple[str, dict[str, Any]]:
             "",
             "### Template Protected Evaluator (Review & Pin Locally)",
             "```json",
-            json.dumps(evaluator_template["probeFile"], indent=2),
+            evaluator_template["probeFileJson"],
             "```",
             "",
             "## Next Commands",

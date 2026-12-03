@@ -122,6 +122,7 @@ struct A2AView: View {
   @State private var invoking = false
   @State private var liveResponse = ""
   @State private var liveBlueprintYAML = ""
+  @State private var showReplaceDraftConfirm = false
   @State private var liveMeta = ""
   @State private var liveError = ""
   @State private var copiedID = ""
@@ -141,6 +142,30 @@ struct A2AView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .task {
       await fetchAgentCard()
+    }
+    .confirmationDialog(
+      "Replace current Factory Studio draft?",
+      isPresented: $showReplaceDraftConfirm,
+      titleVisibility: .visible
+    ) {
+      Button("Replace Draft", role: .destructive) {
+        let yaml = liveBlueprintYAML
+        let projectID = app.projectID
+        Task {
+          let imported = await app.factoryStudio.importBlueprintDraft(
+            yaml,
+            projectID: projectID,
+            engine: app.engine,
+            replaceExisting: true
+          )
+          if imported {
+            app.section = "Factory Studio"
+          }
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("This project already has a Factory draft or saved `.superqode/factory.yaml`. Replacing loads the A2A blueprint as an unsaved draft without writing to disk.")
     }
   }
 
@@ -574,16 +599,31 @@ struct A2AView: View {
                 if !liveBlueprintYAML.isEmpty {
                   Button {
                     let yaml = liveBlueprintYAML
+                    let projectID = app.projectID
                     Task {
-                      app.section = "Factory Studio"
-                      await app.factoryStudio.importBlueprintDraft(yaml, engine: app.engine)
+                      let imported = await app.factoryStudio.importBlueprintDraft(
+                        yaml,
+                        projectID: projectID,
+                        engine: app.engine,
+                        replaceExisting: false
+                      )
+                      if imported {
+                        app.section = "Factory Studio"
+                      } else if !projectID.isEmpty {
+                        showReplaceDraftConfirm = true
+                      }
                     }
                   } label: {
                     Label("Open Draft in Factory Studio", systemImage: "square.and.pencil")
                       .font(.caption.weight(.semibold))
                   }
                   .buttonStyle(.borderedProminent)
-                  .help("Import this blueprint as an unsaved Factory Studio draft for validation, review, and local evaluator pinning.")
+                  .disabled(app.projectID.isEmpty)
+                  .help(
+                    app.projectID.isEmpty
+                      ? "Select a project first to open this blueprint in Factory Studio."
+                      : "Import this blueprint as an unsaved Factory Studio draft for validation, review, and local evaluator pinning."
+                  )
                 }
                 Spacer()
                 Button {

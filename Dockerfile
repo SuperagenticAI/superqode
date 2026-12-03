@@ -34,7 +34,9 @@ RUN uv export --frozen --no-dev --extra a2a --no-emit-project -o /tmp/requiremen
 # The advertised interface URL. Cloud Run cannot know the custom domain mapped
 # in front of it, and a card that advertises the run.app hostname would pin
 # callers to an address you cannot move. Set this on the service.
-ENV SUPERQODE_A2A_PUBLIC_URL=https://a2a.superqode.dev
+ENV SUPERQODE_A2A_PUBLIC_URL=https://a2a.superqode.dev \
+    SUPERQODE_A2A_UNDERSTAND_REQUESTS=0 \
+    SUPERQODE_A2A_MAX_REQUEST_BYTES=262144
 
 # Cloud Run injects PORT. The default keeps `docker run` working locally.
 ENV PORT=8080
@@ -46,13 +48,12 @@ EXPOSE 8080
 # supergauge-audit, and harness-shortlist), which need no repository, no shell,
 # and no model call.
 #
-# --no-understand guarantees zero model spend even for keyed shortlist calls.
-# --no-task-store uses the bounded in-memory LRU/TTL task store (single-turn,
-# per-process trial behavior).
+# SUPERQODE_A2A_UNDERSTAND_REQUESTS=0 guarantees zero model spend even for keyed
+# shortlist calls. --no-task-store uses the bounded in-memory LRU/TTL task store
+# (single-turn, per-process trial behavior).
 CMD exec superqode serve a2a \
     --host 0.0.0.0 \
     --port ${PORT} \
     --public-url ${SUPERQODE_A2A_PUBLIC_URL} \
     --allow-remote \
-    --no-task-store \
-    --no-understand
+    --no-task-store
