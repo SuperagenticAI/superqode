@@ -55,7 +55,7 @@ struct SuperTraceExportSheet: View {
         Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("superTraceExportDone")
       }
       HStack {
-        Text("Export timing, span relationships, status and recorded token counts.")
+        Text("Export timing, status, token counts and cost. Model, provider, harness and tool names stay in SuperTrace.")
           .font(.callout).foregroundStyle(.secondary)
         Spacer()
         Button("Save JSON…") { Task { await download() } }

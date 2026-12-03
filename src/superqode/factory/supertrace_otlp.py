@@ -4,9 +4,11 @@ from collections import defaultdict
 import json
 import re
 
+from superqode import __version__
+from superqode.workorders.models import COMPLETED_TASK_STATUSES, WorkOrderStatus
+
 from .runtime import factory_store
 from .supertrace import RECEIPTS, _identity, _number, _order
-
 from .supertrace_activity import MAX_EVENTS, OUTCOMES, attempt_activity, observation_activity
 
 RECEIPT_ACTIVITY = {
@@ -29,14 +31,18 @@ def _attribute(key, value):
     return {"key": key, "value": value}
 
 
-def _span(trace_id, key, name, start, end, *, parent="", status=None, attrs=None):
+INTERNAL, CLIENT = 1, 3
+OBSERVATION_ERRORS = frozenset({"failed", "error", "cancelled", "timeout"})
+
+
+def _span(trace_id, key, name, start, end, *, parent="", status=None, attrs=None, kind=INTERNAL):
     if _number(start) is None or _number(end) is None or end < start:
         return None
     value = {
         "traceId": trace_id,
         "spanId": _identity(trace_id, key, length=16),
         "name": name,
-        "kind": 1,  # INTERNAL
+        "kind": kind,
         "startTimeUnixNano": str(round(start * 1_000_000_000)),
         "endTimeUnixNano": str(round(end * 1_000_000_000)),
         "attributes": [_attribute(k, v) for k, v in (attrs or {}).items()],
@@ -45,6 +51,8 @@ def _span(trace_id, key, name, start, end, *, parent="", status=None, attrs=None
         value["parentSpanId"] = parent
     if status is not None:
         value["status"] = {"code": 1 if status else 2}
+        if not status and not any(a["key"] == "error.type" for a in value["attributes"]):
+            value["attributes"].append(_attribute("error.type", "_OTHER"))
     return value
 
 
@@ -66,40 +74,62 @@ def _observation_spans(trace_id, parent, events):
                 None,
             )
             own_parent = owning or parent
-        # Protocol identifiers are useful locally. Keep user-controlled labels out of exports.
+
+        # Runtime labels may contain private identifiers. Keep them in local traces.
+        outcome = last.get("status")
+        status = last.get("ok")
+        if outcome in OBSERVATION_ERRORS:
+            status = False
+        elif outcome == "succeeded":
+            status = True
         attrs = {
             "openinference.span.kind": {"harness": "AGENT", "model": "LLM", "tool": "TOOL"}[kind]
         }
-        if kind == "model":
+        if kind == "harness":
+            span_kind, name = CLIENT, "invoke_agent superqode"
+            attrs |= {"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "superqode"}
+        elif kind == "tool":
+            span_kind, name = INTERNAL, "execute_tool"
+            attrs["gen_ai.operation.name"] = "execute_tool"
+        else:
+            span_kind, name = CLIENT, "chat"
             attrs["gen_ai.operation.name"] = "chat"
-        for label, keys in (
-            ("input", ("input_tokens", "prompt_tokens", "tokens_in")),
-            ("output", ("output_tokens", "completion_tokens", "tokens_out")),
-        ):
-            count = next(
-                (
-                    last[key]
-                    for key in keys
-                    if type(last.get(key)) is int and _number(last[key]) is not None
-                ),
-                None,
-            )
-            if count is not None:
-                attrs[f"gen_ai.usage.{label}_tokens"] = count
-        status = last.get("ok")
-        if last.get("status") in {"failed", "error", "cancelled", "timeout"}:
-            status = False
-        elif last.get("status") == "succeeded":
-            status = True
+            counts = {}
+            for token_label, keys in (
+                ("input", ("input_tokens", "prompt_tokens", "tokens_in")),
+                ("output", ("output_tokens", "completion_tokens", "tokens_out")),
+            ):
+                counts[token_label] = next(
+                    (
+                        last[key]
+                        for key in keys
+                        if type(last.get(key)) is int and _number(last[key]) is not None
+                    ),
+                    None,
+                )
+            if counts["input"] is not None:
+                attrs["gen_ai.usage.input_tokens"] = counts["input"]
+                attrs["llm.token_count.prompt"] = counts["input"]
+            if counts["output"] is not None:
+                attrs["gen_ai.usage.output_tokens"] = counts["output"]
+                attrs["llm.token_count.completion"] = counts["output"]
+            if None not in counts.values():
+                attrs["llm.token_count.total"] = counts["input"] + counts["output"]
+            cost = last.get("cost_usd")
+            if type(cost) in {int, float} and _number(cost) is not None:
+                attrs["llm.cost.total"] = float(cost)
+        if status is False:
+            attrs["error.type"] = outcome if outcome in OBSERVATION_ERRORS else "error"
         span = _span(
             trace_id,
             begin.event_id,
-            f"factory.{kind}",
+            name,
             first["timestamp"],
             last["timestamp"],
             parent=own_parent,
             status=status if type(status) is bool else None,
             attrs=attrs,
+            kind=span_kind,
         )
         if span:
             spans.append(span)
@@ -126,23 +156,41 @@ def project(root, reference):
     )
     attempts, observations = attempt_activity(events)
     spans = []
-    finished = all(attempt.end is not None for attempt in attempts) and order.status.value not in {
-        "draft",
-        "queued",
-        "running",
+    finished = all(attempt.end is not None for attempt in attempts) and order.status not in {
+        WorkOrderStatus.DRAFT,
+        WorkOrderStatus.QUEUED,
+        WorkOrderStatus.RUNNING,
     }
     if attempts and finished:
         start = min(attempt.start.created_at for attempt in attempts)
         finish = max(attempt.end.created_at for attempt in attempts)
+        completed = all(task.status in COMPLETED_TASK_STATUSES for task in order.tasks)
+        error = None
+        if order.status == WorkOrderStatus.CANCELLED:
+            error = "work_order_cancelled"
+            finish = max(
+                (event.created_at for event in events if event.type == "work.cancelled"),
+                default=finish,
+            )
+        elif order.status == WorkOrderStatus.FAILED:
+            error = "stage_failed"
+        elif order.status == WorkOrderStatus.BLOCKED and not completed:
+            error = "work_order_blocked"
+        status = True if completed else None
+        if error:
+            status = False
         execution = _span(
             trace_id,
             "execution",
-            "factory.execution",
+            "invoke_workflow superqode-factory",
             start,
             finish,
+            status=status,
             attrs={
                 "superqode.work_order.id": order_key,
                 "openinference.span.kind": "CHAIN",
+                "gen_ai.operation.name": "invoke_workflow",
+                **({"error.type": error} if error else {}),
             },
         )
         if execution:
@@ -165,6 +213,7 @@ def project(root, reference):
                 "superqode.attempt": attempt,
                 "superqode.stage.key": _identity(trace_id, first.task_id, length=16),
                 "openinference.span.kind": "AGENT",
+                **({} if OUTCOMES[last.type] else {"error.type": last.type}),
             },
         )
         if span:
@@ -184,7 +233,10 @@ def project(root, reference):
                 verification.created_at,
                 event.created_at,
                 status=event.data.get("passed"),
-                attrs={"openinference.span.kind": "EVALUATOR"},
+                attrs={
+                    "openinference.span.kind": "EVALUATOR",
+                    **({} if event.data.get("passed") else {"error.type": "verification_failed"}),
+                },
             )
             if span:
                 if has_root:
@@ -209,8 +261,19 @@ def project(root, reference):
             if has_root:
                 linked["links"] = [{"traceId": trace_id, "spanId": workflow}]
             spans.append(linked)
-    resource = {"attributes": [_attribute("service.name", "superqode-factory")]}
-    scope = {"name": "superqode.supertrace", "version": "1"}
+    # One WorkOrder is one conversation. Both spellings let each destination group runs.
+    for span in spans:
+        span["attributes"] += [
+            _attribute("gen_ai.conversation.id", order_key),
+            _attribute("session.id", order_key),
+        ]
+    resource = {
+        "attributes": [
+            _attribute("service.name", "superqode-factory"),
+            _attribute("service.version", __version__),
+        ]
+    }
+    scope = {"name": "superqode.supertrace", "version": __version__}
     return {
         "resourceSpans": [{"resource": resource, "scopeSpans": [{"scope": scope, "spans": spans}]}]
     }

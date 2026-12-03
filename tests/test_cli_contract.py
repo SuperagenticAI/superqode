@@ -12,7 +12,7 @@ import click
 from superqode.main import cli_main
 
 
-EXPECTED_COMMAND_COUNT = 454
+EXPECTED_COMMAND_COUNT = 470
 # Rebaselined for `superqode update` (261 -> 262: exactly one command added),
 # and again for the `copilot-cli` / `grok-cli` subscription runtimes, which
 # widen the --runtime choice list without adding a Click command. The same work
@@ -219,11 +219,13 @@ EXPECTED_COMMAND_COUNT = 454
 # `websearch` with their loaded Click commands so root help is identical before
 # and after lazy command loading (command count stays 454). Click 8.1.8.
 # The A2A server help includes --no-understand and --max-request-bytes.
-EXPECTED_HELP_TREE_SHA256 = "83a15d46a337be86ef10d6242adc5da8ba72e8d17b0f023499d4facf7eb04cca"
+# Rebaselined for the `sq factory traces` group (454 -> 470: 16 new help pages,
+# including `rollout queue --task`). Regenerated with Click 8.1.8 and 8.5.1.
+EXPECTED_HELP_TREE_SHA256 = "296128361c29a63749c91360744bab7cebb09e42c706302cd42e542ab0d04459"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "77a00bc1e30750d3a4fe0a0c3a717146dc56e2a394a09b0ca8c7adf01e38403b"
+    "a562f83f9c63157b0cf703506785a20414a19010405a6371c45929f407dc7a6a"
 )
 
 

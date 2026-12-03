@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from .definition import project_path
-from .supertrace_otlp import _protobuf, project
+from .supertrace_otlp import OBSERVATION_ERRORS, _protobuf, project
 
 PRESETS = {
     "otlp": ("OpenTelemetry", "http://127.0.0.1:4318/v1/traces", ""),
@@ -25,6 +25,17 @@ PRESETS = {
 MAX_PENDING = 24
 MAX_BODY = 4 * 1024 * 1024
 RECLAIM_AFTER = 120
+PRIVATE_LABEL_ATTRIBUTES = frozenset(
+    {
+        "agent.name",
+        "gen_ai.provider.name",
+        "gen_ai.request.model",
+        "gen_ai.tool.name",
+        "llm.model_name",
+        "llm.provider",
+        "tool.name",
+    }
+)
 
 
 def presets():
@@ -87,15 +98,23 @@ def _prepare(root, reference, destination, endpoint, routing):
     spans = resource["scopeSpans"][0]["spans"]
     if destination == "langfuse":
         types = {
-            "factory.execution": "chain",
-            "factory.stage_attempt": "agent",
-            "factory.harness": "agent",
-            "factory.model": "generation",
-            "factory.tool": "tool",
+            "CHAIN": "chain",
+            "AGENT": "agent",
+            "LLM": "generation",
+            "TOOL": "tool",
+            "EVALUATOR": "evaluator",
         }
         for span in spans:
+            kind = next(
+                (
+                    next(iter(item["value"].values()))
+                    for item in span["attributes"]
+                    if item["key"] == "openinference.span.kind"
+                ),
+                "",
+            )
             span["attributes"].append(
-                _attribute("langfuse.observation.type", types.get(span["name"], "event"))
+                _attribute("langfuse.observation.type", types.get(kind, "event"))
             )
     span_count = len(spans)
     if not span_count:
@@ -269,6 +288,23 @@ def _transmit(metadata, body, headers):
         return "unconfirmed", "Receiver reply could not be decoded"
 
 
+def _has_private_labels(body):
+    """Recognize payloads persisted by earlier builds with unfiltered labels."""
+    resource = json.loads(body)["resourceSpans"][0]
+    for span in resource["scopeSpans"][0]["spans"]:
+        attrs = {item["key"]: item["value"] for item in span["attributes"]}
+        if not PRIVATE_LABEL_ATTRIBUTES.isdisjoint(attrs):
+            return True
+        agent = attrs.get("gen_ai.agent.name")
+        if agent is not None and agent.get("stringValue") != "superqode":
+            return True
+        if span["name"] in {"chat", "execute_tool", "invoke_agent superqode"}:
+            error = attrs.get("error.type")
+            if error is not None and error.get("stringValue") not in OBSERVATION_ERRORS:
+                return True
+    return False
+
+
 def send(root, delivery_id, *, credential="", public_key=""):
     with closing(_connect(root)) as conn, conn:
         conn.execute("begin immediate")
@@ -280,6 +316,14 @@ def send(root, delivery_id, *, credential="", public_key=""):
             return metadata
         if row["body"] is None:
             return metadata
+        if _has_private_labels(row["body"]):
+            detail = "Trace contains local labels. Preview and queue the run again."
+            conn.execute(
+                "update deliveries set state = 'rejected', body = null, detail = ?, updated = ? "
+                "where id = ?",
+                (detail, time.time(), delivery_id),
+            )
+            return {**metadata, "state": "rejected", "detail": detail}
         headers = _headers(metadata, credential, public_key)
         attempt = metadata["attempts"] + 1
         conn.execute(

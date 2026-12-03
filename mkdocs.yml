@@ -278,6 +278,7 @@ nav:
     - 🔁 Recursive Agent Harness: advanced/recursive-agent-harness.md
     - 🤖 Headless & CI: advanced/headless-ci.md
     - 📦 WorkOrders: advanced/workorders.md
+    - 🔭 SuperTrace: advanced/supertrace.md
     - 📱 Chat Channels Remote Control: advanced/channels.md
     - ⌨️ Vim-Like Navigation: advanced/vim-mode.md
 

@@ -992,7 +992,7 @@ cohorts tied to a completed comparison.
 | --- | --- |
 | `sq factory traces rollout prepare` | Pin an approved comparison with `--plan`, `--candidate` and `--receipt`. Set the cohort size and failure threshold with `--cap` and `--failure-limit`, then pass `--confirm`. |
 | `sq factory traces rollout inspect ROLLOUT_ID` | Read the pinned snapshots, admission state and cohort history. |
-| `sq factory traces rollout queue ROLLOUT_ID` | Queue a WorkOrder using `--goal`, `--request-id`, `--cohort baseline\|candidate` and `--confirm`. |
+| `sq factory traces rollout queue ROLLOUT_ID` | Queue a WorkOrder using `--task`, `--request-id`, `--cohort baseline\|candidate` and `--confirm`. |
 | `sq factory traces rollout rollback ROLLOUT_ID` | Pause candidate admissions using `--reason` and `--confirm`. |
 
 ## Factory improvement

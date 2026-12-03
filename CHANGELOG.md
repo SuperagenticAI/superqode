@@ -5,7 +5,24 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.37.5] - Unreleased
+
+### Added
+
+- **SuperTrace in Factory Studio and the CLI.** Inspect WorkOrder attempts and verification receipts, export OTLP traces, and draft reviewed learning cases for evaluating Factory improvements.
+- **SuperTrace observability guide (`docs/advanced/supertrace.md`).** Documents what SuperTrace records, what an export contains, the opt-in preview, queue and send steps, the supported destinations and how to pass credentials through environment variables.
+- **`--task` option on `sq factory traces rollout queue` (`src/superqode/commands/factory_supertrace.py`).** Names the task for the queued WorkOrder. `--goal` remains as a hidden alias.
+- **Destination mark notice (`apps/macos/resources/SUPERTRACE-LOGOS-NOTICE.txt`).** States that destination names and logos belong to their owners, implies no affiliation, and is bundled into the macOS app.
+
+### Changed
+
+- **SuperTrace OTLP spans use OpenTelemetry GenAI and OpenInference attributes.** Spans use fixed operation names and report usage, cost, timing and controlled failure types. Provider, model, runtime, harness and tool labels stay in the local trace. Cancelled WorkOrders report an error even when their last attempted stage succeeded.
+- **Langfuse observation types are chosen from the span kind (`src/superqode/factory/supertrace_export.py`).** Verification spans now map to the evaluator type.
+- **SuperTrace text uses "task" in place of "goal" (`apps/macos/Sources/SuperQode/FactorySuperTraceView.swift`, `apps/macos/Sources/SuperQode/SuperTraceRolloutView.swift`, `docs/cli-reference/factory-commands.md`).**
+
+### Fixed
+
+- **SuperTrace command discovery.** Added the trace commands to terminal completion and updated the CLI command count and help digests.
 
 ## [2.37.4] - 2026-12-02
 

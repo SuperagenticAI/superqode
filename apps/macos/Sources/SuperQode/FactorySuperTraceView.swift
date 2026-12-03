@@ -115,7 +115,7 @@ struct FactorySuperTraceView: View {
           Image(systemName: "arrow.clockwise")
         }.help("Refresh Factory runs").accessibilityLabel("Refresh Factory runs")
       }
-      TextField("Search goals or WorkOrder IDs", text: $query).textFieldStyle(.roundedBorder)
+      TextField("Search tasks or WorkOrder IDs", text: $query).textFieldStyle(.roundedBorder)
       Picker("Status", selection: $statusFilter) {
         Text("All statuses").tag("")
         Text("Queued").tag("queued")
