@@ -1,6 +1,6 @@
 # SuperQode for macOS public beta
 
-## 0.8.5 (build 82, unreleased)
+## 0.8.6 (build 83, unreleased)
 
 This build is configured to bundle Python engine 2.37.5.
 
@@ -8,6 +8,10 @@ This build is configured to bundle Python engine 2.37.5.
 - Save OTLP JSON or preview, queue, and send a trace to an OpenTelemetry-compatible receiver. The export keeps model, provider, harness, runtime, and tool names local.
 - Draft reviewed learning cases from failed attempts and use them to evaluate improvements before rolling out a candidate.
 - Cancelled WorkOrders report an error in exported traces, including cancellations between stages.
+
+## 0.8.5 (build 82)
+
+Version 0.8.5 (build 82) bundles Python engine 2.37.4.
 
 ## 0.8.4 (build 81)
 

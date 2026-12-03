@@ -5,11 +5,12 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.37.5] - Unreleased
+## [2.37.5] - 2026-12-03
 
 ### Added
 
 - **SuperTrace in Factory Studio and the CLI.** Inspect WorkOrder attempts and verification receipts, export OTLP traces, and draft reviewed learning cases for evaluating Factory improvements.
+- **Public A2A Factory trial.** Draft seven-layer Factory blueprints for local review, validate specs, and request static SuperGauge audits of submitted evidence.
 - **SuperTrace observability guide (`docs/advanced/supertrace.md`).** Documents what SuperTrace records, what an export contains, the opt-in preview, queue and send steps, the supported destinations and how to pass credentials through environment variables.
 - **`--task` option on `sq factory traces rollout queue` (`src/superqode/commands/factory_supertrace.py`).** Names the task for the queued WorkOrder. `--goal` remains as a hidden alias.
 - **Destination mark notice (`apps/macos/resources/SUPERTRACE-LOGOS-NOTICE.txt`).** States that destination names and logos belong to their owners, implies no affiliation, and is bundled into the macOS app.
