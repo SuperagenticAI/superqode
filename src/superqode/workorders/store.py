@@ -552,16 +552,57 @@ class WorkOrderStore:
         status: WorkOrderStatus | str | None = None,
         limit: int | None = None,
         offset: int = 0,
+        factory_only: bool = False,
+        include_artifacts: bool = True,
+        search: str = "",
+        factory_revision: str = "",
+        task_status: str = "",
+        updated_since: float | None = None,
     ) -> list[WorkOrder]:
         if offset < 0:
             raise ValueError("WorkOrder list offset must not be negative")
-        query = "select payload from work_orders"
+        query = (
+            "select payload from work_orders"
+            if include_artifacts
+            else "select json_remove(payload, '$.artifacts') as payload from work_orders"
+        )
         params: tuple[Any, ...] = ()
+        filters = []
         if status is not None:
             value = status.value if isinstance(status, WorkOrderStatus) else str(status)
-            query += " where status = ?"
+            filters.append("status = ?")
             params = (value,)
-        query += " order by created_at desc, work_order_id"
+        if factory_only:
+            filters.append("""(
+                json_type(payload, '$.metadata.factory') is not null
+                or exists (
+                    select 1 from json_each(payload, '$.tasks')
+                    where json_type(value, '$.metadata.factory_snapshot') is not null
+                )
+            )""")
+        if search:
+            filters.append("(instr(lower(goal), lower(?)) > 0 or instr(work_order_id, ?) > 0)")
+            params = (*params, search, search)
+        if factory_revision:
+            filters.append(
+                "instr(json_extract(payload, '$.metadata.factory.snapshot_digest'), ?) = 1"
+            )
+            params = (*params, factory_revision)
+        if task_status:
+            filters.append(
+                "exists (select 1 from json_each(payload, '$.tasks') where json_extract(value, '$.status') = ?)"
+            )
+            params = (*params, task_status)
+        if updated_since is not None:
+            filters.append("updated_at >= ?")
+            params = (*params, updated_since)
+        if filters:
+            query += " where " + " and ".join(filters)
+        query += (
+            " order by updated_at desc, work_order_id"
+            if updated_since is not None
+            else " order by created_at desc, work_order_id"
+        )
         if limit is not None:
             if limit < 1:
                 raise ValueError("WorkOrder list limit must be positive")
@@ -579,7 +620,12 @@ class WorkOrderStore:
             ]
 
     def events(
-        self, reference: str, *, limit: int | None = None, after_sequence: int | None = None
+        self,
+        reference: str,
+        *,
+        limit: int | None = None,
+        after_sequence: int | None = None,
+        task_id: str | None = None,
     ) -> list[WorkOrderEvent]:
         """Read committed lifecycle events, optionally paging after a cursor.
 
@@ -601,6 +647,9 @@ class WorkOrderStore:
                 from work_order_events where work_order_id = ?
             """
             params: list[Any] = [order.work_order_id]
+            if task_id is not None:
+                query += " and (task_id = ? or type = 'work.cancelled')"
+                params.append(task_id)
             if after_sequence is not None:
                 query += " and sequence > ? order by sequence asc"
                 params.append(after_sequence)
@@ -930,6 +979,22 @@ class WorkOrderStore:
                 data=record,
             )
             return updated
+
+    def record_factory_observation(
+        self, reference: str, task_id: str, worker_id: str, attempt: int, data: dict[str, Any]
+    ) -> None:
+        with self._transaction() as conn:
+            order = self._load_tx(conn, reference)
+            task = _find_task(order, task_id)
+            self._assert_running_owner(task, worker_id, attempt=attempt)
+            self._append_event_tx(
+                conn,
+                order.work_order_id,
+                "factory.harness_observation",
+                task_id=task_id,
+                actor=worker_id,
+                data={**data, "attempt": attempt},
+            )
 
     def heartbeat(
         self,

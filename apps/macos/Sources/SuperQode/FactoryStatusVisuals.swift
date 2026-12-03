@@ -7,6 +7,8 @@ enum FactoryStatus: Equatable, Hashable {
   case queued
   case pending
   case running
+  case checking
+  case reviewing
   case verifying
   case waitingHuman
   case readyToShip
@@ -27,7 +29,11 @@ enum FactoryStatus: Equatable, Hashable {
       self = .pending
     case "running", "in_progress", "leased", "working", "merging", "cancelling":
       self = .running
-    case "checking", "reviewing", "verifying":
+    case "checking":
+      self = .checking
+    case "reviewing":
+      self = .reviewing
+    case "verifying":
       self = .verifying
     case "waiting_for_human", "needs_approval", "input_required", "auth_required":
       self = .waitingHuman
@@ -56,6 +62,8 @@ enum FactoryStatus: Equatable, Hashable {
     case .queued: return "Queued"
     case .pending: return "Pending"
     case .running: return "Running"
+    case .checking: return "Checking"
+    case .reviewing: return "Reviewing"
     case .verifying: return "Verifying"
     case .waitingHuman: return "Needs Gate"
     case .readyToShip: return "Ready to Ship"
@@ -74,6 +82,8 @@ enum FactoryStatus: Equatable, Hashable {
     case .queued: return "tray.full"
     case .pending: return "clock"
     case .running: return "bolt.circle.fill"
+    case .checking: return "checklist"
+    case .reviewing: return "text.magnifyingglass"
     case .verifying: return "gauge.with.dots.needle.67percent"
     case .waitingHuman: return "hand.raised.fill"
     case .readyToShip: return "checkmark.seal.fill"
@@ -94,7 +104,7 @@ enum FactoryStatus: Equatable, Hashable {
       return Color(red: 0.36, green: 0.46, blue: 0.88)
     case .running:
       return Brand.purple
-    case .verifying:
+    case .checking, .reviewing, .verifying:
       return Color(red: 0.12, green: 0.60, blue: 0.68)
     case .waitingHuman:
       return Brand.orange
@@ -109,7 +119,7 @@ enum FactoryStatus: Equatable, Hashable {
 
   var isActive: Bool {
     switch self {
-    case .running, .verifying, .waitingHuman:
+    case .running, .checking, .reviewing, .verifying, .waitingHuman:
       return true
     default:
       return false
@@ -118,7 +128,7 @@ enum FactoryStatus: Equatable, Hashable {
 
   var isPulsing: Bool {
     switch self {
-    case .running, .verifying, .waitingHuman:
+    case .running, .checking, .reviewing, .verifying, .waitingHuman:
       return true
     default:
       return false
@@ -228,7 +238,7 @@ enum FactoryStatus: Equatable, Hashable {
       return .needsAttention
     case .succeeded, .shipped, .readyToShip:
       return .stageCompleted
-    case .running, .verifying:
+    case .running, .checking, .reviewing, .verifying:
       return .started
     case .cancelled:
       return .cancelled

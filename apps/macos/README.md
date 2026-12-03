@@ -487,6 +487,18 @@ paired results. Scanning and proposal creation make no model calls. Links retain
 ties, regressions and holds and grant no adoption or release authority. See
 [failure triage](../../examples/factory/README.md#failure-inbox-and-reviewed-experiments).
 
+### SuperTrace
+
+In **Factory Studio → Evaluate → SuperTrace**, filter runs by goal, status, recent activity or pinned revision. Select a stage to compare attempts and see model and tool timing on a shared scale. The event timeline and evidence remain linked to the same WorkOrder. **Inspect trace** in the Attention Inbox opens the associated stage or verification or monitor receipt. The Learn Inbox links completed comparisons back to their source trace. Older runs show their recorded lifecycle and receipts. Harness detail depends on the events emitted by the runtime.
+
+- **Export trace** previews the span count and payload size for an OpenTelemetry Collector, LangSmith, Langfuse, Arize Phoenix, Logfire or MLflow. Use **Save JSON** for a local file, or queue the reviewed payload and send it with the destination's credentials. Credentials are used for the send. The queue shows receiver failures and retry state.
+- **Create regression case** or **Save as benchmark task** saves an evidence reference and your expected outcome. Start from a specific failed attempt to retain its exact event. Classify regressions so auth, infrastructure, policy and evaluator failures stay out of optimizer inputs. In **Set up experiment**, map it to a held-in task in a graded suite and select a disposable fixture. Preview the metric allocation for native evaluator–optimizer, GEPA, MetaHarness or Omni. A regression replay must fail on the baseline and pass on the candidate before the sealed comparison opens. Later experiments in that case family need fresh held-out examples. Withdraw a reviewed case from its trace to pause future experiments and admissions that depend on it.
+- **Scoped rollout** under comparison evidence pins the passed proposal and its baseline to a capped set of new WorkOrders. It pauses candidate intake after the chosen stage-failure threshold, a verification hold or a failed monitor check. Use the same view to inspect the cohort or pause it manually.
+
+In **Optimize → Campaigns**, prepare a campaign from the saved opt-in policy, review and admit evidence, run one experiment or start the bounded worker, and drain it from the same page. Campaigns show measured spend and link back to comparison evidence. The existing reviewed-failure trigger uses reviewed Trial Suite evidence.
+
+The equivalent headless commands are under `sq factory traces`. The base CLI supports OTLP/HTTP JSON for OpenTelemetry and MLflow. Install the `observability` extra to send protobuf to managed trace endpoints. The macOS app bundles the protobuf runtime.
+
 ### Guarded Factory improvement
 
 **Factory Studio → Build → Workflow** previews explicit input/output contracts,

@@ -244,6 +244,7 @@ def prepare(
     budget_limits=None,
     absolute_deadline=None,
     objective="quality",
+    source_case=None,
 ):
     root = Path(root).resolve()
     definition = load_factory(root=root)
@@ -268,6 +269,24 @@ def prepare(
         _protected(definition.data, binding)
     suite_path = source_path(root, tasks)
     suite_text, suite = _suite(suite_path)
+    case_evidence = None
+    if source_case is not None:
+        from .supertrace_learning import require_sealed, review
+
+        if not isinstance(source_case, dict) or not all(
+            source_case.get(key) for key in ("id", "digest", "suite_task")
+        ):
+            raise ValueError("Review the SuperTrace case and supply its held-in suite task")
+        case_evidence = review(
+            root,
+            identity=source_case["id"],
+            expected_digest=source_case["digest"],
+            suite=suite,
+            case_task=source_case["suite_task"],
+        )
+        if case_evidence["binding"] != binding:
+            raise ValueError("Choose the Factory binding pinned by this source case")
+        require_sealed(root, case_evidence, suite)
     if objective not in {"quality", "cost", "latency"}:
         raise ValueError("Choose quality, cost or latency as the improvement objective")
     if objective != "quality" and suite["split_counts"]["held-out"] < 3:
@@ -324,6 +343,19 @@ def prepare(
     if type(max_seconds) is not int or not 1 <= max_seconds <= min(600, ceiling["max_seconds"]):
         raise ValueError(
             "Improvement wall time must fit the Factory budget and be at most 600 seconds"
+        )
+    from .optimizer_engines import search_budget
+
+    allocation = search_budget(
+        optimizer_engine,
+        suite["split_counts"]["held-in"],
+        suite["split_counts"]["held-out"],
+        max_evals,
+    )
+    if case_evidence and reflection_model and not allocation["can_test_candidate"]:
+        raise ValueError(
+            f"Allow at least {allocation['minimum_search_metric_calls']} metric calls "
+            "to score a baseline and candidate for this case"
         )
     if absolute_deadline is not None and (
         type(absolute_deadline) not in {int, float}
@@ -431,6 +463,7 @@ def prepare(
             "optimizer_versions": optimizer_versions(optimizer_engine),
             "metering_version": 1,
             "max_evals": max_evals,
+            "search_budget": allocation,
             "max_seconds": max_seconds,
             "split_counts": suite["split_counts"],
             "heldout_ids": [t["id"] for t in suite["tasks"] if t["split"] == "held-out"],
@@ -443,6 +476,8 @@ def prepare(
             }[target_kind]
             + " only; output grading; copied fixtures are not an OS sandbox",
         }
+        if case_evidence is not None:
+            plan["source_case"] = case_evidence
         if absolute_deadline is not None:
             plan["absolute_deadline"] = min(absolute_deadline, time.time() + max_seconds)
         plan["digest"] = digest(canonical(plan))
@@ -538,6 +573,18 @@ def load(root, identity, expected="", *, fresh=False):
     if manifest_digest(file_manifest(fixture_root)) != plan["trial_fixture_digest"]:
         raise ValueError("Pinned improvement fixture changed")
     if fresh:
+        if source_case := plan.get("source_case"):
+            from .supertrace_learning import review
+
+            reviewed = review(
+                root,
+                identity=source_case["id"],
+                expected_digest=source_case["digest"],
+                suite=load_eval_tasks(directory / "tasks.yaml"),
+                case_task=source_case["suite_task"],
+            )
+            if reviewed != source_case:
+                raise ValueError("Reviewed SuperTrace evidence changed")
         if (
             repository_revision(root) != plan["revision"]
             or resolve_factory(load_factory(root=root)).digest != plan["factory_digest"]
@@ -1003,6 +1050,79 @@ async def compare(root, identity, token, expected=""):
         return await _compare(root, identity, token, expected)
 
 
+async def _replay_source_case(root, plan, text, specs, workspace, ledger):
+    source = plan["source_case"]
+    directory = folder(root, plan["id"])
+    task = next(
+        row
+        for row in load_eval_tasks(directory / "tasks.yaml")["tasks"]
+        if row["id"] == source["suite_task"] and row["split"] == "held-in"
+    )
+    tasks = directory / "comparison" / "case-replay.yaml"
+    _write(tasks, yaml.safe_dump({"tasks": [task]}, sort_keys=False))
+    report = await run_harness_eval(
+        spec_paths=specs,
+        tasks_path=tasks,
+        provider=plan["provider"],
+        model=plan["model"],
+        working_dir=directory / "fixture",
+        live=True,
+        eval_split="held-in",
+        workspace_snapshot=workspace,
+        evaluation_observer=ledger.observer("case-replay"),
+        **_evaluation_context(root, plan, text, specs, tasks, "held-in"),
+    )
+    operations = {
+        row["id"]: row for row in ledger.detail()["operations"] if row["phase"] == "case-replay"
+    }
+    measured = {}
+    for variant in report.get("variants", []):
+        spec = variant.get("spec", "")
+        for row in variant.get("tasks", []):
+            op = operations.get(row.get("factory_usage_operation"), {})
+            metadata = op.get("metadata", {})
+            if (
+                row.get("id") != source["suite_task"]
+                or row.get("split") != "held-in"
+                or row.get("status") not in {"passed", "failed"}
+                or not row.get("evaluation")
+                or op.get("status") != "settled"
+                or metadata.get("spec") != spec
+                or metadata.get("task") != source["suite_task"]
+            ):
+                continue
+            measured[spec] = {"status": row["status"], "operation": op["id"]}
+    if set(measured) != {str(spec) for spec in specs} or len(operations) != 2:
+        ledger.mark_unobserved("case-replay")
+        raise BudgetHalt("Source case replay has incomplete grading or usage evidence")
+    return {
+        "case_digest": source["digest"],
+        "suite_task": source["suite_task"],
+        "baseline": measured[str(specs[0])],
+        "candidate": measured[str(specs[1])],
+    }
+
+
+def _replay_issue(root, plan, replay):
+    source = plan.get("source_case")
+    if not source:
+        return ""
+    if (
+        not replay
+        or replay.get("case_digest") != source["digest"]
+        or replay.get("suite_task") != source["suite_task"]
+    ):
+        return "Replay the reviewed held-in case before opening the sealed comparison"
+    from .supertrace_learning import load as load_case
+
+    case = load_case(root, source["id"], source["digest"])
+    if case["kind"] == "regression" and (
+        replay["baseline"]["status"] != "failed" or replay["candidate"]["status"] != "passed"
+    ):
+        return "The held-in case must reproduce the baseline failure and pass on the candidate"
+    return ""
+
+
 async def _compare(root, identity, token, expected=""):
     started = time.monotonic()
     plan, _ = load(root, identity, expected, fresh=True)
@@ -1015,6 +1135,12 @@ async def _compare(root, identity, token, expected=""):
     directory = folder(root, identity)
     ledger = budget(root, plan)
     claim = project_path(Path(root).resolve(), f"{PREFIX}/{identity}/comparison.claim")
+    source_case = plan.get("source_case")
+    if source_case:
+        from .supertrace_learning import require_sealed
+
+        case_suite = load_eval_tasks(directory / "tasks.yaml")
+        require_sealed(root, source_case, case_suite)
     if claim.exists():
         raise FileExistsError("This plan already consumed its final comparison attempt")
     ledger.check_admission()
@@ -1024,11 +1150,19 @@ async def _compare(root, identity, token, expected=""):
     result_dir.mkdir()
     specs = _effective_files(root, plan, candidate, result_dir)
     report = {}
+    case_replay = None
     failure = ""
     try:
         with EvaluationWorkspace(
             directory / "fixture", temporary_dir=directory / "temporary", git_discovery=False
         ) as workspace:
+            if source_case:
+                case_replay = await _replay_source_case(
+                    root, plan, candidate_value, specs, workspace, ledger
+                )
+                if issue := _replay_issue(root, plan, case_replay):
+                    raise BudgetHalt(issue)
+                require_sealed(root, source_case, case_suite, claim=identity)
             report = await run_harness_eval(
                 spec_paths=specs,
                 tasks_path=directory / "tasks.yaml",
@@ -1078,6 +1212,8 @@ async def _compare(root, identity, token, expected=""):
         "scope": plan["scope"],
         "release_authorization": False,
     }
+    if plan.get("source_case"):
+        receipt["case_replay"] = case_replay
     text = canonical(receipt)
     if len(text.encode()) > MAX_REPORT:
         raise ValueError("Improvement evidence exceeds its report limit")
@@ -1090,8 +1226,52 @@ async def _compare(root, identity, token, expected=""):
         "budget": usage_summary,
         "baseline_score": gate["baseline_score"],
         "candidate_score": gate["candidate_score"],
+        "case_replay": case_replay,
         "issues": gate["issues"],
         "scope": plan["scope"],
+    }
+
+
+def comparison_history(root, identity, *, plan=None):
+    """Read the committed comparison evidence for display without granting adoption."""
+    if plan is None:
+        root = Path(root).resolve()
+        plan = json.loads(_read(project_path(root, f"{PREFIX}/{identity}/plan.json"), 250_000))
+        pinned = plan.get("digest")
+        if (
+            plan.get("id") != identity
+            or plan.get("repository") != str(root)
+            or digest(canonical({k: v for k, v in plan.items() if k != "digest"})) != pinned
+        ):
+            raise ValueError("Experiment plan changed")
+    directory = folder(root, identity)
+    path = directory / "comparison" / "receipt.json"
+    if not path.is_file():
+        return {}
+    raw = _read(path)
+    receipt = json.loads(raw)
+    token = receipt.get("candidate")
+    if (
+        receipt.get("plan_digest") != plan["digest"]
+        or receipt.get("tasks_digest") != plan["tasks_digest"]
+        or not token
+        or _read(directory / "comparison.claim", 256) != token
+    ):
+        raise ValueError("Comparison receipt does not match the pinned experiment")
+    gate = receipt.get("gate") or {}
+    return {
+        "plan": identity,
+        "candidate": token,
+        "receipt_digest": digest(raw),
+        "baseline_score": gate.get("baseline_score"),
+        "candidate_score": gate.get("candidate_score"),
+        "recorded_eligible": gate.get("accepted") is True,
+        "eligible": False,
+        "issues": gate.get("issues", []),
+        "scope": receipt.get("scope"),
+        "case_replay": receipt.get("case_replay"),
+        "history_only": True,
+        "source_case": plan.get("source_case"),
     }
 
 
@@ -1111,6 +1291,7 @@ def evidence(root, identity, token, expected):
         receipt["plan_digest"] != plan["digest"]
         or receipt["candidate"] != token
         or receipt["tasks_digest"] != plan["tasks_digest"]
+        or _replay_issue(root, plan, receipt.get("case_replay"))
         or not _audit(root, plan, candidate)["accepted"]
         or not _gate(
             plan,

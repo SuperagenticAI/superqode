@@ -89,6 +89,10 @@ def handle(service, method, params):
             allow_cloud=params.get("allow_cloud") is True,
         )
     root = service.project(params["project"])
+    if method.startswith("factory.supertrace."):
+        from .factory_supertrace import handle as handle_supertrace
+
+        return handle_supertrace(root, method, params)
     _ensure(service)
     target = _target(root)
     if method == "factory.onboarding.draft.save":
@@ -950,6 +954,23 @@ def _improvement(service, root, method, params):
                     raise ValueError("Headless experiment identity or digest changed")
                 values.setdefault(folder.name, {**value, "digest": token})
         return {"plans": list(values.values())[-100:]}
+    if method == "factory.improvement.search_budget":
+        from superqode.factory.optimizer_engines import search_budget
+        from superqode.factory.versioning import source_path
+
+        _, suite = improvement._suite(source_path(root, params["tasks"]))
+        metric_limit = params["max_evals"]
+        engine = params["optimizer_engine"]
+        if type(metric_limit) is not int or not 1 <= metric_limit <= 20:
+            raise ValueError("Choose between 1 and 20 optimizer metric calls")
+        if engine not in {"gepa", "metaharness", "omni", "evaluator-optimizer"}:
+            raise ValueError("Choose a supported metered optimizer engine")
+        return search_budget(
+            engine,
+            suite["split_counts"]["held-in"],
+            suite["split_counts"]["held-out"],
+            metric_limit,
+        )
     if method == "factory.improvement.prepare":
         # The same writer ownership boundary as definition saves; no models execute.
         from .ownership import Lease, project_lease_path
@@ -978,6 +999,7 @@ def _improvement(service, root, method, params):
                     route_models=params.get("route_models"),
                     optimizer_engine=params.get("optimizer_engine", "gepa"),
                     objective=params.get("objective", "quality"),
+                    source_case=params.get("source_case"),
                 )
                 service._write(
                     "INSERT INTO factory_improvement_plans VALUES(?,?,?,?)",
@@ -1049,6 +1071,8 @@ def _improvement(service, root, method, params):
                     ],
                 }
             break
+        if not comparison:
+            comparison = improvement.comparison_history(root, plan["id"], plan=plan)
         return {
             **plan,
             "baseline_yaml": improvement.baseline_proposal(root, plan),
@@ -1085,6 +1109,19 @@ def _improvement(service, root, method, params):
                 lease.close()
     if method == "factory.improvement.preview":
         return improvement.preview(root, plan["id"], params["candidate"])
+    if method == "factory.improvement.rollout.prepare":
+        from superqode.factory import supertrace_rollout
+
+        comparison = _completed_comparison(service, params)
+        return supertrace_rollout.prepare(
+            root,
+            plan_id=plan["id"],
+            candidate=params["candidate"],
+            receipt=comparison["receipt_digest"],
+            cap=params["cap"],
+            failure_limit=params["failure_limit"],
+            confirmed=params.get("confirmed"),
+        )
     if method == "factory.improvement.adopt":
         if params.get("confirmed") is not True:
             raise ValueError("Explicitly adopt this candidate into a draft")

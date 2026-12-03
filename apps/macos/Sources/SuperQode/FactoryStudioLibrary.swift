@@ -27,6 +27,10 @@ import Combine
   @Published var sourceReview: [String: Any] = [:]
   @Published var revisions: [[String: Any]] = []
   @Published var runs: [[String: Any]] = []
+  @Published var traceRun = ""
+  @Published var traceFocus = ""
+  @Published var traceReceipt = ""
+  @Published var traceLearningCase: [String: Any] = [:]
   @Published var inbox: [String: Any] = [:]
   @Published var inboxLoading = false
   @Published var blueprintGraph: [String: Any] = [:]
@@ -265,6 +269,7 @@ import Combine
       if !review.isEmpty { review = [:] }
       if !detail.isEmpty { detail = [:] }
       if !run.isEmpty { run = "" }
+      traceRun = ""; traceFocus = ""; traceReceipt = ""; traceLearningCase = [:]
       if !improvementPlans.isEmpty { improvementPlans = [] }
       if !improvementPlan.isEmpty { improvementPlan = [:] }
       if !improvementPreview.isEmpty { improvementPreview = [:] }

@@ -199,6 +199,36 @@ def native_search(*, reflection, seed, objective, dataset, score, spec):
     return asyncio.run(run())
 
 
+def search_budget(engine, held_in, held_out, max_evals):
+    """Describe metric allocation before any inference or case exposure."""
+    names = ["evaluator-optimizer", "gepa", "metaharness", "gepa"]
+    if engine == "omni":
+        base, remainder = divmod(max_evals, 4)
+        caps = [base, base, base, base + remainder]
+        # A MetaHarness proposal needs a baseline pass and a candidate pass.
+        # When affordable, reserve one full pass in each other phase first.
+        if max_evals >= 5 * held_in and caps[2] < 2 * held_in:
+            remaining = max_evals - 2 * held_in
+            share, extra = divmod(remaining, 3)
+            caps = [share, share, 2 * held_in, share + extra]
+    else:
+        names, caps = [engine], [max_evals]
+    phases = [
+        {"engine": name, "metric_calls": cap, "complete_passes": cap // held_in if held_in else 0}
+        for name, cap in zip(names, caps, strict=True)
+    ]
+    minimum = (5 if engine == "omni" else 2) * held_in
+    return {
+        "metric_limit": max_evals,
+        "held_in": held_in,
+        "held_out": held_out,
+        "held_out_model_evaluations": 2 * held_out,
+        "minimum_search_metric_calls": minimum,
+        "can_test_candidate": held_in > 0 and max_evals >= minimum,
+        "phases": phases,
+    }
+
+
 def portfolio(*, seed, dataset, score, max_evals, output_dir, engines):
     """Omni-style composition of three metered kernels and a GEPA continuation."""
     from .snapshot import digest
@@ -225,10 +255,9 @@ def portfolio(*, seed, dataset, score, max_evals, output_dir, engines):
         }
         return proposals[max(complete, key=complete.get)] if complete else None
 
-    allocation = max_evals // 4
-    names = ["evaluator-optimizer", "gepa", "metaharness", "gepa"]
-    for index, name in enumerate(names):
-        cap = allocation if index < 3 else max_evals - 3 * allocation
+    phases = search_budget("omni", len(dataset), 0, max_evals)["phases"]
+    for index, phase in enumerate(phases):
+        name, cap = phase["engine"], phase["metric_calls"]
         used = 0
 
         def bounded(text, example):

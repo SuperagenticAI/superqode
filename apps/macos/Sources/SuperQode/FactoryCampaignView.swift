@@ -15,9 +15,10 @@ struct FactoryCampaignView: View {
   private var arguments: [String: Any] { ["id": library.selected, "digest": string(manifest, "digest")] }
 
   var body: some View {
-    DisclosureGroup("Bounded automation (advanced)") {
+    ScrollView {
       VStack(alignment: .leading, spacing: 10) {
-        Text("Save an opted-in experiment policy in the Factory definition first. Campaigns verify event sources, reserve an aggregate budget and stop for uncertainty or human review. They never activate proposals.")
+        Text("Improvement campaigns").font(.title2.bold())
+        Text("Save an opt-in experiment policy in the Factory definition. The campaign limits spend and pauses for uncertain evidence or human review.")
           .font(.caption).foregroundStyle(.secondary)
         FactoryActionRow {
           Button("Refresh campaigns") { Task { await library.perform(app.engine, "list") } }.disabled(!idle)
@@ -30,7 +31,16 @@ struct FactoryCampaignView: View {
           }
         }
         if !manifest.isEmpty {
-          Text("Status: " + string(state, "status") + " · reserved experiments: " + String(library.current["reserved_experiments"] as? Int ?? 0)).font(.caption)
+          let reserved = library.current["reserved_experiments"] as? Int ?? 0
+          let limit = policy["max_experiments"] as? Int ?? 0
+          let observed = library.current["observed"] as? [String: Any] ?? [:]
+          let cost = (observed["cost_usd"] as? NSNumber)?.doubleValue.formatted(.currency(code: "USD")) ?? "Unknown"
+          let stopped = library.current["stop_requested"] as? Bool == true
+          Text((stopped ? "Draining or stopped" : string(state, "status").capitalized) +
+            " · \(reserved)/\(limit) reserved · \(cost) measured").font(.callout.weight(.medium))
+          if !string(state, "reason").isEmpty {
+            Text(string(state, "reason")).font(.caption).foregroundStyle(.secondary)
+          }
           Picker("Trigger", selection: $kind) {
             Text("Choose a trigger").tag("")
             ForEach(policy["triggers"] as? [String] ?? [], id: \.self) { value in Text(value.replacingOccurrences(of: "_", with: " ")).tag(value) }
@@ -45,11 +55,13 @@ struct FactoryCampaignView: View {
           }
           if !library.preview.isEmpty { CodeBlock(text: pretty(library.preview)) }
           FactoryActionRow {
-            Button("Run next bounded experiment…") { confirmation = "run" }.disabled(!idle || string(state, "status") != "ready")
-            Button("Start bounded campaign worker…") { confirmation = "worker" }.disabled(!idle || string(state, "status") != "ready")
-            Button("Stop after current action…") { confirmation = "stop" }.disabled(library.busy)
+            Button("Run next bounded experiment…") { confirmation = "run" }.disabled(!idle || stopped || string(state, "status") != "ready")
+            Button("Start bounded campaign worker…") { confirmation = "worker" }.disabled(!idle || stopped || string(state, "status") != "ready")
+            Button("Stop after current action…") { confirmation = "stop" }.disabled(library.busy || stopped)
           }
           if studio.busy { Button("Cancel active Factory job") { Task { await studio.cancel(engine: app.engine) } } }
+          let events = state["events"] as? [[String: Any]] ?? []
+          if !events.isEmpty { eventList(events) }
           DisclosureGroup("Campaign evidence & budget") { CodeBlock(text: pretty(library.current)) }
         }
         if !library.failure.isEmpty { Text(library.failure).foregroundStyle(.orange).textSelection(.enabled) }
@@ -76,6 +88,30 @@ struct FactoryCampaignView: View {
       onConfirm: { let action = confirmation; confirmation = ""; execute(action) }
     )
   }
+  private func eventList(_ events: [[String: Any]]) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Text("Admitted experiments").font(.headline)
+      ForEach(Array(events.reversed().enumerated()), id: \.offset) { _, event in
+        HStack {
+          Text(string(event, "kind").replacingOccurrences(of: "_", with: " ").capitalized)
+          Text(string(event, "status").capitalized).foregroundStyle(.secondary)
+          Spacer()
+          let plan = string(event, "plan")
+          if !plan.isEmpty {
+            Button("Review comparison") {
+              let ticket = studio.navigation.ticket()
+              Task {
+                await studio.openImprovement(engine: app.engine, id: plan)
+                guard studio.navigation.isCurrent(ticket), string(studio.improvementPlan, "id") == plan else { return }
+                studio.navigation.select("ImproveEvidence")
+              }
+            }.buttonStyle(.borderless)
+          }
+        }.font(.callout).padding(7).background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+      }
+    }
+  }
+
   private func execute(_ action: String) {
     let identity = app.projectID
     var params = arguments
