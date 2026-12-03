@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from typing import Any
 
 import yaml
@@ -407,40 +408,46 @@ def _starter_evaluator_template(stack: str, test_cmd: str) -> dict[str, Any]:
         "typescript": (["vitest", "run"], "passed"),
         "swift": (["swift", "test"], "Executed"),
     }
-    raw_argv = test_cmd.split() if test_cmd.strip() else []
+    fallback_argv, fallback_stdout = stack_runner_map.get(
+        stack, (["python", "path/to/your-protected-probe.py"], "expected test output")
+    )
+    try:
+        raw_argv = shlex.split(test_cmd)
+    except ValueError:
+        raw_argv = []
     if len(raw_argv) >= 2 and raw_argv[0] in ALLOWED_PROJECT_TEST_RUNNERS:
         argv = raw_argv
-        stdout_hint = stack_runner_map.get(stack, (raw_argv, "passed"))[1]
+        stdout_hint = "passed" if stack == "custom" else fallback_stdout
     else:
-        argv, stdout_hint = stack_runner_map.get(
-            stack, (["python", "-m", "pytest", "-q"], "passed")
-        )
+        argv, stdout_hint = fallback_argv, fallback_stdout
 
     case_id = re.sub(r"[^a-z0-9-]+", "-", f"{stack}-regression-smoke".lower()).strip("-")
     if not case_id or not case_id[0].isalpha():
         case_id = "regression-smoke"
 
-    probe_doc = {
-        "format": "superqode.factory-probes/1",
-        "cases": [
-            {
-                "id": case_id[:64],
-                "kind": "project_test",
-                "argv": argv,
-                "returncode": 0,
-                "stdout_contains": stdout_hint,
-            }
-        ],
+    case = {
+        "id": case_id[:64],
+        "kind": "project_test",
+        "argv": argv,
+        "returncode": 0,
+        "stdout_contains": stdout_hint,
     }
+    probe_doc = {"format": "superqode.factory-probes/1", "cases": [case]}
     probe_json = json.dumps(probe_doc, indent=2)
-    # Guarantee at generation time that the exact emitted scaffold parses cleanly.
-    parse_probes(probe_json)
+    try:
+        parse_probes(probe_json)
+    except ValueError:
+        # The FactorySpec command can be longer than the protected probe schema
+        # allows. Keep the caller's command in YAML and offer a separate example.
+        case.update(argv=fallback_argv, stdout_contains=fallback_stdout)
+        probe_json = json.dumps(probe_doc, indent=2)
+        parse_probes(probe_json)
     return {
         "status": "template-requires-local-review-and-pinning",
         "format": "superqode.factory-probes/1",
         "suggestedPath": ".superqode/evaluators/regression.json",
         "note": (
-            "Template only. Review and customize these probes and expected stdout for your "
+            "Template only. Review and customize the probe command and expected stdout for your "
             "repository, save the JSON to `.superqode/evaluators/regression.json`, pin it under "
             "`data_context.files` with `purpose: evaluator`, and reference it from "
             "`improvement.checks.regression.evaluator` so SuperQode treats it as a protected "

@@ -417,6 +417,18 @@ def serve_acp(
     type=click.IntRange(min=1),
     help="Bounded hosted task credit tariff",
 )
+@click.option(
+    "--no-understand",
+    is_flag=True,
+    help="Disable model-backed shortlist query interpretation (keeps public host strictly zero-LLM).",
+)
+@click.option(
+    "--max-request-bytes",
+    type=click.IntRange(min=0, max=16_000_000),
+    default=None,
+    envvar="SUPERQODE_A2A_MAX_REQUEST_BYTES",
+    help="Pre-parse HTTP request body size cap in bytes (default 262144; 0 disables).",
+)
 def serve_a2a(
     spec_path: Optional[Path],
     provider: str,
@@ -438,6 +450,8 @@ def serve_a2a(
     credit_store: Optional[Path],
     paid_harness: bool,
     task_credits: int,
+    no_understand: bool,
+    max_request_bytes: Optional[int],
 ):
     """Expose a HarnessSpec as an A2A 1.0 HTTP+JSON agent."""
     import asyncio
@@ -497,16 +511,7 @@ def serve_a2a(
         )
 
     understand_env = os.environ.get("SUPERQODE_A2A_UNDERSTAND_REQUESTS", "").strip().lower()
-    understand_requests = understand_env not in {"0", "false", "no", "off"}
-    raw_max_bytes = os.environ.get("SUPERQODE_A2A_MAX_REQUEST_BYTES", "").strip()
-    max_request_bytes: Optional[int] = None
-    if raw_max_bytes:
-        try:
-            max_request_bytes = max(0, int(raw_max_bytes))
-        except ValueError as exc:
-            raise click.ClickException(
-                "SUPERQODE_A2A_MAX_REQUEST_BYTES must be a non-negative integer."
-            ) from exc
+    understand_requests = not no_understand and understand_env not in {"0", "false", "no", "off"}
 
     try:
         server = asyncio.run(

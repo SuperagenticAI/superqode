@@ -307,11 +307,14 @@ def test_a2a_supergauge_audit_accepts_superqode_emitted_l2_record(
 ):
     from superqode.a2a.factory_skills import audit_supergauge
 
+    (project / "test_app.py").write_text("def test_baseline():\n    assert 42 > 0\n")
+    git(project, "add", "test_app.py")
+    git(project, "commit", "-qm", "Keep regression test in the baseline")
     root, store, run = make_completed(project, monkeypatch)
     verified = verification.verify_factory(run, root=root)
     record = verified["record"]
     md, receipt = audit_supergauge(json.dumps(record))
-    assert receipt["outcome"] in {"noFindings", "reviewRequired"}, receipt
+    assert receipt["outcome"] == "noFindings", receipt
     assert receipt["violationCount"] == 0
     assert receipt["highestLevelMet"] == "L2"
     assert receipt["authorizationGranted"] is False

@@ -349,30 +349,61 @@ import Combine
       review = result; failure = ""; message = "Validated without model calls. Review the workflow, warnings and definition diff."
     } catch { if project == identity, version == token { failure = error.localizedDescription; review = [:] } }
   }
-  @discardableResult
+  struct BlueprintReplacement: Equatable {
+    let draftVersion: Int
+    let fileDigest: String
+  }
+
+  enum BlueprintImportResult {
+    case imported
+    case needsConfirmation(BlueprintReplacement)
+    case unavailable(String)
+  }
+
   func importBlueprintDraft(
     _ yaml: String,
     projectID: String,
     engine: Engine,
-    replaceExisting: Bool = false
-  ) async -> Bool {
+    confirmation: BlueprintReplacement? = nil,
+    isCurrentProject: () -> Bool
+  ) async -> BlueprintImportResult {
     let trimmed = yaml.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, !projectID.isEmpty else { return false }
+    let changedDraft = "The project or Factory draft changed. Open the blueprint again to review the current draft."
+    guard !trimmed.isEmpty, !projectID.isEmpty, isCurrentProject() else { return .unavailable(changedDraft) }
     enter(projectID)
-    if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      await load(engine: engine)
+    guard !busy else { return .unavailable("Wait for the current Factory Studio operation to finish.") }
+    let draftVersion = version
+    var current = text
+    var fileDigest = expectedFileDigest
+    if current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      do {
+        let result = try await rpc(engine, "open")
+        guard project == projectID, version == draftVersion, !busy, isCurrentProject() else { return .unavailable(changedDraft) }
+        current = string(result, "yaml")
+        fileDigest = string(result, "expected_file_digest")
+      } catch {
+        return .unavailable(error.localizedDescription)
+      }
     }
-    let current = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !current.isEmpty, current != trimmed, !replaceExisting {
-      return false
+    let replacement = BlueprintReplacement(draftVersion: draftVersion, fileDigest: fileDigest)
+    if let confirmation, confirmation != replacement { return .unavailable(changedDraft) }
+    let currentTrimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !currentTrimmed.isEmpty, currentTrimmed != trimmed, confirmation == nil {
+      return .needsConfirmation(replacement)
     }
-    text = trimmed
+    expectedFileDigest = fileDigest
+    text = yaml
     proposal = [:]
     failure = ""
+    trialRequest = UUID().uuidString
     navigation.select("Definition")
-    message = "Imported A2A blueprint as an unsaved draft. Validate, review, and pin protected evaluators before saving `.superqode/factory.yaml`."
+    let importedVersion = version
     await validate(engine: engine)
-    return true
+    guard project == projectID, version == importedVersion, isCurrentProject() else { return .unavailable(changedDraft) }
+    if failure.isEmpty {
+      message = "Imported A2A blueprint as an unsaved draft. Review the definition and configure protected evaluators before saving."
+    }
+    return .imported
   }
   func edit(engine: Engine, controls: [String: Any]) async {
     version += 1

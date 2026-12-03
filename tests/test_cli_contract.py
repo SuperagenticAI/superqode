@@ -218,11 +218,12 @@ EXPECTED_COMMAND_COUNT = 454
 # Rebaselined after aligning lazy command help summaries for `optimize` and
 # `websearch` with their loaded Click commands so root help is identical before
 # and after lazy command loading (command count stays 454). Click 8.1.8.
-EXPECTED_HELP_TREE_SHA256 = "662c7ede8fc8445ae03dd731785ee8245d379faaf2ee762c513ad81677a193e2"
+# The A2A server help includes --no-understand and --max-request-bytes.
+EXPECTED_HELP_TREE_SHA256 = "83a15d46a337be86ef10d6242adc5da8ba72e8d17b0f023499d4facf7eb04cca"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "4d7975415cc61049127764ac2bf69a3fad40b0398f8fa76245c900a899a3e02d"
+    "77a00bc1e30750d3a4fe0a0c3a717146dc56e2a394a09b0ca8c7adf01e38403b"
 )
 
 

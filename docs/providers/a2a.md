@@ -287,8 +287,9 @@ falls back to the keyword parser. The reply metadata carries
 Watch that field in production: a missing provider key produces a silent
 downgrade, not an error.
 
-Set `understand_requests=False` in `A2AServerConfig` to keep every tier on the
-keyword parser.
+Pass `--no-understand` to `superqode serve a2a`, set
+`SUPERQODE_A2A_UNDERSTAND_REQUESTS=0`, or set `understand_requests=False`
+in `A2AServerConfig` to keep every tier on the keyword parser.
 
 ### Request limits
 
@@ -310,6 +311,11 @@ it.
 A caller over its window receives `429` with `Retry-After`. Discovery and
 health are exempt, so a host platform polling the Agent Card cannot be
 throttled into a failed registration.
+
+The server enforces a separate 262,144-byte request body limit before parsing.
+It returns HTTP `413` as soon as the limit is exceeded, including for streamed
+uploads. Set `--max-request-bytes` or `SUPERQODE_A2A_MAX_REQUEST_BYTES` to
+change the limit. Zero disables the body limit.
 
 The operator token skips its per-caller window but still counts toward the
 daily total. The global ceiling exists to bound the total when per-caller

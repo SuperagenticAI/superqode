@@ -102,6 +102,12 @@ private enum A2ACallTarget: String, CaseIterable, Identifiable {
 struct A2AView: View {
   @EnvironmentObject var app: Workspace
 
+  private struct BlueprintImport {
+    let yaml: String
+    let projectID: String
+    let confirmation: FactoryStudioLibrary.BlueprintReplacement
+  }
+
   private static let cardURLString = "https://superqode.dev/.well-known/agent-card.json"
   private static let endpointURLString = "https://a2a.superqode.dev"
   private static let a2aMarketURLString = "https://a2amarket.io/agents/superqode"
@@ -122,7 +128,8 @@ struct A2AView: View {
   @State private var invoking = false
   @State private var liveResponse = ""
   @State private var liveBlueprintYAML = ""
-  @State private var showReplaceDraftConfirm = false
+  @State private var pendingBlueprint: BlueprintImport?
+  @State private var importingBlueprint = false
   @State private var liveMeta = ""
   @State private var liveError = ""
   @State private var copiedID = ""
@@ -143,29 +150,22 @@ struct A2AView: View {
     .task {
       await fetchAgentCard()
     }
+    .onChange(of: app.projectID) { _, _ in pendingBlueprint = nil }
     .confirmationDialog(
       "Replace current Factory Studio draft?",
-      isPresented: $showReplaceDraftConfirm,
-      titleVisibility: .visible
-    ) {
+      isPresented: Binding(
+        get: { pendingBlueprint != nil },
+        set: { if !$0 { pendingBlueprint = nil } }
+      ),
+      titleVisibility: .visible,
+      presenting: pendingBlueprint
+    ) { pending in
       Button("Replace Draft", role: .destructive) {
-        let yaml = liveBlueprintYAML
-        let projectID = app.projectID
-        Task {
-          let imported = await app.factoryStudio.importBlueprintDraft(
-            yaml,
-            projectID: projectID,
-            engine: app.engine,
-            replaceExisting: true
-          )
-          if imported {
-            app.section = "Factory Studio"
-          }
-        }
+        openBlueprintDraft(pending.yaml, projectID: pending.projectID, confirmation: pending.confirmation)
       }
       Button("Cancel", role: .cancel) {}
-    } message: {
-      Text("This project already has a Factory draft or saved `.superqode/factory.yaml`. Replacing loads the A2A blueprint as an unsaved draft without writing to disk.")
+    } message: { _ in
+      Text("This project already has a Factory draft or saved definition. The A2A blueprint will open as an unsaved draft for review.")
     }
   }
 
@@ -598,27 +598,13 @@ struct A2AView: View {
               HStack(spacing: 10) {
                 if !liveBlueprintYAML.isEmpty {
                   Button {
-                    let yaml = liveBlueprintYAML
-                    let projectID = app.projectID
-                    Task {
-                      let imported = await app.factoryStudio.importBlueprintDraft(
-                        yaml,
-                        projectID: projectID,
-                        engine: app.engine,
-                        replaceExisting: false
-                      )
-                      if imported {
-                        app.section = "Factory Studio"
-                      } else if !projectID.isEmpty {
-                        showReplaceDraftConfirm = true
-                      }
-                    }
+                    openBlueprintDraft(liveBlueprintYAML, projectID: app.projectID)
                   } label: {
                     Label("Open Draft in Factory Studio", systemImage: "square.and.pencil")
                       .font(.caption.weight(.semibold))
                   }
                   .buttonStyle(.borderedProminent)
-                  .disabled(app.projectID.isEmpty)
+                  .disabled(app.projectID.isEmpty || invoking || importingBlueprint)
                   .help(
                     app.projectID.isEmpty
                       ? "Select a project first to open this blueprint in Factory Studio."
@@ -778,12 +764,40 @@ struct A2AView: View {
   }
 
   @MainActor
+  private func openBlueprintDraft(
+    _ yaml: String,
+    projectID: String,
+    confirmation: FactoryStudioLibrary.BlueprintReplacement? = nil
+  ) {
+    guard !importingBlueprint, !projectID.isEmpty, app.projectID == projectID else { return }
+    importingBlueprint = true
+    liveError = ""
+    Task {
+      defer { importingBlueprint = false }
+      let result = await app.factoryStudio.importBlueprintDraft(
+        yaml, projectID: projectID, engine: app.engine, confirmation: confirmation,
+        isCurrentProject: { app.projectID == projectID }
+      )
+      guard app.projectID == projectID else { return }
+      switch result {
+      case .imported:
+        app.section = "Factory Studio"
+      case .needsConfirmation(let replacement):
+        pendingBlueprint = BlueprintImport(yaml: yaml, projectID: projectID, confirmation: replacement)
+      case .unavailable(let reason):
+        liveError = reason
+      }
+    }
+  }
+
+  @MainActor
   private func invokeLiveA2A(prompt: String) async {
     let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty, !invoking else { return }
     invoking = true
     liveError = ""
     liveMeta = ""
+    liveBlueprintYAML = ""
     defer { invoking = false }
 
     guard let url = URL(string: Self.endpointURLString + "/") else { return }

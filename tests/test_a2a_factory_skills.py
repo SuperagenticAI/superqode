@@ -92,6 +92,23 @@ def test_factory_blueprint_evaluator_scaffold_parses_across_stacks_and_reports_r
     assert _snake_keys(camelize_payload(split_bp)) == []
 
 
+def test_factory_blueprint_keeps_custom_test_command_and_emits_valid_probe():
+    from superqode.factory.probes import parse_probes
+
+    quoted = 'python -m pytest "tests with spaces"'
+    long_command = "python -m pytest " + " ".join(f"tests/test_{i}.py" for i in range(65))
+    for command, expected_argv in (
+        (quoted, ["python", "-m", "pytest", "tests with spaces"]),
+        (long_command, ["python", "path/to/your-protected-probe.py"]),
+    ):
+        _, result = design_factory_blueprint(json.dumps({"testCommand": command}))
+        assert result["testCommand"] == command
+        definition = yaml.safe_load(result["factoryYaml"])
+        assert definition["improvement"]["checks"]["regression"]["command"] == command
+        probe = parse_probes(result["evaluatorTemplate"]["probeFileJson"])
+        assert probe["cases"][0]["argv"] == expected_argv
+
+
 def test_factory_blueprint_designs_validated_archetypes_in_camel_case():
     md, data = design_factory_blueprint(
         "Design an Amp-style ship to main software factory for a TypeScript SaaS repo using Claude Sonnet 4.6"
@@ -529,6 +546,23 @@ def test_a2a_server_routes_text_and_native_json_parts_with_dual_artifacts_and_ca
         content=b"{" + b"a" * 5000 + b"}",
     )
     assert oversized.status_code == 413
+
+    # Check that the full app returns the same HTTP result for a streamed body.
+    streaming_headers = {"A2A-Version": "1.0", "Content-Type": "application/json"}
+    streamed = client.post(
+        "/message:send", headers=streaming_headers, content=iter((b" " * 2048,) * 3)
+    )
+    assert streamed.status_code == 413
+    streamed_message = json.dumps(
+        {"message": {"messageId": "streamed", "role": "ROLE_USER", "parts": [{"text": "Hello"}]}}
+    ).encode()
+    accepted = client.post(
+        "/message:send",
+        headers=streaming_headers,
+        content=iter((streamed_message[:15], streamed_message[15:])),
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["task"]["status"]["state"] == "TASK_STATE_COMPLETED"
 
     # 6. Bounded in-memory task store evicted oldest task (max_tasks=3, we ran 4 tasks)
     evicted = client.get(f"/tasks/{hello_task['id']}", headers={"A2A-Version": "1.0"})

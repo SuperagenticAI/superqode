@@ -1490,10 +1490,6 @@ def _restore_protobuf_ints(value: Any) -> Any:
     return value
 
 
-class _PayloadTooLargeError(Exception):
-    """Raised mid-stream by ``_BodySizeLimitMiddleware`` when a body exceeds the limit."""
-
-
 class _BodySizeLimitMiddleware:
     """Pure ASGI middleware that rejects oversized bodies while streaming chunks."""
 
@@ -1513,36 +1509,39 @@ class _BodySizeLimitMiddleware:
         for raw_key, raw_val in scope.get("headers") or ():
             if raw_key.lower() == b"content-length":
                 try:
-                    if int(raw_val.decode("ascii")) > self.max_bytes:
+                    if int(raw_val) > self.max_bytes:
                         await self._send_413(send)
                         return
                 except ValueError:
                     pass
 
-        received = 0
-        response_started = False
-
-        async def guarded_send(message: Any) -> None:
-            nonlocal response_started
-            if message.get("type") == "http.response.start":
-                response_started = True
-            await send(message)
-
-        async def bounded_receive() -> Any:
-            nonlocal received
+        buffer = bytearray()
+        while True:
             message = await receive()
-            if message.get("type") == "http.request":
-                chunk = message.get("body") or b""
-                received += len(chunk)
-                if received > self.max_bytes:
-                    raise _PayloadTooLargeError()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(buffer) + len(chunk) > self.max_bytes:
+                await self._send_413(send)
+                return
+            buffer.extend(chunk)
+            if not message.get("more_body", False):
+                break
+
+        # Validate the size before entering the SDK so its request error
+        # handlers cannot turn a rejected upload into a protocol parse error.
+        body: bytes | None = bytes(buffer)
+        del buffer
+
+        async def receive_body() -> Any:
+            nonlocal body
+            if body is None:
+                return await receive()
+            message = {"type": "http.request", "body": body, "more_body": False}
+            body = None
             return message
 
-        try:
-            await self.app(scope, bounded_receive, guarded_send)
-        except _PayloadTooLargeError:
-            if not response_started:
-                await self._send_413(send)
+        await self.app(scope, receive_body, send)
 
     async def _send_413(self, send: Any) -> None:
         payload = json.dumps(

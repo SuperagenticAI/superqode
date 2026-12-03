@@ -5,6 +5,56 @@ import SwiftUI
 @testable import SuperQode
 
 final class FactoryStudioTests: XCTestCase {
+  @MainActor func testBlueprintImportRequiresConfirmationForTheCurrentDraft() async {
+    let pipe = Pipe(); let engine = Engine(input: pipe.fileHandleForWriting); defer { engine.stop() }
+    let studio = FactoryStudioLibrary()
+    studio.enter("project")
+    studio.text = "existing unsaved factory"
+    let blueprint = "imported blueprint\n"
+    let first = await studio.importBlueprintDraft(blueprint, projectID: "project", engine: engine, isCurrentProject: { true })
+    guard case .needsConfirmation(let oldDraft) = first else { return XCTFail("Expected replacement confirmation") }
+    XCTAssertEqual(studio.text, "existing unsaved factory")
+    XCTAssertEqual(engine.pendingRequestCount, 0)
+
+    studio.text = "newer unsaved factory"
+    let stale = await studio.importBlueprintDraft(
+      blueprint, projectID: "project", engine: engine, confirmation: oldDraft, isCurrentProject: { true }
+    )
+    guard case .unavailable = stale else { return XCTFail("Expected stale confirmation to be rejected") }
+    XCTAssertEqual(studio.text, "newer unsaved factory")
+    let second = await studio.importBlueprintDraft(blueprint, projectID: "project", engine: engine, isCurrentProject: { true })
+    guard case .needsConfirmation(let currentDraft) = second else { return XCTFail("Expected confirmation for the newer draft") }
+
+    let pending = Task {
+      await studio.importBlueprintDraft(
+        blueprint, projectID: "project", engine: engine, confirmation: currentDraft, isCurrentProject: { true }
+      )
+    }
+    while engine.pendingRequestCount < 1 { await Task.yield() }
+    engine.receive(["id": 1, "result": ["digest": "reviewed"]])
+    guard case .imported = await pending.value else { return XCTFail("Expected blueprint draft to be imported") }
+    XCTAssertEqual(studio.text, blueprint)
+    XCTAssertEqual(studio.navigation.selection, "Definition")
+    XCTAssertEqual(engine.pendingRequestCount, 0)
+  }
+
+  @MainActor func testBlueprintImportCannotReplaceAnotherProjectsDraft() async {
+    let pipe = Pipe(); let engine = Engine(input: pipe.fileHandleForWriting); defer { engine.stop() }
+    let studio = FactoryStudioLibrary()
+    let pending = Task {
+      await studio.importBlueprintDraft("imported blueprint", projectID: "first", engine: engine,
+                                        isCurrentProject: { studio.project == "first" || studio.project.isEmpty })
+    }
+    while engine.pendingRequestCount < 1 { await Task.yield() }
+    studio.enter("second")
+    studio.text = "other project's draft"
+    engine.receive(["id": 1, "result": ["yaml": "", "expected_file_digest": ""]])
+    guard case .unavailable = await pending.value else { return XCTFail("Expected changed project to be rejected") }
+    XCTAssertEqual(studio.project, "second")
+    XCTAssertEqual(studio.text, "other project's draft")
+    XCTAssertEqual(engine.pendingRequestCount, 0)
+  }
+
   @MainActor func testWorkerCompletionDoesNotVerifyAnotherSelectedRun() async {
     let pipe = Pipe(); let engine = Engine(input: pipe.fileHandleForWriting); defer { engine.stop() }
     let studio = FactoryStudioLibrary(); studio.enter("project"); studio.run = "run-a"
