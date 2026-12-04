@@ -413,6 +413,7 @@ struct FactoryRunsScreen: View {
   @State private var issue = ""
   @State private var sharedGates: [RemoteRecord] = []
   @State private var sharedMilestones: [RemoteRecord] = []
+  @State private var teamDecisions: [RemoteRecord] = []
 
   var body: some View {
     List {
@@ -464,6 +465,14 @@ struct FactoryRunsScreen: View {
             } label: {
               Text(order.text("state").replacingOccurrences(of: "_", with: " ").capitalized)
             }
+          }
+        }
+      }
+
+      if !teamDecisions.isEmpty {
+        Section("Recent team decisions") {
+          ForEach(teamDecisions) { decision in
+            LabeledContent(decision.text("stage"), value: decision.text("decision").capitalized + " · " + decision.text("reviewer"))
           }
         }
       }
@@ -537,6 +546,7 @@ struct FactoryRunsScreen: View {
         try Task.checkCancellation()
         sharedGates = team.records("gates")
         sharedMilestones = team.records("milestones")
+        teamDecisions = team.records("decisions")
       }
       try Task.checkCancellation()
       runs = page.records("runs")

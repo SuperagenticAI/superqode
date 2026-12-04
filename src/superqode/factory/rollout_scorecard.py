@@ -35,7 +35,8 @@ def _evidence(item):
 
 def _run_measure(order, record):
     verification = order.metadata.get("factory_verification") or {}
-    delivery = _evidence(_last(order, "factory_delivery"))
+    delivered = _last(order, "factory_delivery")
+    delivery = _evidence(delivered)
     quality = _evidence(
         _last(
             order,
@@ -73,6 +74,11 @@ def _run_measure(order, record):
         monitor.get("passed") if committed and monitor.get("checkout_commit") == committed else None
     )
     usage = usage_from_artifacts(order.artifacts)
+    verified_pr_minutes = (
+        max(0.0, delivered.created_at - order.created_at) / 60
+        if ship and delivered and delivery.get("mode") == "pull_request" and delivery.get("pr_url")
+        else None
+    )
     return {
         "decided": order.status in TERMINAL_WORK_ORDER_STATUSES
         or ship
@@ -82,6 +88,7 @@ def _run_measure(order, record):
         "target_failure": record.get("target_failure", False),
         "monitor": monitored if type(monitored) is bool else None,
         "human_minutes": human,
+        "verified_pr_minutes": verified_pr_minutes,
         "cost": usage.cost_usd if cost_coverage(order, usage) == "complete" else None,
         "rework": workflow_telemetry(order)["rework_loops"],
     }
@@ -104,6 +111,7 @@ def _summary(measures):
         "monitor_passed": sum(monitored),
         "monitor_failed": len(monitored) - sum(monitored),
         "human_minutes": mean_known(row["human_minutes"] for row in measures),
+        "verified_pr_minutes": mean_known(row["verified_pr_minutes"] for row in measures),
         "cost_usd": mean_known(row["cost"] for row in measures),
         "rework": mean_known(row["rework"] if row["decided"] else None for row in measures),
     }

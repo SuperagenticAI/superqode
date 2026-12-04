@@ -24,6 +24,7 @@ PR_CHECKS = ".superqode/factory-operations/milestone-checks"
 FORMAT = "superqode.factory-milestones/1"
 MAX_MILESTONES = 50
 MAX_LINKS = 20
+MAX_CATALOG_BYTES = 512_000
 GITHUB_PR = re.compile(
     r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)"
 )
@@ -33,7 +34,11 @@ MILESTONE = re.compile(r"milestone_[0-9a-f]{32}")
 
 def _catalog(root):
     path = project_path(Path(root).resolve(), CATALOG)
-    value = json.loads(read(path, 512_000)) if path.exists() else {"format": FORMAT, "items": []}
+    value = (
+        json.loads(read(path, MAX_CATALOG_BYTES))
+        if path.exists()
+        else {"format": FORMAT, "items": []}
+    )
     if value.get("format") != FORMAT or not isinstance(value.get("items"), list):
         raise ValueError("Invalid Factory milestone catalog")
     return path, value
@@ -241,13 +246,14 @@ def queue_work(root, identity, goal, *, expected, request_id, confirmed):
         raise ValueError("Choose a stable WorkOrder request id")
     if not isinstance(identity, str) or not MILESTONE.fullmatch(identity):
         raise ValueError("Choose a milestone in this project")
+    goal = _bounded(goal, "WorkOrder task", 5000, required=True)
     root = Path(root).resolve()
     request = f"milestone:{identity}:{request_id}"
     with ownership(root):
         store = factory_store(root, read_only=True)
         if store.path.exists() and (previous := store.find_submission(request)):
             binding = previous.metadata.get("factory_milestone", {})
-            if binding != {"id": identity, "review": expected} or previous.goal != goal.strip():
+            if binding != {"id": identity, "review": expected} or previous.goal != goal:
                 raise ValueError("This WorkOrder request binds a different review")
             return {
                 "run": previous.work_order_id,
@@ -332,7 +338,10 @@ def save(root, *, identity, expected, title, owner, spec, link, runs, confirmed,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
         catalog["items"] = [row, *[item for item in catalog["items"] if item["id"] != identity]]
-        write(path, canonical(catalog))
+        data = canonical(catalog).encode()
+        if len(data) > MAX_CATALOG_BYTES:
+            raise ValueError("The milestone catalog has reached its storage limit")
+        write(path, data)
         return {**row, "digest": digest(canonical(row))}
 
 

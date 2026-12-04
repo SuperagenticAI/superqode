@@ -185,6 +185,8 @@ def test_issue_to_verified_pr_and_team_decision(project, tmp_path, monkeypatch, 
             reviewer, "factory.gate", {**companion_args, "decision": "approve"}, "yes-review"
         )
         assert rpc("team.inbox")["decisions"][0]["decision"] == "approve"
+        decisions = access.rpc(viewer, "factory.team.inbox", {"project": project_id})["decisions"]
+        assert decisions[0]["reviewer"] == reviewer["name"]
         assert (
             store.get(run).tasks[-1].metadata["gate_approval"]["actor"]
             == "companion:" + reviewer["id"]
@@ -245,6 +247,7 @@ def test_issue_to_verified_pr_and_team_decision(project, tmp_path, monkeypatch, 
         assert summary["all"]["candidate"]["verified_ships"] == 1
         assert summary["all"]["candidate"]["monitor_passed"] == 1
         assert summary["all"]["candidate"]["cost_usd"]["covered"] == 1
+        assert summary["all"]["candidate"]["verified_pr_minutes"]["covered"] == 1
         assert summary["pairs"] == 0
     finally:
         service.close()

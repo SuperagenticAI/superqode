@@ -142,6 +142,10 @@ struct FactoryMilestonesView: View {
       }
       HStack {
         if open {
+          Button("WorkOrder") {
+            library.run = row.milestoneID
+            library.navigation.select("Runs")
+          }.buttonStyle(.link)
           Button("Trace") {
             library.openWorkOrderTrace(row.milestoneID, stage: string(row, "blocked_task"))
           }.buttonStyle(.link)
@@ -156,6 +160,20 @@ struct FactoryMilestonesView: View {
             library.openWorkOrderTrace(row.milestoneID, receipt: delivery)
           }.buttonStyle(.link)
         }
+        Spacer()
+        if !string(row, "source").isEmpty {
+          Text(string(row, "source").capitalized + " intake").font(.caption).foregroundStyle(.secondary)
+        }
+      }.font(.caption)
+      if !string(row, "pr_url").isEmpty {
+        prActions(row, milestone: milestone)
+      }
+    }
+  }
+
+  private func prActions(_ row: [String: Any], milestone: String) -> some View {
+    let state = string(row, "state")
+    return HStack {
         if let pr = URL(string: string(row, "pr_url")), pr.scheme == "https" {
           Link("Open PR", destination: pr)
         }
@@ -173,11 +191,7 @@ struct FactoryMilestonesView: View {
           }
         }
         Spacer()
-        if !string(row, "source").isEmpty {
-          Text(string(row, "source").capitalized + " intake").font(.caption).foregroundStyle(.secondary)
-        }
-      }.font(.caption)
-    }
+    }.font(.caption)
   }
 
   private func begin(_ item: [String: Any]) {

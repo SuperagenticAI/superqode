@@ -206,8 +206,8 @@ its title, WorkOrders, and receipt status in the companion's Factory view.
 
 Expand **Rollout scorecard** under the scoped rollout. Queue the same work in
 the baseline and candidate cohorts to compare matched results. The scorecard
-shows verified deliveries, target-stage failures, rework, reported review time,
-cost coverage, and post-delivery check outcomes for matched runs. Optional human
+shows verified deliveries, time to verified PR, target-stage failures, rework,
+reported review time, cost coverage, and post-delivery check outcomes for matched runs. Optional human
 review minutes come from the Factory's recorded business outcome. Post-delivery
 checks run from a disposable checkout of the recorded commit so their results
 can be attributed to the delivered revision.

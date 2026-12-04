@@ -148,6 +148,7 @@ struct SuperTraceRolloutView: View {
         Text("Target-stage failures \(row["target_failures"] as? Int ?? 0)/\(checked)")
         Text("Post-ship checks \(monitored) passed · \(regressed) failed")
         metric("Review time", row["human_minutes"], unit: " min")
+        metric("Time to verified PR", row["verified_pr_minutes"], unit: " min")
         metric("Reported cost", row["cost_usd"], unit: " USD")
         metric("Rework loops", row["rework"], unit: "")
       }

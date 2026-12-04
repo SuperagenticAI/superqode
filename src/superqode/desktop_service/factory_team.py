@@ -73,10 +73,12 @@ def inbox(access, project, *, device=None):
                     "state": "held" if held else "waiting",
                 }
             )
+    history = _decisions(store, root, names, shared=device is not None)
     if device is not None:
         milestones = list_milestones(root, shared_only=True)["items"]
         return {
             "gates": gates,
+            "decisions": history,
             "milestones": [
                 {
                     "id": row["id"],
@@ -98,16 +100,29 @@ def inbox(access, project, *, device=None):
                 for row in milestones
             ],
         }
+    return {"gates": gates, "members": devices, "decisions": history}
+
+
+def _decisions(store, root, names, *, shared):
+    def reviewer(actor):
+        if actor.startswith("companion:"):
+            return names.get(
+                actor.removeprefix("companion:"), "Former reviewer" if shared else actor
+            )
+        return "Factory host" if shared else actor
+
     history = []
     if store.path.is_file():
         for order in store.list(limit=12, factory_only=True, include_artifacts=False):
+            if order.repository != str(root):
+                continue
             history.extend(
                 {
                     "id": event.event_id,
                     "run": order.work_order_id,
                     "stage": event.task_id,
                     "decision": event.type.removeprefix("task.gate_"),
-                    "reviewer": names.get(event.actor.removeprefix("companion:"), event.actor),
+                    "reviewer": reviewer(event.actor),
                     "at": event.created_at,
                 }
                 for event in store.events(
@@ -115,7 +130,7 @@ def inbox(access, project, *, device=None):
                 )
             )
     history.sort(key=lambda row: row["at"], reverse=True)
-    return {"gates": gates, "members": devices, "decisions": history[:20]}
+    return history[:20]
 
 
 def assign(access, project, *, run, stage, gate_digest, expected, reviewer, confirmed):
