@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import shlex
 import subprocess
+import tempfile
 import time
 from collections import Counter
 from pathlib import Path
@@ -45,6 +46,15 @@ def run_monitor_check(
             f"WorkOrder {work_order_id} has not been delivered yet; deliver before monitoring"
         )
     delivery = json.loads(delivery_art.content)
+    from .compiler import _git
+    from .milestones import COMMIT
+
+    commit = delivery.get("commit", "")
+    if (
+        not COMMIT.fullmatch(commit)
+        or _git(root_path, "rev-parse", f"{commit}^{{commit}}") != commit
+    ):
+        raise ValueError("The recorded delivery commit is unavailable for monitoring")
 
     # Resolve check command: explicit command or first acceptance test command
     check_cmd = command.strip()
@@ -56,37 +66,50 @@ def run_monitor_check(
         )
 
     started = time.time()
-    try:
-        proc = subprocess.run(
-            shlex.split(check_cmd),
-            cwd=str(root_path),
-            capture_output=True,
-            text=True,
-            timeout=max(1, min(300, int(timeout))),
+    storage = project_path(root_path, ".superqode/factory-operations/temporary")
+    storage.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(prefix="monitor-", dir=storage) as folder:
+        checkout = Path(folder) / "checkout"
+        _git(
+            root_path,
+            "-c",
+            "core.hooksPath=/dev/null",
+            "worktree",
+            "add",
+            "--detach",
+            str(checkout),
+            commit,
         )
-        passed = proc.returncode == 0
-        returncode = proc.returncode
-        stdout = proc.stdout[:4000]
-        stderr = proc.stderr[:4000]
-        error = "" if passed else (stderr.strip() or stdout.strip() or f"exit code {returncode}")
-    except subprocess.TimeoutExpired:
-        passed = False
-        returncode = -1
-        stdout = ""
-        stderr = ""
-        error = f"Monitor command timed out after {timeout}s"
-    except OSError as exc:
-        passed = False
-        returncode = -1
-        stdout = ""
-        stderr = ""
-        error = str(exc)
+        try:
+            proc = subprocess.run(
+                shlex.split(check_cmd),
+                cwd=checkout,
+                capture_output=True,
+                text=True,
+                timeout=max(1, min(300, int(timeout))),
+            )
+            passed = proc.returncode == 0
+            returncode = proc.returncode
+            stdout = proc.stdout[:4000]
+            stderr = proc.stderr[:4000]
+            error = (
+                "" if passed else (stderr.strip() or stdout.strip() or f"exit code {returncode}")
+            )
+        except subprocess.TimeoutExpired:
+            passed, returncode, stdout, stderr = False, -1, "", ""
+            error = f"Monitor command timed out after {timeout}s"
+        except OSError as exc:
+            passed, returncode, stdout, stderr = False, -1, "", ""
+            error = str(exc)
+        finally:
+            _git(root_path, "worktree", "remove", "--force", str(checkout))
 
     receipt = {
         "format": "superqode.factory-monitor/1",
         "work_order_id": work_order_id,
         "delivery_mode": delivery.get("mode", "unknown"),
-        "commit": delivery.get("commit", ""),
+        "commit": commit,
+        "checkout_commit": commit,
         "rollback_commit": delivery.get("rollback_commit", ""),
         "owner": delivery.get("owner", ""),
         "command": check_cmd,

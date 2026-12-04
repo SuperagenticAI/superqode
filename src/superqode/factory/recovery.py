@@ -156,6 +156,7 @@ def _names(root, *, directories=False):
     add_tree(".superqode/factory-operations/retired.json")
     add_tree(".superqode/factory-operations/milestones.json")
     add_tree(".superqode/factory-operations/milestone-pr")
+    add_tree(".superqode/factory-operations/milestone-checks")
     add_tree(".superqode/factory-intake/ledger.json")
     add_tree(".superqode/factory-intake/receipts.json")
     add_tree(".superqode/factory-intake/plans")

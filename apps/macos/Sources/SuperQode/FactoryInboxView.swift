@@ -8,6 +8,7 @@ struct FactoryInboxView: View {
   var active: Bool = true
   @State private var ownerName = NSFullUserName().isEmpty ? NSUserName() : NSFullUserName()
   @State private var pushOnDeliver = false
+  @State private var teamReviews = false
 
   private var buckets: [String: [[String: Any]]] {
     library.inbox["buckets"] as? [String: [[String: Any]]] ?? [:]
@@ -69,6 +70,11 @@ struct FactoryInboxView: View {
       guard active else { return }
       await library.refreshInbox(app.engine)
     }
+    .sheet(isPresented: $teamReviews) {
+      FactoryTeamReviewSheet(library: library, project: library.project)
+        .environmentObject(app)
+    }
+    .onChange(of: library.project) { _, _ in teamReviews = false }
   }
 
   private var headerCard: some View {
@@ -83,6 +89,8 @@ struct FactoryInboxView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         Spacer(minLength: 12)
+        Button("Team reviews", systemImage: "person.2") { teamReviews = true }
+          .buttonStyle(.bordered).fixedSize()
         Button {
           Task { await library.proposeLearnUpdate(app.engine) }
         } label: {

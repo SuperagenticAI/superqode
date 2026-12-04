@@ -557,6 +557,7 @@ class WorkOrderStore:
         artifact_kinds: tuple[str, ...] = (),
         search: str = "",
         factory_revision: str = "",
+        factory_milestone: str = "",
         task_status: str = "",
         updated_since: float | None = None,
     ) -> list[WorkOrder]:
@@ -597,6 +598,9 @@ class WorkOrderStore:
                 "instr(json_extract(payload, '$.metadata.factory.snapshot_digest'), ?) = 1"
             )
             params = (*params, factory_revision)
+        if factory_milestone:
+            filters.append("json_extract(payload, '$.metadata.factory_milestone.id') = ?")
+            params = (*params, factory_milestone)
         if task_status:
             filters.append(
                 "exists (select 1 from json_each(payload, '$.tasks') where json_extract(value, '$.status') = ?)"
@@ -920,6 +924,41 @@ class WorkOrderStore:
                 return updated, claimed
         return None
 
+    def assign_factory_gate(self, reference, task_id, *, gate_digest, expected, reviewer):
+        """Assign the currently inspected gate in the WorkOrder transaction."""
+        with self._transaction() as conn:
+            order = self._load_tx(conn, reference)
+            task = _find_task(order, task_id)
+            if (
+                "factory" not in order.metadata
+                or task.status != WorkTaskStatus.WAITING
+                or not task.metadata.get("human_gate")
+                or task.metadata.get("gate_digest") != gate_digest
+                or _human_gate_digest(order, task) != gate_digest
+            ):
+                raise ValueError("Refresh the pending Factory gate before assigning it")
+            existing = _gate_assignment(task, gate_digest)
+            if existing.get("device", "") == reviewer:
+                return order
+            if existing.get("device", "") != expected:
+                raise ValueError("The gate assignment changed. Refresh the team inbox.")
+            record = {"device": reviewer, "gate_digest": gate_digest, "assigned_at": time.time()}
+            metadata = {**task.metadata, "factory_gate_assignment": record}
+            update = replace(task, metadata=metadata, updated_at=record["assigned_at"])
+            order = replace(
+                order, tasks=_replace_task(order.tasks, update), updated_at=record["assigned_at"]
+            )
+            self._save_tx(conn, order)
+            self._append_event_tx(
+                conn,
+                order.work_order_id,
+                "task.gate_assigned" if reviewer else "task.gate_unassigned",
+                task_id=task_id,
+                actor="desktop",
+                data=record,
+            )
+            return order
+
     def decide_gate(
         self,
         reference: str,
@@ -929,6 +968,7 @@ class WorkOrderStore:
         decision: str,
         actor: str,
         reason: str = "",
+        reviewer_device: str = "",
     ) -> WorkOrder:
         """Record a workflow continuation, never an approval to merge or release.
 
@@ -942,6 +982,11 @@ class WorkOrderStore:
         with self._transaction() as conn:
             order = self._load_tx(conn, reference)
             task = _find_task(order, task_id)
+            assigned = _gate_assignment(task, expected_digest).get("device", "")
+            if assigned and reviewer_device != assigned:
+                raise PermissionError(
+                    "This gate is assigned to another team reviewer. Reassign it on the host."
+                )
             record = {
                 "digest": expected_digest,
                 "decision": decision,
@@ -2542,6 +2587,11 @@ def _require_factory_verification(order: WorkOrder, candidate_id: str) -> None:
         or candidate.metadata.get("digest") != candidate.digest
     ):
         raise ValueError("Factory verification does not match the current candidate")
+
+
+def _gate_assignment(task: WorkOrderTask, gate_digest: str) -> dict:
+    value = task.metadata.get("factory_gate_assignment") or {}
+    return value if value.get("gate_digest") == gate_digest else {}
 
 
 def _human_gate_digest(order: WorkOrder, task: WorkOrderTask) -> str:

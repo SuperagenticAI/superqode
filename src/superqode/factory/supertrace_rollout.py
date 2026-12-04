@@ -10,6 +10,7 @@ from . import improvement
 from .compiler import _compile_factory, materialize_snapshot, repository_revision
 from .definition import FactoryDefinition, load_factory, project_path, read_mapping
 from .operations import ownership, write
+from .rollout_scorecard import compare as scorecard
 from .runtime import admit_factory, factory_store
 from .snapshot import FactorySnapshot, canonical, digest, resolve_factory
 from .supertrace import _identity
@@ -150,6 +151,7 @@ def _requests(root, identity):
 def _state(root, rollout, requests):
     store = factory_store(root, read_only=True)
     records = []
+    observations = []
     failures = 0
     protected_failure = False
     try:
@@ -190,6 +192,7 @@ def _state(root, rollout, requests):
             if cohort == "candidate":
                 failures += int(target_failure)
                 protected_failure |= failed_verification or failed_monitor
+            observations.append((cohort, reservation.get("goal_digest"), order, record))
         records.append(record)
     rollback_path = _file(root, rollout["id"], "rollback.json")
     reason = ""
@@ -224,6 +227,7 @@ def _state(root, rollout, requests):
         "candidate_runs": used,
         "candidate_failures": failures,
         "runs": records,
+        "scorecard": scorecard(observations),
     }
 
 

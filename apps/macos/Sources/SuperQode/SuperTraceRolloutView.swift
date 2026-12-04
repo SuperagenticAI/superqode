@@ -49,6 +49,7 @@ struct SuperTraceRolloutView: View {
           }
         }
         rolloutStatus
+        rolloutScorecard
         HStack {
           Picker("Revision", selection: $cohort) {
             Text("Candidate").tag("candidate")
@@ -116,6 +117,48 @@ struct SuperTraceRolloutView: View {
         }
       }
     }.padding(9).background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+  }
+
+  private var rolloutScorecard: some View {
+    let card = rollout["scorecard"] as? [String: Any] ?? [:]
+    let all = card["all"] as? [String: [String: Any]] ?? [:]
+    let paired = card["matched"] as? [String: [String: Any]] ?? [:]
+    let count = card["pairs"] as? Int ?? 0
+    return DisclosureGroup("Rollout scorecard") {
+      VStack(alignment: .leading, spacing: 8) {
+        Text(count > 0 ? "\(count) matched task pairs" : "Queue the same task in both cohorts to compare matched outcomes.")
+          .font(.caption).foregroundStyle(.secondary)
+        HStack(alignment: .top, spacing: 18) {
+          scorecardColumn("Baseline", paired["baseline"] ?? [:], allRuns: all["baseline"]?["runs"] as? Int ?? 0)
+          scorecardColumn("Candidate", paired["candidate"] ?? [:], allRuns: all["candidate"]?["runs"] as? Int ?? 0)
+        }
+      }.padding(.vertical, 8)
+    }.font(.callout)
+  }
+
+  private func scorecardColumn(_ title: String, _ row: [String: Any], allRuns: Int) -> some View {
+    let checked = row["decided"] as? Int ?? 0
+    let monitored = row["monitor_passed"] as? Int ?? 0
+    let regressed = row["monitor_failed"] as? Int ?? 0
+    return VStack(alignment: .leading, spacing: 5) {
+      Text(title).font(.headline)
+      Text("\(allRuns) admitted · \(checked) matched")
+      if checked > 0 {
+        Text("Verified ships \(row["verified_ships"] as? Int ?? 0)/\(checked)")
+        Text("Target-stage failures \(row["target_failures"] as? Int ?? 0)/\(checked)")
+        Text("Post-ship checks \(monitored) passed · \(regressed) failed")
+        metric("Review time", row["human_minutes"], unit: " min")
+        metric("Reported cost", row["cost_usd"], unit: " USD")
+        metric("Rework loops", row["rework"], unit: "")
+      }
+    }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func metric(_ label: String, _ raw: Any?, unit: String) -> Text {
+    let values = raw as? [String: Any] ?? [:]
+    guard let mean = values["mean"] as? NSNumber else { return Text("\(label) unknown") }
+    let covered = values["covered"] as? Int ?? 0
+    return Text("\(label) \(mean.doubleValue.formatted(.number.precision(.fractionLength(0...4))))\(unit) · \(covered) reported")
   }
 
   private var confirmationTitle: String {

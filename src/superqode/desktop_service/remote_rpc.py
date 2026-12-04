@@ -53,6 +53,7 @@ READS = {
     "factory.list": {"project"},
     "factory.run.inspect": {"project", "run"},
     "factory.evidence.trace": {"project", "run"},
+    "factory.team.inbox": {"project"},
     "context.preview": {"profile", "prompt", "context_files", "interaction_mode"},
 }
 WRITES = {
@@ -168,6 +169,7 @@ def dispatch(access, device, method, params, key):
                 "project_inspection": ["review", "checkpoints", "queue", "workorders", "factory"],
                 "turn_changes": True,
                 "factory_gates": True,
+                "factory_team_inbox": True,
                 "context_files": True,
                 "editing": True,
                 "image_upload": True,
@@ -229,6 +231,7 @@ def dispatch(access, device, method, params, key):
             "factory.run.inspect",
             "factory.evidence.trace",
             "factory.gate",
+            "factory.team.inbox",
         }
         and "project" not in request
     ):
@@ -386,6 +389,17 @@ def dispatch(access, device, method, params, key):
     try:
         if method == "project.connection":
             result = access.update_connection(device, request)
+        elif method in {"factory.team.inbox", "factory.gate"}:
+            from . import factory_team
+
+            project = request["project"]
+            if method == "factory.team.inbox":
+                result = factory_team.inbox(access, project, device=device)
+            else:
+                result = {
+                    **factory_team.decide(service.project(project), request, device=device),
+                    "project": project,
+                }
         else:
             result = remote_editing.execute(access, device, method, request, profiles)
     except BaseException:

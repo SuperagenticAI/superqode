@@ -411,6 +411,8 @@ struct FactoryRunsScreen: View {
   @State private var truncated = false
   @State private var loading = false
   @State private var issue = ""
+  @State private var sharedGates: [RemoteRecord] = []
+  @State private var sharedMilestones: [RemoteRecord] = []
 
   var body: some View {
     List {
@@ -438,6 +440,32 @@ struct FactoryRunsScreen: View {
       }
       if loading && runs.isEmpty {
         ProgressView("Loading Factory runs…")
+      }
+
+      if !sharedGates.isEmpty {
+        Section("Team reviews") {
+          ForEach(sharedGates) { gate in
+            NavigationLink {
+              FactoryRunDetailScreen(project: project, runID: gate.text("run"))
+            } label: {
+              LabeledContent(gate.text("stage"), value: gate.text("assignee_name", "Unassigned"))
+            }
+          }
+        }
+      }
+
+      ForEach(sharedMilestones) { milestone in
+        Section(milestone.text("title")) {
+          let orders = milestone.raw.records("work_orders")
+          if orders.isEmpty { Text("No linked WorkOrders").foregroundStyle(.secondary) }
+          ForEach(orders) { order in
+            NavigationLink {
+              FactoryRunDetailScreen(project: project, runID: order.id)
+            } label: {
+              Text(order.text("state").replacingOccurrences(of: "_", with: " ").capitalized)
+            }
+          }
+        }
       }
 
       ForEach(runs) { run in
@@ -504,6 +532,12 @@ struct FactoryRunsScreen: View {
     defer { loading = false }
     do {
       let page = try await api.rpc("factory.list", ["project": .string(project)]).object
+      if store.features.flag("factory_team_inbox") {
+        let team = try await api.rpc("factory.team.inbox", ["project": .string(project)]).object
+        try Task.checkCancellation()
+        sharedGates = team.records("gates")
+        sharedMilestones = team.records("milestones")
+      }
       try Task.checkCancellation()
       runs = page.records("runs")
       revisionCount = Int(page.number("revision_count"))
@@ -535,6 +569,7 @@ struct FactoryRunDetailScreen: View {
   @State private var gateReason = ""
   @State private var pendingGate: PendingGateDecision?
   @State private var showDiff = false
+  @State private var sharedGates: [RemoteRecord] = []
 
   private var order: [String: JSONValue] { detail.object("work_order") }
   private var tasks: [RemoteRecord] { order.records("tasks") }
@@ -594,8 +629,13 @@ struct FactoryRunDetailScreen: View {
                 let meta = task.raw.object("metadata")
                 let stageID = task.text("task_id")
                 let digest = meta.text("gate_digest")
+                let assignment = sharedGates.first { $0.text("run") == runID && $0.text("stage") == stageID }
                 VStack(alignment: .leading, spacing: 8) {
                   Text(task.text("title", stageID)).font(.subheadline.weight(.semibold))
+                  if let assignment, !assignment.text("assignee_name").isEmpty {
+                    Text("Assigned to \(assignment.text("assignee_name"))")
+                      .font(.caption).foregroundStyle(.secondary)
+                  }
                   HStack(spacing: 12) {
                     Button("Approve gate") {
                       pendingGate = PendingGateDecision(
@@ -607,7 +647,7 @@ struct FactoryRunDetailScreen: View {
                         stage: stageID, title: task.text("title", stageID), digest: digest, decision: "hold")
                     }
                   }
-                  .disabled(!canDecideGates)
+                  .disabled(!canDecideGates || (assignment.map { !$0.raw.flag("can_decide") } ?? false))
                 }
               }
               if !store.permissions.contains("approve") {
@@ -747,6 +787,11 @@ struct FactoryRunDetailScreen: View {
       async let traceCall = api.rpc("factory.evidence.trace", ["project": .string(project), "run": .string(runID)])
       let nextDetail = try await inspectCall.object
       let nextTrace = (try? await traceCall.object) ?? [:]
+      if store.features.flag("factory_team_inbox") {
+        let team = try await api.rpc("factory.team.inbox", ["project": .string(project)]).object
+        try Task.checkCancellation()
+        sharedGates = team.records("gates")
+      }
       try Task.checkCancellation()
       detail = nextDetail
       trace = nextTrace

@@ -174,6 +174,44 @@ candidate, verification, and delivery references for sharing in a ticket.
 the recorded PR on demand. A changed PR head is flagged so reviewers can see
 when the PR has moved beyond the delivery commit.
 
+Use **Load issue for review** in the milestone editor to read a GitHub issue
+from the project's origin or an issue in an accessible Linear workspace. Review
+the returned text and acceptance criteria before saving. **Queue work** shows the
+task, compiled stages, and Factory revision before a WorkOrder is admitted. The
+queued WorkOrder appears in the milestone with its own verification and delivery
+receipts.
+
+After delivering a verified candidate to a GitHub PR, choose **Review GitHub
+Check**. Publishing requires a GitHub credential with Checks write access on the
+repository. An installation token can be entered for that request. SuperQode
+checks the exact delivery tree, verification receipt, SuperGauge verdict, and
+current PR head before publishing. **Review issue update** previews a structural
+status comment for the linked issue. The GitHub CLI uses the local identity for
+GitHub issue comments. Linear uses the API key supplied for the request or
+`LINEAR_API_KEY` in the running engine's environment.
+
+### Share workflow reviews
+
+Open **Attention Inbox → Team reviews** on the Factory host. Use private Remote
+Access to share the project with a paired device and grant approval permission
+to eligible reviewers. Assign a waiting gate to a reviewer. On the companion,
+open the matching project and choose the stage under **Team reviews**. Gate
+decisions are attributed to the authenticated device and appear in the host's
+decision history. The host can reassign a waiting gate when a device is revoked
+or unavailable. Release signing stays with the existing pinned authority.
+Enable **Share progress with paired project members** on a milestone to show
+its title, WorkOrders, and receipt status in the companion's Factory view.
+
+### Measure the rollout
+
+Expand **Rollout scorecard** under the scoped rollout. Queue the same work in
+the baseline and candidate cohorts to compare matched results. The scorecard
+shows verified deliveries, target-stage failures, rework, reported review time,
+cost coverage, and post-delivery check outcomes for matched runs. Optional human
+review minutes come from the Factory's recorded business outcome. Post-delivery
+checks run from a disposable checkout of the recorded commit so their results
+can be attributed to the delivered revision.
+
 ### Coding sessions and harness checks
 
 Choose **View trace** in a coding thread or beside a result in **Harness Studio

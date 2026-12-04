@@ -312,6 +312,8 @@ def test_turn_changes_projection_filters_sensitive_paths_and_enforces_project_sc
 
 
 def test_factory_inspection_is_bounded_and_gates_require_approve_permission(companion, monkeypatch):
+    from superqode.desktop_service import factory_team
+
     service, project, _, profile, access = companion
     _, reader = pair(access, profile, ["read"])
     _, approver = pair(access, profile, ["read", "approve"])
@@ -405,12 +407,15 @@ def test_factory_inspection_is_bounded_and_gates_require_approve_permission(comp
                 "requirements": [],
                 "release_authorized": False,
             }
-        if method == "factory.gate":
-            gate_calls.append(params)
-            return {"id": params["run"], "status": "running"}
         return original(method, params)
 
     monkeypatch.setattr(service, "dispatch", dispatch)
+
+    def decide(root, params, *, device):
+        gate_calls.append({**params, "device": device["id"]})
+        return {"id": params["run"], "status": "running"}
+
+    monkeypatch.setattr(factory_team, "decide", decide)
     listed = access.rpc(reader, "factory.list", {"project": project["id"]})
     assert listed["revision_count"] == 1
     assert listed["runs"][0]["id"] == "wo-1"
@@ -439,8 +444,10 @@ def test_factory_inspection_is_bounded_and_gates_require_approve_permission(comp
     assert access.rpc(approver, "factory.gate", gate_params, "gate-ok") == {
         "id": "wo-1",
         "status": "running",
+        "project": project["id"],
     }
     assert gate_calls[0]["decision"] == "approve"
+    assert gate_calls[0]["device"] == approver["id"]
     with pytest.raises(PermissionError, match="not available"):
         access.rpc(
             approver,

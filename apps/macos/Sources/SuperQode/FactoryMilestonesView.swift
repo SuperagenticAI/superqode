@@ -22,11 +22,28 @@ struct FactoryMilestonesView: View {
   @State private var editError = ""
   @State private var copied = ""
   @State private var refreshingPR = ""
+  @State private var work: Draft?
+  @State private var goal = ""
+  @State private var review: [String: Any] = [:]
+  @State private var requestID = ""
+  @State private var outbound: Outbound?
+  @State private var credential = ""
+  @State private var issueNotice = ""
+  @State private var published = ""
+  @State private var shared = false
 
   private struct Draft: Identifiable {
     let id: String
     let digest: String
     var isNew: Bool { digest.isEmpty }
+  }
+
+  private struct Outbound: Identifiable {
+    let id = UUID()
+    let milestone: String
+    let run: String
+    let preview: [String: Any]
+    var isCheck: Bool { !run.isEmpty }
   }
 
   var body: some View {
@@ -47,6 +64,7 @@ struct FactoryMilestonesView: View {
           }.buttonStyle(.borderedProminent)
         }.disabled(busy)
         if !error.isEmpty { FactoryNoticeBanner(text: error, isFailure: true) }
+        if !published.isEmpty { FactoryNoticeBanner(text: published, isFailure: false) }
         if !loaded && error.isEmpty { ProgressView("Loading milestones…").controlSize(.small) }
         if loaded && items.isEmpty {
           Text("Add a specification and link WorkOrders to follow their review and delivery.")
@@ -61,10 +79,14 @@ struct FactoryMilestonesView: View {
       guard active else { return }
       await load()
     }
-    .onChange(of: active) { _, shown in if !shown { editing = nil } }
+    .onChange(of: active) { _, shown in
+      if !shown { editing = nil; work = nil; outbound = nil; credential = "" }
+    }
     .sheet(item: $editing) { draft in
       editor(draft)
     }
+    .sheet(item: $work) { draft in workEditor(draft) }
+    .sheet(item: $outbound, onDismiss: { credential = "" }) { draft in publishEditor(draft) }
   }
 
   private func milestone(_ item: [String: Any]) -> some View {
@@ -74,6 +96,7 @@ struct FactoryMilestonesView: View {
       HStack {
         Text(string(item, "title")).font(.headline)
         Spacer()
+        Button("Queue work…") { beginWork(item) }.disabled(busy)
         Button("Edit…") { begin(item) }.disabled(busy)
         Button(copied == item.milestoneID ? "Copied" : "Copy status update") {
           Task { await copyUpdate(item.milestoneID) }
@@ -82,9 +105,18 @@ struct FactoryMilestonesView: View {
       if !string(item, "owner").isEmpty {
         Label(string(item, "owner"), systemImage: "person").font(.caption).foregroundStyle(.secondary)
       }
+      if item["shared"] as? Bool == true {
+        Label("Shared with project members", systemImage: "person.2").font(.caption).foregroundStyle(.secondary)
+      }
       Text(string(item, "spec")).font(.callout).textSelection(.enabled)
       if let externalLink, externalLink.scheme == "https" {
-        Link("Open linked issue or spec", destination: externalLink).font(.callout)
+        HStack {
+          Link("Open linked issue or spec", destination: externalLink)
+          if !workOrders.isEmpty && ["github.com", "linear.app"].contains(externalLink.host ?? "") {
+            Button("Review issue update…") { Task { await prepareOutbound(item.milestoneID) } }
+              .buttonStyle(.link).disabled(busy)
+          }
+        }.font(.callout)
       }
       ForEach(workOrders, id: \.milestoneID) { row in
         Divider()
@@ -127,10 +159,18 @@ struct FactoryMilestonesView: View {
         if let pr = URL(string: string(row, "pr_url")), pr.scheme == "https" {
           Link("Open PR", destination: pr)
         }
+        if let check = URL(string: string(row, "github_check_url")), check.scheme == "https" {
+          Link(state == "pull_request_head_changed" ? "Previous commit Check" : "Open Check", destination: check)
+        }
         if row["can_refresh_pr"] as? Bool == true {
           Button(refreshingPR == row.milestoneID ? "Checking PR…" : "Refresh from GitHub") {
             Task { await refreshPR(row, milestone: milestone) }
           }.buttonStyle(.link).disabled(!refreshingPR.isEmpty)
+          if string(row, "verification_state") == "passed", state != "pull_request_head_changed" {
+            Button("Review GitHub Check…") {
+              Task { await prepareOutbound(milestone, run: row.milestoneID) }
+            }.buttonStyle(.link).disabled(busy)
+          }
         }
         Spacer()
         if !string(row, "source").isEmpty {
@@ -144,6 +184,8 @@ struct FactoryMilestonesView: View {
     title = string(item, "title"); owner = string(item, "owner")
     spec = string(item, "spec"); link = string(item, "link")
     runs = item["runs"] as? [String] ?? []; runPicker = ""; manualRun = ""; editError = ""
+    credential = ""; issueNotice = ""
+    shared = item["shared"] as? Bool == true
     let id = item.isEmpty ? "milestone_" + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") : item.milestoneID
     editing = Draft(id: id, digest: string(item, "digest"))
   }
@@ -157,6 +199,16 @@ struct FactoryMilestonesView: View {
         TextField("Issue or spec URL", text: $link)
         TextField("Specification and acceptance criteria", text: $spec, axis: .vertical).lineLimit(4...7)
       }.textFieldStyle(.roundedBorder)
+      Toggle("Share progress with paired project members", isOn: $shared)
+      if !link.isEmpty {
+        HStack {
+          if URL(string: link)?.host == "linear.app" {
+            SecureField("Linear API key for this read", text: $credential).textFieldStyle(.roundedBorder)
+          }
+          Button("Load issue for review") { Task { await loadIssue() } }.disabled(busy)
+        }
+      }
+      if !issueNotice.isEmpty { Text(issueNotice).font(.caption).foregroundStyle(.secondary) }
       HStack {
         Picker("Recent WorkOrders", selection: $runPicker) {
           Text("Select a run").tag("")
@@ -220,6 +272,123 @@ struct FactoryMilestonesView: View {
     }
   }
 
+  private func loadIssue() async {
+    let ticket = library.navigation.ticket()
+    let source = link
+    busy = true; editError = ""; issueNotice = ""
+    defer { busy = false; credential = "" }
+    do {
+      let issue = try await library.rpc(app.engine, "milestones.issue.inspect", [
+        "url": source, "credential": credential
+      ])
+      guard library.navigation.isCurrent(ticket), editing != nil, link == source else { return }
+      title = string(issue, "title"); spec = string(issue, "body"); link = string(issue, "url")
+      issueNotice = issue["truncated"] as? Bool == true
+        ? "Review the imported excerpt and add any missing acceptance criteria."
+        : "Review the issue and confirm the acceptance criteria before saving."
+    } catch {
+      if library.navigation.isCurrent(ticket) { editError = error.localizedDescription }
+    }
+  }
+
+  private func beginWork(_ item: [String: Any]) {
+    goal = string(item, "title") + "\n\n" + string(item, "spec")
+    review = [:]; editError = ""; requestID = UUID().uuidString
+    work = Draft(id: item.milestoneID, digest: string(item, "digest"))
+  }
+
+  private func workEditor(_ draft: Draft) -> some View {
+    VStack(alignment: .leading, spacing: 13) {
+      Text("Queue milestone WorkOrder").font(.title2.bold())
+      TextField("Task and acceptance criteria", text: $goal, axis: .vertical).lineLimit(5...9)
+        .textFieldStyle(.roundedBorder).disabled(busy)
+        .onChange(of: goal) { _, _ in review = [:]; requestID = UUID().uuidString }
+      if !review.isEmpty {
+        Text("Stages \((review["stages"] as? [String] ?? []).joined(separator: " → "))")
+        Text("Factory revision \(String(string(review, "snapshot_digest").prefix(19)))")
+          .font(.caption.monospaced()).foregroundStyle(.secondary)
+      }
+      if !editError.isEmpty { FactoryNoticeBanner(text: editError, isFailure: true) }
+      HStack {
+        Button("Cancel") { work = nil }.keyboardShortcut(.cancelAction).disabled(busy)
+        Spacer()
+        Button(review.isEmpty ? "Review WorkOrder" : "Confirm and queue") {
+          Task { await queue(draft) }
+        }.buttonStyle(.borderedProminent).disabled(busy || goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
+    }.padding(24).frame(minWidth: 500, idealWidth: 590)
+  }
+
+  private func queue(_ draft: Draft) async {
+    let ticket = library.navigation.ticket()
+    busy = true; editError = ""
+    defer { busy = false }
+    do {
+      if review.isEmpty {
+        let result = try await library.rpc(app.engine, "milestones.work.preview", ["id": draft.id, "goal": goal])
+        if library.navigation.isCurrent(ticket), work?.id == draft.id { review = result }
+      } else {
+        _ = try await library.rpc(app.engine, "milestones.work.queue", [
+          "id": draft.id, "goal": goal, "digest": string(review, "digest"),
+          "request_id": requestID, "confirmed": true
+        ])
+        guard library.navigation.isCurrent(ticket) else { return }
+        work = nil
+        await load()
+      }
+    } catch { if library.navigation.isCurrent(ticket) { editError = error.localizedDescription } }
+  }
+
+  private func prepareOutbound(_ id: String, run: String = "") async {
+    let ticket = library.navigation.ticket()
+    busy = true; error = ""; editError = ""; published = ""; credential = ""
+    defer { busy = false }
+    do {
+      let result = try await library.rpc(app.engine, run.isEmpty ? "milestones.issue.preview" : "milestones.check.preview",
+        run.isEmpty ? ["id": id] : ["id": id, "run": run])
+      if library.navigation.isCurrent(ticket) { outbound = Outbound(milestone: id, run: run, preview: result) }
+    } catch { if library.navigation.isCurrent(ticket) { self.error = error.localizedDescription } }
+  }
+
+  private func publishEditor(_ draft: Outbound) -> some View {
+    let destination = string(draft.preview, draft.isCheck ? "url" : "destination")
+    return VStack(alignment: .leading, spacing: 13) {
+      Text(draft.isCheck ? "Publish protected verification" : "Publish issue status").font(.title2.bold())
+      Text(destination).font(.caption).textSelection(.enabled)
+      if draft.isCheck {
+        Text("Commit \(string(draft.preview, "commit"))").font(.caption.monospaced()).textSelection(.enabled)
+        Text("Verification \(string(draft.preview, "verification_digest"))").font(.caption.monospaced()).textSelection(.enabled)
+        SecureField("Checks write token (optional if configured)", text: $credential).textFieldStyle(.roundedBorder)
+      } else {
+        ScrollView { Text(string(draft.preview, "body")).font(.callout.monospaced()).textSelection(.enabled) }.frame(maxHeight: 230)
+        if URL(string: destination)?.host == "linear.app" {
+          SecureField("Linear API key for this update", text: $credential).textFieldStyle(.roundedBorder)
+        }
+      }
+      if !editError.isEmpty { FactoryNoticeBanner(text: editError, isFailure: true) }
+      HStack {
+        Button("Cancel") { outbound = nil }.keyboardShortcut(.cancelAction).disabled(busy)
+        Spacer()
+        Button("Publish") { Task { await publish(draft) } }.buttonStyle(.borderedProminent).disabled(busy)
+      }
+    }.padding(24).frame(minWidth: 510, idealWidth: 620)
+  }
+
+  private func publish(_ draft: Outbound) async {
+    let ticket = library.navigation.ticket()
+    busy = true; editError = ""
+    defer { busy = false; credential = "" }
+    do {
+      _ = try await library.rpc(app.engine, draft.isCheck ? "milestones.check.publish" : "milestones.issue.publish", [
+        "id": draft.milestone, "run": draft.run, "digest": string(draft.preview, "digest"),
+        "confirmed": true, "credential": credential
+      ])
+      guard library.navigation.isCurrent(ticket) else { return }
+      published = draft.isCheck ? "Protected verification published to GitHub." : "Issue status published."
+      outbound = nil
+    } catch { if library.navigation.isCurrent(ticket) { editError = error.localizedDescription } }
+  }
+
   private func save(_ draft: Draft) async {
     guard !busy else { return }
     let ticket = library.navigation.ticket()
@@ -228,7 +397,7 @@ struct FactoryMilestonesView: View {
     do {
       _ = try await library.rpc(app.engine, "milestones.save", [
         "id": draft.id, "digest": draft.digest, "title": title, "owner": owner, "spec": spec,
-        "link": link, "runs": runs, "confirmed": true
+        "link": link, "runs": runs, "confirmed": true, "shared": shared
       ])
       guard library.navigation.isCurrent(ticket) else { return }
       editing = nil

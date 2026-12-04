@@ -536,17 +536,27 @@ def handle(service, method, params):
             "handoff_markdown": handoff_markdown,
         }
     if method == "factory.gate":
-        store = factory_store(root)
-        validate_factory_order(store.get(params["run"]), store=store)
-        order = store.decide_gate(
-            params["run"],
-            params["stage"],
-            expected_digest=params["gate_digest"],
-            decision=params["decision"],
-            actor="desktop",
-            reason=params.get("reason", ""),
+        from .factory_team import decide
+
+        return decide(root, params)
+    if method == "factory.team.inbox":
+        from .factory_team import inbox
+
+        with service.companion.lock:
+            return inbox(service.companion, params["project"])
+    if method == "factory.team.assign":
+        from .factory_team import assign
+
+        return assign(
+            service.companion,
+            params["project"],
+            run=params["run"],
+            stage=params["stage"],
+            gate_digest=params["gate_digest"],
+            expected=params.get("expected", ""),
+            reviewer=params.get("reviewer", ""),
+            confirmed=params.get("confirmed"),
         )
-        return {"id": order.work_order_id, "status": order.status.value}
     if method == "factory.cancel":
         order = factory_store(root).cancel(
             params["run"], actor="desktop", reason="Stopped from Factory Studio"
@@ -594,9 +604,52 @@ def handle(service, method, params):
                 link=params.get("link", ""),
                 runs=params.get("runs", []),
                 confirmed=params.get("confirmed"),
+                shared=params.get("shared", False),
             )
         if method == "factory.milestones.status":
             return milestones.status_update(root, params["id"])
+        if method == "factory.milestones.work.preview":
+            return milestones.preview_work(root, params["id"], params["goal"])
+        if method == "factory.milestones.work.queue":
+            return milestones.queue_work(
+                root,
+                params["id"],
+                params["goal"],
+                expected=params.get("digest"),
+                request_id=params.get("request_id"),
+                confirmed=params.get("confirmed"),
+            )
+        if method.startswith("factory.milestones.issue."):
+            from superqode.factory import issue_tracking
+
+            if method == "factory.milestones.issue.inspect":
+                return issue_tracking.inspect_issue(
+                    root, params["url"], credential=params.get("credential", "")
+                )
+            if method == "factory.milestones.issue.preview":
+                return issue_tracking.preview_update(root, params["id"])
+            if method == "factory.milestones.issue.publish":
+                return issue_tracking.publish_update(
+                    root,
+                    params["id"],
+                    expected=params.get("digest"),
+                    confirmed=params.get("confirmed"),
+                    credential=params.get("credential", ""),
+                )
+        if method.startswith("factory.milestones.check."):
+            from superqode.factory import github_check
+
+            if method == "factory.milestones.check.preview":
+                return github_check.preview(root, params["id"], params["run"])
+            if method == "factory.milestones.check.publish":
+                return github_check.publish(
+                    root,
+                    params["id"],
+                    params["run"],
+                    expected=params.get("digest"),
+                    confirmed=params.get("confirmed"),
+                    token=params.get("credential", ""),
+                )
         if method == "factory.milestones.refresh_pr":
             return milestones.refresh_pr(
                 root,
