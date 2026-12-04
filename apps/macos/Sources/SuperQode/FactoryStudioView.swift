@@ -72,7 +72,7 @@ struct FactoryStudioView: View {
       Divider()
       VStack(alignment: .leading, spacing: 14) {
       headerBar
-      if showNextStepGuide && tab != "Stack" {
+      if showNextStepGuide && tab != "Stack" && library.navigation.group.id != "observe" {
         FactoryNextStepStrip(
           setup: setup,
           controlsHaveChanges: controlsHaveChanges,
@@ -156,6 +156,11 @@ struct FactoryStudioView: View {
           FactorySuperTraceView(library: library, active: active && tab == "SuperTrace")
             .id(library.project)
             .modifier(FactoryPaneVisibility(active: active && tab == "SuperTrace"))
+        }
+        if library.navigation.mounted.contains("TraceDestinations") {
+          SuperTraceDestinationsView(library: library, active: active && tab == "TraceDestinations")
+            .id(library.project)
+            .modifier(FactoryPaneVisibility(active: active && tab == "TraceDestinations"))
         }
         if library.navigation.mounted.contains("Campaigns") {
           FactoryCampaignView(studio: library, active: active && tab == "Campaigns")

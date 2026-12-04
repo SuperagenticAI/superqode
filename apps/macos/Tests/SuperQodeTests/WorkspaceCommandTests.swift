@@ -160,6 +160,21 @@ final class WorkspaceCommandTests: XCTestCase {
     XCTAssertTrue(app.workspaceCommand(.exportEvidence)?.isEnabled ?? false)
   }
 
+  @MainActor func testOpenSuperTraceRequiresAProjectAndSelectsObserve() {
+    let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil))
+    app.connected = true
+    XCTAssertEqual(app.workspaceCommand(.openSuperTrace)?.disabledReason, "Open a project first.")
+    app.project = ["id": "project"]
+    XCTAssertEqual(WorkspaceCommand.search(app.workspaceCommands, query: "open supertrace").first?.action, .openSuperTrace)
+    app.showCommandPalette = true
+    app.runWorkspaceCommand(.openSuperTrace)
+    app.finishCommandPalette()
+    XCTAssertEqual(app.section, "Factory Studio")
+    XCTAssertEqual(app.factoryStudio.navigation.project, "project")
+    XCTAssertEqual(app.factoryStudio.navigation.selection, "SuperTrace")
+    XCTAssertEqual(app.factoryStudio.navigation.group.id, "observe")
+  }
+
   @MainActor func testProjectLoadingBlocksOverlappingNavigation() {
     let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil))
     app.connected = true

@@ -1,10 +1,11 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import SuperQode
 
 final class FactoryNavigationTests: XCTestCase {
-  @MainActor func testFiveSidebarSectionsKeepAllToolsDiscoverableWithoutDuplicatingPages() {
-    XCTAssertEqual(FactoryNavigation.groups.map(\.id), ["inbox", "build", "run", "improve", "export", "manage"])
+  @MainActor func testSidebarSectionsKeepAllToolsDiscoverableWithoutDuplicatingPages() {
+    XCTAssertEqual(FactoryNavigation.groups.map(\.id), ["inbox", "build", "run", "observe", "improve", "export", "manage"])
     let destinations = FactoryNavigation.groups.flatMap(\.destinations)
     XCTAssertEqual(Set(destinations), Set(FactoryNavigation.tabs.map(\.id)))
     XCTAssertEqual(Set(destinations).count, destinations.count)
@@ -25,11 +26,52 @@ final class FactoryNavigationTests: XCTestCase {
     XCTAssertTrue(WorkspaceNavigationGroup.all.contains { $0.sections.contains("Super Agent") })
     let evaluate = FactoryNavigation.groups.first { $0.id == "run" }
     XCTAssertEqual(evaluate?.title, "Evaluate")
-    XCTAssertTrue(evaluate?.destinations.contains("SuperTrace") == true)
+    XCTAssertEqual(evaluate?.destinations, ["Runs", "Economics", "Suites"])
+    let observe = FactoryNavigation.groups.first { $0.id == "observe" }
+    XCTAssertEqual(observe?.title, "Observe")
+    XCTAssertEqual(observe?.destinations, ["SuperTrace", "TraceDestinations"])
     XCTAssertEqual(FactoryNavigation.tabs.first { $0.id == "Runs" }?.title, "Single trial")
     let optimize = FactoryNavigation.groups.first { $0.id == "improve" }
     XCTAssertEqual(optimize?.title, "Optimize")
     XCTAssertTrue(optimize?.destinations.contains("Campaigns") == true)
+  }
+  @MainActor func testObserveAlwaysOpensTheTraceViewer() {
+    let navigation = FactoryNavigation()
+    navigation.enter("project")
+    navigation.selectGroup("observe")
+    XCTAssertEqual(navigation.selection, "SuperTrace")
+    navigation.select("TraceDestinations")
+    navigation.selectGroup("observe")
+    XCTAssertEqual(navigation.selection, "SuperTrace")
+    XCTAssertTrue(navigation.mounted.contains("TraceDestinations"))
+  }
+  @MainActor func testDestinationGridShowsAllProvidersWithoutARun() throws {
+    _ = NSApplication.shared
+    let bounds = NSRect(x: 0, y: 0, width: 545, height: 96)
+    let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+    var selected: SuperTraceDestination?
+    let host = NSHostingView(rootView: SuperTraceDestinationGrid(identifier: "test.destination") { selected = $0 })
+    host.frame = bounds
+    window.contentView = host
+    window.orderFront(nil)
+    defer { window.orderOut(nil) }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    host.layoutSubtreeIfNeeded()
+
+    func destinationButtons(_ view: NSView) -> [NSButton] {
+      if let button = view as? NSButton, button.identifier?.rawValue.hasPrefix("test.destination.") == true {
+        return [button]
+      }
+      return view.subviews.flatMap(destinationButtons)
+    }
+    let buttons = destinationButtons(host)
+    XCTAssertEqual(buttons.count, 6)
+    XCTAssertEqual(Set(buttons.compactMap { $0.accessibilityLabel() }),
+      Set(["OpenTelemetry", "LangSmith", "Langfuse", "Arize Phoenix", "Logfire", "MLflow"]))
+    let phoenix = try XCTUnwrap(buttons.first { $0.identifier?.rawValue == "test.destination.phoenix" })
+    phoenix.performClick(nil)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    XCTAssertEqual(selected, .phoenix)
   }
   @MainActor func testAreaSwitchReturnsToItsLastPageWithinTheSameProject() {
     let navigation = FactoryNavigation(); navigation.enter("first"); navigation.setActive(true)

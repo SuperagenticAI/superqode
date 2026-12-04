@@ -30,6 +30,7 @@ import Combine
   @Published var traceRun = ""
   @Published var traceFocus = ""
   @Published var traceReceipt = ""
+  @Published var traceDestination: SuperTraceDestination = .otlp
   @Published var traceLearningCase: [String: Any] = [:]
   @Published var inbox: [String: Any] = [:]
   @Published var inboxLoading = false
@@ -270,6 +271,7 @@ import Combine
       if !detail.isEmpty { detail = [:] }
       if !run.isEmpty { run = "" }
       traceRun = ""; traceFocus = ""; traceReceipt = ""; traceLearningCase = [:]
+      traceDestination = .otlp
       if !improvementPlans.isEmpty { improvementPlans = [] }
       if !improvementPlan.isEmpty { improvementPlan = [:] }
       if !improvementPreview.isEmpty { improvementPreview = [:] }

@@ -67,13 +67,27 @@ import Foundation
       for _ in 0..<2 {
         for item in FactoryNavigation.tabs { try await click(item.id) }
       }
-      try await click("SuperTrace")
+      try await press("factory.group.observe")
+      guard studio.navigation.selection == "SuperTrace" else {
+        throw EngineError(message: "Observe did not open SuperTrace")
+      }
       let traceRuns = try await studio.rpc(engine, "supertrace.runs")
       let traceDestinations = try await studio.rpc(engine, "supertrace.presets")
       let destinationIDs = (traceDestinations["destinations"] as? [[String: Any]] ?? []).map { string($0, "id") }
-      guard Set(destinationIDs) == Set(["otlp", "langsmith", "langfuse", "phoenix", "logfire", "mlflow"]) else {
+      guard Set(destinationIDs) == Set(SuperTraceDestination.allCases.map(\.id)) else {
         throw EngineError(message: "Native SuperTrace destination presets are incomplete")
       }
+      for destination in SuperTraceDestination.allCases {
+        let button = find(NSButton.self, matching: { $0.identifier?.rawValue == "supertrace.overview." + destination.id })
+        guard button?.accessibilityLabel() == destination.title else {
+          throw EngineError(message: "SuperTrace is missing the visible " + destination.title + " destination")
+        }
+      }
+      try await press("supertrace.overview.phoenix")
+      guard studio.navigation.selection == "TraceDestinations", studio.traceDestination == .phoenix else {
+        throw EngineError(message: "The Phoenix tile did not open its destination details")
+      }
+      try await press("factory.group.observe")
       var traceLoaded = false
       if let first = (traceRuns["items"] as? [[String: Any]])?.first {
         let run = string(first, "id")

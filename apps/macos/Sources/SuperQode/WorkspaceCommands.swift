@@ -33,6 +33,9 @@ import AppKit
         detail: "See project threads and connect external session history",
         symbol: "square.stack.3d.up", keywords: "fleet agents activity threads all projects working blocked needs attention external codex history sessions",
         disabledReason: engineReason ?? idleReason),
+      .init(action: .openSuperTrace, title: "Open SuperTrace", detail: "Inspect Factory runs and trace destinations",
+        symbol: "waveform.path", keywords: "observe observability telemetry spans otlp langsmith langfuse phoenix logfire mlflow",
+        disabledReason: projectReason ?? idleReason),
       .init(action: .connect, title: "Connect…", detail: "Choose an agent or model connection",
         symbol: "link", keywords: "provider harness model agent",
         disabledReason: projectReason ?? idleReason),
@@ -146,6 +149,11 @@ import AppKit
     case .forward: goForward()
     case .refreshChanges: perform { await self.refreshGit() }
     case .exportEvidence: exportEvidence()
+    case .openSuperTrace:
+      factoryStudio.enter(projectID)
+      factoryStudio.navigation.select("SuperTrace")
+      showWelcome = false
+      section = "Factory Studio"
     case .welcome: showWelcome = true
     case .learning: showLearningGuide = true
     case .section(let name):

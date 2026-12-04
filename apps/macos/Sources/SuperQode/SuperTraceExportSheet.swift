@@ -7,16 +7,15 @@ struct SuperTraceExportSheet: View {
   @Environment(\.dismiss) private var dismiss
   @ObservedObject var library: FactoryStudioLibrary
   let run: String
+  var initialDestination: SuperTraceDestination = .otlp
 
-  private struct Destination: Identifiable {
+  private struct Destination {
     let id: String
-    let name: String
     let endpoint: String
     let routing: String
 
     init(_ value: [String: Any]) {
       id = string(value, "id")
-      name = string(value, "name")
       endpoint = string(value, "endpoint")
       routing = string(value, "routing")
     }
@@ -66,8 +65,12 @@ struct SuperTraceExportSheet: View {
       }
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 142), spacing: 8)], spacing: 8) {
-            ForEach(destinations) { item in destinationTile(item) }
+          SuperTraceDestinationGrid(
+            identifier: "supertrace.export",
+            destinations: destinations.compactMap { SuperTraceDestination(rawValue: $0.id) },
+            selected: SuperTraceDestination(rawValue: selected), disabled: busy
+          ) { destination in
+            choose(destinations.first { $0.id == destination.id })
           }
           VStack(alignment: .leading, spacing: 9) {
             TextField("OTLP trace endpoint", text: $endpoint).textFieldStyle(.roundedBorder)
@@ -104,37 +107,12 @@ struct SuperTraceExportSheet: View {
         let rows = try await library.rpc(app.engine, "supertrace.presets")
         guard !Task.isCancelled else { return }
         destinations = (rows["destinations"] as? [[String: Any]] ?? []).map(Destination.init)
-        choose(destinations.first)
+        choose(destinations.first { $0.id == initialDestination.id } ?? destinations.first)
         try await refreshQueue()
       }
     }
     .onChange(of: endpoint) { _, _ in preview = [:] }
     .onChange(of: routing) { _, _ in preview = [:] }
-  }
-
-  private func destinationTile(_ item: Destination) -> some View {
-    Button { choose(item) } label: {
-      HStack(spacing: 6) {
-        if item.id == "otlp" {
-          Image(systemName: "point.3.connected.trianglepath.dotted").frame(width: 24, height: 24)
-          Text(item.name).font(.caption.weight(.medium))
-        } else if item.id == "logfire" || item.id == "mlflow" {
-          Image("SuperTrace-" + item.id).resizable().scaledToFit()
-            .frame(width: item.id == "mlflow" ? 74 : 58, height: 24)
-          if item.id == "logfire" { Text(item.name).font(.caption.weight(.medium)) }
-        } else {
-          Image("SuperTrace-" + item.id).resizable().scaledToFit().frame(width: 24, height: 24)
-          Text(item.name).font(.caption.weight(.medium))
-        }
-        Spacer(minLength: 0)
-      }
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(item.name)
-      .padding(8).frame(maxWidth: .infinity)
-      .background(selected == item.id ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-      .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected == item.id ? Color.accentColor : Color.clear))
-      .contentShape(Rectangle())
-    }.buttonStyle(.plain).disabled(busy)
   }
 
   private var deliveryHistory: some View {
@@ -148,15 +126,8 @@ struct SuperTraceExportSheet: View {
         let host = string(row, "endpoint")
         let id = string(row, "id")
         let rowKind = string(row, "destination")
-        let name = destinations.first { $0.id == rowKind }?.name ?? rowKind
         HStack {
-          VStack(alignment: .leading, spacing: 3) {
-            Text(name + " · " + state.capitalized).font(.callout.weight(.medium))
-            Text(host).font(.caption2.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-            if !string(row, "detail").isEmpty {
-              Text(string(row, "detail")).font(.caption).foregroundStyle(.secondary)
-            }
-          }
+          SuperTraceDeliverySummary(row: row)
           Spacer()
           if ["pending", "retry", "sending"].contains(state) {
             if rowKind == selected && endpoint == host && routing == string(row, "routing") {

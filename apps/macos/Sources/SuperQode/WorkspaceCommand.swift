@@ -4,7 +4,7 @@ enum WorkspaceCommandAction: Equatable {
   case openProject, newTask, connect, back, forward, refreshChanges, exportEvidence, welcome, learning
   case section(String), run(String), project(String)
   case connectionPage(String)
-  case connectionDiagnostics, sendToThread
+  case connectionDiagnostics, sendToThread, openSuperTrace
 
   var id: String {
     switch self {
@@ -23,6 +23,7 @@ enum WorkspaceCommandAction: Equatable {
     case .connectionPage(let page): return "connection-page:" + page
     case .connectionDiagnostics: return "connection-diagnostics"
     case .sendToThread: return "send-to-thread"
+    case .openSuperTrace: return "open-supertrace"
     }
   }
 }

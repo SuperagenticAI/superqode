@@ -64,7 +64,7 @@ struct FactoryStudioEmblem: View {
   }
 }
 
-/// Crisp tinted vector icons for the five Factory Studio navigation groups.
+/// Tinted vector icons for the Factory Studio navigation groups.
 struct FactoryGroupMark: View {
   let id: String
   var selected: Bool = false
@@ -76,6 +76,7 @@ struct FactoryGroupMark: View {
     case "inbox": return "tray.and.arrow.down.fill"
     case "build": return "square.3.layers.3d"
     case "run": return "gauge.with.dots.needle.67percent"
+    case "observe": return "waveform.path"
     case "improve": return "sparkles"
     case "export": return "shippingbox"
     case "manage": return "slider.horizontal.3"
@@ -88,6 +89,7 @@ struct FactoryGroupMark: View {
     case "inbox": return Color(red: 0.12, green: 0.62, blue: 0.56)
     case "build": return Brand.purple
     case "run": return Color(red: 0.14, green: 0.62, blue: 0.42)
+    case "observe": return Color(red: 0.10, green: 0.53, blue: 0.68)
     case "improve": return Brand.pink
     case "export": return Color(red: 0.18, green: 0.48, blue: 0.84)
     case "manage": return Brand.orange

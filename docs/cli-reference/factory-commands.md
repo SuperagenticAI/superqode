@@ -961,7 +961,7 @@ Validate Linux execution on the actual Linux host before enabling its worker.
 ## SuperTrace
 
 Use `sq factory traces` to inspect local WorkOrder history and export execution
-metadata. In Factory Studio, open **Evaluate → SuperTrace** for the same run history.
+metadata. In Factory Studio, open **Observe → SuperTrace** for the same run history.
 
 | Command | Purpose |
 | --- | --- |

@@ -20,7 +20,7 @@ Prompts, tool arguments, tool output and file contents are never stored in the
 trace record. Factory Studio also shows the task text and stage errors stored in
 the WorkOrder itself, which stay local.
 
-The same history appears in Factory Studio under **Evaluate → SuperTrace**. The
+The same history appears in Factory Studio under **Observe → SuperTrace**. The
 Attention Inbox opens a run at the exact stage or receipt that needs attention.
 From a failed attempt you can draft a regression or benchmark case for review.
 
@@ -133,7 +133,9 @@ every option.
 
 ## Use the macOS app
 
-In Factory Studio, open **Evaluate → SuperTrace**, select a run and choose
-**Export trace**. Pick a destination, check the endpoint, choose **Preview
-export**, then **Queue export**. Enter the credential and choose **Send** from
-the queue. The app keeps the credential in memory for that send only.
+In Factory Studio, open **Observe → SuperTrace** or search for **Open SuperTrace**
+in ⌘K. The destination tiles open setup details and the project delivery queue.
+To send a trace, select a run and choose **Export trace**. Pick a destination,
+check the endpoint, choose **Preview export**, then **Queue export**. Enter the
+credential and choose **Send** from the queue. The app keeps the credential in
+memory for that send only.

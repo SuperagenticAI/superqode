@@ -48,9 +48,17 @@ struct FactorySuperTraceView: View {
   }
 
   var body: some View {
-    HSplitView {
-      runList.frame(minWidth: 210, idealWidth: 245, maxWidth: 325)
-      runDetail.frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Export destinations").font(.headline)
+      SuperTraceDestinationGrid(identifier: "supertrace.overview") { destination in
+        library.traceDestination = destination
+        library.navigation.select("TraceDestinations")
+      }
+      Divider()
+      HSplitView {
+        runList.frame(minWidth: 210, idealWidth: 245, maxWidth: 325)
+        runDetail.frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
+      }
     }
     .task(id: [library.project, String(active), statusFilter, query, revision, String(hours)]) {
       guard active else { return }
@@ -75,7 +83,7 @@ struct FactorySuperTraceView: View {
     .onChange(of: selection) { _, _ in stageFilter = library.traceFocus; receipt = nil; cases = []; withdrawing = [:] }
     .onChange(of: active) { _, shown in if !shown { exporting = false; caseKind = "" } }
     .sheet(isPresented: $exporting) {
-      SuperTraceExportSheet(library: library, run: selection)
+      SuperTraceExportSheet(library: library, run: selection, initialDestination: library.traceDestination)
         .environmentObject(app)
     }
     .sheet(isPresented: Binding(get: { receipt != nil }, set: { if !$0 { receipt = nil } })) {

@@ -1,8 +1,8 @@
 SuperTrace destination marks
 ============================
 
-The marks in Assets.xcassets/SuperTrace-*.imageset appear in the Export trace
-sheet so a person can recognise the destination they are sending a trace to.
+The marks in Assets.xcassets/SuperTrace-*.imageset identify export destinations
+in SuperTrace, the Destinations page and the Export trace sheet.
 
 LangSmith, Langfuse, Arize Phoenix, Logfire, Pydantic and MLflow, and their
 names and logos, are trademarks or brand assets of their respective owners.
