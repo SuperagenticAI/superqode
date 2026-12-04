@@ -1,6 +1,7 @@
 """OTLP projection of committed Factory execution and receipt evidence."""
 
 from collections import defaultdict
+from dataclasses import replace
 import json
 import re
 
@@ -8,7 +9,7 @@ from superqode import __version__
 from superqode.workorders.models import COMPLETED_TASK_STATUSES, WorkOrderStatus
 
 from .runtime import factory_store
-from .supertrace import RECEIPTS, _identity, _number, _order
+from .supertrace import RECEIPTS, _identity, _number, _order, observation
 from .supertrace_activity import MAX_EVENTS, OUTCOMES, attempt_activity, observation_activity
 
 RECEIPT_ACTIVITY = {
@@ -281,6 +282,51 @@ def _envelope(spans, service_name):
     return {
         "resourceSpans": [{"resource": resource, "scopeSpans": [{"scope": scope, "spans": spans}]}]
     }
+
+
+def harness_run(store_root, reference):
+    """Project one saved CLI harness run without enabling any harness sinks."""
+    from superqode.harness.store import FileHarnessStore
+
+    run = FileHarnessStore(store_root, create=False).get_run(reference)
+    if run is None:
+        raise ValueError("Choose a saved harness run")
+    if run.ended_at is None:
+        raise ValueError("Wait until the harness run finishes recording before exporting")
+    if len(run.events) > MAX_EVENTS:
+        raise ValueError("This run exceeds the OTLP export event limit")
+
+    trace_id = _identity("cli-harness", run.session_id, run.run_id, length=32)
+    session = _identity("cli-harness-session", run.session_id, length=32)
+    attrs = {"openinference.span.kind": "AGENT", "gen_ai.operation.name": "invoke_agent"}
+    succeeded = run.status in {"succeeded", "completed"}
+    if not succeeded:
+        attrs["error.type"] = run.status if run.status in OBSERVATION_ERRORS else "error"
+    root = _span(
+        trace_id,
+        "run",
+        "invoke_agent superqode",
+        run.started_at,
+        run.ended_at,
+        status=succeeded,
+        attrs=attrs,
+    )
+    if root is None:
+        return _envelope([], "superqode-cli")
+    records = []
+    for index, event in enumerate(run.events):
+        record = replace(event, run_id=trace_id)
+        safe = observation(record)
+        # The root span already represents this harness invocation.
+        if safe and not safe["phase"].startswith("harness."):
+            records.append(replace(record, data=safe, event_id=f"event-{index}"))
+    spans = [root, *_observation_spans(trace_id, root["spanId"], records)]
+    for span in spans:
+        span["attributes"] += [
+            _attribute("gen_ai.conversation.id", session),
+            _attribute("session.id", session),
+        ]
+    return _envelope(spans, "superqode-cli")
 
 
 def _protobuf(payload):

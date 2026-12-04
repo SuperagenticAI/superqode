@@ -221,11 +221,12 @@ EXPECTED_COMMAND_COUNT = 470
 # The A2A server help includes --no-understand and --max-request-bytes.
 # Rebaselined for the `sq factory traces` group (454 -> 470: 16 new help pages,
 # including `rollout queue --task`). Regenerated with Click 8.1.8 and 8.5.1.
-EXPECTED_HELP_TREE_SHA256 = "296128361c29a63749c91360744bab7cebb09e42c706302cd42e542ab0d04459"
+# The harness observability export adds --otlp-json. The command count is unchanged.
+EXPECTED_HELP_TREE_SHA256 = "73247d26a6d82670d5e6b73545f71b390808417e56967b42b62e05fdc51ceac5"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "a562f83f9c63157b0cf703506785a20414a19010405a6371c45929f407dc7a6a"
+    "cf2129fa2624df4a4aa191f7b6cc3022a455cec77368d5e7273c1e217f776409"
 )
 
 

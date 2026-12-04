@@ -644,14 +644,15 @@ class FileHarnessStore:
     store while the v2 kernel is introduced.
     """
 
-    def __init__(self, root: str | Path = ".superqode/harness") -> None:
+    def __init__(self, root: str | Path = ".superqode/harness", *, create: bool = True) -> None:
         self.root = Path(root)
         self.sessions_dir = self.root / "sessions"
         self.runs_dir = self.root / "runs"
         self.inputs_dir = self.root / "inputs"
-        self.sessions_dir.mkdir(parents=True, exist_ok=True)
-        self.runs_dir.mkdir(parents=True, exist_ok=True)
-        self.inputs_dir.mkdir(parents=True, exist_ok=True)
+        if create:
+            self.sessions_dir.mkdir(parents=True, exist_ok=True)
+            self.runs_dir.mkdir(parents=True, exist_ok=True)
+            self.inputs_dir.mkdir(parents=True, exist_ok=True)
 
     def open_session(
         self,

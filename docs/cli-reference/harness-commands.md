@@ -896,6 +896,7 @@ optional sink.
 ```bash
 superqode harness observability export <run-id>
 superqode harness observability export <run-id> --spec harness.yaml --output .superqode/obs/<run-id>
+superqode harness observability export <run-id> --otlp-json > trace.json
 ```
 
 The export includes:
@@ -916,6 +917,7 @@ and Arize/Phoenix uses the OTEL collector endpoint path.
 | `--store PATH` | Store directory (default `.superqode/sessions`) |
 | `--output PATH` | Output directory |
 | `--json` | Emit JSON |
+| `--otlp-json` | Print metadata-only OTLP JSON for one saved run to stdout without invoking any sink |
 
 ### `harness graph`
 

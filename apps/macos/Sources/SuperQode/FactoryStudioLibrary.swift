@@ -34,6 +34,8 @@ import Combine
   @Published var traceSource: SuperTraceSource = .factory
   @Published var traceJob = ""
   @Published var traceThread = ""
+  @Published private(set) var sessionTraceEnabled: Bool?
+  private var sessionTraceAccessGeneration = 0
 
   @Published var traceLearningCase: [String: Any] = [:]
   @Published var inbox: [String: Any] = [:]
@@ -277,6 +279,7 @@ import Combine
       traceRun = ""; traceFocus = ""; traceReceipt = ""; traceLearningCase = [:]
       traceDestination = .otlp
       traceSource = .factory; traceJob = ""; traceThread = ""
+      sessionTraceEnabled = nil
       if !improvementPlans.isEmpty { improvementPlans = [] }
       if !improvementPlan.isEmpty { improvementPlan = [:] }
       if !improvementPreview.isEmpty { improvementPreview = [:] }
@@ -311,6 +314,25 @@ import Combine
   func selectTraceSource(_ source: SuperTraceSource) {
     guard source != traceSource else { return }
     traceJob = ""; traceThread = ""; traceSource = source
+  }
+
+  func loadSessionTraceAccess(_ engine: Engine) async throws {
+    let identity = project
+    let generation = sessionTraceAccessGeneration
+    let reply = try await rpc(engine, "supertrace.sessions.access")
+    if project == identity, generation == sessionTraceAccessGeneration, !Task.isCancelled {
+      sessionTraceEnabled = reply["enabled"] as? Bool == true
+    }
+  }
+
+  func setSessionTraceAccess(_ engine: Engine, enabled: Bool) async throws {
+    let identity = project
+    sessionTraceAccessGeneration += 1
+    let generation = sessionTraceAccessGeneration
+    let reply = try await rpc(engine, "supertrace.sessions.set-access", ["enabled": enabled, "confirmed": true])
+    if project == identity, generation == sessionTraceAccessGeneration, !Task.isCancelled {
+      sessionTraceEnabled = reply["enabled"] as? Bool == true
+    }
   }
 
   func rpc(_ engine: Engine, _ method: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {

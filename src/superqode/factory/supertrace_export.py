@@ -125,14 +125,17 @@ def _prepare(root, reference, destination, endpoint, routing, *, projector=proje
     token = hashlib.sha256(
         json.dumps([destination, endpoint, routing], separators=(",", ":")).encode() + body
     ).hexdigest()
-    return {
+    metadata = {
         "id": token,
         "destination": destination,
         "endpoint": endpoint,
         "routing": routing,
         "span_count": span_count,
         "bytes": len(body),
-    }, body
+    }
+    if _is_desktop_session(resource):
+        metadata["source"] = "desktop-session"
+    return metadata, body
 
 
 def download(root, reference, *, projector=project):
@@ -290,9 +293,15 @@ def _transmit(metadata, body, headers):
         return "unconfirmed", "Receiver reply could not be decoded"
 
 
-def _has_private_labels(body):
+def _is_desktop_session(resource):
+    return any(
+        item["key"] == "service.name" and item["value"].get("stringValue") == "superqode-desktop"
+        for item in resource["resource"]["attributes"]
+    )
+
+
+def _has_private_labels(resource):
     """Recognize payloads persisted by earlier builds with unfiltered labels."""
-    resource = json.loads(body)["resourceSpans"][0]
     for span in resource["scopeSpans"][0]["spans"]:
         attrs = {item["key"]: item["value"] for item in span["attributes"]}
         if not PRIVATE_LABEL_ATTRIBUTES.isdisjoint(attrs):
@@ -307,7 +316,7 @@ def _has_private_labels(body):
     return False
 
 
-def send(root, delivery_id, *, credential="", public_key=""):
+def send(root, delivery_id, *, credential="", public_key="", session_access=None):
     with closing(_connect(root)) as conn, conn:
         conn.execute("begin immediate")
         row = conn.execute("select * from deliveries where id = ?", (delivery_id,)).fetchone()
@@ -318,7 +327,12 @@ def send(root, delivery_id, *, credential="", public_key=""):
             return metadata
         if row["body"] is None:
             return metadata
-        if _has_private_labels(row["body"]):
+        resource = json.loads(row["body"])["resourceSpans"][0]
+        if _is_desktop_session(resource) and (session_access is None or not session_access()):
+            raise ValueError(
+                "Enable session traces in the desktop project before sending this export"
+            )
+        if _has_private_labels(resource):
             detail = "Trace contains local labels. Preview and queue the run again."
             conn.execute(
                 "update deliveries set state = 'rejected', body = null, detail = ?, updated = ? "

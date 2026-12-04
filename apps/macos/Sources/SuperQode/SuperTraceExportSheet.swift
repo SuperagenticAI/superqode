@@ -110,6 +110,7 @@ struct SuperTraceExportSheet: View {
         guard !Task.isCancelled else { return }
         destinations = (rows["destinations"] as? [[String: Any]] ?? []).map(Destination.init)
         choose(destinations.first { $0.id == initialDestination.id } ?? destinations.first)
+        try? await library.loadSessionTraceAccess(app.engine)
         try await refreshQueue()
       }
     }
@@ -128,11 +129,14 @@ struct SuperTraceExportSheet: View {
         let host = string(row, "endpoint")
         let id = string(row, "id")
         let rowKind = string(row, "destination")
+        let sessionPaused = string(row, "source") == "desktop-session" && library.sessionTraceEnabled != true
         HStack {
           SuperTraceDeliverySummary(row: row)
           Spacer()
           if ["pending", "retry", "sending"].contains(state) {
-            if rowKind == selected && endpoint == host && routing == string(row, "routing") {
+            if sessionPaused {
+              Text("Enable session traces to send").font(.caption).foregroundStyle(.secondary)
+            } else if rowKind == selected && endpoint == host && routing == string(row, "routing") {
               Button(state == "pending" ? "Send" : "Retry") { Task { await send(id) } }
                 .disabled(busy || missingCredential)
             } else {

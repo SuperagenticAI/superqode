@@ -134,7 +134,9 @@ struct SuperTraceDestinationsView: View {
       if let routing = preset["routing"] as? String, !routing.isEmpty {
         LabeledContent("Destination setting", value: routing + (destination == .mlflow ? " (required)" : " (optional)"))
       }
-      if run.isEmpty {
+      if session && library.sessionTraceEnabled != true {
+        Button("Open session trace settings") { library.navigation.select("SuperTrace") }
+      } else if run.isEmpty {
         Button("Choose a run") { library.navigation.select("SuperTrace") }
       } else {
         Button("Export selected run…") { exporting = true }
@@ -168,6 +170,7 @@ struct SuperTraceDestinationsView: View {
     refreshing = true; error = ""
     defer { if library.project == identity, !Task.isCancelled { refreshing = false } }
     do {
+      if session { try? await library.loadSessionTraceAccess(app.engine) }
       let catalog = try await library.rpc(app.engine, "supertrace.presets")
       guard library.project == identity, !Task.isCancelled else { return }
       presets = catalog["destinations"] as? [[String: Any]] ?? []

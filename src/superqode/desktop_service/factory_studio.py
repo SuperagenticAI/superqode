@@ -98,7 +98,7 @@ def handle(service, method, params):
     if method.startswith("factory.supertrace."):
         from .factory_supertrace import handle as handle_supertrace
 
-        return handle_supertrace(root, method, params)
+        return handle_supertrace(service, root, method, params)
     _ensure(service)
     target = _target(root)
     if method == "factory.onboarding.draft.save":

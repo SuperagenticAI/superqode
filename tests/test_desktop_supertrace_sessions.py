@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from superqode.factory import supertrace_export
+
 from test_desktop_service import desktop  # noqa: F401
 from test_factory_supertrace import receiver  # noqa: F401
 
@@ -45,8 +47,14 @@ def rpc(service, project, action, **params):
     )
 
 
+def set_access(service, project, allowed=True):
+    assert rpc(service, project, "set-access", enabled=allowed, confirmed=True) == {
+        "enabled": allowed
+    }
+
+
 def test_native_trace_reads_existing_turns_and_exports_only_metadata(desktop, receiver):
-    service, project, _ = desktop
+    service, project, root = desktop
     job(service, project, "first")
     job(
         service,
@@ -74,6 +82,15 @@ def test_native_trace_reads_existing_turns_and_exports_only_metadata(desktop, re
         "second", {"type": "output", "at": 110, "data": {"text": "PRIVATE_TERMINAL_OUTPUT"}}
     )
 
+    assert rpc(service, project, "access") == {"enabled": False}
+    options = {"run": "second", "destination": "otlp", "endpoint": receiver[0]}
+    for action in ("list", "inspect", "download", "preview", "enqueue"):
+        with pytest.raises(ValueError, match="Enable session traces"):
+            rpc(service, project, action, source="coding", **options)
+    with pytest.raises(ValueError, match="Confirm"):
+        rpc(service, project, "set-access", enabled=True)
+    assert "PRIVATE_TERMINAL_OUTPUT" in json.dumps(service.dispatch("jobs.get", {"id": "second"}))
+    set_access(service, project)
     rows = rpc(service, project, "list", source="coding", thread="first")["items"]
     assert {row["id"] for row in rows} == {"first", "second"}
     local = rpc(service, project, "inspect", run="second")
@@ -98,6 +115,16 @@ def test_native_trace_reads_existing_turns_and_exports_only_metadata(desktop, re
     with pytest.raises(ValueError, match="Preview"):
         rpc(service, project, "enqueue", **options, digest="stale")
     queued = rpc(service, project, "enqueue", **options, digest=preview["id"])
+    assert queued["source"] == "desktop-session"
+    set_access(service, project, False)
+    with pytest.raises(ValueError, match="Enable session traces"):
+        service.dispatch(
+            "factory.supertrace.send", {"project": project["id"], "delivery": queued["id"]}
+        )
+    with pytest.raises(ValueError, match="Enable session traces"):
+        supertrace_export.send(root, queued["id"])
+    assert not handler.calls
+    set_access(service, project)
     handler.responses.append((200, {}))
     sent = service.dispatch(
         "factory.supertrace.send", {"project": project["id"], "delivery": queued["id"]}
@@ -108,6 +135,7 @@ def test_native_trace_reads_existing_turns_and_exports_only_metadata(desktop, re
 
 def test_acp_v2_keeps_child_tools_separate_without_double_counting_callbacks(desktop):
     service, project, _ = desktop
+    set_access(service, project)
     job(service, project, "acp", status="running", request={"harness": "acp:codex"})
     harness(service, "acp", 101, "acp_session", session_id="root", negotiated_protocol_version=2)
     harness(
@@ -154,6 +182,7 @@ def test_acp_v1_and_harness_checks_do_not_invent_activity_or_affect_factory_stat
     desktop, tmp_path
 ):
     service, project, _ = desktop
+    set_access(service, project)
     job(service, project, "acp", result={"protocol": "ACP", "protocol_version": 1})
     harness(service, "acp", 101, "acp_session", session_id="root", negotiated_protocol_version=1)
     harness(service, "acp", 102, "tool_call", toolCallId="tool", title="read", status="pending")
@@ -200,6 +229,8 @@ def test_acp_v1_and_harness_checks_do_not_invent_activity_or_affect_factory_stat
     other = tmp_path / "other"
     other.mkdir()
     other_project = service.open_project(str(other))
+    assert rpc(service, other_project, "access") == {"enabled": False}
+    set_access(service, other_project)
     assert rpc(service, other_project, "list", source="coding")["items"] == []
     with pytest.raises(ValueError, match="this project"):
         rpc(service, other_project, "download", run="check")

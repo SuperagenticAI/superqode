@@ -144,7 +144,9 @@ memory for that send only.
 
 Choose **View trace** in a coding thread or beside a result in **Harness Studio
 → Check evidence**. You can also choose **Coding sessions** or **Harness
-checks** in SuperTrace. The timeline uses activity retained by the app,
+checks** in SuperTrace. Choose **Enable session traces for this project** to
+view its existing local records. This choice is saved on the Mac and applies
+to sessions using local models, API keys, subscriptions or ACP. The timeline uses activity retained by the app,
 including tool activity and approvals from connected ACP agents. Native
 runtimes can also report individual model calls. Token usage, cost and activity
 duration appear when the runtime records them. Use **Open coding turn** for the
@@ -153,3 +155,19 @@ original conversation and output.
 Finished sessions can be saved as OTLP JSON or sent through the project
 delivery queue. Exports contain metadata from recorded activity. Prompts, tool
 arguments, output and private runtime labels stay local.
+
+**Turn off session traces** closes this view and pauses queued session exports
+for the project. Your Agent Activity history remains available in the original
+threads. You can discard queued exports from the project outbox.
+
+### Recorded CLI harness runs
+
+Export one saved harness run as metadata-only OTLP JSON:
+
+```bash
+sq harness observability export RUN_ID --otlp-json > trace.json
+```
+
+Use `--store` if the run uses a different harness store. This explicit command
+reads the saved run and writes JSON to stdout. It starts no recorders or sinks.
+An OTLP/HTTP JSON receiver can ingest the file.

@@ -54,7 +54,10 @@ private struct SuperTraceSessionView: View {
   @State private var loading = false
   @State private var refresh = UUID()
   @State private var exporting = false
+  @State private var accessBusy = false
+  @State private var accessError = ""
 
+  private var enabled: Bool { library.sessionTraceEnabled == true }
   private var run: [String: Any] { trace["run"] as? [String: Any] ?? [:] }
   private var activity: [[String: Any]] { trace["activity"] as? [[String: Any]] ?? [] }
   private var usage: [String: Any] { trace["usage"] as? [String: Any] ?? [:] }
@@ -62,16 +65,27 @@ private struct SuperTraceSessionView: View {
   private var truncated: Bool { trace["truncated"] as? Bool == true }
 
   var body: some View {
-    HSplitView {
-      sessionList.frame(minWidth: 210, idealWidth: 245, maxWidth: 325)
-      sessionDetail.frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
+    VStack(alignment: .leading, spacing: 8) {
+      if !accessError.isEmpty { FactoryNoticeBanner(text: accessError, isFailure: true) }
+      if enabled {
+        HSplitView {
+          sessionList.frame(minWidth: 210, idealWidth: 245, maxWidth: 325)
+          sessionDetail.frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
+        }
+      } else {
+        accessPrompt
+      }
     }
-    .task(id: [library.project, library.traceThread, String(active), refresh.uuidString]) {
+    .task(id: [library.project, String(active)]) {
       guard active, !library.project.isEmpty else { return }
+      await loadAccess()
+    }
+    .task(id: [library.project, library.traceThread, String(active), String(enabled), refresh.uuidString]) {
+      guard active, enabled, !library.project.isEmpty else { return }
       await loadList()
     }
-    .task(id: [library.project, library.traceJob, String(active), refresh.uuidString]) {
-      guard active, !library.traceJob.isEmpty else { return }
+    .task(id: [library.project, library.traceJob, String(active), String(enabled), refresh.uuidString]) {
+      guard active, enabled, !library.traceJob.isEmpty else { return }
       if string(run, "id") != library.traceJob { trace = [:] }
       await inspect()
       while traceActive && traceError.isEmpty && !Task.isCancelled {
@@ -81,10 +95,29 @@ private struct SuperTraceSessionView: View {
     }
     .onChange(of: library.traceJob) { _, _ in exporting = false }
     .onChange(of: active) { _, shown in if !shown { exporting = false } }
+    .onChange(of: enabled) { _, allowed in
+      if !allowed { exporting = false; trace = [:]; rows = []; nextOffset = nil }
+    }
     .sheet(isPresented: $exporting) {
       SuperTraceExportSheet(library: library, run: library.traceJob, initialDestination: library.traceDestination, session: true)
         .environmentObject(app)
     }
+  }
+
+  private var accessPrompt: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Label("Session traces", systemImage: "waveform.path").font(.headline)
+      Text("Show this project’s existing local Agent Activity and harness checks in SuperTrace. You decide when to save or send a trace.")
+        .font(.callout).foregroundStyle(.secondary)
+      if library.sessionTraceEnabled == nil {
+        if accessError.isEmpty { ProgressView("Checking trace access…").controlSize(.small) }
+        else { Button("Retry") { Task { await loadAccess() } } }
+      } else {
+        Button("Enable session traces for this project") { Task { await setAccess(true) } }
+          .buttonStyle(.borderedProminent).disabled(accessBusy)
+          .accessibilityIdentifier("supertrace.enableSessions")
+      }
+    }.padding(14).frame(maxWidth: .infinity, alignment: .leading).brandSurface()
   }
 
   private var sessionList: some View {
@@ -98,6 +131,8 @@ private struct SuperTraceSessionView: View {
       if !library.traceThread.isEmpty {
         Button("Show all coding sessions") { library.traceThread = "" }
       }
+      Button("Turn off session traces") { Task { await setAccess(false) } }
+        .buttonStyle(.borderless).disabled(accessBusy).accessibilityIdentifier("supertrace.disableSessions")
       if !listError.isEmpty { FactoryNoticeBanner(text: listError, isFailure: true) }
       if rows.isEmpty && listError.isEmpty && !loading {
         Text(source == .coding ? "Run a coding turn to see its trace." : "Run a check in Harness Studio to see its trace.")
@@ -225,6 +260,20 @@ private struct SuperTraceSessionView: View {
 
   private func displayStatus(_ value: String) -> String {
     value.replacingOccurrences(of: "_", with: " ").capitalized
+  }
+
+  private func loadAccess() async {
+    accessError = ""
+    do { try await library.loadSessionTraceAccess(app.engine) }
+    catch { if !Task.isCancelled { accessError = error.localizedDescription } }
+  }
+
+  private func setAccess(_ allowed: Bool) async {
+    guard !accessBusy, !library.project.isEmpty else { return }
+    accessBusy = true; accessError = ""
+    defer { accessBusy = false }
+    do { try await library.setSessionTraceAccess(app.engine, enabled: allowed) }
+    catch { if !Task.isCancelled { accessError = error.localizedDescription } }
   }
 
   private func loadList(offset: Int = 0) async {

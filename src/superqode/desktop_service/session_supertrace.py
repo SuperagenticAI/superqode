@@ -22,6 +22,12 @@ KINDS = {"coding": "task", "checks": "studio"}
 MAX_EVENTS = 2_000
 EVENT_NAMES = tuple(EVENTS) + ("tool_update", "acp_session", "acp_update", "usage", "usage_update")
 ACP_STATES = {"pending", "in_progress", "completed", "failed", "cancelled"}
+ACCESS_KEY = "supertrace-session-view:"
+
+
+def enabled(service, project):
+    rows = service._all("SELECT value FROM settings WHERE key=?", (ACCESS_KEY + project,))
+    return bool(rows and rows[0]["value"] == "true")
 
 
 def _list(service, project, params):
@@ -344,6 +350,21 @@ def _project(service, project, job):
 
 def handle(service, root, action, params):
     project = params["project"]
+    if action == "access":
+        return {"enabled": enabled(service, project)}
+    if action == "set-access":
+        allow = params.get("enabled")
+        if type(allow) is not bool or params.get("confirmed") is not True:
+            raise ValueError("Confirm the session trace setting for this project")
+        if allow:
+            service._write(
+                "INSERT OR REPLACE INTO settings VALUES(?,?)", (ACCESS_KEY + project, "true")
+            )
+        else:
+            service._write("DELETE FROM settings WHERE key=?", (ACCESS_KEY + project,))
+        return {"enabled": allow}
+    if not enabled(service, project):
+        raise ValueError("Enable session traces for this project before viewing or exporting them")
     if action == "list":
         return _list(service, project, params)
     job = params["run"]

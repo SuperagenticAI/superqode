@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from click.testing import CliRunner
 
 from superqode.harness import (
     FileHarnessStore,
@@ -74,6 +75,36 @@ def test_normalize_harness_trace_preserves_child_lineage(tmp_path):
     )
     assert child_span["parent_span_id"] == root_span["span_id"]
     assert {event["type"] for event in trace["events"]} == {"tool_call", "sandbox_command"}
+
+
+def test_cli_metadata_otlp_uses_existing_runs_without_artifacts_or_sinks(tmp_path, monkeypatch):
+    from superqode.commands.harness.observability import harness_observability_export
+
+    store, root, _ = _store_with_child_run(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SUPERQODE_OBS_OTEL_ENABLED", "1")
+    monkeypatch.setattr(
+        "superqode.harness.export_harness_observability",
+        lambda *_args, **_kwargs: pytest.fail("Metadata-only export started the configured sinks"),
+    )
+    runner = CliRunner()
+    args = [root.run_id, "--store", str(store.root), "--otlp-json"]
+    result = runner.invoke(harness_observability_export, args)
+    assert result.exit_code == 0, result.output
+    assert "root task" not in result.output and "session-obs" not in result.output
+    assert "qwen3" not in result.output and "context_handle" not in result.output
+    spans = json.loads(result.output)["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    assert spans[0]["name"] == "invoke_agent superqode"
+    assert spans[0]["status"]["code"] == 1
+    assert runner.invoke(harness_observability_export, args).output == result.output
+    assert not (tmp_path / ".superqode").exists()
+
+    missing = tmp_path / "missing"
+    result = runner.invoke(
+        harness_observability_export, ["missing", "--store", str(missing), "--otlp-json"]
+    )
+    assert result.exit_code == 1 and "Choose a saved harness run" in result.output
+    assert not missing.exists()
 
 
 def test_export_harness_observability_writes_artifacts(tmp_path):
