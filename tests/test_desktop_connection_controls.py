@@ -323,6 +323,14 @@ async def test_cli_errors_redact_keys_and_do_not_return_silent_success(tmp_path,
         await cli_output(tmp_path, [sys.executable, "-c", "print('x'*300000)"])
 
 
+@pytest.mark.skipif(os.name == "nt", reason="uses POSIX process groups")
+@pytest.mark.asyncio
+async def test_cli_output_keeps_size_error_when_process_group_has_exited(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "killpg", Mock(side_effect=PermissionError("group already exited")))
+    with pytest.raises(ValueError, match="too large"):
+        await cli_output(tmp_path, [sys.executable, "-c", "print('x'*300000)"])
+
+
 def test_settings_fail_closed_and_never_offer_unrestricted_sandbox():
     runtime = SimpleNamespace(
         set_model=Mock(),

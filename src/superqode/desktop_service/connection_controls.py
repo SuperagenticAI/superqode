@@ -225,6 +225,13 @@ async def cli_output(root, argv, vendor=None, timeout=20, *, include_stderr=Fals
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            except PermissionError:
+                # macOS can report EPERM for a group whose leader has exited.
+                if process.returncode is None:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
         elif process.returncode is None:
             process.kill()
         await process.wait()
