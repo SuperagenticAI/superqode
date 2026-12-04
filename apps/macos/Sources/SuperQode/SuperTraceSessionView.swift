@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum SuperTraceSource: String, CaseIterable {
-  case factory, coding, checks
+  case factory, coding, checks, imported
 
   var title: String {
     switch self {
     case .factory: "Factory runs"
     case .coding: "Coding sessions"
     case .checks: "Harness checks"
+    case .imported: "Imported traces"
     }
   }
 }
@@ -31,7 +32,9 @@ struct FactoryObserveView: View {
       ZStack {
         FactorySuperTraceView(library: library, active: active && isFactory)
           .modifier(FactoryPaneVisibility(active: active && isFactory))
-        if !isFactory {
+        if library.traceSource == .imported {
+          SuperTraceImportView(library: library, active: active)
+        } else if !isFactory {
           SuperTraceSessionView(library: library, active: active, source: library.traceSource)
             .id(library.traceSource)
         }
@@ -174,6 +177,11 @@ private struct SuperTraceSessionView: View {
         }
         if !run.isEmpty {
           summary
+          if source == .coding, !traceActive, string(run, "id") == library.traceJob,
+            ["failed", "regressed"].contains(string(run, "status")) {
+            SuperTraceRegressionCases(library: library, active: active, run: string(run, "id"), imported: false)
+              .id(string(run, "id"))
+          }
           Divider()
           Text("Timeline").font(.headline)
           if truncated {

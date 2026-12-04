@@ -380,6 +380,23 @@ def handle(service, root, action, params):
     job = params["run"]
     if action == "inspect":
         return _details(service, project, job)
+    if action.startswith("case."):
+        from .factory_supertrace import handle_trace_case
+
+        if not isinstance(job, str) or not 1 <= len(job) <= 128:
+            raise ValueError("Choose a finished coding session in this project")
+        with service.lock:
+            if not enabled(service, project):
+                raise ValueError("Enable session traces for this project")
+            rows = service._all(
+                "SELECT status FROM jobs WHERE project=? AND id=? AND kind='task'",
+                (project, job),
+            )
+            if not rows or rows[0]["status"] not in TERMINAL_STATUSES or job in service.processes:
+                raise ValueError("Choose a finished coding session in this project")
+            return handle_trace_case(
+                root, action, params, source="coding_session", outcome=rows[0]["status"]
+            )
 
     def projector(_root, reference):
         return _project(service, project, reference)

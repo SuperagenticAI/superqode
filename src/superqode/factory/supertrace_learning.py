@@ -1,4 +1,4 @@
-"""Reviewable regression and benchmark evidence from a Factory WorkOrder."""
+"""Reviewable regression and benchmark evidence for Factory improvement."""
 
 import json
 from pathlib import Path
@@ -15,6 +15,7 @@ FAILURES = {"task.failed", "task.blocked", "task.retry_scheduled"}
 KINDS = {"regression", "benchmark"}
 OPTIMIZABLE = {"application_defect", "model_protocol"}
 CATEGORIES = OPTIMIZABLE | {"authentication", "infrastructure", "policy", "evaluator"}
+TRACE_SOURCES = {"coding_session": "Coding session", "imported_trace": "Imported trace"}
 
 
 def _source(root, reference, task_id, kind, event_id):
@@ -99,7 +100,46 @@ def draft(root, reference, *, task_id, kind, expected, category="", event_id="")
         "source": source,
         "successful_siblings": siblings,
     }
-    identity = "case_" + _identity(kind, category, source, expected.strip(), length=24)
+    return _save(root, value)
+
+
+def draft_trace(root, reference, *, source_kind, outcome, expected, category, confirmed):
+    if confirmed is not True:
+        raise ValueError("Confirm use of this trace as regression evidence")
+    if source_kind not in TRACE_SOURCES or outcome not in {"failed", "regressed"}:
+        raise ValueError("Choose a finished trace with a failed outcome")
+    if not isinstance(expected, str) or not 1 <= len(expected.strip()) <= 2000:
+        raise ValueError("Describe the expected outcome in 1 to 2000 characters")
+    if not isinstance(category, str) or category not in CATEGORIES:
+        raise ValueError("Classify the observed failure before saving a regression case")
+    source = {
+        "kind": source_kind,
+        "stage": TRACE_SOURCES[source_kind],
+        "run": reference,
+        "outcome": outcome,
+        "event": _identity(source_kind, reference, outcome, length=32),
+    }
+    return _save(
+        root,
+        {
+            "format": "superqode.supertrace-case/1",
+            "kind": "regression",
+            "category": category,
+            "optimizable": category in OPTIMIZABLE,
+            "family": _identity(
+                "coding-trace", category, " ".join(expected.casefold().split()), length=24
+            ),
+            "expected": expected.strip(),
+            "source": source,
+            "successful_siblings": [],
+        },
+    )
+
+
+def _save(root, value):
+    identity = "case_" + _identity(
+        value["kind"], value["category"], value["source"], value["expected"], length=24
+    )
     path = project_path(Path(root).resolve(), f"{PREFIX}/{identity}.json")
     from .improvement import _write
 
@@ -162,6 +202,11 @@ def load(root, identity, expected_digest=""):
 def list_cases(root, reference):
     root = Path(root).resolve()
     run = _order(factory_store(root, read_only=True), reference, root)
+    return trace_cases(root, run.work_order_id)
+
+
+def trace_cases(root, reference, source_kind="factory"):
+    root = Path(root).resolve()
     base = project_path(root, PREFIX)
     rows = []
     family_runs = {}
@@ -172,7 +217,7 @@ def list_cases(root, reference):
         source_run = row["source"]["run"]
         if row.get("family") and not row.get("withdrawn"):
             family_runs.setdefault(row["family"], set()).add(source_run)
-        if source_run == run.work_order_id:
+        if source_run == reference and row["source"].get("kind", "factory") == source_kind:
             rows.append(row)
     for row in rows:
         row["family_run_count"] = len(family_runs.get(row.get("family"), ()))
@@ -195,7 +240,7 @@ def list_cases(root, reference):
     return {"items": rows}
 
 
-def review(root, *, identity, expected_digest, suite, case_task):
+def review(root, *, identity, expected_digest, suite, case_task, binding=""):
     value = load(root, identity, expected_digest)
     if value.get("withdrawn"):
         raise ValueError("The reviewed SuperTrace case was withdrawn")
@@ -204,29 +249,37 @@ def review(root, *, identity, expected_digest, suite, case_task):
             "Only reviewed application defects and model protocol failures can tune this Factory"
         )
     source = value["source"]
-    store = factory_store(root, read_only=True)
-    order = _order(store, source["run"], root)
-    if _pinned_plan(order).snapshot.digest != source["factory_digest"] or not any(
-        event.event_id == source["event"] and event.task_id == source["task"]
-        for event in store.events(order.work_order_id)
-    ):
-        raise ValueError("The case's pinned Factory evidence is unavailable")
-    if source["candidate"] and not any(
-        item.artifact_id == source["candidate"]
-        and item.digest == source["candidate_digest"]
-        and digest(item.content) == item.digest
-        for item in order.artifacts
-    ):
-        raise ValueError("The case's pinned candidate evidence changed")
+    trace_source = source.get("kind") in TRACE_SOURCES
+    if trace_source:
+        # These sources may live in a desktop database or have been removed.
+        # The approved case retains its own structural evidence and digest.
+        if not binding:
+            raise ValueError("Choose the Factory binding for this trace case")
+    else:
+        store = factory_store(root, read_only=True)
+        order = _order(store, source["run"], root)
+        if _pinned_plan(order).snapshot.digest != source["factory_digest"] or not any(
+            event.event_id == source["event"] and event.task_id == source["task"]
+            for event in store.events(order.work_order_id)
+        ):
+            raise ValueError("The case's pinned Factory evidence is unavailable")
+        if source["candidate"] and not any(
+            item.artifact_id == source["candidate"]
+            and item.digest == source["candidate_digest"]
+            and digest(item.content) == item.digest
+            for item in order.artifacts
+        ):
+            raise ValueError("The case's pinned candidate evidence changed")
+        binding = source["binding"]
     if not any(row["id"] == case_task and row["split"] == "held-in" for row in suite["tasks"]):
         raise ValueError("Choose the reviewed held-in suite task that reproduces this case")
     return {
         "id": identity,
         "digest": value["digest"],
         "suite_task": case_task,
-        "run": source["run"],
+        "run": "" if trace_source else source["run"],
         "event": source["event"],
-        "binding": source["binding"],
+        "binding": binding,
     }
 
 

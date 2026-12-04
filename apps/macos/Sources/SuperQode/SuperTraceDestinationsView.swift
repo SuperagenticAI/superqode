@@ -96,8 +96,11 @@ struct SuperTraceDestinationsView: View {
   @State private var exporting = false
 
   private var destination: SuperTraceDestination { library.traceDestination }
-  private var session: Bool { library.traceSource != .factory }
-  private var run: String { session ? library.traceJob : library.traceRun }
+  private var session: Bool { [.coding, .checks].contains(library.traceSource) }
+  private var run: String {
+    if library.traceSource == .imported { return "" }
+    return session ? library.traceJob : library.traceRun
+  }
   private var preset: [String: Any] { presets.first { string($0, "id") == destination.id } ?? [:] }
 
   var body: some View {
@@ -137,7 +140,10 @@ struct SuperTraceDestinationsView: View {
       if session && library.sessionTraceEnabled != true {
         Button("Open session trace settings") { library.navigation.select("SuperTrace") }
       } else if run.isEmpty {
-        Button("Choose a run") { library.navigation.select("SuperTrace") }
+        Button("Choose a run") {
+          if library.traceSource == .imported { library.selectTraceSource(.factory) }
+          library.navigation.select("SuperTrace")
+        }
       } else {
         Button("Export selected run…") { exporting = true }
       }

@@ -1,10 +1,64 @@
 """Project-scoped SuperTrace methods for Factory Studio."""
 
-from superqode.factory import supertrace, supertrace_export, supertrace_learning
+from superqode.factory import supertrace, supertrace_export, supertrace_import, supertrace_learning
+
+
+def handle_trace_case(root, action, params, *, source, outcome):
+    reference = params["run"]
+    if action == "case.list":
+        return supertrace_learning.trace_cases(root, reference, source)
+    if action == "case.draft":
+        return supertrace_learning.draft_trace(
+            root,
+            reference,
+            source_kind=source,
+            outcome=outcome,
+            expected=params.get("expected"),
+            category=params.get("category", ""),
+            confirmed=params.get("confirmed"),
+        )
+    if action == "case.withdraw":
+        case = supertrace_learning.load(root, params["id"], params["digest"])
+        if case["source"]["run"] != reference or case["source"].get("kind") != source:
+            raise ValueError("Choose a case from the selected trace")
+        return supertrace_learning.withdraw(
+            root,
+            params["id"],
+            expected_digest=params["digest"],
+            reason=params.get("reason"),
+            confirmed=params.get("confirmed"),
+        )
+    raise ValueError("Unknown trace case action")
+
+
+def _imports(root, action, params):
+    if action == "preview":
+        return supertrace_import.preview(root, params.get("file"))
+    if action == "save":
+        return supertrace_import.save(
+            root,
+            params.get("file"),
+            expected=params.get("digest"),
+            confirmed=params.get("confirmed"),
+        )
+    if action == "list":
+        return supertrace_import.list_traces(root, params.get("offset", 0))
+    if action == "remove":
+        return supertrace_import.remove(root, params.get("run"), confirmed=params.get("confirmed"))
+    if action == "inspect":
+        return supertrace_import.inspect(root, params.get("run"))
+    if action.startswith("case."):
+        run = supertrace_import.inspect(root, params.get("run"))["run"]
+        return handle_trace_case(
+            root, action, params, source="imported_trace", outcome=run["status"]
+        )
+    raise ValueError("Unknown SuperTrace import action")
 
 
 def handle(root, method, params, *, session_access=None):
     action = method.removeprefix("factory.supertrace.")
+    if action.startswith("imports."):
+        return _imports(root, action.removeprefix("imports."), params)
     if action == "presets":
         return supertrace_export.presets()
     if action == "runs":

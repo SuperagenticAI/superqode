@@ -160,6 +160,34 @@ arguments, output and private runtime labels stay local.
 for the project. Your Agent Activity history remains available in the original
 threads. You can discard queued exports from the project outbox.
 
+### Import an external trace
+
+In **Observe → SuperTrace**, choose **Imported traces → Import trace from file**.
+Select one OTLP/HTTP JSON file up to 512 KiB, with up to 100 traces and
+2,000 spans. The preview shows the trace and span counts and how many traces
+have a failed root span. Choose **Import metadata** to save it to the open
+project. A second import of the same trace metadata reuses the saved entry.
+
+The imported timeline keeps span relationships, timings, statuses, recognized
+operation types and reported token counts. It uses local identifiers and
+discards span names, free-text attributes, events, links and raw file content.
+Choose **Remove** on an imported trace to delete its timeline from the project.
+
+### Create a regression case from a coding session
+
+Open a failed coding session or a failed imported trace and choose
+**Create regression case**. Select a failure category and write the expected
+behavior. **Save regression case** separately approves using the structural
+failure record and your description as evaluation evidence. The approved case
+is stored separately from the imported timeline.
+
+For an application defect or model protocol failure, choose **Set up
+experiment**, select a Factory binding, and provide a reviewed held-in suite
+task that reproduces the issue. The existing comparison runs that task against
+the baseline and candidate before using held-out tasks. A candidate proceeds
+only if the held-in task fails on the baseline and passes on the candidate.
+Choose **Withdraw** on the case to stop authorizing future experiments.
+
 ### Recorded CLI harness runs
 
 Export one saved harness run as metadata-only OTLP JSON:

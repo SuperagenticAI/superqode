@@ -283,6 +283,7 @@ def prepare(
             expected_digest=source_case["digest"],
             suite=suite,
             case_task=source_case["suite_task"],
+            binding=binding,
         )
         if case_evidence["binding"] != binding:
             raise ValueError("Choose the Factory binding pinned by this source case")
@@ -582,6 +583,7 @@ def load(root, identity, expected="", *, fresh=False):
                 expected_digest=source_case["digest"],
                 suite=load_eval_tasks(directory / "tasks.yaml"),
                 case_task=source_case["suite_task"],
+                binding=plan["binding"],
             )
             if reviewed != source_case:
                 raise ValueError("Reviewed SuperTrace evidence changed")

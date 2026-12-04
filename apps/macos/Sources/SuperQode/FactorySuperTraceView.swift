@@ -413,15 +413,7 @@ struct FactorySuperTraceView: View {
       Text(caseKind == "regression" ? "Create regression case" : "Save as benchmark task").font(.title2.bold())
       Text(stageFilter).font(.caption.monospaced()).foregroundStyle(.secondary)
       if caseKind == "regression" {
-        Picker("Failure category", selection: $caseCategory) {
-          Text("Choose a category").tag("")
-          Text("Application defect").tag("application_defect")
-          Text("Model protocol").tag("model_protocol")
-          Text("Authentication").tag("authentication")
-          Text("Infrastructure").tag("infrastructure")
-          Text("Policy").tag("policy")
-          Text("Evaluator").tag("evaluator")
-        }
+        SuperTraceFailureCategoryPicker(selection: $caseCategory)
       }
       TextField("What should this stage do?", text: $expected, axis: .vertical).lineLimit(3...6)
       if !error.isEmpty { FactoryNoticeBanner(text: error, isFailure: true) }
