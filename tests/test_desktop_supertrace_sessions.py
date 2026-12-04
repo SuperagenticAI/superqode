@@ -53,6 +53,12 @@ def set_access(service, project, allowed=True):
     }
 
 
+def test_bundle_can_discover_presets_without_opening_a_project():
+    from superqode.desktop_service.factory_supertrace import handle
+
+    assert handle(None, "factory.supertrace.presets", {}) == supertrace_export.presets()
+
+
 def test_native_trace_reads_existing_turns_and_exports_only_metadata(desktop, receiver):
     service, project, root = desktop
     job(service, project, "first")

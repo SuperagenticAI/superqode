@@ -3,7 +3,7 @@
 from superqode.factory import supertrace, supertrace_export, supertrace_learning
 
 
-def handle(service, root, method, params):
+def handle(root, method, params, *, session_access=None):
     action = method.removeprefix("factory.supertrace.")
     if action == "presets":
         return supertrace_export.presets()
@@ -32,14 +32,12 @@ def handle(service, root, method, params):
     if action == "discard":
         return supertrace_export.discard(root, params["delivery"])
     if action == "send":
-        from .session_supertrace import enabled
-
         return supertrace_export.send(
             root,
             params["delivery"],
             credential=params.get("credential", ""),
             public_key=params.get("public_key", ""),
-            session_access=lambda: enabled(service, params["project"]),
+            session_access=session_access,
         )
     if action in {"preview", "enqueue"}:
         kwargs = {
