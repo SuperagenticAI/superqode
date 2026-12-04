@@ -19,7 +19,6 @@ struct SuperTraceImportView: View {
   @State private var preview: Preview?
   @State private var rows: [[String: Any]] = []
   @State private var nextOffset: Int?
-  @State private var selected = ""
   @State private var trace: [String: Any] = [:]
   @State private var revision = UUID()
   @State private var loading = false
@@ -28,6 +27,11 @@ struct SuperTraceImportView: View {
   @State private var removalID: String?
   @State private var error = ""
   @State private var importError = ""
+
+  private var selected: String {
+    get { library.traceImport }
+    nonmutating set { library.traceImport = newValue }
+  }
 
   private var run: [String: Any] {
     let details = trace["run"] as? [String: Any] ?? [:]
@@ -81,7 +85,7 @@ struct SuperTraceImportView: View {
         ForEach(rows, id: \.projectRowID) { row in
           let id = row.projectRowID
           Button {
-            selected = id
+            library.traceImport = id
           } label: {
             VStack(alignment: .leading, spacing: 4) {
               if let start = row["started_at"] as? Double {

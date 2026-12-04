@@ -11,7 +11,7 @@ from typing import Any
 
 from superqode.workorders.usage import usage_from_artifacts
 
-from .runtime import factory_store, is_factory_order
+from .runtime import factory_store
 from .telemetry import workflow_telemetry
 
 
@@ -22,9 +22,10 @@ def _day_bucket(ts: float) -> str:
 def _pareto_frontier(rows: list[dict[str, Any]]) -> set[str]:
     """Mark entries not strictly dominated on (higher ship_rate, lower avg_cost_usd)."""
     optimal: set[str] = set()
-    for a in rows:
+    eligible = [row for row in rows if row["cost_covered_runs"] == row["runs"]]
+    for a in eligible:
         dominated = False
-        for b in rows:
+        for b in eligible:
             if a["key"] == b["key"]:
                 continue
             if (
@@ -37,6 +38,31 @@ def _pareto_frontier(rows: list[dict[str, Any]]) -> set[str]:
         if not dominated:
             optimal.add(a["key"])
     return optimal
+
+
+def cost_coverage(order, usage):
+    if not usage.cost_reports:
+        return "unknown"
+    if usage.unknown_cost_runs:
+        return "partial"
+    attempts = {
+        (task.task_id, attempt)
+        for task in order.tasks
+        if not task.metadata.get("human_gate")
+        for attempt in range(1, task.attempts + 1)
+    }
+    reported = set()
+    for artifact in order.artifacts:
+        if artifact.kind != "usage":
+            continue
+        value = artifact.metadata.get("usage") or artifact.metadata
+        if isinstance(value, dict) and value.get("cost_usd") is not None:
+            reported.add((value.get("task_id") or artifact.task_id, int(value.get("attempt") or 0)))
+    return "complete" if attempts <= reported else "partial"
+
+
+def display_cost(value):
+    return "unknown" if value is None else f"${value:.4f}"
 
 
 def compute_economics(
@@ -58,8 +84,10 @@ def compute_economics(
         "verified_ships": 0,
         "delivered_runs": 0,
         "kpis": {
-            "cost_per_ship_usd": 0.0,
-            "total_cost_usd": 0.0,
+            "cost_per_ship_usd": None,
+            "total_cost_usd": None,
+            "cost_covered_runs": 0,
+            "cost_partial_runs": 0,
             "total_tokens": 0,
             "avg_cycle_seconds": 0.0,
             "ship_rate": 0.0,
@@ -76,13 +104,18 @@ def compute_economics(
     store = factory_store(root_path, read_only=True)
     orders = [
         o
-        for o in store.list(limit=limit)
-        if is_factory_order(o) and float(o.created_at or 0) >= cutoff
+        for o in store.list(
+            limit=limit,
+            factory_only=True,
+            artifact_kinds=("usage", "factory_quality_record", "factory_delivery"),
+        )
+        if o.repository == str(root_path) and float(o.created_at or 0) >= cutoff
     ]
     if not orders:
         return empty
 
     total_cost = 0.0
+    cost_covered = cost_partial = 0
     total_tokens = 0
     verified_ships = 0
     delivered_runs = 0
@@ -92,15 +125,25 @@ def compute_economics(
     cycle_times: list[float] = []
 
     daily_map: dict[str, dict[str, Any]] = defaultdict(
-        lambda: {"runs": 0, "ships": 0, "cost_usd": 0.0, "tokens": 0}
+        lambda: {"runs": 0, "ships": 0, "cost_usd": 0.0, "tokens": 0, "cost_reports": 0}
     )
     harness_map: dict[str, dict[str, Any]] = defaultdict(
-        lambda: {"runs": 0, "ships": 0, "cost_usd": 0.0, "cycle_sum": 0.0, "rework": 0}
+        lambda: {
+            "runs": 0,
+            "ships": 0,
+            "cost_usd": 0.0,
+            "cost_covered_runs": 0,
+            "cycle_sum": 0.0,
+            "rework": 0,
+        }
     )
 
     for order in orders:
         usage = usage_from_artifacts(order.artifacts)
         cost = float(getattr(usage, "cost_usd", 0.0) or 0.0)
+        coverage = cost_coverage(order, usage)
+        cost_covered += coverage == "complete"
+        cost_partial += coverage == "partial"
         tokens = int(getattr(usage, "total_tokens", 0) or 0)
         total_cost += cost
         total_tokens += tokens
@@ -142,6 +185,7 @@ def compute_economics(
         daily_map[day]["runs"] += 1
         daily_map[day]["ships"] += 1 if is_ship else 0
         daily_map[day]["cost_usd"] += cost
+        daily_map[day]["cost_reports"] += coverage != "unknown"
         daily_map[day]["tokens"] += tokens
 
         backend = (
@@ -151,7 +195,9 @@ def compute_economics(
         h_key = f"{factory_name} ({backend})"
         harness_map[h_key]["runs"] += 1
         harness_map[h_key]["ships"] += 1 if is_ship else 0
-        harness_map[h_key]["cost_usd"] += cost
+        if coverage == "complete":
+            harness_map[h_key]["cost_usd"] += cost
+            harness_map[h_key]["cost_covered_runs"] += 1
         harness_map[h_key]["cycle_sum"] += cycle
         harness_map[h_key]["rework"] += int(tel["rework_loops"])
 
@@ -161,7 +207,8 @@ def compute_economics(
             "day": day,
             "runs": row["runs"],
             "ships": row["ships"],
-            "cost_usd": round(row["cost_usd"], 4),
+            "cost_usd": round(row["cost_usd"], 4) if row["cost_reports"] else None,
+            "cost_reported_runs": row["cost_reports"],
             "tokens": row["tokens"],
         }
         for day, row in sorted(daily_map.items())
@@ -176,7 +223,10 @@ def compute_economics(
                 "runs": runs_count,
                 "ships": row["ships"],
                 "ship_rate": round(row["ships"] / runs_count, 3) if runs_count else 0.0,
-                "avg_cost_usd": round(row["cost_usd"] / runs_count, 4) if runs_count else 0.0,
+                "avg_cost_usd": round(row["cost_usd"] / row["cost_covered_runs"], 4)
+                if row["cost_covered_runs"]
+                else None,
+                "cost_covered_runs": row["cost_covered_runs"],
                 "avg_cycle_seconds": round(row["cycle_sum"] / runs_count, 1) if runs_count else 0.0,
                 "avg_rework_loops": round(row["rework"] / runs_count, 2) if runs_count else 0.0,
                 "pareto_optimal": False,
@@ -193,8 +243,12 @@ def compute_economics(
         "verified_ships": verified_ships,
         "delivered_runs": delivered_runs,
         "kpis": {
-            "cost_per_ship_usd": round(total_cost / verified_ships, 4) if verified_ships else 0.0,
-            "total_cost_usd": round(total_cost, 4),
+            "cost_per_ship_usd": round(total_cost / verified_ships, 4)
+            if verified_ships and cost_covered == n
+            else None,
+            "total_cost_usd": round(total_cost, 4) if cost_covered or cost_partial else None,
+            "cost_covered_runs": cost_covered,
+            "cost_partial_runs": cost_partial,
             "total_tokens": total_tokens,
             "avg_cycle_seconds": round(sum(cycle_times) / len(cycle_times), 1)
             if cycle_times

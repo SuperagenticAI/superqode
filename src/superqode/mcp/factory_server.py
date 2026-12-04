@@ -23,6 +23,13 @@ def build_factory_mcp_server(project, *, allow_execution=False):
         return trace(root, work_order)
 
     @server.tool()
+    def factory_supertrace_findings() -> dict:
+        """Read project-scoped Factory findings and reported-cost coverage without trace content."""
+        from superqode.factory.findings import collect
+
+        return collect(root)
+
+    @server.tool()
     def factory_outcomes() -> dict:
         """Compare recorded business outcomes and known costs by Factory revision."""
         from superqode.factory.evidence import outcomes

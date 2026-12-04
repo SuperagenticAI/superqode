@@ -94,11 +94,17 @@ class CompiledFactory:
         }
 
 
-def compile_factory(snapshot: FactorySnapshot, *, root=".", goal: str) -> CompiledFactory:
+def compile_factory(
+    snapshot: FactorySnapshot, *, root=".", goal: str, include_lessons=True
+) -> CompiledFactory:
     """Prepare existing WorkOrder contracts and pinned stage harnesses in memory."""
     root = Path(root).resolve()
     revision = repository_revision(root)
     plan = _compile_factory(snapshot, root=root, goal=goal, revision=revision)
+    if include_lessons:
+        from .lessons import pin
+
+        plan = pin(plan)
     if repository_revision(root) != revision:
         raise ValueError("Repository starting commit changed during factory compilation")
     return plan

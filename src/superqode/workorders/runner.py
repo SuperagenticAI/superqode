@@ -1514,6 +1514,13 @@ def _task_prompt(
         parts.append(
             "The controller manages task Git metadata and captures the patch. Use git status and diff for inspection; leave staging and commits to the controller."
         )
+        from superqode.factory.lessons import guidance
+
+        if lessons := guidance(order, task):
+            parts.append(
+                "Reviewed project guidance for this stage:\n"
+                + "\n".join(f"- {line}" for line in lessons)
+            )
     if task.dependencies:
         parts.append(f"Completed dependencies: {', '.join(task.dependencies)}")
         evidence = _dependency_evidence(order, task)

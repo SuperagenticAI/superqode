@@ -182,7 +182,7 @@ class FactoryStudioScreen(Screen):
         summary = (
             f"Factory Studio · Inbox: {data['total']}  "
             f"(Answer: {counts['needs_answer']} · Gates: {counts['needs_gate']} · "
-            f"Releases: {counts['needs_release']} · Learn: {counts['learn_proposals']})"
+            f"Releases: {counts['needs_release']} · Learn: {counts['learn_proposals']} · Findings: {counts['trace_findings']})"
         )
         self.query_one("#studio-summary", Static).update(summary)
         lv = self.query_one("#inbox-list", ListView)
@@ -303,14 +303,15 @@ class FactoryStudioScreen(Screen):
             self._set_status(f"PR delivery blocked: {exc}")
 
     def action_show_economics(self) -> None:
-        from superqode.factory.economics import compute_economics
+        from superqode.factory.economics import compute_economics, display_cost
 
         try:
             data = compute_economics(self.project_root, days=30)
             kpis = data["kpis"]
             lines = [
                 f"Factory Economics (30d · {data['total_runs']} runs · {data['verified_ships']} SuperGauge ships)",
-                f"  Cost / Ship    : ${kpis['cost_per_ship_usd']:.4f}  (total ${kpis['total_cost_usd']:.4f})",
+                f"  Cost / Ship    : {display_cost(kpis['cost_per_ship_usd'])}  "
+                f"(reported {display_cost(kpis['total_cost_usd'])}, {kpis['cost_covered_runs']}/{data['total_runs']} runs covered)",
                 f"  Avg Cycle Time : {kpis['avg_cycle_seconds']:.1f}s",
                 f"  Ship Rate      : {kpis['ship_rate'] * 100:.1f}%   Path Adherence: {kpis['path_adherence_rate'] * 100:.1f}%",
                 f"  Rework Loops   : {kpis['avg_rework_loops']:.2f}   Human Gates: {kpis['human_gates_decided']}",
@@ -319,7 +320,7 @@ class FactoryStudioScreen(Screen):
                 star = " ★" if row["pareto_optimal"] else ""
                 lines.append(
                     f"  • {row['key']}: ship={row['ship_rate'] * 100:.0f}% "
-                    f"cost=${row['avg_cost_usd']:.4f}{star}"
+                    f"cost={display_cost(row['avg_cost_usd'])} ({row['cost_covered_runs']}/{row['runs']} covered){star}"
                 )
             self.query_one("#item-detail", Static).update("\n".join(lines))
             self._set_status("Loaded 30-day Factory Economics.")

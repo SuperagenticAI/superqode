@@ -192,6 +192,7 @@ def _summary(order, *, include_usage=True):
         "updated_at": order.updated_at,
         "revision": (order.metadata.get("factory") or {}).get("snapshot_digest"),
         "rollout": order.metadata.get("supertrace_rollout"),
+        "lessons": order.metadata.get("factory_lessons", []),
         "attention": [
             {
                 "task": task.task_id,

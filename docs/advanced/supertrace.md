@@ -140,6 +140,40 @@ check the endpoint, choose **Preview export**, then **Queue export**. Enter the
 credential and choose **Send** from the queue. The app keeps the credential in
 memory for that send only.
 
+### Findings and reviewed lessons
+
+Open **Observe → Findings** to review recurring Factory failures, expired
+worker leases, stalled progress after a completed operation, protected
+verification holds, and changes in stage failure rates across Factory
+revisions. Findings use a bounded project-local sample. Each card links to its
+stage, receipt, or trace. A failed coding session can appear here after you
+enable session traces for this project. Imported-trace findings use the
+metadata you explicitly saved.
+
+For a recurring Factory failure, choose **Create regression** to record the
+expected behavior and use the existing experiment workflow. Choose **Review
+as lesson** to write stage guidance yourself. Approved lessons are scoped to
+the Factory, stage, and harness binding. New compatible WorkOrders pin the
+current lesson digests. Withdrawing a lesson takes it out of future admissions.
+Previously admitted WorkOrders retain their pinned guidance. Benchmark trials
+and scoped rollout comparisons use their own pinned contracts.
+
+The Findings and Economics views show reported spend and reporting coverage.
+Cost per ship requires complete coverage. The Pareto chart uses harness
+cohorts with full cost coverage. The project-scoped Factory MCP tool
+`factory_supertrace_findings` reads structural Factory findings.
+
+### Follow a milestone to delivery
+
+Open **Evaluate → Milestones** to record a specification and owner, link a
+GitHub or Linear issue, and attach WorkOrders. The milestone shows the stage
+waiting for attention, current verification and delivery receipts, and the
+PR recorded by Factory. **Copy status update** gives you the WorkOrder,
+candidate, verification, and delivery references for sharing in a ticket.
+**Refresh from GitHub** uses the locally authenticated GitHub CLI to check
+the recorded PR on demand. A changed PR head is flagged so reviewers can see
+when the PR has moved beyond the delivery commit.
+
 ### Coding sessions and harness checks
 
 Choose **View trace** in a coding thread or beside a result in **Harness Studio

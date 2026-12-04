@@ -15,10 +15,12 @@ from .release import gauge_evidence
 from .runtime import _pinned_plan, factory_store
 from .visual_proof import collect_visual_proof
 
-BUCKET_ORDER = ("needs_answer", "needs_gate", "needs_release", "learn_proposals")
+BUCKET_ORDER = ("needs_answer", "needs_gate", "needs_release", "learn_proposals", "trace_findings")
 
 
-def collect_inbox(root: str | Path = ".", *, limit: int = 50) -> dict[str, Any]:
+def collect_inbox(
+    root: str | Path = ".", *, limit: int = 50, additional_findings=()
+) -> dict[str, Any]:
     """Build the unified Attention Inbox across all Factory WorkOrders in a project.
 
     Buckets:
@@ -27,6 +29,7 @@ def collect_inbox(root: str | Path = ".", *, limit: int = 50) -> dict[str, Any]:
     - `needs_release`: verified runs with a SuperGauge verdict (SHIP ready to deliver
       via Ship/Show/Ask, or HOLD/REJECT needing triage).
     - `learn_proposals`: reviewed failure or guarded-improvement proposals awaiting adoption.
+    - `trace_findings`: recurring failures, stalled work, and unresolved verification holds.
     """
     root_path = Path(root).resolve()
     now = time.time()
@@ -267,6 +270,21 @@ def collect_inbox(root: str | Path = ".", *, limit: int = 50) -> dict[str, Any]:
             }
         )
 
+    from .findings import collect
+
+    findings = [*additional_findings, *collect(root_path, now=now)["items"]]
+    for finding in findings[:limit]:
+        first = finding["evidence"][0]
+        buckets["trace_findings"].append(
+            {
+                **finding,
+                "bucket": "trace_findings",
+                "work_order_id": first["run"],
+                "task_id": first["task"],
+                "receipt_id": first["receipt"],
+                "actions": ["inspect"],
+            }
+        )
     flat_items = [item for name in BUCKET_ORDER for item in buckets[name]]
     return {
         "project": str(root_path),

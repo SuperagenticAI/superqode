@@ -93,6 +93,11 @@ struct SuperTraceRolloutView: View {
       let failures = rollout["candidate_failures"] as? Int ?? 0
       Text(state.replacingOccurrences(of: "_", with: " ").capitalized + " · \(used)/\(maximum) candidate runs · \(failures) stage failures")
         .font(.callout.weight(.medium))
+      if let stages = rollout["target_stages"] as? [String], !stages.isEmpty {
+        Label(stages.joined(separator: ", "), systemImage: "scope")
+          .font(.caption.monospaced()).foregroundStyle(.secondary)
+          .accessibilityLabel("Monitored stages: \(stages.joined(separator: ", "))")
+      }
       if !string(rollout, "reason").isEmpty {
         Text(string(rollout, "reason")).font(.caption).foregroundStyle(.orange)
       }

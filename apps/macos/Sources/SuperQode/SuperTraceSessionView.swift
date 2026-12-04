@@ -20,7 +20,15 @@ struct FactoryObserveView: View {
   var body: some View {
     let isFactory = library.traceSource == .factory
     VStack(alignment: .leading, spacing: 12) {
-      Text("Export destinations").font(.headline)
+      HStack {
+        Text("Export destinations").font(.headline)
+        Spacer()
+        Button {
+          library.navigation.select("TraceFindings")
+        } label: {
+          Label("Findings", systemImage: "waveform.path.ecg")
+        }.buttonStyle(.bordered)
+      }
       SuperTraceDestinationGrid(identifier: "supertrace.overview") { destination in
         library.traceDestination = destination
         library.navigation.select("TraceDestinations")

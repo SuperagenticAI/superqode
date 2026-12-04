@@ -38,6 +38,55 @@ def _read(root, identity):
     return {**value, "digest": token}
 
 
+def _frozen(root, rollout, cohort):
+    snapshot = FactorySnapshot.from_dict(
+        json.loads(improvement._read(_file(root, rollout["id"], f"{cohort}.json"), 8_000_000))
+    )
+    if snapshot.digest != rollout[f"{cohort}_snapshot"]:
+        raise ValueError("The approved rollout snapshot changed")
+    return snapshot
+
+
+def _target_stages(snapshot, plan, source):
+    stages = {
+        stage["id"]: stage["harness"]
+        for stage in snapshot.payload["definition"]["orchestration"]["stages"]
+    }
+    targets = [stage for stage, binding in stages.items() if binding == plan["binding"]]
+    if stage := plan.get("stage"):
+        if stage not in targets:
+            raise ValueError("The selected rollout stage does not use the approved binding")
+        return [stage]
+    if source and not source.get("kind") and source.get("stage") in targets:
+        return [source["stage"]]
+    if not targets:
+        raise ValueError("The candidate workflow has no stage using the approved binding")
+    return targets
+
+
+def _monitored_stages(root, rollout):
+    snapshot = _frozen(root, rollout, "candidate")
+    declared = {stage["id"] for stage in snapshot.payload["definition"]["orchestration"]["stages"]}
+    if "target_stages" in rollout:
+        stages = rollout["target_stages"]
+    elif source := rollout.get("source_case"):
+        from .supertrace_learning import load
+
+        # Recover the intended target of older rollouts, which saved the source
+        # timeline label in the stage field for coding sessions and imports.
+        plan, _ = improvement.load(root, rollout["plan"])
+        if plan.get("source_case") != source:
+            raise ValueError("The reviewed rollout source changed")
+        stages = _target_stages(
+            snapshot, plan, load(root, source["id"], source["digest"])["source"]
+        )
+    else:
+        stages = [rollout["stage"]] if rollout.get("stage") else sorted(declared)
+    if not stages or any(stage not in declared for stage in stages):
+        raise ValueError("The monitored rollout stages could not be verified")
+    return stages
+
+
 def prepare(root, *, plan_id, candidate, receipt, cap, failure_limit, confirmed):
     if confirmed is not True:
         raise ValueError("Review and approve this scoped rollout")
@@ -65,11 +114,11 @@ def prepare(root, *, plan_id, candidate, receipt, cap, failure_limit, confirmed)
         )
         if snapshot.digest != proposed["snapshot_digest"]:
             raise ValueError("Candidate sources changed during rollout preparation")
-        stage = plan.get("stage") or ""
+        case_source = None
         if source:
             from .supertrace_learning import load
 
-            stage = load(root, source["id"], source["digest"])["source"]["stage"]
+            case_source = load(root, source["id"], source["digest"])["source"]
         value = {
             "format": FORM,
             "id": identity,
@@ -83,7 +132,7 @@ def prepare(root, *, plan_id, candidate, receipt, cap, failure_limit, confirmed)
             "candidate_snapshot": snapshot.digest,
             "cap": cap,
             "failure_limit": failure_limit,
-            "stage": stage,
+            "target_stages": _target_stages(snapshot, plan, case_source),
             "source_case": source,
         }
         for name, frozen in (("baseline", baseline), ("candidate", snapshot)):
@@ -103,6 +152,10 @@ def _state(root, rollout, requests):
     records = []
     failures = 0
     protected_failure = False
+    try:
+        stages = _monitored_stages(root, rollout)
+    except (OSError, ValueError, KeyError, TypeError):
+        stages = []
     for request, reservation in requests.items():
         cohort = reservation["cohort"]
         order = store.find_submission(request) if store.path.is_file() else None
@@ -114,9 +167,7 @@ def _state(root, rollout, requests):
         if order:
             record["status"] = order.status.value
             target_tasks = {
-                task.task_id
-                for task in order.tasks
-                if not rollout["stage"] or task.metadata.get("factory_stage") == rollout["stage"]
+                task.task_id for task in order.tasks if task.metadata.get("factory_stage") in stages
             }
             target_failure = any(
                 event.task_id in target_tasks and event.type in FAILURES
@@ -154,6 +205,8 @@ def _state(root, rollout, requests):
             reason = "The reviewed source case could not be verified"
     if not reason and protected_failure:
         reason = "A candidate run has a verification hold or failed monitor check"
+    if not reason and not stages:
+        reason = "The monitored rollout stages could not be verified"
     if not reason and failures >= rollout["failure_limit"]:
         reason = "Candidate stage failure limit reached"
     used = sum(row["cohort"] == "candidate" for row in records)
@@ -165,6 +218,7 @@ def _state(root, rollout, requests):
         state = "observing"
     return {
         **rollout,
+        "target_stages": stages,
         "state": state,
         "reason": reason,
         "candidate_runs": used,
@@ -222,11 +276,7 @@ def admit(root, identity, *, goal, request_id, cohort, confirmed):
             raise ValueError("This cohort has reached its WorkOrder cap")
         if repository_revision(root) != rollout["revision"]:
             raise ValueError("Application revision changed. Prepare a new scoped rollout.")
-        snapshot = FactorySnapshot.from_dict(
-            json.loads(improvement._read(_file(root, identity, f"{cohort}.json"), 8_000_000))
-        )
-        if snapshot.digest != rollout[f"{cohort}_snapshot"]:
-            raise ValueError("The approved rollout snapshot changed")
+        snapshot = _frozen(root, rollout, cohort)
         plan = _compile_factory(snapshot, root=root, goal=goal, revision=rollout["revision"])
         materialize_snapshot(plan)
         # Reserve a bounded slot before durable WorkOrder admission. A retry

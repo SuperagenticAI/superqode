@@ -380,7 +380,9 @@ def run_deployment(manifest_path):
             snapshot = resolve_factory(load_factory(root=root))
             if snapshot.digest != manifest["snapshot_digest"]:
                 raise ValueError("Factory changed during target admission")
-            compiled = compile_factory(snapshot, root=root, goal=manifest["goal"])
+            compiled = compile_factory(
+                snapshot, root=root, goal=manifest["goal"], include_lessons=False
+            )
             materialize_snapshot(compiled)
             order = admit_factory(
                 compiled, request_id=request_id, actor="explicit deployment operator"

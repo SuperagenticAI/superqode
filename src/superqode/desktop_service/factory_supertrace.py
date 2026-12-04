@@ -57,6 +57,23 @@ def _imports(root, action, params):
 
 def handle(root, method, params, *, session_access=None):
     action = method.removeprefix("factory.supertrace.")
+    if action.startswith("lessons."):
+        from superqode.factory import lessons
+
+        if action == "lessons.list":
+            return lessons.list_lessons(root)
+        if action == "lessons.approve":
+            return lessons.approve(
+                root,
+                finding_id=params["finding"],
+                evidence=params["evidence"],
+                text=params["text"],
+                confirmed=params.get("confirmed"),
+            )
+        if action == "lessons.withdraw":
+            return lessons.withdraw(
+                root, params["id"], expected=params["digest"], confirmed=params.get("confirmed")
+            )
     if action.startswith("imports."):
         return _imports(root, action.removeprefix("imports."), params)
     if action == "presets":

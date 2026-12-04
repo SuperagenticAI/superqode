@@ -171,8 +171,11 @@ def test_supergauge2_property_invariant_and_path_adherence_emitted_and_schema_va
         assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
-def test_economics_control_room_and_blueprint_graph_cli(project, monkeypatch, simulated_probes):
-    root, store, run = make_completed(project, monkeypatch)
+@pytest.mark.parametrize("cost", [None, 0.0])
+def test_economics_control_room_and_blueprint_graph_cli(
+    project, monkeypatch, simulated_probes, cost
+):
+    root, _, run = make_completed(project, monkeypatch, cost_usd=cost)
     verification.verify_factory(run, root=root)
 
     econ = economics.compute_economics(root, days=30)
@@ -182,7 +185,8 @@ def test_economics_control_room_and_blueprint_graph_cli(project, monkeypatch, si
     assert econ["kpis"]["path_adherence_rate"] == 1.0
     assert len(econ["daily"]) == 1
     assert len(econ["by_harness"]) == 1
-    assert econ["by_harness"][0]["pareto_optimal"] is True
+    assert econ["kpis"]["cost_per_ship_usd"] == cost
+    assert econ["by_harness"][0]["pareto_optimal"] == (cost is not None)
 
     graph = telemetry.blueprint_graph(str(root), work_order_id=run)
     assert graph["columns"] == 3

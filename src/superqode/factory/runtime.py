@@ -59,6 +59,7 @@ def _contract(order: WorkOrder) -> dict:
         )
     }
     result["factory"] = order.metadata.get("factory")
+    result["factory_lessons"] = order.metadata.get("factory_lessons", [])
     result["tasks"] = []
     for task in data["tasks"]:
         entry = {
@@ -116,6 +117,18 @@ def _pinned_plan(order: WorkOrder) -> CompiledFactory:
     if not isinstance(revision, str):
         raise ValueError("Factory WorkOrder requires its repository starting commit")
     trusted = _compile_factory(snapshot, root=root, goal=order.goal, revision=revision)
+    if "factory_lessons" in order.metadata:
+        from .lessons import resolve_pins
+
+        refs = order.metadata["factory_lessons"]
+        resolve_pins(trusted, refs)
+        trusted = replace(
+            trusted,
+            work_order=replace(
+                trusted.work_order,
+                metadata={**trusted.work_order.metadata, "factory_lessons": refs},
+            ),
+        )
     if _contract(order) != _contract(trusted.work_order):
         raise ValueError("Factory WorkOrder differs from its pinned compiled contract")
     return replace(trusted, work_order=order)
@@ -165,6 +178,13 @@ def admit_factory(plan: CompiledFactory, *, request_id: str, actor: str) -> Work
     ):
         raise ValueError("Factory application baseline changed; compile a new plan")
     materialize_snapshot(plan, verify_only=True)
+    if refs := plan.work_order.metadata.get("factory_lessons"):
+        from .lessons import ownership, resolve_pins
+
+        with ownership(plan.work_order.repository):
+            if store.find_submission(request_id) is None:
+                resolve_pins(plan, refs, active=True)
+            return store.create(plan.work_order, request_id=request_id, queue=True, actor=actor)
     return store.create(plan.work_order, request_id=request_id, queue=True, actor=actor)
 
 

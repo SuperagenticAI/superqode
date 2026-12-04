@@ -26,7 +26,7 @@ def completed(project, monkeypatch):
     return make_completed(project, monkeypatch)
 
 
-def make_completed(project, monkeypatch, *, tamper=False, peek=None):
+def make_completed(project, monkeypatch, *, tamper=False, peek=None, cost_usd=None):
     evaluator = project / "protected/probes.json"
     evaluator.parent.mkdir()
     evaluator.write_text(
@@ -60,7 +60,12 @@ def make_completed(project, monkeypatch, *, tamper=False, peek=None):
                 # Simulate a worker trying to weaken the protected evaluator.
                 (working_directory / "protected").mkdir(exist_ok=True)
                 (working_directory / "protected/probes.json").write_text('{"cases": []}')
-        return {"content": "Evidence", "stopped_reason": "complete", "tool_calls": 1}
+        return {
+            "content": "Evidence",
+            "stopped_reason": "complete",
+            "tool_calls": 1,
+            "cost_usd": cost_usd,
+        }
 
     monkeypatch.setattr(runner, "_execute_harness_task", execute)
     outcomes = asyncio.run(runner.run_until_idle(store, work_order_id=order.work_order_id))

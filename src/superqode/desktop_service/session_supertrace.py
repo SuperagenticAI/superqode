@@ -39,6 +39,54 @@ def enabled(service, project):
     return bool(rows and rows[0]["value"] == "true")
 
 
+def findings(service, root, project):
+    """Summarize structural failures from sources visible to this desktop project."""
+    from superqode.factory import supertrace_import
+    from superqode.factory.findings import _finding, RECURRENCE, WINDOW_DAYS
+    import time
+
+    sources = []
+    with service.lock:
+        if enabled(service, project):
+            rows = service._all(
+                """SELECT id, kind, updated FROM jobs
+                   WHERE project=? AND updated>=? AND (
+                       (kind IN ('task', 'studio') AND status='failed') OR
+                       (kind='studio' AND status='completed' AND CASE WHEN json_valid(result)
+                           THEN json_extract(result,'$.summary.failed') > 0 ELSE 0 END)
+                   ) ORDER BY updated DESC, id LIMIT 100""",
+                (project, time.time() - WINDOW_DAYS * 86400),
+            )
+            rows = [row for row in rows if row["id"] not in service.processes]
+            for source, kind, title in (
+                ("coding", "task", "Failed coding sessions"),
+                ("checks", "studio", "Failed harness checks"),
+            ):
+                sources.append(
+                    (source, title, [row for row in rows if row["kind"] == kind][:50], "updated")
+                )
+    imported = supertrace_import.list_traces(root)["items"]
+    failed = [row for row in imported if row["status"] == "failed"]
+    sources.append(("imported", "Failed imported traces", failed, "finished_at"))
+    result = []
+    for source, title, rows, time_key in sources:
+        if len(rows) < RECURRENCE:
+            continue
+        item = _finding(
+            "failed_sessions",
+            title,
+            f"{len(rows)} recorded failures in the sample. Open a trace to check for a shared cause.",
+            [
+                {"run": row["id"], "task": "", "event": "", "receipt": "", "time": row[time_key]}
+                for row in rows
+            ],
+            key=source,
+            can_review=source != "checks",
+        )
+        result.append({**item, "source": source})
+    return result
+
+
 def _list(service, project, params):
     source = params.get("source")
     if not isinstance(source, str) or source not in KINDS:

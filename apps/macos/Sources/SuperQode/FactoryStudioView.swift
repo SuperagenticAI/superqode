@@ -162,6 +162,16 @@ struct FactoryStudioView: View {
             .id(library.project)
             .modifier(FactoryPaneVisibility(active: active && tab == "TraceDestinations"))
         }
+        if library.navigation.mounted.contains("TraceFindings") {
+          SuperTraceFindingsView(library: library, active: active && tab == "TraceFindings")
+            .id(library.project)
+            .modifier(FactoryPaneVisibility(active: active && tab == "TraceFindings"))
+        }
+        if library.navigation.mounted.contains("Milestones") {
+          FactoryMilestonesView(library: library, active: active && tab == "Milestones")
+            .id(library.project)
+            .modifier(FactoryPaneVisibility(active: active && tab == "Milestones"))
+        }
         if library.navigation.mounted.contains("Campaigns") {
           FactoryCampaignView(studio: library, active: active && tab == "Campaigns")
             .id(library.project)

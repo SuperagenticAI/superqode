@@ -554,6 +554,7 @@ class WorkOrderStore:
         offset: int = 0,
         factory_only: bool = False,
         include_artifacts: bool = True,
+        artifact_kinds: tuple[str, ...] = (),
         search: str = "",
         factory_revision: str = "",
         task_status: str = "",
@@ -567,11 +568,19 @@ class WorkOrderStore:
             else "select json_remove(payload, '$.artifacts') as payload from work_orders"
         )
         params: tuple[Any, ...] = ()
+        if include_artifacts and artifact_kinds:
+            marks = ",".join("?" for _ in artifact_kinds)
+            query = f"""select json_set(payload, '$.artifacts', json((
+                select json_group_array(json(artifact.value))
+                from json_each(payload, '$.artifacts') artifact
+                where json_extract(artifact.value, '$.kind') in ({marks})
+            ))) as payload from work_orders"""
+            params = artifact_kinds
         filters = []
         if status is not None:
             value = status.value if isinstance(status, WorkOrderStatus) else str(status)
             filters.append("status = ?")
-            params = (value,)
+            params = (*params, value)
         if factory_only:
             filters.append("""(
                 json_type(payload, '$.metadata.factory') is not null
@@ -626,6 +635,7 @@ class WorkOrderStore:
         limit: int | None = None,
         after_sequence: int | None = None,
         task_id: str | None = None,
+        kinds: tuple[str, ...] = (),
     ) -> list[WorkOrderEvent]:
         """Read committed lifecycle events, optionally paging after a cursor.
 
@@ -650,6 +660,9 @@ class WorkOrderStore:
             if task_id is not None:
                 query += " and (task_id = ? or type = 'work.cancelled')"
                 params.append(task_id)
+            if kinds:
+                query += " and type in (" + ",".join("?" for _ in kinds) + ")"
+                params.extend(kinds)
             if after_sequence is not None:
                 query += " and sequence > ? order by sequence asc"
                 params.append(after_sequence)

@@ -154,9 +154,12 @@ def _names(root, *, directories=False):
     # Deployment files are data; restoring them never installs a supervisor.
     add_tree(".superqode/factory-operations/deployments")
     add_tree(".superqode/factory-operations/retired.json")
+    add_tree(".superqode/factory-operations/milestones.json")
+    add_tree(".superqode/factory-operations/milestone-pr")
     add_tree(".superqode/factory-intake/ledger.json")
     add_tree(".superqode/factory-intake/receipts.json")
     add_tree(".superqode/factory-intake/plans")
+    add_tree(".superqode/supertrace/lessons")
     if len(names) > MAX_FILES:
         raise ValueError("Runtime checkpoint exceeds its file count limit")
     return sorted(names)

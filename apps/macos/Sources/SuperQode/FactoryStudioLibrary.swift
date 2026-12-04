@@ -34,6 +34,7 @@ import Combine
   @Published var traceSource: SuperTraceSource = .factory
   @Published var traceJob = ""
   @Published var traceThread = ""
+  @Published var traceImport = ""
   @Published private(set) var sessionTraceEnabled: Bool?
   private var sessionTraceAccessGeneration = 0
 
@@ -276,7 +277,7 @@ import Combine
       if !review.isEmpty { review = [:] }
       if !detail.isEmpty { detail = [:] }
       if !run.isEmpty { run = "" }
-      traceRun = ""; traceFocus = ""; traceReceipt = ""; traceLearningCase = [:]
+      traceRun = ""; traceFocus = ""; traceReceipt = ""; traceLearningCase = [:]; traceImport = ""
       traceDestination = .otlp
       traceSource = .factory; traceJob = ""; traceThread = ""
       sessionTraceEnabled = nil
@@ -313,7 +314,24 @@ import Combine
 
   func selectTraceSource(_ source: SuperTraceSource) {
     guard source != traceSource else { return }
-    traceJob = ""; traceThread = ""; traceSource = source
+    traceJob = ""; traceThread = ""; traceImport = ""; traceSource = source
+  }
+
+  func openObservation(_ row: [String: Any], source: String) {
+    let run = string(row, "run")
+    switch source {
+    case "coding", "checks":
+      traceSource = source == "coding" ? .coding : .checks
+      traceThread = ""
+      traceJob = run
+      navigation.select("SuperTrace")
+    case "imported":
+      traceSource = .imported
+      traceImport = run
+      navigation.select("SuperTrace")
+    default:
+      openWorkOrderTrace(run, stage: string(row, "task"), receipt: string(row, "receipt"))
+    }
   }
 
   func loadSessionTraceAccess(_ engine: Engine) async throws {

@@ -229,6 +229,10 @@ struct FactorySuperTraceView: View {
         Text(string(rollout, "cohort").capitalized + " cohort · " + String(string(rollout, "id").suffix(10)))
           .font(.caption2.monospaced()).foregroundStyle(.secondary)
       }
+      if let lessons = selectedRun["lessons"] as? [[String: Any]], !lessons.isEmpty {
+        Button("Reviewed guidance · \(lessons.count) pinned") { library.navigation.select("TraceFindings") }
+          .buttonStyle(.link).font(.caption)
+      }
       HStack {
         Button("Open WorkOrder") {
           library.run = selection

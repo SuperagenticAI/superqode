@@ -26,10 +26,10 @@ final class FactoryNavigationTests: XCTestCase {
     XCTAssertTrue(WorkspaceNavigationGroup.all.contains { $0.sections.contains("Super Agent") })
     let evaluate = FactoryNavigation.groups.first { $0.id == "run" }
     XCTAssertEqual(evaluate?.title, "Evaluate")
-    XCTAssertEqual(evaluate?.destinations, ["Runs", "Economics", "Suites"])
+    XCTAssertEqual(evaluate?.destinations, ["Runs", "Milestones", "Economics", "Suites"])
     let observe = FactoryNavigation.groups.first { $0.id == "observe" }
     XCTAssertEqual(observe?.title, "Observe")
-    XCTAssertEqual(observe?.destinations, ["SuperTrace", "TraceDestinations"])
+    XCTAssertEqual(observe?.destinations, ["SuperTrace", "TraceFindings", "TraceDestinations"])
     XCTAssertEqual(FactoryNavigation.tabs.first { $0.id == "Runs" }?.title, "Single trial")
     let optimize = FactoryNavigation.groups.first { $0.id == "improve" }
     XCTAssertEqual(optimize?.title, "Optimize")

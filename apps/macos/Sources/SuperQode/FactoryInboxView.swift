@@ -54,6 +54,13 @@ struct FactoryInboxView: View {
             symbol: "sparkles",
             tint: Brand.purple
           )
+          bucketSection(
+            id: "trace_findings",
+            title: "SuperTrace Findings",
+            subtitle: "Recurring failures, stalled stages, and verification holds",
+            symbol: "waveform.path.ecg",
+            tint: .orange
+          )
         }
       }
       .padding(.bottom, 20)
@@ -193,7 +200,7 @@ struct FactoryInboxView: View {
             .padding(.vertical, 2)
             .background(Color.primary.opacity(0.06), in: Capsule())
         }
-        if bucket != "learn_proposals" {
+        if bucket != "learn_proposals" && bucket != "trace_findings" {
           Text(deliveryModeLabel(deliveryMode))
             .font(.system(size: 10, weight: .medium))
             .foregroundStyle(.secondary)
@@ -224,9 +231,17 @@ struct FactoryInboxView: View {
       HStack(spacing: 8) {
         if !woID.isEmpty {
           Button("Inspect trace") {
-            library.openWorkOrderTrace(woID, stage: string(item, "task_id"), receipt: string(item, "receipt_id"))
+            if let ref = (item["evidence"] as? [[String: Any]])?.first, bucket == "trace_findings" {
+              library.openObservation(ref, source: string(item, "source"))
+            } else {
+              library.openWorkOrderTrace(woID, stage: string(item, "task_id"), receipt: string(item, "receipt_id"))
+            }
           }
           .buttonStyle(.bordered)
+        }
+        if bucket == "trace_findings" {
+          Button("Review findings") { library.navigation.select("TraceFindings") }
+            .buttonStyle(.bordered)
         }
         if bucket == "needs_gate" && !woID.isEmpty {
           Button {

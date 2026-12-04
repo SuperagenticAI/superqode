@@ -14,7 +14,6 @@ struct FactoryEconomicsView: View {
     let day: String
     let runs: Int
     let ships: Int
-    let costUSD: Double
   }
 
   private struct HarnessPoint: Identifiable {
@@ -22,7 +21,8 @@ struct FactoryEconomicsView: View {
     let key: String
     let runs: Int
     let shipRatePct: Double
-    let avgCostUSD: Double
+    let avgCostUSD: Double?
+    let costCoveredRuns: Int
     let avgCycleSeconds: Double
     let paretoOptimal: Bool
   }
@@ -39,8 +39,7 @@ struct FactoryEconomicsView: View {
         id: day,
         day: day,
         runs: row["runs"] as? Int ?? 0,
-        ships: row["ships"] as? Int ?? 0,
-        costUSD: row["cost_usd"] as? Double ?? 0
+        ships: row["ships"] as? Int ?? 0
       )
     }
   }
@@ -54,7 +53,8 @@ struct FactoryEconomicsView: View {
         key: key,
         runs: row["runs"] as? Int ?? 0,
         shipRatePct: (row["ship_rate"] as? Double ?? 0) * 100.0,
-        avgCostUSD: row["avg_cost_usd"] as? Double ?? 0,
+        avgCostUSD: row["avg_cost_usd"] as? Double,
+        costCoveredRuns: row["cost_covered_runs"] as? Int ?? 0,
         avgCycleSeconds: row["avg_cycle_seconds"] as? Double ?? 0,
         paretoOptimal: row["pareto_optimal"] as? Bool ?? false
       )
@@ -121,8 +121,10 @@ struct FactoryEconomicsView: View {
   }
 
   private var kpiGrid: some View {
-    let costPerShip = kpis["cost_per_ship_usd"] as? Double ?? 0
-    let totalCost = kpis["total_cost_usd"] as? Double ?? 0
+    let costPerShip = kpis["cost_per_ship_usd"] as? Double
+    let totalCost = kpis["total_cost_usd"] as? Double
+    let costCovered = kpis["cost_covered_runs"] as? Int ?? 0
+    let totalRuns = library.economics["total_runs"] as? Int ?? 0
     let cycleSec = kpis["avg_cycle_seconds"] as? Double ?? 0
     let shipRate = (kpis["ship_rate"] as? Double ?? 0) * 100.0
     let adherence = (kpis["path_adherence_rate"] as? Double ?? 1) * 100.0
@@ -132,8 +134,8 @@ struct FactoryEconomicsView: View {
     return LazyVGrid(columns: [GridItem(.adaptive(minimum: 185), spacing: 12)], spacing: 12) {
       kpiCard(
         title: "Cost / Accepted Ship",
-        value: String(format: "$%.2f", costPerShip),
-        subtitle: String(format: "Total spend $%.2f", totalCost),
+        value: costPerShip.map { String(format: "$%.2f", $0) } ?? "Unknown",
+        subtitle: "Reported \(totalCost.map { String(format: "$%.2f", $0) } ?? "—") · \(costCovered)/\(totalRuns) runs covered",
         tint: Brand.purple
       )
       kpiCard(
@@ -200,9 +202,9 @@ struct FactoryEconomicsView: View {
     VStack(alignment: .leading, spacing: 10) {
       Text("Harness & Workflow Pareto Frontier (Cost vs Ship Rate)")
         .font(.headline)
-      Chart(harnessPoints) { point in
+      Chart(harnessPoints.filter { $0.costCoveredRuns == $0.runs && $0.avgCostUSD != nil }) { point in
         PointMark(
-          x: .value("Avg Cost (USD)", point.avgCostUSD),
+          x: .value("Avg Cost (USD)", point.avgCostUSD ?? 0),
           y: .value("Ship Rate (%)", point.shipRatePct)
         )
         .foregroundStyle(point.paretoOptimal ? Color(red: 0.14, green: 0.64, blue: 0.42) : Brand.purple)
@@ -224,7 +226,9 @@ struct FactoryEconomicsView: View {
           Spacer()
           Text("\(row.runs) runs").font(.caption2).foregroundStyle(.secondary)
           Text(String(format: "%.0f%% ship", row.shipRatePct)).font(.caption2.monospaced())
-          Text(String(format: "$%.4f/run", row.avgCostUSD)).font(.caption2.monospaced())
+          Text(row.avgCostUSD.map { String(format: "$%.4f/run", $0) } ?? "Cost unknown")
+            .font(.caption2.monospaced())
+            .help("\(row.costCoveredRuns) of \(row.runs) runs have complete cost data")
           Text(String(format: "%.1fs", row.avgCycleSeconds)).font(.caption2.monospaced()).foregroundStyle(.secondary)
         }
       }

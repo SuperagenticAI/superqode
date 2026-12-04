@@ -89,6 +89,13 @@ def handle(service, method, params):
             allow_cloud=params.get("allow_cloud") is True,
         )
     root = service.project(params["project"])
+    if method == "factory.supertrace.findings":
+        from . import session_supertrace
+        from superqode.factory.findings import collect
+
+        result = collect(root)
+        related = session_supertrace.findings(service, root, params["project"])
+        return {**result, "items": [*result["items"], *related]}
     if method.startswith("factory.supertrace.sessions."):
         from . import session_supertrace
 
@@ -564,8 +571,40 @@ def handle(service, method, params):
         }
     if method == "factory.inbox.list":
         from superqode.factory.inbox import collect_inbox
+        from . import session_supertrace
 
-        return collect_inbox(root, limit=int(params.get("limit", 50)))
+        return collect_inbox(
+            root,
+            limit=int(params.get("limit", 50)),
+            additional_findings=session_supertrace.findings(service, root, params["project"]),
+        )
+    if method.startswith("factory.milestones."):
+        from superqode.factory import milestones
+
+        if method == "factory.milestones.list":
+            return milestones.list_milestones(root)
+        if method == "factory.milestones.save":
+            return milestones.save(
+                root,
+                identity=params.get("id", ""),
+                expected=params.get("digest", ""),
+                title=params["title"],
+                owner=params.get("owner", ""),
+                spec=params["spec"],
+                link=params.get("link", ""),
+                runs=params.get("runs", []),
+                confirmed=params.get("confirmed"),
+            )
+        if method == "factory.milestones.status":
+            return milestones.status_update(root, params["id"])
+        if method == "factory.milestones.refresh_pr":
+            return milestones.refresh_pr(
+                root,
+                params["id"],
+                params["run"],
+                expected_delivery=params["delivery"],
+                confirmed=params.get("confirmed"),
+            )
     if method == "factory.delivery.preview":
         from superqode.factory.delivery import build_delivery_preview
 

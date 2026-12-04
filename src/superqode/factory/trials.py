@@ -388,7 +388,9 @@ def prepare(root, *, suite_text):
                     data=b"\0".join(p.encode() for p in paths) + b"\0",
                 )
                 _git(project, "commit", "-qm", "Pin isolated Factory trial inputs")
-                plan = compile_factory(snapshot, root=project, goal=case["goal"])
+                plan = compile_factory(
+                    snapshot, root=project, goal=case["goal"], include_lessons=False
+                )
                 materialize_snapshot(plan)
                 order = admit_factory(
                     plan, request_id=identity + "-" + entry_id, actor="trial-suite"

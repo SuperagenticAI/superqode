@@ -30,6 +30,7 @@ def inbox(project: str, limit: int, json_output: bool):
         "needs_gate": "Gate Approvals",
         "needs_release": "SuperGauge Releases",
         "learn_proposals": "Learn Proposals",
+        "trace_findings": "SuperTrace Findings",
     }
     if not data["total"]:
         click.echo("  Inbox zero — no Factory runs waiting on human attention.")
@@ -294,7 +295,7 @@ def studio(project: str):
 @click.option("--json", "json_output", is_flag=True, help="Emit JSON")
 def metrics(days: int, project: str, json_output: bool):
     """Show the 4 North-Star Factory Economics KPIs and harness Pareto breakdown."""
-    from superqode.factory.economics import compute_economics
+    from superqode.factory.economics import compute_economics, display_cost
 
     try:
         data = compute_economics(project, days=days)
@@ -310,7 +311,8 @@ def metrics(days: int, project: str, json_output: bool):
         f"Factory Economics ({data['days']}d · {data['total_runs']} runs · {data['verified_ships']} SuperGauge ships)"
     )
     click.echo(
-        f"  Cost / Accepted Ship : ${kpis['cost_per_ship_usd']:.4f}  (total ${kpis['total_cost_usd']:.4f}, {kpis['total_tokens']} tokens)"
+        f"  Cost / Accepted Ship : {display_cost(kpis['cost_per_ship_usd'])}  "
+        f"(reported {display_cost(kpis['total_cost_usd'])}, {kpis['cost_covered_runs']}/{data['total_runs']} runs covered)"
     )
     click.echo(f"  Avg Cycle Time       : {kpis['avg_cycle_seconds']:.1f}s")
     click.echo(
@@ -325,7 +327,8 @@ def metrics(days: int, project: str, json_output: bool):
             star = " ★" if row["pareto_optimal"] else ""
             click.echo(
                 f"  - {row['key']}: ship={row['ship_rate'] * 100:.0f}% "
-                f"avg_cost=${row['avg_cost_usd']:.4f} cycle={row['avg_cycle_seconds']:.1f}s{star}"
+                f"avg_cost={display_cost(row['avg_cost_usd'])} "
+                f"({row['cost_covered_runs']}/{row['runs']} covered) cycle={row['avg_cycle_seconds']:.1f}s{star}"
             )
 
 
