@@ -1,0 +1,272 @@
+import SwiftUI
+
+enum SuperTraceSource: String, CaseIterable {
+  case factory, coding, checks
+
+  var title: String {
+    switch self {
+    case .factory: "Factory runs"
+    case .coding: "Coding sessions"
+    case .checks: "Harness checks"
+    }
+  }
+}
+
+struct FactoryObserveView: View {
+  @ObservedObject var library: FactoryStudioLibrary
+  let active: Bool
+
+  var body: some View {
+    let isFactory = library.traceSource == .factory
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Export destinations").font(.headline)
+      SuperTraceDestinationGrid(identifier: "supertrace.overview") { destination in
+        library.traceDestination = destination
+        library.navigation.select("TraceDestinations")
+      }
+      Picker("Trace source", selection: Binding(get: { library.traceSource }, set: library.selectTraceSource)) {
+        ForEach(SuperTraceSource.allCases, id: \.self) { source in Text(source.title).tag(source) }
+      }.pickerStyle(.segmented).accessibilityIdentifier("supertrace.sources")
+      Divider()
+      ZStack {
+        FactorySuperTraceView(library: library, active: active && isFactory)
+          .modifier(FactoryPaneVisibility(active: active && isFactory))
+        if !isFactory {
+          SuperTraceSessionView(library: library, active: active, source: library.traceSource)
+            .id(library.traceSource)
+        }
+      }
+    }
+  }
+}
+
+private struct SuperTraceSessionView: View {
+  @EnvironmentObject private var app: Workspace
+  @ObservedObject var library: FactoryStudioLibrary
+  let active: Bool
+  let source: SuperTraceSource
+
+  @State private var rows: [[String: Any]] = []
+  @State private var nextOffset: Int?
+  @State private var trace: [String: Any] = [:]
+  @State private var listError = ""
+  @State private var traceError = ""
+  @State private var loading = false
+  @State private var refresh = UUID()
+  @State private var exporting = false
+
+  private var run: [String: Any] { trace["run"] as? [String: Any] ?? [:] }
+  private var activity: [[String: Any]] { trace["activity"] as? [[String: Any]] ?? [] }
+  private var usage: [String: Any] { trace["usage"] as? [String: Any] ?? [:] }
+  private var traceActive: Bool { trace["active"] as? Bool == true }
+  private var truncated: Bool { trace["truncated"] as? Bool == true }
+
+  var body: some View {
+    HSplitView {
+      sessionList.frame(minWidth: 210, idealWidth: 245, maxWidth: 325)
+      sessionDetail.frame(minWidth: 330, maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .task(id: [library.project, library.traceThread, String(active), refresh.uuidString]) {
+      guard active, !library.project.isEmpty else { return }
+      await loadList()
+    }
+    .task(id: [library.project, library.traceJob, String(active), refresh.uuidString]) {
+      guard active, !library.traceJob.isEmpty else { return }
+      if string(run, "id") != library.traceJob { trace = [:] }
+      await inspect()
+      while traceActive && traceError.isEmpty && !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(3)) } catch { break }
+        await inspect()
+      }
+    }
+    .onChange(of: library.traceJob) { _, _ in exporting = false }
+    .onChange(of: active) { _, shown in if !shown { exporting = false } }
+    .sheet(isPresented: $exporting) {
+      SuperTraceExportSheet(library: library, run: library.traceJob, initialDestination: library.traceDestination, session: true)
+        .environmentObject(app)
+    }
+  }
+
+  private var sessionList: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text(source.title).font(.headline)
+        Spacer()
+        Button { refresh = UUID() } label: { Image(systemName: "arrow.clockwise") }
+          .help("Refresh session traces").accessibilityLabel("Refresh session traces").disabled(loading)
+      }
+      if !library.traceThread.isEmpty {
+        Button("Show all coding sessions") { library.traceThread = "" }
+      }
+      if !listError.isEmpty { FactoryNoticeBanner(text: listError, isFailure: true) }
+      if rows.isEmpty && listError.isEmpty && !loading {
+        Text(source == .coding ? "Run a coding turn to see its trace." : "Run a check in Harness Studio to see its trace.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 6) {
+          ForEach(rows, id: \.projectRowID) { row in
+            let selected = library.traceJob == row.projectRowID
+            Button { library.traceJob = row.projectRowID } label: {
+              HStack(alignment: .top, spacing: 8) {
+                if source == .coding { HarnessIconStack(row: row, size: 22, limit: 1) }
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(string(row, "title", "Untitled run")).lineLimit(2).font(.callout.weight(.medium))
+                  Text(displayStatus(string(row, "status"))).font(.caption).foregroundStyle(.secondary)
+                }
+              }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                .background(selected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+            }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+          }
+          if let offset = nextOffset {
+            Button("Load more") { Task { await loadList(offset: offset) } }.disabled(loading)
+          }
+        }
+      }
+    }.padding(.trailing, 10)
+  }
+
+  private var sessionDetail: some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 12) {
+        if !traceError.isEmpty { FactoryNoticeBanner(text: traceError, isFailure: true) }
+        if run.isEmpty && traceError.isEmpty {
+          if library.traceJob.isEmpty {
+            ContentUnavailableView("Select a trace", systemImage: "waveform.path")
+          } else {
+            ProgressView("Loading trace…")
+          }
+        }
+        if !run.isEmpty {
+          summary
+          Divider()
+          Text("Timeline").font(.headline)
+          if truncated {
+            Text("This trace reached the activity limit. Open the original session for more.").font(.caption).foregroundStyle(.secondary)
+          }
+          if (trace["unmatched_finishes"] as? Int ?? 0) > 0 {
+            Text("Some events have no recorded start time.").font(.caption).foregroundStyle(.secondary)
+          }
+          if activity.isEmpty {
+            Text(traceActive ? "Waiting for recorded activity…" : "This run has no recorded tool or model activity.")
+              .font(.caption).foregroundStyle(.secondary)
+          }
+          ForEach(activity, id: \.projectRowID) { item in
+            activityRow(item)
+          }
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12).padding(.trailing, 6)
+    }
+  }
+
+  private var summary: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .top, spacing: 8) {
+        if source == .coding { HarnessIconStack(row: run, size: 28, limit: 1) }
+        Text(string(run, "title", "Session trace")).font(.title2.weight(.semibold))
+      }
+      HStack(spacing: 8) {
+        Text(displayStatus(string(run, "status")))
+        if !string(run, "protocol").isEmpty {
+          let version = (run["protocol_version"] as? Int).map { " v\($0)" } ?? ""
+          Text(string(run, "protocol") + version)
+        }
+        if let duration = duration(run) { Text(duration) }
+      }.font(.callout).foregroundStyle(.secondary)
+      let route = [string(run, "harness"), string(run, "provider"), string(run, "model")].filter { !$0.isEmpty }
+      if !route.isEmpty { Text(route.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
+      if !string(run, "revision").isEmpty {
+        Text("Revision " + string(run, "revision").prefix(20)).font(.caption.monospaced()).textSelection(.enabled)
+      }
+      let tokenParts = [("tokens_in", "input"), ("tokens_out", "output")].compactMap { key, label in
+        (usage[key] as? Int).map { "\($0.formatted()) \(label)" }
+      }
+      let tokens = (usage["total_tokens"] as? Int)?.formatted()
+        ?? (tokenParts.isEmpty ? "Not reported" : tokenParts.joined(separator: " / "))
+      let cost = (usage["cost"] as? NSNumber).map {
+        $0.doubleValue.formatted(.currency(code: string(usage, "cost_currency", "USD")))
+      } ?? "Not reported"
+      Text("Tokens \(tokens)  ·  Cost \(cost)").font(.caption).foregroundStyle(.secondary)
+      HStack {
+        if source == .coding {
+          Button("Open coding turn") { app.selectJob(library.traceJob, targetSection: "Workspace") }
+        } else {
+          Button("Open check evidence") {
+            app.harnessStudio.enter(app.projectID)
+            app.harnessStudio.inspectedCheck = library.traceJob
+            app.section = "Harness Studio"
+          }
+        }
+        Button("Export trace…") { exporting = true }.disabled(traceActive || truncated)
+      }.buttonStyle(.bordered)
+    }
+  }
+
+  private func activityRow(_ item: [String: Any]) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 10) {
+      if let time = item["time"] as? Double, item["time_unreported"] as? Bool != true {
+        Text(Date(timeIntervalSince1970: time), format: .dateTime.hour().minute().second())
+          .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+      }
+      VStack(alignment: .leading, spacing: 3) {
+        Text(string(item, "title")).font(.callout.weight(.medium)).textSelection(.enabled)
+        let labels = [string(item, "kind").capitalized, string(item, "agent"), displayStatus(string(item, "status")), duration(item) ?? ""]
+        Text(labels.filter { !$0.isEmpty }.joined(separator: " · "))
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 0)
+    }.padding(8).background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+  }
+
+  private func duration(_ row: [String: Any]) -> String? {
+    guard let start = row["started_at"] as? Double, let end = row["finished_at"] as? Double, end >= start else { return nil }
+    return (end - start).formatted(.number.precision(.fractionLength(2))) + " s"
+  }
+
+  private func displayStatus(_ value: String) -> String {
+    value.replacingOccurrences(of: "_", with: " ").capitalized
+  }
+
+  private func loadList(offset: Int = 0) async {
+    let project = library.project
+    let thread = library.traceThread
+    loading = true; listError = ""
+    defer { if !Task.isCancelled, library.project == project, library.traceThread == thread { loading = false } }
+    do {
+      let reply = try await library.rpc(app.engine, "supertrace.sessions.list",
+        ["source": source.rawValue, "thread": thread, "offset": offset])
+      guard library.project == project, library.traceThread == thread, library.traceSource == source, !Task.isCancelled else { return }
+      let page = reply["items"] as? [[String: Any]] ?? []
+      rows = offset == 0 ? page : rows + page.filter { row in !rows.contains { $0.projectRowID == row.projectRowID } }
+      nextOffset = reply["next_offset"] as? Int
+      if library.traceJob.isEmpty, let first = rows.first { library.traceJob = first.projectRowID }
+    } catch {
+      if library.project == project, library.traceThread == thread, !Task.isCancelled { listError = error.localizedDescription }
+    }
+  }
+
+  private func inspect() async {
+    let project = library.project, job = library.traceJob
+    traceError = ""
+    do {
+      let reply = try await library.rpc(app.engine, "supertrace.sessions.inspect", ["run": job])
+      guard library.project == project, library.traceJob == job, library.traceSource == source, !Task.isCancelled else { return }
+      trace = reply
+    } catch {
+      if library.project == project, library.traceJob == job, !Task.isCancelled { traceError = error.localizedDescription }
+    }
+  }
+}
+
+@MainActor extension Workspace {
+  func openSessionTrace(_ job: String, source: SuperTraceSource, thread: String = "") {
+    guard connected, !projectID.isEmpty, !job.isEmpty, !openingProject, !restoringNavigation else { return }
+    factoryStudio.enter(projectID)
+    factoryStudio.traceSource = source
+    factoryStudio.traceJob = job
+    factoryStudio.traceThread = thread
+    factoryStudio.navigation.select("SuperTrace")
+    showWelcome = false
+    section = "Factory Studio"
+  }
+}

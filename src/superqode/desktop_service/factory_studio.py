@@ -89,6 +89,12 @@ def handle(service, method, params):
             allow_cloud=params.get("allow_cloud") is True,
         )
     root = service.project(params["project"])
+    if method.startswith("factory.supertrace.sessions."):
+        from . import session_supertrace
+
+        return session_supertrace.handle(
+            service, root, method.removeprefix("factory.supertrace.sessions."), params
+        )
     if method.startswith("factory.supertrace."):
         from .factory_supertrace import handle as handle_supertrace
 

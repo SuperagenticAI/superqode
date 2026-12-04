@@ -139,3 +139,17 @@ To send a trace, select a run and choose **Export trace**. Pick a destination,
 check the endpoint, choose **Preview export**, then **Queue export**. Enter the
 credential and choose **Send** from the queue. The app keeps the credential in
 memory for that send only.
+
+### Coding sessions and harness checks
+
+Choose **View trace** in a coding thread or beside a result in **Harness Studio
+→ Check evidence**. You can also choose **Coding sessions** or **Harness
+checks** in SuperTrace. The timeline uses activity retained by the app,
+including tool activity and approvals from connected ACP agents. Native
+runtimes can also report individual model calls. Token usage, cost and activity
+duration appear when the runtime records them. Use **Open coding turn** for the
+original conversation and output.
+
+Finished sessions can be saved as OTLP JSON or sent through the project
+delivery queue. Exports contain metadata from recorded activity. Prompts, tool
+arguments, output and private runtime labels stay local.

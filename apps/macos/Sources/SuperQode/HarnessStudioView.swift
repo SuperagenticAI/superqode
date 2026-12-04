@@ -11,6 +11,7 @@ import SwiftUI
   @Published var review: [String: Any] = [:]
   @Published var catalog: [[String: Any]] = []
   @Published var evidence: [[String: Any]] = []
+  @Published var inspectedCheck: String?
   @Published var busy = false
   @Published var failure = ""
   @Published var message = ""
@@ -28,7 +29,7 @@ import SwiftUI
   func enter(_ identity: String) {
     guard identity != project else { return }
     if !project.isEmpty { drafts[project] = ["text": text, "name": name, "source": source, "provider": provider, "model": model, "engine": localEngine, "file": expectedFileDigest] }
-    invalidate(); project = identity; busy = false; failure = ""; catalog = []; evidence = []
+    invalidate(); project = identity; busy = false; failure = ""; catalog = []; evidence = []; inspectedCheck = nil
     let draft = drafts[identity] ?? [:]
     text = draft["text"] ?? ""; name = draft["name"] ?? "my-harness"
     source = draft["source"] ?? "definition"; provider = draft["provider"] ?? "openai"
@@ -93,7 +94,6 @@ struct HarnessStudioView: View {
   @State private var reason = ""
   @State private var checkSheet = false
   @State private var siliconSheet = false
-  @State private var output: String?
   @State private var availableModels: [String] = []
   @State private var serverFailure = ""
   @State private var serverGeneration = 0
@@ -117,13 +117,14 @@ struct HarnessStudioView: View {
         if !visible {
           if checkSheet { checkSheet = false }
           if siliconSheet { siliconSheet = false }
-          if output != nil { output = nil }
+          library.inspectedCheck = nil
         }
       }
       .task(id: app.projectID + "\n" + String(active)) {
         guard active else { return }
         library.enter(app.projectID)
         guard !app.projectID.isEmpty else { return }
+        if library.inspectedCheck != nil { tab = "Evidence" }
         if library.text.isEmpty { await library.load(engine: app.engine) }
         await library.refresh(engine: app.engine)
       }
@@ -136,8 +137,8 @@ struct HarnessStudioView: View {
           library.message = "Silicon options applied to the draft. Validate and save a revision to keep them."
         }).environmentObject(app)
       }
-      .centeredDialog(isPresented: Binding(get: { output != nil }, set: { if !$0 { output = nil } }), title: "Harness check evidence", onDismiss: { Task { await library.refresh(engine: app.engine) } }) {
-        if let output { HarnessStudioEvidenceView(job: output).environmentObject(app) }
+      .centeredDialog(isPresented: Binding(get: { library.inspectedCheck != nil }, set: { if !$0 { library.inspectedCheck = nil } }), title: "Harness check evidence", onDismiss: { Task { await library.refresh(engine: app.engine) } }) {
+        if let job = library.inspectedCheck { HarnessStudioEvidenceView(job: job).environmentObject(app) }
       }
   }
 
@@ -275,7 +276,12 @@ struct HarnessStudioView: View {
                 Text("Definition " + String(string(row, "source_digest").prefix(12))).font(.caption.monospaced())
                 if let count = summary["attempts"] as? Int { Text("\(summary["passed"] as? Int ?? 0)/\(count) checks passed · includes failed attempts").font(.caption) }
               }
-              Spacer(); Pill(title: string(row, "status")); Button("Inspect") { output = string(row, "id") }
+              Spacer()
+              Pill(title: string(row, "status"))
+              Button("Inspect") { library.inspectedCheck = string(row, "id") }
+              Button("View trace", systemImage: "waveform.path") {
+                app.openSessionTrace(string(row, "id"), source: .checks)
+              }.accessibilityIdentifier("studio.supertrace." + string(row, "id"))
             }.padding(16).brandSurface()
           }
         }

@@ -8,6 +8,7 @@ struct SuperTraceExportSheet: View {
   @ObservedObject var library: FactoryStudioLibrary
   let run: String
   var initialDestination: SuperTraceDestination = .otlp
+  var session = false
 
   private struct Destination {
     let id: String
@@ -33,6 +34,7 @@ struct SuperTraceExportSheet: View {
   @State private var savedName = ""
 
   private var destination: Destination? { destinations.first { $0.id == selected } }
+  private var sourceMethod: String { session ? "supertrace.sessions." : "supertrace." }
   private var missingCredential: Bool {
     (selected == "langsmith" || selected == "logfire" || selected == "langfuse") &&
       (credential.isEmpty || (selected == "langfuse" && publicKey.isEmpty))
@@ -161,7 +163,7 @@ struct SuperTraceExportSheet: View {
   private func requestPreview() async {
     let selection = exportParams
     await perform {
-      let result = try await library.rpc(app.engine, "supertrace.preview", selection)
+      let result = try await library.rpc(app.engine, sourceMethod + "preview", selection)
       guard string(selection, "destination") == selected, string(selection, "endpoint") == endpoint,
         string(selection, "routing") == routing else { return }
       preview = result
@@ -172,7 +174,7 @@ struct SuperTraceExportSheet: View {
     var params = exportParams
     params["digest"] = string(preview, "id")
     await perform {
-      _ = try await library.rpc(app.engine, "supertrace.enqueue", params)
+      _ = try await library.rpc(app.engine, sourceMethod + "enqueue", params)
       preview = [:]
       try await refreshQueue()
     }
@@ -199,7 +201,7 @@ struct SuperTraceExportSheet: View {
   private func download() async {
     let identity = library.project
     await perform {
-      let result = try await library.rpc(app.engine, "supertrace.download", ["run": run])
+      let result = try await library.rpc(app.engine, sourceMethod + "download", ["run": run])
       guard identity == library.project, let payload = result["json"] as? String, !Task.isCancelled else { return }
       let panel = NSSavePanel()
       panel.allowedContentTypes = [.json]

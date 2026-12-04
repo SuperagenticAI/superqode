@@ -105,8 +105,7 @@ struct SuperTraceRolloutView: View {
           Spacer()
           if !run.isEmpty {
             Button("Open trace") {
-              library.traceRun = run; library.traceFocus = ""
-              library.navigation.select("SuperTrace")
+              library.openWorkOrderTrace(run)
             }.buttonStyle(.borderless)
           }
         }

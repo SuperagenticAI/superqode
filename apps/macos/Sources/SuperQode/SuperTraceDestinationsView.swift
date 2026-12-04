@@ -96,6 +96,8 @@ struct SuperTraceDestinationsView: View {
   @State private var exporting = false
 
   private var destination: SuperTraceDestination { library.traceDestination }
+  private var session: Bool { library.traceSource != .factory }
+  private var run: String { session ? library.traceJob : library.traceRun }
   private var preset: [String: Any] { presets.first { string($0, "id") == destination.id } ?? [:] }
 
   var body: some View {
@@ -115,7 +117,7 @@ struct SuperTraceDestinationsView: View {
     }
     .onChange(of: active) { _, shown in if !shown { exporting = false } }
     .sheet(isPresented: $exporting, onDismiss: { refresh = UUID() }) {
-      SuperTraceExportSheet(library: library, run: library.traceRun, initialDestination: destination)
+      SuperTraceExportSheet(library: library, run: run, initialDestination: destination, session: session)
         .environmentObject(app)
     }
   }
@@ -132,7 +134,7 @@ struct SuperTraceDestinationsView: View {
       if let routing = preset["routing"] as? String, !routing.isEmpty {
         LabeledContent("Destination setting", value: routing + (destination == .mlflow ? " (required)" : " (optional)"))
       }
-      if library.traceRun.isEmpty {
+      if run.isEmpty {
         Button("Choose a run") { library.navigation.select("SuperTrace") }
       } else {
         Button("Export selected run…") { exporting = true }

@@ -423,9 +423,7 @@ struct FactoryImprovementView: View {
         Menu("Successful runs") {
           ForEach(siblings, id: \.self) { run in
             Button(run) {
-              library.traceRun = run
-              library.traceFocus = ""
-              library.navigation.select("SuperTrace")
+              library.openWorkOrderTrace(run)
             }
           }
         }

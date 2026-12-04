@@ -1,0 +1,206 @@
+"""Desktop turn and check traces reuse recorded events and the Factory outbox."""
+
+import json
+
+import pytest
+
+from test_desktop_service import desktop  # noqa: F401
+from test_factory_supertrace import receiver  # noqa: F401
+
+
+PRIVATE = "PRIVATE_SESSION_CANARY"
+
+
+def job(service, project, identity, *, kind="task", status="completed", request=None, result=None):
+    service._write(
+        "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?)",
+        (
+            identity,
+            project["id"],
+            kind,
+            PRIVATE,
+            status,
+            json.dumps(request or {}),
+            json.dumps(result or {}),
+            100,
+            125,
+        ),
+    )
+
+
+def harness(service, identity, at, name, **payload):
+    service.append(
+        identity,
+        {
+            "at": at,
+            "type": "harness_event",
+            "data": {"event": name, "run_id": "native-1", "payload": payload},
+        },
+    )
+
+
+def rpc(service, project, action, **params):
+    return service.dispatch(
+        "factory.supertrace.sessions." + action, {"project": project["id"], **params}
+    )
+
+
+def test_native_trace_reads_existing_turns_and_exports_only_metadata(desktop, receiver):
+    service, project, _ = desktop
+    job(service, project, "first")
+    job(
+        service,
+        project,
+        "second",
+        status="cancelled",
+        request={"parent_id": "first", "model": PRIVATE, "harness": "workbench", "prompt": PRIVATE},
+    )
+    harness(service, "second", 101, "run_start", harness="workbench", prompt=PRIVATE)
+    harness(service, "second", 102, "model_request", request_id="one", model=PRIVATE)
+    harness(
+        service,
+        "second",
+        105,
+        "model_result",
+        request_id="one",
+        usage={"input_tokens": 9, "output_tokens": 2},
+    )
+    harness(
+        service, "second", 106, "tool_call", call_id="tool", tool_name=PRIVATE, arguments=PRIVATE
+    )
+    harness(service, "second", 109, "tool_result", call_id="tool", success=False, output=PRIVATE)
+    harness(service, "second", 110, "run_end", status="cancelled")
+    service.append(
+        "second", {"type": "output", "at": 110, "data": {"text": "PRIVATE_TERMINAL_OUTPUT"}}
+    )
+
+    rows = rpc(service, project, "list", source="coding", thread="first")["items"]
+    assert {row["id"] for row in rows} == {"first", "second"}
+    local = rpc(service, project, "inspect", run="second")
+    assert local["run"]["model"] == PRIVATE
+    assert local["usage"] == {"tokens_in": 9, "tokens_out": 2, "total_tokens": 11}
+    assert [(row["kind"], row["started_at"], row["finished_at"]) for row in local["activity"]] == [
+        ("harness", 101, 110),
+        ("model", 102, 105),
+        ("tool", 106, 109),
+    ]
+    assert "PRIVATE_TERMINAL_OUTPUT" not in json.dumps(local)
+    payload = rpc(service, project, "download", run="second")["json"]
+    assert PRIVATE not in payload and "PRIVATE_TERMINAL_OUTPUT" not in payload
+    spans = json.loads(payload)["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    assert [span["name"] for span in spans] == ["invoke_agent superqode", "chat", "execute_tool"]
+    assert spans[0]["status"]["code"] == 2
+    assert all(span["parentSpanId"] == spans[0]["spanId"] for span in spans[1:])
+
+    endpoint, handler = receiver
+    options = {"run": "second", "destination": "otlp", "endpoint": endpoint}
+    preview = rpc(service, project, "preview", **options)
+    with pytest.raises(ValueError, match="Preview"):
+        rpc(service, project, "enqueue", **options, digest="stale")
+    queued = rpc(service, project, "enqueue", **options, digest=preview["id"])
+    handler.responses.append((200, {}))
+    sent = service.dispatch(
+        "factory.supertrace.send", {"project": project["id"], "delivery": queued["id"]}
+    )
+    assert sent["state"] == "delivered"
+    assert PRIVATE.encode() not in handler.calls[0][2]
+
+
+def test_acp_v2_keeps_child_tools_separate_without_double_counting_callbacks(desktop):
+    service, project, _ = desktop
+    job(service, project, "acp", status="running", request={"harness": "acp:codex"})
+    harness(service, "acp", 101, "acp_session", session_id="root", negotiated_protocol_version=2)
+    harness(
+        service,
+        "acp",
+        102,
+        "acp_update",
+        sessionId="root",
+        update={"sessionUpdate": "subagent_update", "sessionId": "child"},
+    )
+    harness(service, "acp", 103, "tool_call", toolCallId="t", title="read", status="in_progress")
+    for at, session, state in (
+        (103, "root", "in_progress"),
+        (104, "child", "completed"),
+        (108, "root", "completed"),
+    ):
+        harness(
+            service,
+            "acp",
+            at,
+            "acp_update",
+            sessionId=session,
+            update={
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "t",
+                "kind": "read",
+                "status": state,
+                "rawOutput": PRIVATE,
+            },
+        )
+    view = rpc(service, project, "inspect", run="acp")
+    assert view["active"] and view["run"]["protocol_version"] == 2
+    assert view["usage"] == {}
+    items = [item for item in view["activity"] if item["kind"] == "tool"]
+    assert len(items) == 2
+    assert items[0]["started_at"] == 103 and items[0]["finished_at"] == 108
+    assert items[1]["agent"] == "Child agent 1" and "started_at" not in items[1]
+    assert PRIVATE not in json.dumps(view["activity"])
+    with pytest.raises(ValueError, match="finishes recording"):
+        rpc(service, project, "download", run="acp")
+
+
+def test_acp_v1_and_harness_checks_do_not_invent_activity_or_affect_factory_state(
+    desktop, tmp_path
+):
+    service, project, _ = desktop
+    job(service, project, "acp", result={"protocol": "ACP", "protocol_version": 1})
+    harness(service, "acp", 101, "acp_session", session_id="root", negotiated_protocol_version=1)
+    harness(service, "acp", 102, "tool_call", toolCallId="tool", title="read", status="pending")
+    harness(service, "acp", 104, "tool_update", toolCallId="tool", status="completed")
+    harness(service, "acp", 105, "usage", inputTokens=7, outputTokens=5)
+    acp = rpc(service, project, "inspect", run="acp")
+    assert len(acp["activity"]) == 1 and acp["usage"]["total_tokens"] == 12
+
+    job(
+        service,
+        project,
+        "check",
+        kind="studio",
+        request={"studio_plan": {"source_digest": "sha256:123"}},
+        result={
+            "summary": {"attempts": 1, "passed": 0, "failed": 1, "tokens_in": 10, "tokens_out": 1}
+        },
+    )
+    service.append("check", {"type": "stage", "at": 101, "data": {"message": PRIVATE}})
+    service.append(
+        "check",
+        {
+            "type": "attempt",
+            "at": 104,
+            "data": {
+                "index": 1,
+                "status": "failed",
+                "error": PRIVATE,
+                "trace": [
+                    {"event": "tool_result", "data": {"tool_name": "read", "output": PRIVATE}}
+                ],
+            },
+        },
+    )
+    check = rpc(service, project, "inspect", run="check")
+    assert check["run"]["revision"] == "sha256:123" and check["run"]["status"] == "failed"
+    assert check["usage"]["total_tokens"] == 11
+    assert check["activity"][0]["started_at"] == 101 and check["activity"][1]["time_unreported"]
+    assert PRIVATE not in json.dumps(check["activity"])
+    assert [row["id"] for row in rpc(service, project, "list", source="checks")["items"]] == [
+        "check"
+    ]
+
+    other = tmp_path / "other"
+    other.mkdir()
+    other_project = service.open_project(str(other))
+    assert rpc(service, other_project, "list", source="coding")["items"] == []
+    with pytest.raises(ValueError, match="this project"):
+        rpc(service, other_project, "download", run="check")
+    assert service.dispatch("factory.supertrace.runs", {"project": project["id"]})["items"] == []

@@ -175,6 +175,28 @@ final class WorkspaceCommandTests: XCTestCase {
     XCTAssertEqual(app.factoryStudio.navigation.group.id, "observe")
   }
 
+  @MainActor func testCodingAndWorkOrderTraceLinksSelectTheirOwnSource() {
+    let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil))
+    app.connected = true
+    app.project = ["id": "project"]
+    app.openSessionTrace("turn", source: .coding, thread: "thread")
+    XCTAssertEqual(app.section, "Factory Studio")
+    XCTAssertEqual(app.factoryStudio.traceSource, .coding)
+    XCTAssertEqual(app.factoryStudio.traceJob, "turn")
+    XCTAssertEqual(app.factoryStudio.traceThread, "thread")
+
+    app.factoryStudio.openWorkOrderTrace("work", stage: "verify", receipt: "receipt")
+    XCTAssertEqual(app.factoryStudio.traceSource, .factory)
+    XCTAssertEqual(app.factoryStudio.traceRun, "work")
+    XCTAssertEqual(app.factoryStudio.traceFocus, "verify")
+    XCTAssertEqual(app.factoryStudio.traceReceipt, "receipt")
+
+    app.openSessionTrace("check", source: .checks)
+    XCTAssertEqual(app.factoryStudio.traceSource, .checks)
+    XCTAssertEqual(app.factoryStudio.traceJob, "check")
+    XCTAssertTrue(app.factoryStudio.traceThread.isEmpty)
+  }
+
   @MainActor func testProjectLoadingBlocksOverlappingNavigation() {
     let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil))
     app.connected = true

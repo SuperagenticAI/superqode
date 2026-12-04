@@ -267,9 +267,13 @@ def project(root, reference):
             _attribute("gen_ai.conversation.id", order_key),
             _attribute("session.id", order_key),
         ]
+    return _envelope(spans, "superqode-factory")
+
+
+def _envelope(spans, service_name):
     resource = {
         "attributes": [
-            _attribute("service.name", "superqode-factory"),
+            _attribute("service.name", service_name),
             _attribute("service.version", __version__),
         ]
     }

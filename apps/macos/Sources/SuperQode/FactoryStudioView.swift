@@ -153,7 +153,7 @@ struct FactoryStudioView: View {
             .modifier(FactoryPaneVisibility(active: active && tab == "Sources"))
         }
         if library.navigation.mounted.contains("SuperTrace") {
-          FactorySuperTraceView(library: library, active: active && tab == "SuperTrace")
+          FactoryObserveView(library: library, active: active && tab == "SuperTrace")
             .id(library.project)
             .modifier(FactoryPaneVisibility(active: active && tab == "SuperTrace"))
         }

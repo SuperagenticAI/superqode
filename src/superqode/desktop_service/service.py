@@ -128,6 +128,7 @@ class DesktopService:
             CREATE INDEX IF NOT EXISTS jobs_project_kind ON jobs(project,kind,updated);
             CREATE TABLE IF NOT EXISTS events(
               seq INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT, payload TEXT);
+            CREATE INDEX IF NOT EXISTS events_job_sequence ON events(job,seq);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE IF NOT EXISTS remote_routes(id TEXT PRIMARY KEY, project TEXT, route TEXT);
             CREATE TABLE IF NOT EXISTS custom_acp_agents(id TEXT PRIMARY KEY, project TEXT, definition TEXT);

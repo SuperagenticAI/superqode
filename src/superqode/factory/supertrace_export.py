@@ -82,14 +82,14 @@ def _header(value):
     return value.strip()
 
 
-def _prepare(root, reference, destination, endpoint, routing):
+def _prepare(root, reference, destination, endpoint, routing, *, projector=project):
     if destination not in PRESETS:
         raise ValueError("Choose a supported trace destination")
     endpoint = _endpoint(endpoint or PRESETS[destination][1])
     routing = _header(routing)
     if destination == "mlflow" and not routing:
         raise ValueError("MLflow requires the destination experiment ID")
-    payload = project(root, reference)
+    payload = projector(root, reference)
     resource = payload["resourceSpans"][0]
     from .supertrace_otlp import _attribute
 
@@ -135,14 +135,14 @@ def _prepare(root, reference, destination, endpoint, routing):
     }, body
 
 
-def download(root, reference):
+def download(root, reference, *, projector=project):
     """Produce a bounded portable trace without opening a network connection."""
-    _, body = _prepare(root, reference, "otlp", "", "")
+    _, body = _prepare(root, reference, "otlp", "", "", projector=projector)
     return {"json": body.decode("utf-8") + "\n"}
 
 
-def preview(root, reference, *, destination, endpoint="", routing=""):
-    metadata, _ = _prepare(root, reference, destination, endpoint, routing)
+def preview(root, reference, *, destination, endpoint="", routing="", projector=project):
+    metadata, _ = _prepare(root, reference, destination, endpoint, routing, projector=projector)
     return metadata
 
 
@@ -162,8 +162,10 @@ def _connect(root):
     return conn
 
 
-def enqueue(root, reference, *, destination, endpoint="", routing="", approved_digest):
-    metadata, body = _prepare(root, reference, destination, endpoint, routing)
+def enqueue(
+    root, reference, *, destination, endpoint="", routing="", approved_digest, projector=project
+):
+    metadata, body = _prepare(root, reference, destination, endpoint, routing, projector=projector)
     if not approved_digest or metadata["id"] != approved_digest:
         raise ValueError("Preview and approve the current trace payload before queuing")
     with closing(_connect(root)) as conn, conn:

@@ -31,6 +31,10 @@ import Combine
   @Published var traceFocus = ""
   @Published var traceReceipt = ""
   @Published var traceDestination: SuperTraceDestination = .otlp
+  @Published var traceSource: SuperTraceSource = .factory
+  @Published var traceJob = ""
+  @Published var traceThread = ""
+
   @Published var traceLearningCase: [String: Any] = [:]
   @Published var inbox: [String: Any] = [:]
   @Published var inboxLoading = false
@@ -272,6 +276,7 @@ import Combine
       if !run.isEmpty { run = "" }
       traceRun = ""; traceFocus = ""; traceReceipt = ""; traceLearningCase = [:]
       traceDestination = .otlp
+      traceSource = .factory; traceJob = ""; traceThread = ""
       if !improvementPlans.isEmpty { improvementPlans = [] }
       if !improvementPlan.isEmpty { improvementPlan = [:] }
       if !improvementPreview.isEmpty { improvementPreview = [:] }
@@ -295,6 +300,19 @@ import Combine
     if hadProject || !nextText.isEmpty { acceptance.sourceChanged(text) }
     trialRequest = UUID().uuidString; version += 1
   }
+  func openWorkOrderTrace(_ run: String, stage: String = "", receipt: String = "") {
+    traceSource = .factory
+    traceFocus = stage
+    traceReceipt = receipt
+    traceRun = run
+    navigation.select("SuperTrace")
+  }
+
+  func selectTraceSource(_ source: SuperTraceSource) {
+    guard source != traceSource else { return }
+    traceJob = ""; traceThread = ""; traceSource = source
+  }
+
   func rpc(_ engine: Engine, _ method: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {
     var params = params; params["project"] = project
     return try await engine.call("factory." + method, params) as? [String: Any] ?? [:]

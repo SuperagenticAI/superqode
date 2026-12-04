@@ -733,6 +733,11 @@ struct CodingView: View {
             HandoffMenu(store: app.handoffTargets, identifier: "workbench.sendTo")
           }
         }
+        if string(app.detail, "kind") == "task" {
+          Button("View trace", systemImage: "waveform.path") {
+            app.openSessionTrace(app.selectedJob, source: .coding, thread: app.selectedConversationID)
+          }.accessibilityIdentifier("toolbar.supertrace")
+        }
       }
       Spacer(minLength: 0)
       Button(app.inspectorVisible ? "Hide changes" : "Changes", systemImage: app.inspectorVisible ? "bubble.left" : "sidebar.right") {
