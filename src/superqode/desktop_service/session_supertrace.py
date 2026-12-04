@@ -20,7 +20,16 @@ from .run_stats import TERMINAL_STATUSES, UsageCollector, normalize_usage, timin
 
 KINDS = {"coding": "task", "checks": "studio"}
 MAX_EVENTS = 2_000
-EVENT_NAMES = tuple(EVENTS) + ("tool_update", "acp_session", "acp_update", "usage", "usage_update")
+EVENT_ALIASES = {"tool_start": "tool_call"}
+EVENT_NAMES = (
+    *EVENTS,
+    *EVENT_ALIASES,
+    "tool_update",
+    "acp_session",
+    "acp_update",
+    "usage",
+    "usage_update",
+)
 ACP_STATES = {"pending", "in_progress", "completed", "failed", "cancelled"}
 ACCESS_KEY = "supertrace-session-view:"
 
@@ -174,6 +183,7 @@ def _details(service, project, job):
         if kind != "harness_event" or not isinstance(data.get("payload"), dict):
             continue
         name, payload = data.get("event"), data["payload"]
+        name = EVENT_ALIASES.get(name, name)
         if name == "acp_session":
             is_acp = True
             version = payload.get(

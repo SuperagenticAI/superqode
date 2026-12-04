@@ -14,8 +14,8 @@ TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "interrupted"
 
 _IN = ("tokens_in", "input_tokens", "prompt_tokens", "inputTokens", "promptTokens")
 # Cumulative usage events: ACP usage_update / prompt usage (the ACP worker
-# forwards the client's merged running totals) and run end summaries.
-_CUMULATIVE = {"usage", "usage_update", "run_end", "run.completed"}
+# forwards the client's merged running totals) and run or turn summaries.
+_CUMULATIVE = {"usage", "usage_update", "run_end", "run.completed", "turn_complete"}
 # One model call each; these add up.
 _PER_CALL = {"model_result", "model.completed"}
 _OUT = (

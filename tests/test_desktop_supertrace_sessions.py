@@ -139,6 +139,28 @@ def test_native_trace_reads_existing_turns_and_exports_only_metadata(desktop, re
     assert PRIVATE.encode() not in handler.calls[0][2]
 
 
+def test_vendor_session_uses_existing_tool_start_and_usage_events(desktop):
+    service, project, _ = desktop
+    set_access(service, project)
+    job(service, project, "vendor", request={"_desktop_connection": {"runtime": "muse"}})
+    harness(service, "vendor", 102, "tool_start", tool_name="read_file", tool_call_id="tool")
+    harness(
+        service, "vendor", 110, "tool_result", tool_call_id="tool", success=True, output=PRIVATE
+    )
+    harness(service, "vendor", 112, "model_result", usage={"input_tokens": 5, "output_tokens": 2})
+    harness(service, "vendor", 113, "turn_complete", usage={"input_tokens": 8, "output_tokens": 2})
+
+    view = rpc(service, project, "inspect", run="vendor")
+    assert view["usage"]["total_tokens"] == 10
+    assert [
+        (item["title"], item["started_at"], item["finished_at"]) for item in view["activity"]
+    ] == [("read_file", 102, 110)]
+    data = rpc(service, project, "download", run="vendor")["json"]
+    assert PRIVATE not in data and "read_file" not in data
+    spans = json.loads(data)["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    assert [span["name"] for span in spans] == ["invoke_agent superqode", "execute_tool"]
+
+
 def test_acp_v2_keeps_child_tools_separate_without_double_counting_callbacks(desktop):
     service, project, _ = desktop
     set_access(service, project)
