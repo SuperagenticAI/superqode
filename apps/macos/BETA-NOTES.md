@@ -1,6 +1,14 @@
 # SuperQode for macOS public beta
 
-## 0.8.6 (build 83, unreleased)
+## 0.8.7 (build 84)
+
+This build bundles Python engine 2.37.5 with the updated SuperTrace desktop features.
+
+- Open **Factory Studio → Observe → SuperTrace** to find WorkOrder traces, opt-in coding session traces, and export destinations.
+- Preview OTLP JSON and approve the import to save trace timing, span relationships, statuses, and token counts to the project. Imported prompts and tool content are excluded.
+- Create a reviewed regression case from a failed coding session or imported trace, then link it to an experiment that checks the baseline and candidate behavior.
+
+## 0.8.6 (build 83)
 
 This build is configured to bundle Python engine 2.37.5.
 
