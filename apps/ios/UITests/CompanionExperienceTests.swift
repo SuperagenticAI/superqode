@@ -88,19 +88,21 @@ final class CompanionExperienceTests: XCTestCase {
     app.launchArguments = ["--design-preview", "approval", "-companionAppearance", "dark"]
     app.launch()
     let details = app.buttons["approval.action-details"]
-    XCTAssertTrue(reveal(details, in: app), "The approval disclosure should appear in the preview")
-    for _ in 0..<4 {
-      if details.isHittable { break }
-      app.swipeUp()
+    guard details.waitForExistence(timeout: 10) else {
+      XCTFail("The approval disclosure should appear in the preview")
+      return
     }
+    if !details.isHittable { app.buttons["Jump to approval"].tap() }
     XCTAssertTrue(details.isHittable, "The approval disclosure should be reachable")
-    let raw = element(app, "approval.action-details.payload")
+    let raw = app.staticTexts["approval.action-details.payload"]
+    XCTAssertEqual(details.value as? String, "Collapsed")
     XCTAssertFalse(raw.exists)
     details.tap()
-    XCTAssertTrue(reveal(raw, in: app), "Expanding the disclosure should reveal the payload")
+    XCTAssertEqual(details.value as? String, "Expanded")
+    XCTAssertTrue(raw.waitForExistence(timeout: 5), "Expanding the disclosure should reveal the payload")
     XCTAssertTrue(shown(raw).contains("\"arguments\""))
     let approve = app.buttons["Approve once"]
-    XCTAssertTrue(reveal(approve, in: app))
+    XCTAssertTrue(approve.exists)
     XCTAssertFalse(approve.isEnabled)
   }
 
