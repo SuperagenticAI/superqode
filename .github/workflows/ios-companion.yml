@@ -5,7 +5,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   compile:
@@ -21,46 +20,60 @@ jobs:
         if: failure()
         run: |
           if [ -f "$RUNNER_TEMP/companion-compile.log" ]; then
-            rg -i 'error:' "$RUNNER_TEMP/companion-compile.log" | tail -8 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -Ei 'error:' "$RUNNER_TEMP/companion-compile.log" | tail -8 | while IFS= read -r line; do echo "::error::$line"; done
           fi
 
-  simulator-results:
+  simulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [contracts, approval, workspace]
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
-      - name: Download feature test results
-        uses: actions/download-artifact@v4
-        with:
-          name: ios-companion-test-results
-          github-token: ${{ github.token }}
-          run-id: '47449497010'
-          path: evidence/feature
-      - name: Download baseline test results
-        uses: actions/download-artifact@v4
-        with:
-          name: ios-companion-test-results
-          github-token: ${{ github.token }}
-          run-id: '46128915400'
-          path: evidence/baseline
-      - name: Compare simulator outcomes
+      - uses: actions/checkout@v4
+      - name: Run companion tests
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
           set -euo pipefail
-          for label in feature baseline; do
-            bundle=$(find "evidence/$label" -type d -name '*.xcresult' -print -quit)
-            xcrun xcresulttool get test-results summary --path "$bundle" > "$label.json"
-          done
-          python3 - <<'PY'
-          import json
+          device_id=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; data=json.load(sys.stdin); print(next(device["udid"] for runtime,devices in data["devices"].items() if "iOS" in runtime for device in devices if device["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device_id"
+          xcrun simctl bootstatus "$device_id" -b
+          tests=()
+          case "$SUITE" in
+            contracts)
+              tests=(-only-testing:SuperQodeCompanionTests)
+              ;;
+            approval)
+              tests=(-only-testing:SuperQodeCompanionUITests/CompanionExperienceTests/testApprovalDetailsStayCollapsedUntilRequested
+                     -only-testing:SuperQodeCompanionUITests/CompanionExperienceTests/testFailedRunExplainsTheRepairWithoutExpandingActivity
+                     -only-testing:SuperQodeCompanionUITests/CompanionExperienceTests/testEvaluationComparisonShowsReportedZeroAndUnknownCost)
+              ;;
+            workspace)
+              tests=(-only-testing:SuperQodeCompanionUITests/CompanionExperienceTests/testFileEditingIsInspectableButCannotSaveSampleData
+                     -only-testing:SuperQodeCompanionUITests/CompanionExperienceTests/testHomePromotesDeveloperWorkflowsAndListsOnlyPhoneFeatures
+                     -only-testing:SuperQodeCompanionUITests/CompanionExperienceTests/testNewConversationStartsBlankAndCannotSubmitSampleData)
+              ;;
+          esac
+          xcodebuild test -project apps/ios/SuperQodeCompanion.xcodeproj -scheme SuperQodeCompanion -destination "platform=iOS Simulator,id=$device_id" -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 180 -derivedDataPath "$RUNNER_TEMP/companion-tests" -resultBundlePath "$RUNNER_TEMP/companion.xcresult" CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES ONLY_ACTIVE_ARCH=YES "${tests[@]}" | tee "$RUNNER_TEMP/xcode-output.log"
+      - name: Report test outcomes
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/companion.xcresult" ]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/companion.xcresult" > "$RUNNER_TEMP/companion-summary.json"
+            python3 - <<'PY'
+          import json, os
           from pathlib import Path
-          failures = {}
-          for label in ("feature", "baseline"):
-              doc = json.loads(Path(label + ".json").read_text())
-              items = doc.get("testFailures", [])
-              failures[label] = sorted({x.get("testIdentifierString", x.get("testIdentifier", "")) for x in items})
-              print(f"::notice title={label} XCTest totals::{doc.get('passedTests')} passed, {doc.get('failedTests')} failed, {doc.get('skippedTests')} skipped")
-              for item in items:
-                  name = item.get("testIdentifierString", item.get("testIdentifier", "Unknown test"))
-                  failure = " ".join(str(item.get("failureText", "")).split())[:260].replace("%", "%25")
-                  print(f"::notice title={label} XCTest failure::{name} {failure}")
-          print(f"::notice title=Simulator failure comparison::Same failing tests: {failures['feature'] == failures['baseline']}")
+          summary = json.loads((Path(os.environ["RUNNER_TEMP"]) / "companion-summary.json").read_text())
+          print(f"::notice title=Companion test totals::{summary.get('passedTests')} passed, {summary.get('failedTests')} failed")
+          for item in summary.get("testFailures", []):
+              message = " ".join(str(item.get("failureText", "")).split())
+              name = item.get("testIdentifierString", item.get("testIdentifier", "Unknown"))
+              location = str(item.get("sourceLocation", item.get("sourceURL", "")))
+              print(f"::error title=Companion test failure::{name} {message} {location}")
           PY
+          fi
+          if [ -f "$RUNNER_TEMP/xcode-output.log" ]; then
+            grep -Ei 'error:' "$RUNNER_TEMP/xcode-output.log" | tail -10 | while IFS= read -r line; do echo "::notice::$line"; done
+          fi
