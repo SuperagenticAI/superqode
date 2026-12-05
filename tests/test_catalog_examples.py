@@ -230,6 +230,71 @@ def test_refresh_keeps_saved_catalog_when_offline(monkeypatch):
     assert catalog_examples("anthropic")[0][0] == "claude-fable-5-2"
 
 
+def test_connection_catalog_adds_models_the_provider_api_has_before_models_dev(monkeypatch):
+    from superqode.desktop_service import connections
+
+    def live(provider_id, base_url, api_key, timeout=8.0):
+        assert provider_id == "doubleword"
+        assert base_url == "https://api.doubleword.ai/v1"
+        assert api_key == "dw-key"
+        assert timeout == 8.0
+        return [
+            "Amazon-FMR/Ergo",
+            "Qwen/Qwen3-Embedding-8B",
+            "moonshotai/Kimi-K3.1-Pro",
+        ]
+
+    monkeypatch.setattr(
+        connections,
+        "catalog_examples",
+        lambda _provider: [("moonshotai/Kimi-K3.1-Pro", "Kimi K3.1 Pro")],
+    )
+    monkeypatch.setattr(connections, "cached_openai_model_ids", live)
+    listed = connections.connection_catalog("doubleword", "dw-key")
+    assert listed == {
+        "example_models": ["Amazon-FMR/Ergo", "moonshotai/Kimi-K3.1-Pro"],
+        "example_model_labels": ["Amazon-FMR/Ergo", "Kimi K3.1 Pro"],
+    }
+
+
+def test_connection_catalog_skips_the_provider_api_without_a_key(monkeypatch):
+    from superqode.desktop_service import connections
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("the provider API is only called when a key is available")
+
+    monkeypatch.setattr(connections, "cached_openai_model_ids", fail)
+    monkeypatch.setattr(connections, "provider_api_key", lambda _definition: None)
+    monkeypatch.setattr(connections, "catalog_examples", lambda _provider: [("kept", "Kept")])
+    assert connections.connection_catalog("doubleword")["example_models"] == ["kept"]
+
+
+def test_catalog_models_uses_a_typed_key_ahead_of_the_saved_one(tmp_path, monkeypatch):
+    from superqode.desktop_service import connections
+    from superqode.desktop_service.service import DesktopService
+
+    seen = {}
+
+    def fake(provider, api_key=None):
+        seen["provider"] = provider
+        seen["key"] = api_key
+        return {"example_models": ["Amazon-FMR/Ergo"], "example_model_labels": ["Amazon-FMR/Ergo"]}
+
+    monkeypatch.setattr(connections, "connection_catalog", fake)
+    service = DesktopService(tmp_path / "state")
+    try:
+        service.credentials["doubleword"] = "saved-key"
+        typed = service.dispatch(
+            "providers.catalog.models", {"provider": "doubleword", "key": " typed-key "}
+        )
+        assert typed["example_models"] == ["Amazon-FMR/Ergo"]
+        assert seen == {"provider": "doubleword", "key": "typed-key"}
+        service.dispatch("providers.catalog.models", {"provider": "doubleword"})
+        assert seen["key"] == "saved-key"
+    finally:
+        service.close()
+
+
 def test_desktop_discovery_lists_terminal_hosts_and_loads_models_on_demand(tmp_path, monkeypatch):
     from superqode.desktop_service import connections
     from superqode.desktop_service.service import DesktopService

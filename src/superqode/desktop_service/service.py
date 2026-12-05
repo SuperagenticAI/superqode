@@ -1488,15 +1488,23 @@ class DesktopService:
                 ),
             }
         if method == "providers.catalog.refresh":
+            from superqode.providers.live_models import clear_provider_catalog_cache
             from superqode.providers.models import refresh_model_catalog
 
             # Stay off the service lock so a models.dev download does not stall
             # jobs, transcripts, or the rest of the provider list.
+            clear_provider_catalog_cache()
             return refresh_model_catalog(force=bool(params.get("force")))
         if method == "providers.catalog.models":
             from .connections import connection_catalog
 
-            return connection_catalog(str(params.get("provider") or ""))
+            provider = str(params.get("provider") or "")
+            supplied = params.get("key")
+            key = supplied.strip() if isinstance(supplied, str) else ""
+            if not key:
+                with self.lock:
+                    key = str(self.credentials.get(provider) or "")
+            return connection_catalog(provider, key or None)
         if method in {
             "providers.list",
             "providers.credentials.set",

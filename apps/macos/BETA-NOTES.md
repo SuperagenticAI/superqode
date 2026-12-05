@@ -1,5 +1,11 @@
 # SuperQode for macOS public beta
 
+## 0.8.9 (build 86)
+
+This build bundles Python engine 2.37.7.
+
+- Open **Connect** and choose a provider. The model list comes from models.dev. After you enter or restore an API key, SuperQode also reads that provider's own model list. Amazon Ergo appears on Doubleword as `Amazon-FMR/Ergo` when the key can list it, and on Amazon, OpenRouter, and Hugging Face from the models.dev catalog. You do not type the id by hand.
+
 ## 0.8.8 (build 85)
 
 This build bundles Python engine 2.37.6.

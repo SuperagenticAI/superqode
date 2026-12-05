@@ -16,8 +16,10 @@ Resolution for :func:`discover_provider_models`:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
+import time
 from dataclasses import dataclass
 from typing import List, Optional
 
@@ -34,6 +36,11 @@ from .model_studio import (
 from .models import ModelCapability, ModelInfo, get_model_info
 
 logger = logging.getLogger(__name__)
+
+# A provider's own /models list is cached per key so opening Connect again does
+# not repeat the request. The key itself is not stored.
+_PROVIDER_CATALOG_TTL_SECONDS = 600
+_provider_catalog_cache: dict[tuple[str, str, str], tuple[float, list[str]]] = {}
 
 
 @dataclass
@@ -78,6 +85,35 @@ def _parse_models_payload(payload: object) -> List[str]:
     if isinstance(payload, list):
         return [str(m.get("id")) for m in payload if isinstance(m, dict) and m.get("id")]
     return []
+
+
+def clear_provider_catalog_cache() -> None:
+    """Drop cached provider /models responses. A models.dev refresh uses this."""
+    _provider_catalog_cache.clear()
+
+
+def cached_openai_model_ids(
+    provider_id: str,
+    base_url: str,
+    api_key: str,
+    *,
+    timeout: float = 8.0,
+) -> list[str]:
+    """Return model ids from a provider's OpenAI-compatible /models endpoint.
+
+    The same provider and key reuse a cached response for ten minutes. A
+    different key fetches again. An empty response is cached too, so a rejected
+    key is not retried on every picker open.
+    """
+    token = hashlib.sha256(api_key.encode()).hexdigest()[:16]
+    cache_key = (provider_id, base_url, token)
+    now = time.monotonic()
+    cached = _provider_catalog_cache.get(cache_key)
+    if cached is not None and now - cached[0] < _PROVIDER_CATALOG_TTL_SECONDS:
+        return list(cached[1])
+    ids = asyncio.run(discover_openai_compatible_models(base_url, api_key, timeout))
+    _provider_catalog_cache[cache_key] = (now, list(ids))
+    return list(ids)
 
 
 async def discover_openai_compatible_models(
@@ -356,6 +392,8 @@ async def discover_provider_models(
 
 __all__ = [
     "LiveDiscoveryResult",
+    "cached_openai_model_ids",
+    "clear_provider_catalog_cache",
     "discover_openai_compatible_models",
     "discover_provider_models",
 ]

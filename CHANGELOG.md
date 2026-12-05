@@ -5,6 +5,12 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.37.7] - 2026-12-05
+
+### Added
+
+- **Connect model lists follow the provider API.** The macOS model picker still starts from models.dev. When an API key is saved or typed, it also reads that provider's own `/v1/models` list and shows chat models the public catalog has not caught up with. Amazon Ergo on Doubleword appears as `Amazon-FMR/Ergo` once the Doubleword key can list it. Amazon, OpenRouter, and Hugging Face already list Ergo from models.dev. Embedding and other non-chat ids are left out, and a failed host list leaves the saved catalog in place.
+
 ## [2.37.6] - 2026-12-05
 
 ### Added

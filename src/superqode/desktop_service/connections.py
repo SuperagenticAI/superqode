@@ -16,7 +16,8 @@ from superqode.providers.model_studio import (
     validate_token_plan_route,
     validate_workspace_endpoint,
 )
-from superqode.providers.models import catalog_examples
+from superqode.providers.live_models import cached_openai_model_ids
+from superqode.providers.models import NON_CHAT_MODEL_MARKERS, catalog_examples
 from superqode.providers.registry import PROVIDERS, ProviderTier
 
 # These definitions use multiple, unrelated fields rather than one API key.
@@ -183,12 +184,56 @@ def list_connections(
     return result
 
 
-def connection_catalog(provider_id: str) -> dict:
+def _selectable_model_id(model_id: str) -> bool:
+    text = model_id.strip().lower()
+    return bool(text) and not any(marker in text for marker in NON_CHAT_MODEL_MARKERS)
+
+
+def _provider_api_model_ids(provider_id: str, api_key: str | None) -> list[str]:
+    """Model ids from the provider's own /models endpoint.
+
+    models.dev remains the list when no key is available. Listing providers
+    does not call this. A saved or typed key refreshes models the public
+    catalog has not picked up yet, such as a host that added Amazon Ergo
+    before models.dev did.
+    """
+    definition = resolve_provider_def(provider_id)
+    if (
+        definition is None
+        or not definition.default_base_url
+        or definition.tier == ProviderTier.LOCAL
+        or provider_id in STUDIO_PROVIDERS
+        or provider_id == TOKEN_PLAN_PROVIDER
+    ):
+        return []
+    key = (api_key or "").strip() or (provider_api_key(definition) or "")
+    if not key:
+        return []
+    return cached_openai_model_ids(provider_id, definition.default_base_url, key)
+
+
+def connection_catalog(provider_id: str, api_key: str | None = None) -> dict:
+    """models.dev (or the curated fallback), plus the provider API when keyed.
+
+    Models that exist only on the provider API are listed first. The saved
+    catalog order is otherwise unchanged, and a failed or empty API response
+    leaves that catalog in place.
+    """
     examples = catalog_examples(provider_id)
-    return {
-        "example_models": [model_id for model_id, _label in examples],
-        "example_model_labels": [label for _model_id, label in examples],
-    }
+    ids = [model_id for model_id, _label in examples]
+    labels = [label for _model_id, label in examples]
+    seen = set(ids)
+    fresh = sorted(
+        {
+            model_id
+            for model_id in _provider_api_model_ids(provider_id, api_key)
+            if model_id not in seen and _selectable_model_id(model_id)
+        }
+    )
+    if fresh:
+        ids = fresh + ids
+        labels = fresh + labels
+    return {"example_models": ids, "example_model_labels": labels}
 
 
 def inspect_route(credentials: dict[str, str], params: dict):

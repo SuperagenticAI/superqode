@@ -439,7 +439,15 @@ struct ProviderConnectionView: View {
         .disabled(!canConnect)
       }.padding(.horizontal, 24).padding(.vertical, 12)
     }
-    .task(id: "\(route):\(app.modelCatalogRevision)") { await loadCatalog(for: route) }
+    .task(id: "\(route):\(app.modelCatalogRevision):\(suppliedKey)") {
+      // Wait out keystrokes, then ask the provider API with the key in hand.
+      // An empty field still loads models.dev and any key already saved.
+      if !suppliedKey.isEmpty {
+        try? await Task.sleep(for: .milliseconds(700))
+        guard !Task.isCancelled else { return }
+      }
+      await loadCatalog(for: route, key: suppliedKey)
+    }
   }
 
   private var modelPicker: some View {
@@ -719,10 +727,12 @@ struct ProviderConnectionView: View {
     resetWorkspaceModels()
   }
 
-  private func loadCatalog(for id: String) async {
+  private func loadCatalog(for id: String, key: String) async {
     guard !id.isEmpty else { return }
     do {
-      let payload = try await app.engine.call("providers.catalog.models", ["provider": id]) as? [String: Any] ?? [:]
+      var params: [String: Any] = ["provider": id]
+      if !key.isEmpty { params["key"] = key }
+      let payload = try await app.engine.call("providers.catalog.models", params) as? [String: Any] ?? [:]
       guard !Task.isCancelled, route == id else { return }
       let ids = payload["example_models"] as? [String] ?? []
       let names = payload["example_model_labels"] as? [String] ?? []
