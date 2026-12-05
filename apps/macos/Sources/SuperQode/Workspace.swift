@@ -991,8 +991,11 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       packs = try await engine.call("evals.packs") as? [[String: Any]] ?? []
       let args = ProcessInfo.processInfo.arguments
       try await openStartupProject(arguments: args)
-      // Welcome must not inventory model caches or probe a remembered account.
-      // Local AI / connection setup performs discovery on explicit navigation.
+      // Welcome must not inventory local model caches or probe a remembered account.
+      // Local AI / connection setup performs that discovery on explicit navigation.
+      // Hosted model lists other than Doubleword start in the background.
+      // Doubleword waits until the person opens it.
+      prepareModelCatalog()
       await refreshJobs()
       await refreshRemoteAccessState()
       poller = Task { [weak self] in

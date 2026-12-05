@@ -1,5 +1,11 @@
 # SuperQode for macOS public beta
 
+## 0.8.10 (build 87)
+
+This build bundles Python engine 2.37.8.
+
+- Open **Doubleword** in Connect. SuperQode shows the same warmup animation used for a local model, with “Painting the latest Doubleword models,” and waits for Doubleword’s live model and price list before the picker appears. People who never open Doubleword do not call it.
+
 ## 0.8.9 (build 86)
 
 This build bundles Python engine 2.37.7.

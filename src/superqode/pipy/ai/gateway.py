@@ -441,6 +441,10 @@ class GatewayStream:
             }
             if options.reasoning:
                 stream_kwargs["reasoning_effort"] = options.reasoning
+            elif (model.provider or "") == "doubleword":
+                # PiPy's default thinking level is off. Ergo reasons unless the
+                # request says none, and LiteLLM would drop a bare top-level field.
+                stream_kwargs["reasoning_effort"] = "off"
             stream = self._resolve_gateway().stream_completion(**stream_kwargs)
             async for chunk in _iter_until_abort(stream, options.signal):
                 if is_aborted(options.signal):

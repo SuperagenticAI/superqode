@@ -1494,6 +1494,14 @@ class DesktopService:
             # Stay off the service lock so a models.dev download does not stall
             # jobs, transcripts, or the rest of the provider list.
             clear_provider_catalog_cache()
+            # The Mac app calls this once at launch. List every keyed provider
+            # except Doubleword in the background. Doubleword waits until the
+            # person opens it.
+            from superqode.providers.prefetch import prefetch_provider_catalogs
+
+            with self.lock:
+                saved = dict(self.credentials)
+            prefetch_provider_catalogs(saved)
             return refresh_model_catalog(force=bool(params.get("force")))
         if method == "providers.catalog.models":
             from .connections import connection_catalog
@@ -1504,7 +1512,9 @@ class DesktopService:
             if not key:
                 with self.lock:
                     key = str(self.credentials.get(provider) or "")
-            return connection_catalog(provider, key or None)
+            # Doubleword's own list is fetched here, on the click, and the
+            # caller waits. Other providers still answer from cache.
+            return connection_catalog(provider, key or None, refresh=provider == "doubleword")
         if method in {
             "providers.list",
             "providers.credentials.set",
@@ -1553,7 +1563,11 @@ class DesktopService:
                         self._write("DELETE FROM settings WHERE key=?", (setting,))
                     return {"ok": True}
                 if method == "providers.credentials.set":
-                    return install(self.credentials, params, base_url=endpoints.get(provider))
+                    installed = install(self.credentials, params, base_url=endpoints.get(provider))
+                    from superqode.providers.prefetch import prefetch_provider
+
+                    prefetch_provider(provider, self.credentials.get(provider))
+                    return installed
                 credentials = dict(self.credentials)
             if method == "providers.models":
                 return list_workspace_models(credentials, params, base_url=endpoints.get(provider))

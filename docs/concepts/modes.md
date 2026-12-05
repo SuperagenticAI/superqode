@@ -593,6 +593,17 @@ The built-in provider registry contains these hosted routes:
 | Cloudflare AI Gateway | `cloudflare` | Baseten | `baseten` |
 | Modal | `modal` |  |  |
 
+Doubleword (`doubleword`, `DOUBLEWORD_API_KEY`, `https://api.doubleword.ai/v1`)
+is an OpenAI-compatible host. It is not listed in the background. Opening it
+in Connect reads `/v1/models?include=pricing` before the model picker appears,
+and the Mac app shows the local-model warmup animation while that call runs.
+Those tariffs are then used for cost. Amazon Ergo is
+`Amazon-FMR/Ergo` and keeps its published 1M context. Interactive chat stays
+on realtime. A Factory WorkOrder sends `service_tier: flex` (the async price) and waits at least five minutes for that call.
+The 24-hour batch API is a separate JSONL job and is not used for tool loops.
+Long prompts on a cache-enabled model get an explicit `cache_control` marker
+with a one-hour TTL. Set `SUPERQODE_DOUBLEWORD_TIER` to override the tier.
+
 Factory (`factory`) is a harness-only credential slot for
 `:connect droid-key` (`superqode auth login factory`). It is not listed
 under `:connect byok`.

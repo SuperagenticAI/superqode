@@ -310,6 +310,14 @@ class ModelCatalogMixin:
 
     def _start_models_dev_refresh(self) -> None:
         """Refresh the models.dev catalog without blocking the TUI."""
+        # Provider model lists and Doubleword prices load on daemon threads in
+        # parallel. SUPERQODE_MODEL_PREFETCH=on-demand skips this.
+        try:
+            from superqode.providers.prefetch import prefetch_provider_catalogs
+
+            prefetch_provider_catalogs()
+        except Exception:  # noqa: BLE001 - prefetch is never load-bearing
+            pass
         self.run_worker(
             self._load_models_dev_data,
             name="models-dev-refresh",

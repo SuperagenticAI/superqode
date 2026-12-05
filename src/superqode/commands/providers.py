@@ -1102,6 +1102,14 @@ def providers_models(provider_id, json_output):
         raise click.ClickException(f"Provider not found: {provider_id}")
 
     models = list(get_models_for_provider(provider_id).keys())
+    if provider_id == "doubleword":
+        from superqode.providers.doubleword import listed_chat_ids
+
+        # The published integration reads this command from the key, not the
+        # six-model catalog cap. A missing key keeps the saved catalog.
+        live = listed_chat_ids()
+        if live:
+            models = live
     if not models:
         models = list(provider_def.example_models)
 

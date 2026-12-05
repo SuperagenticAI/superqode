@@ -16,8 +16,9 @@ from superqode.providers.model_studio import (
     validate_token_plan_route,
     validate_workspace_endpoint,
 )
-from superqode.providers.live_models import cached_openai_model_ids
-from superqode.providers.models import NON_CHAT_MODEL_MARKERS, catalog_examples
+from superqode.providers.doubleword import cached_chat_ids, non_realtime_ids
+from superqode.providers.live_models import cached_openai_model_ids, catalog_fetch_pending
+from superqode.providers.models import catalog_examples, is_non_chat_text
 from superqode.providers.registry import PROVIDERS, ProviderTier
 
 # These definitions use multiple, unrelated fields rather than one API key.
@@ -185,17 +186,27 @@ def list_connections(
 
 
 def _selectable_model_id(model_id: str) -> bool:
-    text = model_id.strip().lower()
-    return bool(text) and not any(marker in text for marker in NON_CHAT_MODEL_MARKERS)
+    return bool(model_id.strip()) and not is_non_chat_text(model_id)
 
 
-def _provider_api_model_ids(provider_id: str, api_key: str | None) -> list[str]:
+def _catalog_base_url(definition) -> str:
+    """Env override, then the saved endpoint, then the provider default."""
+    return resolve_base_url(definition) or definition.default_base_url or ""
+
+
+def _provider_api_model_ids(
+    provider_id: str, api_key: str | None, *, refresh: bool = False
+) -> tuple[list[str], bool]:
     """Model ids from the provider's own /models endpoint.
 
     models.dev remains the list when no key is available. Listing providers
     does not call this. A saved or typed key refreshes models the public
     catalog has not picked up yet, such as a host that added Amazon Ergo
     before models.dev did.
+
+    Doubleword is the exception. ``refresh=False`` never calls it. Connect
+    passes ``refresh=True`` when the person opens Doubleword and waits for
+    the live list.
     """
     definition = resolve_provider_def(provider_id)
     if (
@@ -205,35 +216,69 @@ def _provider_api_model_ids(provider_id: str, api_key: str | None) -> list[str]:
         or provider_id in STUDIO_PROVIDERS
         or provider_id == TOKEN_PLAN_PROVIDER
     ):
-        return []
+        return [], False
     key = (api_key or "").strip() or (provider_api_key(definition) or "")
-    if not key:
-        return []
-    return cached_openai_model_ids(provider_id, definition.default_base_url, key)
+    base = _catalog_base_url(definition)
+    if not key or not base:
+        return [], False
+    # Other providers never wait. Startup prefetch fills their cache; a miss
+    # starts one background fetch and the view asks again when it lands.
+    # Doubleword does not. Opening it waits on one live list. A catalog that
+    # is only being listed reads a list already fetched, or nothing.
+    if provider_id == "doubleword":
+        if not refresh:
+            return cached_chat_ids(provider_id, base, key, block=False), False
+        ids = cached_chat_ids(provider_id, base, key, timeout=15.0, block=True, force=True)
+        return ids, False
+    ids = cached_openai_model_ids(provider_id, base, key, block=False)
+    return ids, catalog_fetch_pending(provider_id, base, key)
 
 
-def connection_catalog(provider_id: str, api_key: str | None = None) -> dict:
+def connection_catalog(
+    provider_id: str, api_key: str | None = None, *, refresh: bool = False
+) -> dict:
     """models.dev (or the curated fallback), plus the provider API when keyed.
 
     Models that exist only on the provider API are listed first. The saved
     catalog order is otherwise unchanged, and a failed or empty API response
     leaves that catalog in place.
+
+    ``refresh`` waits for Doubleword's live list. Other providers ignore it
+    and keep the non-blocking cache.
     """
-    examples = catalog_examples(provider_id)
+    examples = [
+        (model_id, label)
+        for model_id, label in catalog_examples(provider_id)
+        if _selectable_model_id(model_id)
+    ]
+    live_ids, pending = _provider_api_model_ids(provider_id, api_key, refresh=refresh)
+    fetched_live = False
+    if provider_id == "doubleword":
+        definition = resolve_provider_def(provider_id)
+        key = (api_key or "").strip() or (provider_api_key(definition) if definition else "")
+        base = _catalog_base_url(definition) if definition and key else ""
+        blocked = non_realtime_ids(key, base) if key and base else set()
+        examples = [(model_id, label) for model_id, label in examples if model_id not in blocked]
+        fetched_live = bool(refresh and key and base)
     ids = [model_id for model_id, _label in examples]
     labels = [label for _model_id, label in examples]
     seen = set(ids)
     fresh = sorted(
         {
             model_id
-            for model_id in _provider_api_model_ids(provider_id, api_key)
+            for model_id in live_ids
             if model_id not in seen and _selectable_model_id(model_id)
         }
     )
     if fresh:
         ids = fresh + ids
         labels = fresh + labels
-    return {"example_models": ids, "example_model_labels": labels}
+    listed = {"example_models": ids, "example_model_labels": labels}
+    if pending:
+        listed["live_pending"] = True
+    if fetched_live:
+        listed["fetched_live"] = True
+    return listed
 
 
 def inspect_route(credentials: dict[str, str], params: dict):

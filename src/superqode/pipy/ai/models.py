@@ -23,6 +23,7 @@ _REASONING_PROVIDERS = frozenset(
         "alibaba-token-plan",
         "qwen-intl",
         "qwen-cn",
+        "doubleword",
     }
 )
 
@@ -39,6 +40,7 @@ _PROVIDER_APIS: dict[str, str] = {
     "alibaba-token-plan": "openai-completions",
     "qwen-intl": "openai-completions",
     "qwen-cn": "openai-completions",
+    "doubleword": "openai-completions",
 }
 
 

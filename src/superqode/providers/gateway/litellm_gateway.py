@@ -876,6 +876,33 @@ class LiteLLMGateway(GatewayInterface):
             result.append(m)
         return result
 
+    async def _load_doubleword_tariffs(self, provider: str) -> None:
+        """Start a background price refresh. Never delays the request."""
+        if provider != "doubleword":
+            return
+        from superqode.providers.doubleword import warm_tariffs
+
+        definition = _resolve_provider_def(provider)
+        if definition is None:
+            return
+        from ..dynamic import resolve_base_url
+
+        key = _request_api_key(provider, definition) or ""
+        warm_tariffs(key, resolve_base_url(definition) or definition.default_base_url or "")
+
+    @staticmethod
+    def _apply_doubleword_request(
+        provider: str,
+        model: str,
+        request_kwargs: Dict[str, Any],
+        reasoning_effort: Optional[str],
+    ) -> None:
+        if provider != "doubleword":
+            return
+        from superqode.providers.doubleword import shape_request
+
+        shape_request(request_kwargs, model, reasoning_effort)
+
     # Providers whose backends honor explicit prompt-cache markers.
     # The dict value is the field name to attach to a content block.
     # OpenAI native auto-caches without explicit markers, so it's not listed.
@@ -886,10 +913,14 @@ class LiteLLMGateway(GatewayInterface):
         "bedrock": "cache_control",
         "vertex": "cache_control",
         "github-copilot": "copilot_cache_control",
+        "doubleword": "cache_control",
     }
 
     def _apply_prompt_caching(
-        self, message_dicts: List[Dict[str, Any]], provider: Optional[str]
+        self,
+        message_dicts: List[Dict[str, Any]],
+        provider: Optional[str],
+        model: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Mark cache-eligible messages with provider-specific cache hints.
 
@@ -918,8 +949,16 @@ class LiteLLMGateway(GatewayInterface):
         field = self._CACHE_PROVIDERS.get(provider)
         if not field:
             return message_dicts
+        if provider == "doubleword":
+            from superqode.providers.doubleword import explicit_cache_ready
 
-        marker = {field: {"type": "ephemeral"}}
+            if not explicit_cache_ready(model or "", message_dicts):
+                return message_dicts
+            marker_value: Dict[str, Any] = {"type": "ephemeral", "ttl": "1h"}
+        else:
+            marker_value = {"type": "ephemeral"}
+
+        marker = {field: marker_value}
 
         system_idx = [i for i, m in enumerate(message_dicts) if m.get("role") == "system"][:2]
         non_system_idx = [i for i, m in enumerate(message_dicts) if m.get("role") != "system"][-2:]
@@ -1034,6 +1073,11 @@ class LiteLLMGateway(GatewayInterface):
             # always has thinking enabled. Collapse the provider-neutral
             # effort vocabulary to the one value the endpoint accepts.
             return {"reasoning_effort": "max"}
+
+        if provider == "doubleword":
+            # Ergo treats every level except none as its one fixed reasoning mode.
+            # none is the only value that turns thinking off.
+            return {"reasoning_effort": "none" if level == "off" else level}
 
         model_lower = (model or "").lower()
         if self._requires_openai_responses(provider, model):
@@ -2954,10 +2998,13 @@ class LiteLLMGateway(GatewayInterface):
 
         # Set up provider environment
         self._setup_provider_env(provider)
+        await self._load_doubleword_tariffs(provider)
 
         # Build request
         request_kwargs = {
-            "messages": self._apply_prompt_caching(self._convert_messages(messages), provider),
+            "messages": self._apply_prompt_caching(
+                self._convert_messages(messages), provider, model
+            ),
             "timeout": self.timeout,
         }
 
@@ -3013,6 +3060,7 @@ class LiteLLMGateway(GatewayInterface):
         self._apply_kimi_k3_request_shaping(provider, model, request_kwargs)
         apply_gemini_next_request_shaping(provider, model, request_kwargs, reasoning_effort)
         self._apply_openai_responses_shaping(provider, model, request_kwargs)
+        self._apply_doubleword_request(provider, model, request_kwargs, reasoning_effort)
 
         try:
             model_candidates = self._get_model_candidates(provider, model)
@@ -3099,6 +3147,12 @@ class LiteLLMGateway(GatewayInterface):
                 hidden = response._hidden_params or {}
                 if "response_cost" in hidden:
                     cost = Cost(total_cost=hidden["response_cost"])
+            if self.track_costs and provider == "doubleword" and usage is not None:
+                from superqode.providers.doubleword import price_usage
+
+                priced = price_usage(model, response.usage)
+                if priced is not None:
+                    cost = priced
 
             # Extract thinking/reasoning content from response
             thinking_content = None
@@ -3261,10 +3315,13 @@ class LiteLLMGateway(GatewayInterface):
 
         # Set up provider environment
         self._setup_provider_env(provider)
+        await self._load_doubleword_tariffs(provider)
 
         # Build request
         request_kwargs = {
-            "messages": self._apply_prompt_caching(self._convert_messages(messages), provider),
+            "messages": self._apply_prompt_caching(
+                self._convert_messages(messages), provider, model
+            ),
             "stream": True,
             "timeout": self.timeout,
         }
@@ -3327,6 +3384,7 @@ class LiteLLMGateway(GatewayInterface):
         self._apply_kimi_k3_request_shaping(provider, model, request_kwargs)
         apply_gemini_next_request_shaping(provider, model, request_kwargs, reasoning_effort)
         self._apply_openai_responses_shaping(provider, model, request_kwargs)
+        self._apply_doubleword_request(provider, model, request_kwargs, reasoning_effort)
 
         try:
             model_candidates = self._get_model_candidates(provider, model)
@@ -3394,13 +3452,18 @@ class LiteLLMGateway(GatewayInterface):
                         total_tokens=total_tokens,
                         cached_tokens=_extract_cached_tokens(chunk_usage),
                     )
+                cost_obj = None
+                if self.track_costs and provider == "doubleword" and chunk_usage is not None:
+                    from superqode.providers.doubleword import price_usage
+
+                    cost_obj = price_usage(model, chunk_usage)
 
                 # OpenAI-compatible APIs commonly send usage in a final chunk
                 # with no choices. Do not discard it just because it has no
                 # text delta.
                 if not chunk.choices:
-                    if usage_obj is not None:
-                        yield StreamChunk(usage=usage_obj)
+                    if usage_obj is not None or cost_obj is not None:
+                        yield StreamChunk(usage=usage_obj, cost=cost_obj)
                     continue
 
                 choice = chunk.choices[0]
@@ -3462,6 +3525,7 @@ class LiteLLMGateway(GatewayInterface):
                     role=delta.role if delta and hasattr(delta, "role") else None,
                     finish_reason=choice.finish_reason,
                     usage=usage_obj,
+                    cost=cost_obj,
                     thinking_content=thinking_content,
                 )
 

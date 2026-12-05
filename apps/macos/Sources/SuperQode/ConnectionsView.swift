@@ -69,7 +69,7 @@ struct ProviderConnectionView: View {
     "qwen-cn": "Use a Model Studio API key issued for the China region.",
     "alibaba": "Use a DashScope API key.",
     "amazon": "Use an Amazon Bedrock API key (AWS Console -> Amazon Bedrock -> API keys, stored as AWS_BEARER_TOKEN_BEDROCK — no IAM access/secret keys needed). Use global.amazon.ergo-1.0 or us.amazon.ergo-1.0 (1M context, 400+ tok/s on Trainium3).",
-    "doubleword": "Use a Doubleword API key (api.doubleword.ai/v1). UK Sovereign AI ('His Majesty's Token Service') hosting Kimi K3.1 Pro, GLM 5.3, DeepSeek V4.1, Muse Spark Open, and Qwen3.8.",
+    "doubleword": "Use a Doubleword API key (api.doubleword.ai/v1). UK Sovereign AI. Chat stays on realtime. Factory runs use the cheaper async tier. Amazon Ergo is Amazon-FMR/Ergo when this key lists it.",
     "zai": "Use a Z.AI General API key (api.z.ai or open.bigmodel.cn). Supports GLM-5.3 and GLM-5.3-Flash with 1M context and preserved thinking.",
     "xai": "Use an API key from the xAI Console.",
   ]
@@ -123,8 +123,10 @@ struct ProviderConnectionView: View {
   }
   /// Pay-as-you-go outside China has many Model Studio regions. The pasted URL is the region.
   private var needsRegionEndpoint: Bool { route == "qwen-intl" }
+  private var paintingDoubleword: Bool { route == "doubleword" && catalogLoading }
   private var canConnect: Bool {
-    !working && !modelID.isEmpty && !requiresPlan(modelID, for: route) && !keyMismatch
+    !working && !paintingDoubleword && !modelID.isEmpty && !requiresPlan(modelID, for: route)
+      && !keyMismatch
       && (configured || !suppliedKey.isEmpty)
       && (!needsRegionEndpoint || !regionEndpoint.isEmpty)
   }
@@ -404,40 +406,50 @@ struct ProviderConnectionView: View {
         .padding(.horizontal, 24).padding(.bottom, 14)
       }
       Divider()
-      HStack(spacing: 0) {
-        modelPicker.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      if paintingDoubleword {
+        ModelWarmupCard(
+          message: "Painting the latest Doubleword models",
+          note: "Fetching the live list and prices from Doubleword before you choose a model."
+        )
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("doubleword.paint")
+      } else {
+        HStack(spacing: 0) {
+          modelPicker.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+          Divider()
+          ScrollView {
+            credentials.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+          }.frame(width: 284)
+        }
         Divider()
-        ScrollView {
-          credentials.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(width: 284)
+        HStack {
+          if !message.isEmpty {
+            Text(message).font(.callout).foregroundStyle(.orange).textSelection(.enabled)
+          } else if !canConnect && !working {
+            Text(
+              modelID.isEmpty ? "Select a model on the left."
+                : requiresPlan(modelID, for: route) ? "Use qwen4-max instead of the retired preview model."
+                : keyMismatch ? (route == "alibaba-token-plan"
+                  ? "Token Plan keys start with sk-sp-."
+                  : "An sk-sp- key belongs on Token Plan, not pay-as-you-go.")
+                : (needsRegionEndpoint && regionEndpoint.isEmpty) ? "Paste the Model Studio endpoint."
+                : "Enter an API key to continue."
+            )
+              .font(.caption).foregroundStyle(.secondary)
+          }
+          Spacer()
+          if saving { ProgressView().controlSize(.small) }
+          nativeButton("provider.use", action: connect, padded: false, title: "Use provider") {
+            Text("Use provider")
+              .font(.body.weight(.semibold))
+              .foregroundStyle(canConnect ? Color.white : Color.secondary)
+              .padding(.horizontal, 14).padding(.vertical, 7)
+              .background(canConnect ? Color.qAccent : Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+          }
+          .disabled(!canConnect)
+        }.padding(.horizontal, 24).padding(.vertical, 12)
       }
-      Divider()
-      HStack {
-        if !message.isEmpty {
-          Text(message).font(.callout).foregroundStyle(.orange).textSelection(.enabled)
-        } else if !canConnect && !working {
-          Text(
-            modelID.isEmpty ? "Select a model on the left."
-              : requiresPlan(modelID, for: route) ? "Use qwen4-max instead of the retired preview model."
-              : keyMismatch ? (route == "alibaba-token-plan"
-                ? "Token Plan keys start with sk-sp-."
-                : "An sk-sp- key belongs on Token Plan, not pay-as-you-go.")
-              : (needsRegionEndpoint && regionEndpoint.isEmpty) ? "Paste the Model Studio endpoint."
-              : "Enter an API key to continue."
-          )
-            .font(.caption).foregroundStyle(.secondary)
-        }
-        Spacer()
-        if saving { ProgressView().controlSize(.small) }
-        nativeButton("provider.use", action: connect, padded: false, title: "Use provider") {
-          Text("Use provider")
-            .font(.body.weight(.semibold))
-            .foregroundStyle(canConnect ? Color.white : Color.secondary)
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .background(canConnect ? Color.qAccent : Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-        }
-        .disabled(!canConnect)
-      }.padding(.horizontal, 24).padding(.vertical, 12)
     }
     .task(id: "\(route):\(app.modelCatalogRevision):\(suppliedKey)") {
       // Wait out keystrokes, then ask the provider API with the key in hand.
@@ -446,6 +458,9 @@ struct ProviderConnectionView: View {
         try? await Task.sleep(for: .milliseconds(700))
         guard !Task.isCancelled else { return }
       }
+      // The painting card stays up for this call. A key typed after the
+      // screen opened starts the same wait.
+      if route == "doubleword" { catalogLoading = true }
       await loadCatalog(for: route, key: suppliedKey)
     }
   }
@@ -727,8 +742,9 @@ struct ProviderConnectionView: View {
     resetWorkspaceModels()
   }
 
-  private func loadCatalog(for id: String, key: String) async {
+  private func loadCatalog(for id: String, key: String, attempt: Int = 0) async {
     guard !id.isEmpty else { return }
+    let started = ContinuousClock.now
     do {
       var params: [String: Any] = ["provider": id]
       if !key.isEmpty { params["key"] = key }
@@ -754,6 +770,8 @@ struct ProviderConnectionView: View {
           selectedModel = "glm-5.3"
         } else if id == "amazon", ids.contains("global.amazon.ergo-1.0") {
           selectedModel = "global.amazon.ergo-1.0"
+        } else if id == "doubleword", ids.contains("Amazon-FMR/Ergo") {
+          selectedModel = "Amazon-FMR/Ergo"
         } else if id == "doubleword", ids.contains("moonshotai/Kimi-K3.1-Pro") {
           selectedModel = "moonshotai/Kimi-K3.1-Pro"
         } else if let first = models.first {
@@ -761,6 +779,24 @@ struct ProviderConnectionView: View {
         }
       }
       catalogError = ""
+      // Doubleword's call already finished. Hold the painting card long enough
+      // to read when the network was quick. Other providers keep the saved
+      // list on screen and replace it when a background fetch ends.
+      if payload["fetched_live"] as? Bool == true {
+        let floor = Duration.milliseconds(800)
+        let elapsed = started.duration(to: .now)
+        if elapsed < floor {
+          try? await Task.sleep(for: floor - elapsed)
+          guard !Task.isCancelled, route == id else { return }
+        }
+      }
+      catalogLoading = false
+      if id != "doubleword", payload["live_pending"] as? Bool == true, attempt < 20 {
+        try? await Task.sleep(for: .milliseconds(400))
+        guard !Task.isCancelled, route == id else { return }
+        await loadCatalog(for: id, key: key, attempt: attempt + 1)
+      }
+      return
     } catch {
       guard !Task.isCancelled, route == id else { return }
       catalogError = "Model catalog unavailable. You can enter a model ID."

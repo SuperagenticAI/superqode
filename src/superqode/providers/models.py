@@ -17,7 +17,7 @@ Usage:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import Enum, auto
 from typing import Any, Dict, List, Optional, Tuple
@@ -80,6 +80,21 @@ NON_CHAT_MODEL_MARKERS = (
     "video",
     "vision-preview",
 )
+
+
+def is_non_chat_text(text: str) -> bool:
+    """True when a model id or name is not a chat model.
+
+    ``ocr`` is matched as its own word or as the end of one (``LightOnOCR``),
+    so a chat model named ``socratic`` stays selectable.
+    """
+    lowered = text.strip().lower()
+    if not lowered:
+        return True
+    if any(marker in lowered for marker in NON_CHAT_MODEL_MARKERS):
+        return True
+    parts = [part for part in re.split(r"[^a-z0-9]+", lowered) if part]
+    return any(part == "ocr" or part.endswith("ocr") for part in parts)
 
 
 # ============================================================================
@@ -1505,12 +1520,34 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
     # DOUBLEWORD (UK Sovereign AI — His Majesty's Token Service)
     # =========================================================================
     "doubleword": {
+        # Fallback prices. A Doubleword key replaces these with include=pricing.
+        "Amazon-FMR/Ergo": ModelInfo(
+            id="Amazon-FMR/Ergo",
+            name="Amazon Ergo (Doubleword UK)",
+            provider="doubleword",
+            input_price=1.0,
+            output_price=3.0,
+            cached_input_price=0.30,
+            context_window=1_000_000,
+            max_output=65536,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            released="2026-12-04",
+            description="Amazon Ergo on Doubleword. 1M context. Realtime list price until a key loads tariffs.",
+            recommended_for=["coding", "agents", "reasoning"],
+        ),
         "moonshotai/Kimi-K3.1-Pro": ModelInfo(
             id="moonshotai/Kimi-K3.1-Pro",
             name="Kimi K3.1 Pro (Doubleword UK)",
             provider="doubleword",
-            input_price=0.5,
-            output_price=2.0,
+            input_price=2.0,
+            output_price=10.0,
+            cached_input_price=0.20,
             context_window=262144,
             max_output=65536,
             capabilities=[
@@ -1528,8 +1565,9 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
             id="zai-org/GLM-5.3",
             name="GLM 5.3 (Doubleword UK)",
             provider="doubleword",
-            input_price=0.4,
-            output_price=1.6,
+            input_price=1.40,
+            output_price=4.40,
+            cached_input_price=0.28,
             context_window=1048576,
             max_output=65536,
             capabilities=[
@@ -1547,8 +1585,9 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
             id="zai-org/GLM-5.3-Flash",
             name="GLM 5.3 Flash (Doubleword UK)",
             provider="doubleword",
-            input_price=0.1,
-            output_price=0.4,
+            input_price=0.15,
+            output_price=0.50,
+            cached_input_price=0.03,
             context_window=1048576,
             max_output=65536,
             capabilities=[
@@ -1566,7 +1605,8 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
             name="DeepSeek V4.1 Flash (Doubleword UK)",
             provider="doubleword",
             input_price=0.15,
-            output_price=0.6,
+            output_price=0.60,
+            cached_input_price=0.003,
             context_window=1048576,
             max_output=65536,
             capabilities=[
@@ -1584,8 +1624,9 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
             id="meta/muse-spark-open",
             name="Muse Spark Open (Doubleword UK)",
             provider="doubleword",
-            input_price=0.25,
-            output_price=1.0,
+            input_price=1.25,
+            output_price=4.25,
+            cached_input_price=0.15,
             context_window=262144,
             max_output=32768,
             capabilities=[
@@ -1602,8 +1643,9 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
             id="Qwen/Qwen3.8-27B-FP8",
             name="Qwen3.8 27B FP8 (Doubleword UK)",
             provider="doubleword",
-            input_price=0.1,
-            output_price=0.35,
+            input_price=0.45,
+            output_price=3.00,
+            cached_input_price=0.04,
             context_window=262144,
             max_output=32768,
             capabilities=[
@@ -1942,6 +1984,60 @@ def _published_qwen4_model(provider_id: str, model_id: str) -> Optional[ModelInf
     )
 
 
+def _with_ergo_context(
+    provider_id: str, model_id: str, chosen: Optional[ModelInfo]
+) -> Optional[ModelInfo]:
+    """Keep Amazon Ergo on the published 1M window when the catalog is short or absent."""
+    from .doubleword import ERGO_CONTEXT, ERGO_MODEL_ID, is_ergo
+
+    if provider_id != "doubleword" or not is_ergo(model_id):
+        return chosen
+    if chosen is None:
+        return ModelInfo(
+            id=ERGO_MODEL_ID,
+            name="Amazon Ergo (Doubleword UK)",
+            provider="doubleword",
+            input_price=1.0,
+            output_price=3.0,
+            cached_input_price=0.30,
+            context_window=ERGO_CONTEXT,
+            max_output=65536,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            description="Amazon Ergo on Doubleword. Published 1M context.",
+            released="2026-12-04",
+        )
+    if int(chosen.context_window or 0) < ERGO_CONTEXT:
+        return replace(chosen, context_window=ERGO_CONTEXT)
+    return chosen
+
+
+def _with_doubleword_tariff(
+    provider_id: str, model_id: str, chosen: Optional[ModelInfo]
+) -> Optional[ModelInfo]:
+    """Replace fallback prices with the tariffs this process already loaded."""
+    if provider_id != "doubleword" or chosen is None:
+        return chosen
+    from .doubleword import realtime_prices
+
+    prices = realtime_prices(model_id)
+    if prices is None:
+        return chosen
+    input_price, output_price, cache_read = prices
+    return replace(
+        chosen,
+        input_price=input_price,
+        output_price=output_price,
+        cached_input_price=cache_read,
+        pricing_known=True,
+    )
+
+
 def get_model_info(provider_id: str, model_id: str) -> Optional[ModelInfo]:
     """Get model info by provider and model ID."""
     models = get_effective_models()
@@ -1959,8 +2055,10 @@ def get_model_info(provider_id: str, model_id: str) -> Optional[ModelInfo]:
         catalog_hit is None or int(catalog_hit.context_window or 0) < published.context_window
     ):
         return published
-    if catalog_hit is not None:
-        return catalog_hit
+    chosen = _with_ergo_context(provider_id, model_id, catalog_hit)
+    chosen = _with_doubleword_tariff(provider_id, model_id, chosen)
+    if chosen is not None:
+        return chosen
 
     provider_models = models.get(provider_id, {})
     for mid, info in provider_models.items():
@@ -2168,8 +2266,7 @@ def _current_hosted_models(models: Dict[str, ModelInfo]) -> Dict[str, ModelInfo]
 
 
 def _is_chat_model(model: ModelInfo) -> bool:
-    text = f"{model.id} {model.name}".lower()
-    return not any(marker in text for marker in NON_CHAT_MODEL_MARKERS)
+    return not is_non_chat_text(f"{model.id} {model.name}")
 
 
 def _is_latest_alias(model: ModelInfo) -> bool:

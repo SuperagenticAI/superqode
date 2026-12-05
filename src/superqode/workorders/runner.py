@@ -145,7 +145,12 @@ async def execute_claimed_task(
     from superqode.factory.maintenance import execution
 
     guard = execution(order.repository) if is_factory_order(order) else nullcontext()
-    with guard:
+    # Factory runs can wait about a minute for the first token. Interactive
+    # chat leaves this unset and stays on Doubleword realtime.
+    from superqode.providers.doubleword import async_tier
+
+    tier = async_tier() if is_factory_order(order) else nullcontext()
+    with guard, tier:
         return await _execute_claimed_task(
             store,
             order=order,

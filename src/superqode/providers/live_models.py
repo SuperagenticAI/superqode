@@ -19,6 +19,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from typing import List, Optional
@@ -88,8 +89,67 @@ def _parse_models_payload(payload: object) -> List[str]:
 
 
 def clear_provider_catalog_cache() -> None:
-    """Drop cached provider /models responses. A models.dev refresh uses this."""
-    _provider_catalog_cache.clear()
+    """Mark cached provider lists old. A models.dev refresh uses this.
+
+    Old lists keep answering instantly while a background refresh replaces
+    them, so the next Connect click never waits on the network.
+    """
+    for key, (_fetched, ids) in list(_provider_catalog_cache.items()):
+        _provider_catalog_cache[key] = (float("-inf"), ids)
+    from .doubleword import expire_tariff_cache
+
+    expire_tariff_cache()
+
+
+_catalog_inflight: set[tuple[str, str, str]] = set()
+_catalog_inflight_lock = threading.Lock()
+
+
+def _fetch_and_store(
+    cache_key: tuple[str, str, str], base_url: str, api_key: str, timeout: float
+) -> list[str]:
+    ids = asyncio.run(discover_openai_compatible_models(base_url, api_key, timeout))
+    previous = _provider_catalog_cache.get(cache_key)
+    # A failed fetch keeps the last good list rather than emptying the picker.
+    if not ids and previous is not None and previous[1]:
+        ids = list(previous[1])
+    _provider_catalog_cache[cache_key] = (time.monotonic(), list(ids))
+    return list(ids)
+
+
+def refresh_provider_catalog_in_background(
+    provider_id: str, base_url: str, api_key: str, *, timeout: float = 8.0
+) -> bool:
+    """Fetch one provider's /models on a daemon thread. One fetch per key."""
+    if not base_url or not api_key:
+        return False
+    token = hashlib.sha256(api_key.encode()).hexdigest()[:16]
+    cache_key = (provider_id, base_url, token)
+    with _catalog_inflight_lock:
+        if cache_key in _catalog_inflight:
+            return False
+        _catalog_inflight.add(cache_key)
+
+    def run() -> None:
+        try:
+            _fetch_and_store(cache_key, base_url, api_key, timeout)
+        except Exception:  # noqa: BLE001 - catalog refresh is best-effort
+            pass
+        finally:
+            with _catalog_inflight_lock:
+                _catalog_inflight.discard(cache_key)
+
+    threading.Thread(target=run, name=f"superqode-models-{provider_id}", daemon=True).start()
+    return True
+
+
+def catalog_fetch_pending(provider_id: str, base_url: str, api_key: str) -> bool:
+    """True while a background /models fetch for this key is still running."""
+    if not base_url or not api_key:
+        return False
+    token = hashlib.sha256(api_key.encode()).hexdigest()[:16]
+    with _catalog_inflight_lock:
+        return (provider_id, base_url, token) in _catalog_inflight
 
 
 def cached_openai_model_ids(
@@ -98,22 +158,29 @@ def cached_openai_model_ids(
     api_key: str,
     *,
     timeout: float = 8.0,
+    block: bool = True,
 ) -> list[str]:
     """Return model ids from a provider's OpenAI-compatible /models endpoint.
 
-    The same provider and key reuse a cached response for ten minutes. A
-    different key fetches again. An empty response is cached too, so a rejected
-    key is not retried on every picker open.
+    The same provider and key reuse a cached response for ten minutes. After
+    that the old list still returns immediately and a background refresh
+    replaces it. ``block=False`` is the picker path: a key that has never
+    been listed starts a background fetch and returns immediately, so opening
+    the provider never waits. The blocking path is startup prefetch. An empty
+    response is cached too, so a rejected key is not retried on every open.
     """
     token = hashlib.sha256(api_key.encode()).hexdigest()[:16]
     cache_key = (provider_id, base_url, token)
     now = time.monotonic()
     cached = _provider_catalog_cache.get(cache_key)
-    if cached is not None and now - cached[0] < _PROVIDER_CATALOG_TTL_SECONDS:
+    if cached is not None:
+        if now - cached[0] >= _PROVIDER_CATALOG_TTL_SECONDS:
+            refresh_provider_catalog_in_background(provider_id, base_url, api_key, timeout=timeout)
         return list(cached[1])
-    ids = asyncio.run(discover_openai_compatible_models(base_url, api_key, timeout))
-    _provider_catalog_cache[cache_key] = (now, list(ids))
-    return list(ids)
+    if not block:
+        refresh_provider_catalog_in_background(provider_id, base_url, api_key, timeout=timeout)
+        return []
+    return _fetch_and_store(cache_key, base_url, api_key, timeout)
 
 
 async def discover_openai_compatible_models(

@@ -5,6 +5,19 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [2.37.8] - 2026-12-05
+
+### Added
+
+- **Doubleword tariffs, Ergo context, and factory async tier.** A Doubleword key loads `GET /v1/models?include=pricing` and those prices replace the handwritten catalog for cost. Amazon Ergo (`Amazon-FMR/Ergo`) keeps its published 1M context. Long prompts on a cache-enabled model get an explicit one-hour cache marker. Factory WorkOrders send `service_tier: flex` and wait at least five minutes so the one-minute start target is not cut off. Interactive chat stays on realtime. OCR and other models with no realtime tariff stay out of the chat picker. `SUPERQODE_DOUBLEWORD_TIER` overrides the tier. `superqode providers models doubleword` prints that live list.
+- **Model lists load at startup, never on the hot path.** The TUI and the Mac app list every provider with a key, except Doubleword, on background threads as they open. Opening one of those providers returns the saved list immediately; the provider's own list fills in behind it. Expired lists keep answering instantly while they refresh in the background, and a failed refresh keeps the last good list. `SUPERQODE_MODEL_PREFETCH=on-demand` skips that startup fetch. Doubleword is not fetched until someone opens it. The Mac app then shows the same warmup animation used for a local model, with “Painting the latest Doubleword models,” and waits for `GET /v1/models?include=pricing` (including a custom `DOUBLEWORD_BASE_URL`) before the model list appears. A Doubleword chat request still does not wait for prices.
+
+### Fixed
+
+- **Doubleword reasoning effort reaches the API.** LiteLLM's `drop_params` removed `reasoning_effort` for Doubleword model ids, so `none` never turned Ergo's thinking off. It is now sent in the request body.
+
 ## [2.37.7] - 2026-12-05
 
 ### Added

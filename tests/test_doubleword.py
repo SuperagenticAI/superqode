@@ -1,0 +1,241 @@
+"""Doubleword tariffs, Ergo context, explicit cache, and the factory async tier."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from superqode.providers.doubleword import (
+    ERGO_MIN_COMPLETION_TOKENS,
+    FLEX_MIN_TIMEOUT_SECONDS,
+    async_tier,
+    clear_tariff_cache,
+    explicit_cache_ready,
+    load_prices,
+    parse_pricing_payload,
+    price_usage,
+    shape_request,
+)
+from superqode.providers.models import get_model_info
+
+ERGO_PAYLOAD = {
+    "data": [
+        {
+            "id": "Amazon-FMR/Ergo",
+            "tariffs": [
+                {
+                    "name": "Realtime",
+                    "input_price_per_token": "0.00000100",
+                    "output_price_per_token": "0.00000300",
+                    "api_key_purpose": "realtime",
+                    "is_active": True,
+                },
+                {
+                    "name": "1h",
+                    "input_price_per_token": "0.00000075",
+                    "output_price_per_token": "0.00000225",
+                    "api_key_purpose": "batch",
+                    "completion_window": "1h",
+                    "is_active": True,
+                },
+            ],
+            "cache_pricing": {
+                "enabled": True,
+                "write_multiplier_1h": "2.0000",
+                "read_multiplier": "0.3000",
+                "min_prefix_tokens": 1024,
+            },
+        },
+        {
+            "id": "lightonai/LightOnOCR-2-1B-bbox-soup",
+            "tariffs": [
+                {
+                    "name": "1h",
+                    "input_price_per_token": "0.00000008",
+                    "output_price_per_token": "0.00000008",
+                    "api_key_purpose": "batch",
+                    "completion_window": "1h",
+                    "is_active": True,
+                }
+            ],
+            "cache_pricing": {"enabled": False},
+        },
+    ]
+}
+
+
+@pytest.fixture(autouse=True)
+def _clear_tariffs(monkeypatch):
+    clear_tariff_cache()
+    monkeypatch.delenv("SUPERQODE_DOUBLEWORD_TIER", raising=False)
+    yield
+    clear_tariff_cache()
+
+
+def test_pricing_payload_splits_realtime_and_async_and_skips_ocr():
+    parsed = parse_pricing_payload(ERGO_PAYLOAD)
+    ergo = parsed["Amazon-FMR/Ergo"]
+    assert ergo.realtime.input_per_million == pytest.approx(1.0)
+    assert ergo.realtime.output_per_million == pytest.approx(3.0)
+    assert ergo.realtime.cache_read_per_million == pytest.approx(0.30)
+    assert ergo.realtime.cache_write_per_million == pytest.approx(2.0)
+    assert ergo.realtime.explicit_cache is True
+    assert ergo.flex.input_per_million == pytest.approx(0.75)
+    assert ergo.flex.output_per_million == pytest.approx(2.25)
+    ocr = parsed["lightonai/LightOnOCR-2-1B-bbox-soup"]
+    assert ocr.realtime is None
+    assert ocr.flex is not None
+
+
+def test_usage_cost_separates_fresh_cache_read_and_cache_write(monkeypatch):
+    monkeypatch.setattr(
+        "superqode.providers.doubleword._fetch_pricing",
+        lambda *_args, **_kwargs: parse_pricing_payload(ERGO_PAYLOAD),
+    )
+    load_prices("dw-key", "https://api.doubleword.ai/v1")
+    usage = SimpleNamespace(
+        prompt_tokens=3000,
+        completion_tokens=100,
+        cache_read_input_tokens=2000,
+        cache_creation_input_tokens=500,
+    )
+    cost = price_usage("Amazon-FMR/Ergo", usage)
+    # 500 fresh at $1, 2000 reads at $0.30, 500 writes at $2, 100 output at $3.
+    assert cost.total_cost == pytest.approx((500 * 1 + 2000 * 0.30 + 500 * 2 + 100 * 3) / 1_000_000)
+
+
+def test_factory_tier_uses_the_async_price(monkeypatch):
+    monkeypatch.setattr(
+        "superqode.providers.doubleword._fetch_pricing",
+        lambda *_args, **_kwargs: parse_pricing_payload(ERGO_PAYLOAD),
+    )
+    load_prices("dw-key", "https://api.doubleword.ai/v1")
+    usage = SimpleNamespace(prompt_tokens=1_000_000, completion_tokens=0)
+    with async_tier():
+        assert price_usage("Amazon-FMR/Ergo", usage).input_cost == pytest.approx(0.75)
+    assert price_usage("Amazon-FMR/Ergo", usage).input_cost == pytest.approx(1.0)
+
+
+def test_realtime_override_wins_inside_a_factory_block(monkeypatch):
+    monkeypatch.setenv("SUPERQODE_DOUBLEWORD_TIER", "realtime")
+    body = {}
+    with async_tier():
+        shape_request(body, "Amazon-FMR/Ergo", None)
+    assert "service_tier" not in (body.get("extra_body") or {})
+
+
+def test_shape_request_sets_flex_output_floor_and_stream_usage():
+    body = {"max_tokens": 80, "stream": True}
+    with async_tier():
+        shape_request(body, "Amazon-FMR/Ergo", "high")
+    assert body["extra_body"]["service_tier"] == "flex"
+    assert body["max_tokens"] == ERGO_MIN_COMPLETION_TOKENS
+    assert body["stream_options"]["include_usage"] is True
+    quiet = {"max_tokens": 80}
+    shape_request(quiet, "Amazon-FMR/Ergo", "none")
+    assert quiet["max_tokens"] == 80
+
+
+def test_reasoning_effort_survives_litellm_drop_params():
+    body = {"reasoning_effort": "none", "max_tokens": 80}
+    shape_request(body, "Amazon-FMR/Ergo", "off")
+    assert "reasoning_effort" not in body
+    assert body["extra_body"]["reasoning_effort"] == "none"
+    assert body["max_tokens"] == 80
+
+
+def test_flex_waits_long_enough_for_the_first_token():
+    body = {"timeout": 60}
+    with async_tier():
+        shape_request(body, "Amazon-FMR/Ergo", None)
+    assert body["timeout"] == FLEX_MIN_TIMEOUT_SECONDS
+    longer = {"timeout": 900}
+    with async_tier():
+        shape_request(longer, "Amazon-FMR/Ergo", None)
+    assert longer["timeout"] == 900
+    realtime = {"timeout": 60}
+    shape_request(realtime, "Amazon-FMR/Ergo", None)
+    assert realtime["timeout"] == 60
+
+
+def test_explicit_cache_needs_a_long_prefix(monkeypatch):
+    monkeypatch.setattr(
+        "superqode.providers.doubleword._fetch_pricing",
+        lambda *_args, **_kwargs: parse_pricing_payload(ERGO_PAYLOAD),
+    )
+    load_prices("dw-key", "https://api.doubleword.ai/v1")
+    short = [{"role": "system", "content": "be brief"}]
+    long = [{"role": "system", "content": "x" * 5000}]
+    assert explicit_cache_ready("Amazon-FMR/Ergo", short) is False
+    assert explicit_cache_ready("Amazon-FMR/Ergo", long) is True
+    from superqode.providers.gateway.litellm_gateway import LiteLLMGateway
+
+    gateway = LiteLLMGateway()
+    marked = gateway._apply_prompt_caching(long, "doubleword", "Amazon-FMR/Ergo")
+    assert marked[0]["content"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
+    unmarked = gateway._apply_prompt_caching(short, "doubleword", "Amazon-FMR/Ergo")
+    assert unmarked == short
+
+
+def test_ergo_context_survives_a_short_catalog_row():
+    info = get_model_info("doubleword", "Amazon-FMR/Ergo")
+    assert info.context_window == 1_000_000
+    assert info.input_price == pytest.approx(1.0)
+    assert info.output_price == pytest.approx(3.0)
+
+
+def test_live_tariff_replaces_the_fallback_price(monkeypatch):
+    monkeypatch.setattr(
+        "superqode.providers.doubleword._fetch_pricing",
+        lambda *_args, **_kwargs: parse_pricing_payload(ERGO_PAYLOAD),
+    )
+    load_prices("dw-key", "https://api.doubleword.ai/v1")
+    info = get_model_info("doubleword", "Amazon-FMR/Ergo")
+    assert info.input_price == pytest.approx(1.0)
+    assert info.cached_input_price == pytest.approx(0.30)
+    assert info.context_window == 1_000_000
+
+
+def test_chat_catalog_drops_ocr_and_models_without_realtime(monkeypatch):
+    from superqode.desktop_service import connections
+
+    def live(provider_id, base_url, api_key, timeout=8.0, block=True, force=False):
+        assert provider_id == "doubleword"
+        assert api_key == "dw-key"
+        assert timeout == 15.0
+        assert block is True
+        assert force is True
+        del base_url
+        return ["Amazon-FMR/Ergo"]
+
+    monkeypatch.setattr(connections, "cached_chat_ids", live)
+    monkeypatch.setattr(
+        connections,
+        "non_realtime_ids",
+        lambda *_args, **_kwargs: {"lightonai/LightOnOCR-2-1B-bbox-soup"},
+    )
+    monkeypatch.setattr(
+        connections,
+        "catalog_examples",
+        lambda _provider: [
+            ("moonshotai/Kimi-K3.1-Pro", "Kimi"),
+            ("lightonai/LightOnOCR-2-1B-bbox-soup", "OCR"),
+            ("Qwen/Qwen3-Embedding-8B", "embed"),
+        ],
+    )
+    listed = connections.connection_catalog("doubleword", "dw-key", refresh=True)
+    assert listed["example_models"] == ["Amazon-FMR/Ergo", "moonshotai/Kimi-K3.1-Pro"]
+
+
+def test_providers_models_prints_the_live_doubleword_list(monkeypatch):
+    from click.testing import CliRunner
+
+    from superqode.commands.providers import providers
+
+    monkeypatch.setattr(
+        "superqode.providers.doubleword.listed_chat_ids",
+        lambda timeout=15.0: ["zai-org/GLM-5.3", "moonshotai/Kimi-K3.1-Pro"],
+    )
+    result = CliRunner().invoke(providers, ["models", "doubleword"])
+    assert result.exit_code == 0
+    assert "zai-org/GLM-5.3" in result.output
+    assert result.output.index("zai-org/GLM-5.3") < result.output.index("moonshotai/Kimi-K3.1-Pro")
