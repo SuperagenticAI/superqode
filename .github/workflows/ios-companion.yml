@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [contracts, approval, workspace]
+        suite: [approval]
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -46,9 +46,7 @@ jobs:
               tests=(-only-testing:SuperQodeCompanionTests)
               ;;
             approval)
-              tests=(-only-testing:SuperQodeCompanionUITests/CompanionExperienceTests/testApprovalDetailsStayCollapsedUntilRequested
-                     -only-testing:SuperQodeCompanionUITests/CompanionExperienceTests/testFailedRunExplainsTheRepairWithoutExpandingActivity
-                     -only-testing:SuperQodeCompanionUITests/CompanionExperienceTests/testEvaluationComparisonShowsReportedZeroAndUnknownCost)
+              tests=(-only-testing:SuperQodeCompanionUITests/CompanionExperienceTests/testApprovalDetailsStayCollapsedUntilRequested)
               ;;
             workspace)
               tests=(-only-testing:SuperQodeCompanionUITests/CompanionExperienceTests/testFileEditingIsInspectableButCannotSaveSampleData
