@@ -368,6 +368,7 @@ class ColorfulStatusBar(Static):
             conn_action = "connect"
             result.append("Model: not connected", style=THEME["muted"])
         conn_end = cell_len(result.plain)
+        optional_start: int | None = None
 
         if not decision_session:
             # A specialized runtime is useful when a model is also named. The
@@ -389,6 +390,8 @@ class ColorfulStatusBar(Static):
             if harness:
                 if harness.casefold() == "codegem":
                     harness = "CodeGem"
+                if optional_start is None:
+                    optional_start = cell_len(result.plain)
                 separator()
                 result.append("harness " if wide else "h ", style=THEME["dim"])
                 harness_limit = 18 if wide else 10 if medium else 6
@@ -399,6 +402,8 @@ class ColorfulStatusBar(Static):
 
             session_label = (self.active_session or "").strip()
             if session_label and medium:
+                if optional_start is None:
+                    optional_start = cell_len(result.plain)
                 separator()
                 result.append("sess " if wide else "s ", style=THEME["dim"])
                 session_limit = 22 if wide else 14
@@ -648,9 +653,24 @@ class ColorfulStatusBar(Static):
                     right_width, overflow="crop" if right_width <= priority_width else "ellipsis"
                 )
                 connection_width = max(0, state_width - right_width - (2 if right_width else 0))
-                state.truncate(
-                    connection_width, overflow="ellipsis" if connection_width else "crop"
-                )
+                full_state_width = cell_len(state.plain)
+                if (
+                    connection_width < full_state_width
+                    and optional_start is not None
+                    and optional_start <= connection_width
+                ):
+                    # Keep the connection identity intact and shorten the
+                    # optional harness/session tail first. Truncating the whole
+                    # row would turn a complete runtime name into "codex-sd…"
+                    # even when only the optional tail needed to go.
+                    if connection_width > optional_start:
+                        state.truncate(connection_width, overflow="ellipsis")
+                    else:
+                        state.truncate(optional_start, overflow="crop")
+                else:
+                    state.truncate(
+                        connection_width, overflow="ellipsis" if connection_width else "crop"
+                    )
                 line.append(state)
                 visible_connection_end = min(conn_end, cell_len(state.plain))
                 if conn_action and conn_start < visible_connection_end:
