@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Root options work after the headless prompt.** `superqode -p "task" --provider X --model Y --approval-mode auto` used to treat the prompt as a command name and fold every later option into the prompt text, so the options were ignored. SuperQode's own root options are now read in any position, in the options-first, `-p` then options, and prompt-then-options forms. Subcommands, `--help`, bare `superqode`, and anything after `--` are untouched.
+- **`superqode connect byok doubleword Amazon-FMR/Ergo` no longer reports an empty response.** The connection check asked for five tokens and Ergo spent them reasoning. Doubleword requests from that check now use the same output floor as chat.
+
+### Changed
+
+- **`superqode providers models doubleword` matches the Mac app.** Amazon Ergo is first with its published title, the key's live models are merged in, and realtime and flex prices are shown. Without a key it prints the saved catalog with Ergo first. `--json` adds `labels`, `live`, and `prices_usd_per_million_tokens`.
+
 ## [2.37.10] - 2026-12-05
 
 ### Fixed
