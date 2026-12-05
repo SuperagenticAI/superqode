@@ -1,5 +1,14 @@
 # SuperQode for macOS public beta
 
+## 0.8.8 (build 85)
+
+This build bundles Python engine 2.37.6.
+
+- Open **Observe → Findings** to inspect recurring failures, stalled progress, and verification holds. Follow each finding to its evidence, then review it as a regression case or lesson for future compatible WorkOrders.
+- Use **Evaluate → Milestones** to review a linked GitHub or Linear issue, queue a WorkOrder against the reviewed Factory revision, and follow verification through delivery. Preview GitHub Checks and issue status updates before sending.
+- Assign waiting gates in **Attention Inbox → Team reviews** and review attributed decisions from authorised paired devices.
+- Compare matched baseline and candidate runs in the rollout scorecard, with reported coverage for delivery, lead time, review effort, cost, and post-delivery checks.
+
 ## 0.8.7 (build 84)
 
 This build bundles Python engine 2.37.5 with the updated SuperTrace desktop features.

@@ -5,6 +5,19 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.37.6] - 2026-12-05
+
+### Added
+
+- **SuperTrace Findings and reviewed lessons.** Inspect recurring failures and stalled runs with links to their evidence. Approve guidance for compatible future WorkOrders or withdraw it from future admissions.
+- **Factory milestones and team reviews.** Review linked GitHub or Linear issues, queue pinned WorkOrders, inspect verification and delivery receipts, and attribute gate decisions to assigned reviewers. Preview and publish GitHub Checks for the verified PR head and structural issue updates.
+- **Matched rollout scorecards.** Compare verified deliveries, lead time, review effort, reported cost, targeted failures, and evidence coverage across baseline and candidate cohorts.
+- **OTLP export for recorded harness runs.** Use `sq harness observability export RUN_ID --otlp-json` to write trace metadata to stdout.
+
+### Fixed
+
+- Preserve the original vendor CLI error when macOS process cleanup races with the process exiting.
+
 ## [2.37.5] - 2026-12-03
 
 ### Added
