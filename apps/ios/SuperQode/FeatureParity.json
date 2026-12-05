@@ -457,7 +457,7 @@
     "title": "Factory Studio & SuperGauge",
     "group": "Harness quality",
     "status": "Inspect & gates",
-    "detail": "Inspect Factory runs, SuperGauge verification verdicts, acceptance check traces and candidate diffs, and decide pending human workflow gates with approval permission. Factory authoring, verification runs and cryptographic release signing remain on the Mac.",
+    "detail": "Inspect shared milestones, Factory runs, SuperGauge verification and team decision history. Review assigned workflow gates with approval permission. Factory authoring, verification runs and cryptographic release signing remain on the Mac.",
     "workflow": "Factory",
     "mac_sections": [
       "Factory Studio"

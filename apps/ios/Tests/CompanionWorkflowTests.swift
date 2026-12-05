@@ -86,13 +86,17 @@ final class CompanionWorkflowTests: XCTestCase {
     XCTAssertEqual(restored.first { $0.id == queued.id }?.enqueue, true)
   }
   func testFeatureInventoryLoadsAndDoesNotClaimMacOnlyFeaturesAreMobile() {
-    XCTAssertEqual(CompanionFeature.all.count, 37)
+    let ids = CompanionFeature.all.map(\.id)
+    XCTAssertFalse(ids.isEmpty)
+    XCTAssertEqual(Set(ids).count, ids.count)
     let terminal = CompanionFeature.all.first { $0.id == "terminal" }
     XCTAssertEqual(terminal?.parity, "mac_only")
     XCTAssertNil(terminal?.workflow)
+    XCTAssertFalse(CompanionFeature.onIPhone.contains { $0.id == "terminal" })
     XCTAssertEqual(CompanionFeature.all.first { $0.id == "pro" }?.parity, "preview")
     XCTAssertEqual(CompanionFeature.all.first { $0.id == "review" }?.workflow, .review)
     XCTAssertEqual(CompanionFeature.all.first { $0.id == "factory_studio" }?.workflow, .factory)
+    XCTAssertTrue(CompanionFeature.onIPhone.contains { $0.id == "factory_studio" })
   }
   func testRunStatsFormatsDurationTokensAndEstimatesOnlyWhenUnreported() {
     let reported = CompanionRunStats(

@@ -38,7 +38,7 @@ The home screen promotes Code, Review, Evaluate and Optimize. Harness Lab opens 
 | Candidate promotion | Mac only | Review adoption gates, stage, canary, activate or roll back candidates on the Mac. Evidence on the phone never authorizes promotion. | Optimization → adoption / Tools → Harness workflows |
 | Skill optimization | Mac only | Use the Mac Tools forms for skill optimization and its evidence. This is separate from staged harness optimization. | Tools → Skill optimization |
 | Agent factory and Creator Mode | Mac preview | Author, inspect, save and enable reviewed agent drafts on the Mac. Experimental Creator/Super Agent interfaces are not finished mobile features. | Super Agent / Tools → Agent factory |
-| Factory Studio & SuperGauge | Partial | Inspect Factory runs, SuperGauge verification verdicts, acceptance check traces and candidate diffs, and decide pending human workflow gates with approval permission. Factory authoring, verification runs and cryptographic release signing remain on the Mac. | Factory Studio |
+| Factory Studio & SuperGauge | Partial | Inspect shared milestones, Factory runs, SuperGauge verification and team decision history. Review assigned workflow gates with approval permission. Factory authoring, verification runs and cryptographic release signing remain on the Mac. | Factory Studio |
 | Recursive agents | Mac only | Inspect recursive agent trees, child runs and RLM budgets in the Mac workspace. | Recursive agents |
 
 ### Execution and recovery

@@ -87,17 +87,21 @@ final class CompanionExperienceTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--design-preview", "approval", "-companionAppearance", "dark"]
     app.launch()
-    let details = app.buttons["Action details"]
-    for _ in 0..<5 {
+    let details = app.buttons["approval.action-details"]
+    XCTAssertTrue(reveal(details, in: app), "The approval disclosure should appear in the preview")
+    for _ in 0..<4 {
       if details.isHittable { break }
       app.swipeUp()
     }
-    XCTAssertTrue(details.waitForExistence(timeout: 5))
-    let raw = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "\"arguments\""))
-    XCTAssertEqual(raw.count, 0)
+    XCTAssertTrue(details.isHittable, "The approval disclosure should be reachable")
+    let raw = element(app, "approval.action-details.payload")
+    XCTAssertFalse(raw.exists)
     details.tap()
-    XCTAssertTrue(raw.firstMatch.waitForExistence(timeout: 5))
-    XCTAssertFalse(app.buttons["Approve once"].isEnabled)
+    XCTAssertTrue(reveal(raw, in: app), "Expanding the disclosure should reveal the payload")
+    XCTAssertTrue(shown(raw).contains("\"arguments\""))
+    let approve = app.buttons["Approve once"]
+    XCTAssertTrue(reveal(approve, in: app))
+    XCTAssertFalse(approve.isEnabled)
   }
 
   private func openSampleWorkspace(_ app: XCUIApplication) {
