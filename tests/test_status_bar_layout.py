@@ -41,7 +41,7 @@ def test_vim_input_mode_remains_explicit_in_a_crowded_header(
     assert f"VIM {state.upper()}" in rendered.plain
     if runtime != "systemone":
         assert "BUILD" in rendered.plain
-        assert "ASK" in rendered.plain
+        assert "AUTO" in rendered.plain
     assert all(cell_len(row) <= width for row in rendered.plain.splitlines())
 
 
@@ -60,7 +60,7 @@ class TestFullWidthUsage:
         # Identity keeps the corner, controls follow it, state right aligns.
         assert line.plain.startswith("SuperQode")
         assert "[🔌 Connect ↑]" in line.plain
-        assert line.plain.rstrip().endswith("approval ASK")
+        assert line.plain.rstrip().endswith("approval AUTO")
 
     def test_a_narrower_terminal_still_produces_a_valid_line(self):
         bar = _bar(active_harness="core", interaction_mode="build")

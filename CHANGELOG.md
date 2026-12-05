@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.10] - 2026-12-05
+
+### Fixed
+
+- **Release checks follow the auto approval default.** The TUI status bar now shows AUTO when a session has not chosen Ask or Deny. The theme and developer-journey release tests expect that label. Tag v2.37.9 was not uploaded because those tests still required ASK.
+
 ## [2.37.9] - 2026-12-05
 
 ### Fixed

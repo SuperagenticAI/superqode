@@ -38,7 +38,7 @@ __all__ = [
     "sidebar",
 ]
 
-__version__ = "2.37.9"
+__version__ = "2.37.10"
 
 
 # Stable, lightweight public extension surface.  Importing this package does
