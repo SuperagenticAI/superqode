@@ -59,7 +59,8 @@ struct JobScreen: View {
     return "Open run activity for the recorded details, or inspect this run on your Mac."
   }
   private var showWorking: Bool {
-    (job.active && !detail.flag("answered")) || acting || (!pending.isEmpty && !pendingHold)
+    if store.isPreview && !approvalRequest.isEmpty { return false }
+    return (job.active && !detail.flag("answered")) || acting || (!pending.isEmpty && !pendingHold)
   }
   private var workingStatus: String {
     let status = job.text("status")
@@ -400,6 +401,7 @@ struct JobScreen: View {
         await load()
         if job.text("kind") == "task" || detail.isEmpty, earlier.isEmpty { await loadHistory() }
         await loadConnections()
+        if store.isPreview && !approvalRequest.isEmpty { return }
         while !Task.isCancelled {
           do { try await Task.sleep(for: .seconds(job.active || !pending.isEmpty ? 1 : 8)) } catch { break }
           await load()

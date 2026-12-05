@@ -145,6 +145,8 @@ struct ExploreTransport: CompanionTransport {
       }
       if id == "sample-approval" {
         record["finished_at"] = .null
+        record["events"] = .array([])
+        record["next_sequence"] = .number(0)
         record["pending_approval"] = .object(["request_id": .string("sample-request"), "tool": .object(["name": .string("Run checks"), "arguments": .object(["command": .string("python -m pytest tests/test_request_queue.py -q")])])])
       }
       return .object(record)
