@@ -177,6 +177,19 @@ final class ACPProtocolTests: XCTestCase {
     let cleaned = conversationEvents(mixed, includeDetails: false)
     let output = cleaned.filter { string($0, "type") == "output" }
     XCTAssertEqual(output.compactMap { ($0["data"] as? [String: Any])?["text"] as? String }, [prose])
+    // Token-by-token streamed JSON tool-call fragments must be dropped when coalesced.
+    let streamedLeak: [[String: Any]] = [
+      ["type": "harness_event", "data": ["event": "delta", "payload": ["text": "{"]]],
+      ["type": "harness_event", "data": ["event": "delta", "payload": ["text": "\"path\""]]],
+      ["type": "harness_event", "data": ["event": "delta", "payload": ["text": ": "]]],
+      ["type": "harness_event", "data": ["event": "delta", "payload": ["text": "\"README.md\""]]],
+      ["type": "harness_event", "data": ["event": "delta", "payload": ["text": "}"]]],
+      ["type": "harness_event", "data": ["event": "tool_call", "payload": ["tool_name": "read_file"]]],
+      ["type": "harness_event", "data": ["event": "delta", "payload": ["text": prose]]],
+    ]
+    let streamedClean = conversationEvents(streamedLeak, includeDetails: false)
+    let streamedOut = streamedClean.filter { string($0, "type") == "output" }
+    XCTAssertEqual(streamedOut.compactMap { ($0["data"] as? [String: Any])?["text"] as? String }, [prose])
     let activityRows = (cleaned.last?["data"] as? [String: Any])?["events"] as? [[String: Any]] ?? []
     let shown = presentedActivityEvents(activityRows)
     XCTAssertEqual(shown.toolCalls, 1)

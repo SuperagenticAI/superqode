@@ -2257,12 +2257,61 @@ class AgentLoop:
             pass
         return max(self.config.max_context_tokens, 8192)
 
+    #: Default ceiling on auto-compaction trigger so 1M-context models compact
+    #: before quadratic turn-by-turn prompt costs explode. Override with
+    #: ``SUPERQODE_COMPACT_AT_TOKENS`` (``0`` / ``full`` disables the ceiling).
+    DEFAULT_MAX_COMPACTION_TOKENS = 200_000
+
+    @classmethod
+    def _compaction_ceiling(cls) -> Optional[int]:
+        raw = os.environ.get("SUPERQODE_COMPACT_AT_TOKENS", "").strip().lower()
+        if not raw:
+            return cls.DEFAULT_MAX_COMPACTION_TOKENS
+        if raw in {"0", "off", "none", "full", "unlimited"}:
+            return None
+        try:
+            value = int(raw)
+        except ValueError:
+            return cls.DEFAULT_MAX_COMPACTION_TOKENS
+        return max(1024, value) if value > 0 else None
+
+    @staticmethod
+    def _session_budget_exceeded(total_tokens: int, total_cost: float) -> Optional[str]:
+        """Return a stop reason when an optional session token or USD cap is hit.
+
+        Controlled by ``SUPERQODE_MAX_SESSION_TOKENS`` (int) and
+        ``SUPERQODE_MAX_SESSION_COST_USD`` (float). Unset or ``<= 0`` disables.
+        """
+        raw_tokens = os.environ.get("SUPERQODE_MAX_SESSION_TOKENS", "").strip()
+        if raw_tokens:
+            try:
+                token_cap = int(raw_tokens)
+            except ValueError:
+                token_cap = 0
+            if token_cap > 0 and total_tokens >= token_cap:
+                return (
+                    f"Session token budget reached ({total_tokens:,} / {token_cap:,} tokens). "
+                    "Raise or unset SUPERQODE_MAX_SESSION_TOKENS to continue."
+                )
+        raw_cost = os.environ.get("SUPERQODE_MAX_SESSION_COST_USD", "").strip()
+        if raw_cost:
+            try:
+                cost_cap = float(raw_cost)
+            except ValueError:
+                cost_cap = 0.0
+            if cost_cap > 0 and total_cost >= cost_cap:
+                return (
+                    f"Session spend budget reached (${total_cost:.4f} / ${cost_cap:.2f} USD). "
+                    "Raise or unset SUPERQODE_MAX_SESSION_COST_USD to continue."
+                )
+        return None
+
     def _compaction_budgets(self) -> tuple[int, int, int]:
         """Return (trigger_threshold, keep_recent_tokens, window) for this model.
 
-        Threshold = window - reserve (room for the response). Keep-recent is a
-        token budget so we keep *meaningful* recent context regardless of how
-        many messages that is. Both auto-scale to the model's window. The reserve
+        Threshold = min(window - reserve, ceiling). Keep-recent is a token
+        budget so we keep *meaningful* recent context regardless of how many
+        messages that is. Both auto-scale to the model's window. The reserve
         floor (1024) and 20% fraction protect small local windows, where the
         system prompt + tool schemas alone can eat a couple thousand tokens.
         """
@@ -2273,6 +2322,9 @@ class AgentLoop:
         if keep_recent + reserve >= window:
             keep_recent = max(512, int(window * 0.5) - reserve)
         threshold = max(1024, window - reserve)
+        ceiling = self._compaction_ceiling()
+        if ceiling is not None and threshold > ceiling:
+            threshold = ceiling
         return threshold, keep_recent, window
 
     def _token_budgeted_split(
@@ -3374,6 +3426,21 @@ class AgentLoop:
                     )
                 )
 
+            budget_msg = self._session_budget_exceeded(usage_total_tokens, usage_cost)
+            if budget_msg is not None:
+                if self.on_thinking:
+                    await self.on_thinking(budget_msg)
+                return await _finish(
+                    AgentResponse(
+                        content=budget_msg,
+                        messages=messages,
+                        tool_calls_made=tool_calls_made,
+                        iterations=iterations,
+                        stopped_reason="budget_exceeded",
+                        error=budget_msg,
+                    )
+                )
+
             iterations += 1
             self._current_iteration = iterations
             turn_tool_results: List[ToolResult] = []
@@ -3902,6 +3969,16 @@ class AgentLoop:
             if self._cancelled:
                 if self.on_thinking:
                     await self.on_thinking("Operation cancelled by user")
+                return
+
+            budget_msg = self._session_budget_exceeded(
+                int(self.last_stream_stats.get("total_tokens", 0) or 0),
+                float(self.last_stream_stats.get("total_cost", 0.0) or 0.0),
+            )
+            if budget_msg is not None:
+                if self.on_thinking:
+                    await self.on_thinking(budget_msg)
+                yield f"\n\n[{budget_msg}]"
                 return
 
             iterations += 1

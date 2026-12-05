@@ -142,28 +142,36 @@ def test_expired_provider_list_answers_instantly(monkeypatch):
     assert _wait_for(lambda: len(fetched) == 2)
 
 
-def test_startup_prefetch_lists_only_keyed_providers(monkeypatch):
+def test_startup_prefetch_lists_keyed_providers_including_doubleword(monkeypatch):
     warmed = []
     monkeypatch.setattr(prefetch, "_warm_one", lambda pid, key: warmed.append((pid, key)))
     prefetch.prefetch_provider_catalogs({"openrouter": "or-key", "doubleword": "dw-key"}, wait=True)
     assert ("openrouter", "or-key") in warmed
-    assert all(pid != "doubleword" for pid, _key in warmed)
+    assert ("doubleword", "dw-key") in warmed
     assert all(pid != "grok-cli" for pid, _key in warmed)
 
 
-def test_startup_prefetch_does_not_call_doubleword(monkeypatch):
-    def fail(*_args, **_kwargs):
-        raise AssertionError("Doubleword is fetched when it is opened, not at startup")
+def test_startup_prefetch_warms_doubleword_only_when_keyed(monkeypatch):
+    calls = []
 
-    monkeypatch.setattr(dw, "_fetch_pricing", fail)
+    def fetch(*_args, **_kwargs):
+        calls.append(1)
+        return parse_pricing_payload(ERGO_PAYLOAD)
+
+    monkeypatch.setattr(dw, "_fetch_pricing", fetch)
+    monkeypatch.delenv("DOUBLEWORD_API_KEY", raising=False)
     from superqode.providers.registry import PROVIDERS
 
     only = {"doubleword": PROVIDERS["doubleword"]}
     monkeypatch.setattr("superqode.providers.registry.PROVIDERS", only)
+    # Without a key, startup prefetch does not call Doubleword.
+    prefetch.prefetch_provider_catalogs({}, wait=True)
+    assert calls == []
+    # With a key, startup prefetch warms both picker and tariffs in one call.
     prefetch.prefetch_provider_catalogs({"doubleword": "dw-key"}, wait=True)
-    assert dw._fresh("dw-key", BASE) is None
-    prefetch.prefetch_provider("doubleword", "dw-key")
-    assert dw._fresh("dw-key", BASE) is None
+    assert len(calls) == 1
+    assert dw._fresh("dw-key", BASE) is not None
+    assert dw.cached_chat_ids("doubleword", BASE, "dw-key", block=False) == ["Amazon-FMR/Ergo"]
 
 
 def test_on_demand_mode_skips_startup_prefetch(monkeypatch):
@@ -243,7 +251,27 @@ def test_opening_doubleword_honors_a_custom_base_url(monkeypatch):
         lambda key, base, timeout=8.0, force=False: seen.append((key, base, timeout, force)) or {},
     )
     connections.connection_catalog("doubleword", "dw-key", refresh=True)
-    assert seen == [("dw-key", "https://uk.example/v1", 15.0, True)]
+    assert seen == [("dw-key", "https://uk.example/v1", 15.0, False)]
+
+
+def test_opening_doubleword_is_instant_after_startup_prefetch(monkeypatch):
+    from superqode.desktop_service import connections
+
+    monkeypatch.setattr(dw, "_fetch_pricing", lambda *_a, **_k: parse_pricing_payload(ERGO_PAYLOAD))
+    dw.load_prices("dw-key", BASE)
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("warm cache must answer without a second network call")
+
+    monkeypatch.setattr(dw, "_fetch_pricing", fail)
+    monkeypatch.setattr(
+        connections,
+        "catalog_examples",
+        lambda _provider: [("moonshotai/Kimi-K3.1-Pro", "Kimi")],
+    )
+    listed = connections.connection_catalog("doubleword", "dw-key", refresh=True)
+    assert listed["example_models"][0] == "Amazon-FMR/Ergo"
+    assert listed["fetched_live"] is True
 
 
 def test_ocr_marker_keeps_a_socratic_model():

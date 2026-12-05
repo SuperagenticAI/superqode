@@ -7,6 +7,7 @@ retry that could execute a coding request twice.
 """
 
 import json
+import re
 import uuid
 
 from superqode.session.switchboard import HandoffPacket
@@ -216,6 +217,38 @@ def edit_diff_markdown(payload) -> str:
     return "\n\n".join(blocks)
 
 
+_TOOL_CALL_TAG_RE = re.compile(r"<tool_call\b[^>]*>.*?</tool_call>", re.IGNORECASE | re.DOTALL)
+_CTRL_TAG_RE = re.compile(r"<ctrl\d*>", re.IGNORECASE)
+_PROTOCOL_MARKERS = (
+    '"arguments"',
+    'command":',
+    '"working_dir"',
+    '"file_path":',
+    '"path":',
+    '"pattern":',
+    '"old_string":',
+    '"new_string":',
+    '"tool_name":',
+    '"tool_call":',
+    '"directory":',
+    '"glob":',
+    '"query":',
+)
+
+
+def strip_tool_protocol_leaks(text: str) -> str:
+    """Remove inline control or XML tool-call tags without altering normal text."""
+    value = text or ""
+    changed = False
+    if "<tool_call" in value.lower():
+        value = _TOOL_CALL_TAG_RE.sub("", value)
+        changed = True
+    if "<ctrl" in value.lower():
+        value = _CTRL_TAG_RE.sub("", value)
+        changed = True
+    return value.strip() if changed else value
+
+
 def tool_protocol_leak(text: str) -> bool:
     """True when a model echoed tool-call arguments into the answer channel.
 
@@ -226,21 +259,24 @@ def tool_protocol_leak(text: str) -> bool:
     stripped = (text or "").strip()
     if not stripped:
         return False
-    if "<ctrl" in stripped.lower():
+    lower = stripped.lower()
+    if (
+        "<ctrl" in lower
+        or "<tool_call" in lower
+        or "</tool_call>" in lower
+        or "<|call|>" in lower
+        or "<|tool_call|>" in lower
+        or lower.startswith("<function=")
+    ):
         return True
     if stripped.startswith("#") or stripped.startswith("```"):
         return False
     sample = stripped[:4000]
     first = sample.splitlines()[0].lstrip()
-    protocol = (
-        '"arguments"' in sample
-        or 'command":' in sample
-        or '"working_dir"' in sample
-        or first.startswith('":')
-    )
+    protocol = first.startswith('":') or any(marker in sample for marker in _PROTOCOL_MARKERS)
     if not protocol:
         return False
-    if first[:1] not in '{["' and not first.startswith(('command":', 'name":', '":')):
+    if first[:1] not in '{["' and not first.startswith(('command":', 'name":', 'path":', '":')):
         return False
     return True
 
@@ -258,6 +294,23 @@ def visible_answer(events) -> str:
     DeepSeek 0.1.5 sends only the committed message, which has to count too.
     """
     parts: list[str] = []
+    segment: list[str] = []
+
+    def flush_segment() -> None:
+        if not segment:
+            return
+        joined = "".join(segment)
+        segment.clear()
+        if tool_protocol_leak(joined):
+            return
+        cleaned = strip_tool_protocol_leaks(joined)
+        if not cleaned or tool_protocol_leak(cleaned):
+            return
+        if parts and not "".join(parts).endswith("\n\n") and paragraph_break_pending[0]:
+            parts.append("\n\n")
+        paragraph_break_pending[0] = False
+        parts.append(cleaned)
+
     # Older ACP workers recorded replay deltas before announcing the session.
     acp_start = next(
         (
@@ -267,16 +320,20 @@ def visible_answer(events) -> str:
         ),
         -1,
     )
-    paragraph_break = False
+    paragraph_break_pending = [False]
     seen_edits: set[str] = set()
     for index, event in enumerate(events):
         data = event.get("data") or {}
         if acp_start >= 0 and event.get("type") == "approval":
-            paragraph_break = True
+            flush_segment()
+            paragraph_break_pending[0] = True
         if event.get("type") == "answer":
+            flush_segment()
             text = str(data.get("text") or "")
             if not tool_protocol_leak(text):
-                parts.append(text)
+                cleaned = strip_tool_protocol_leaks(text)
+                if cleaned:
+                    parts.append(cleaned)
             continue
         if event.get("type") != "harness_event":
             continue
@@ -289,25 +346,26 @@ def visible_answer(events) -> str:
         if name == "delta" and index < acp_start:
             continue
         if name == "tool_update" and (acp_start < 0 or index >= acp_start):
+            flush_segment()
             diff = edit_diff_markdown(payload)
             tool_id = str(payload.get("toolCallId") or payload.get("tool_call_id") or diff)
             if diff and tool_id not in seen_edits:
                 seen_edits.add(tool_id)
                 _append_paragraph(parts, diff)
-                paragraph_break = True
-        elif acp_start >= 0 and index >= acp_start and name in {"tool_call", "tool_update"}:
-            paragraph_break = True
+                paragraph_break_pending[0] = True
+        elif name in {"tool_call", "tool_update", "tool_result"}:
+            flush_segment()
+            if acp_start >= 0 and index >= acp_start and name in {"tool_call", "tool_update"}:
+                paragraph_break_pending[0] = True
         if name == "acp_message":
+            segment.clear()
             parts = [str(payload.get("text") or "")]
         elif name in {"delta", "model_delta", "message.delta"}:
             if tool_protocol_leak(text):
                 continue
-            if name == "delta" and text and paragraph_break:
-                if parts and not "".join(parts).endswith("\n\n"):
-                    parts.append("\n\n")
-                paragraph_break = False
-            parts.append(text)
+            segment.append(text)
         elif name == "message" and text:
+            flush_segment()
             if tool_protocol_leak(text):
                 continue
             joined = "".join(parts)
@@ -317,6 +375,7 @@ def visible_answer(events) -> str:
                 parts[:] = [text]
             elif not joined.startswith(text):
                 parts.append(text)
+    flush_segment()
     return "".join(parts)
 
 

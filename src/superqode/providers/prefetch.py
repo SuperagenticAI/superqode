@@ -1,19 +1,16 @@
-"""Load provider model lists in the background at startup.
+"""Load provider model lists and Doubleword prices in the background at startup.
 
-Nothing here blocks. SuperQode opens at its normal speed. Pickers for those
+Nothing here blocks. SuperQode opens at its normal speed. Pickers for keyed
 providers answer from cache, and expired entries refresh in the background
-(see ``live_models``).
-
-Doubleword is not part of this. People who never open it do not call it.
-Connect fetches its live list when that provider is opened.
+(see ``live_models`` and ``doubleword``). Providers without a key are skipped.
 
 ``SUPERQODE_MODEL_PREFETCH`` picks the behaviour:
 
-* ``startup`` (default): every provider with a key, except Doubleword, is
-  listed in the background as SuperQode starts.
+* ``startup`` (default): every provider with a key is listed in the background
+  as SuperQode starts, and Doubleword's prices load at the same time.
 * ``on-demand``: nothing is fetched at startup. A provider is listed the first
-  time it is opened. ``off``, ``lazy``, and ``0`` mean the same. Doubleword
-  still waits until it is opened, in either mode.
+  time it is opened, and Doubleword prices load on demand or in the background
+  on the first Doubleword request. ``off``, ``lazy``, and ``0`` mean the same.
 """
 
 from __future__ import annotations
@@ -25,9 +22,8 @@ from typing import Mapping, Optional
 
 _ON_DEMAND = {"on-demand", "ondemand", "on_demand", "lazy", "off", "0", "false", "no"}
 _MAX_WORKERS = 8
-# grok-cli spawns a CLI to read its token. Doubleword loads when Connect
-# opens it, so a person who never uses it does not pay for that fetch.
-_SKIPPED = {"grok-cli", "doubleword"}
+# grok-cli spawns a CLI to read its token; never run that at startup.
+_SKIPPED = {"grok-cli"}
 
 
 def prefetch_mode() -> str:
@@ -74,6 +70,12 @@ def _warm_one(provider_id: str, api_key: Optional[str]) -> None:
     from .dynamic import resolve_base_url
 
     base_url = resolve_base_url(definition) or definition.default_base_url
+    if provider_id == "doubleword":
+        from .doubleword import load_prices
+
+        # One request warms both the Connect picker and the cost tariffs.
+        load_prices(key, base_url, force=True)
+        return
     from .live_models import cached_openai_model_ids
 
     cached_openai_model_ids(provider_id, base_url, key)
@@ -85,7 +87,7 @@ def prefetch_provider_catalogs(
     force: bool = False,
     wait: bool = False,
 ) -> Optional[threading.Thread]:
-    """List every keyed provider except Doubleword on background threads.
+    """List every keyed provider on background threads and return immediately.
 
     ``credentials`` adds keys the caller holds (the Mac app's saved keys) on
     top of environment variables and ``~/.superqode`` auth. Does nothing in

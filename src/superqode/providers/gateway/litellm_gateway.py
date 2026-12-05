@@ -903,12 +903,26 @@ class LiteLLMGateway(GatewayInterface):
 
         shape_request(request_kwargs, model, reasoning_effort)
 
+    @staticmethod
+    def _apply_amazon_request(
+        provider: str,
+        model: str,
+        request_kwargs: Dict[str, Any],
+        reasoning_effort: Optional[str],
+    ) -> None:
+        if provider != "amazon":
+            return
+        from superqode.providers.amazon import shape_request
+
+        shape_request(request_kwargs, model, reasoning_effort)
+
     # Providers whose backends honor explicit prompt-cache markers.
     # The dict value is the field name to attach to a content block.
     # OpenAI native auto-caches without explicit markers, so it's not listed.
     _CACHE_PROVIDERS: Dict[str, str] = {
         "anthropic": "cache_control",
         "openrouter": "cache_control",
+        "amazon": "cache_control",
         "amazon-bedrock": "cache_control",
         "bedrock": "cache_control",
         "vertex": "cache_control",
@@ -950,19 +964,27 @@ class LiteLLMGateway(GatewayInterface):
         if not field:
             return message_dicts
         if provider == "doubleword":
-            from superqode.providers.doubleword import explicit_cache_ready
+            from superqode.providers.doubleword import cache_control_marker
 
-            if not explicit_cache_ready(model or "", message_dicts):
+            marker_value = cache_control_marker(model or "", message_dicts)
+            if marker_value is None:
                 return message_dicts
-            marker_value: Dict[str, Any] = {"type": "ephemeral", "ttl": "1h"}
         else:
             marker_value = {"type": "ephemeral"}
 
         marker = {field: marker_value}
 
         system_idx = [i for i, m in enumerate(message_dicts) if m.get("role") == "system"][:2]
-        non_system_idx = [i for i, m in enumerate(message_dicts) if m.get("role") != "system"][-2:]
-        targets = set(system_idx + non_system_idx)
+        # Doubleword bills explicit cache writes at 1.25x (5m) or 2.0x (1h).
+        # Marking only the stable system prefix avoids paying a cache-write tax
+        # on the changing tail every turn.
+        if provider == "doubleword":
+            targets = set(system_idx)
+        else:
+            non_system_idx = [i for i, m in enumerate(message_dicts) if m.get("role") != "system"][
+                -2:
+            ]
+            targets = set(system_idx + non_system_idx)
 
         out: List[Dict[str, Any]] = []
         for i, m in enumerate(message_dicts):
@@ -1074,7 +1096,7 @@ class LiteLLMGateway(GatewayInterface):
             # effort vocabulary to the one value the endpoint accepts.
             return {"reasoning_effort": "max"}
 
-        if provider == "doubleword":
+        if provider in {"doubleword", "amazon"}:
             # Ergo treats every level except none as its one fixed reasoning mode.
             # none is the only value that turns thinking off.
             return {"reasoning_effort": "none" if level == "off" else level}
@@ -3061,6 +3083,7 @@ class LiteLLMGateway(GatewayInterface):
         apply_gemini_next_request_shaping(provider, model, request_kwargs, reasoning_effort)
         self._apply_openai_responses_shaping(provider, model, request_kwargs)
         self._apply_doubleword_request(provider, model, request_kwargs, reasoning_effort)
+        self._apply_amazon_request(provider, model, request_kwargs, reasoning_effort)
 
         try:
             model_candidates = self._get_model_candidates(provider, model)
@@ -3151,6 +3174,17 @@ class LiteLLMGateway(GatewayInterface):
                 from superqode.providers.doubleword import price_usage
 
                 priced = price_usage(model, response.usage)
+                if priced is not None:
+                    cost = priced
+            elif (
+                self.track_costs
+                and provider == "amazon"
+                and usage is not None
+                and (cost is None or cost.total_cost is None)
+            ):
+                from superqode.providers.amazon import price_usage as price_amazon_usage
+
+                priced = price_amazon_usage(model, response.usage)
                 if priced is not None:
                     cost = priced
 
@@ -3385,6 +3419,7 @@ class LiteLLMGateway(GatewayInterface):
         apply_gemini_next_request_shaping(provider, model, request_kwargs, reasoning_effort)
         self._apply_openai_responses_shaping(provider, model, request_kwargs)
         self._apply_doubleword_request(provider, model, request_kwargs, reasoning_effort)
+        self._apply_amazon_request(provider, model, request_kwargs, reasoning_effort)
 
         try:
             model_candidates = self._get_model_candidates(provider, model)
@@ -3457,6 +3492,10 @@ class LiteLLMGateway(GatewayInterface):
                     from superqode.providers.doubleword import price_usage
 
                     cost_obj = price_usage(model, chunk_usage)
+                elif self.track_costs and provider == "amazon" and chunk_usage is not None:
+                    from superqode.providers.amazon import price_usage as price_amazon_usage
+
+                    cost_obj = price_amazon_usage(model, chunk_usage)
 
                 # OpenAI-compatible APIs commonly send usage in a final chunk
                 # with no choices. Do not discard it just because it has no

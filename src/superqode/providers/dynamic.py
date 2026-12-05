@@ -124,6 +124,10 @@ def resolve_base_url(provider_def: ProviderDef) -> Optional[str]:
             return local_auth.base_url
     except Exception:
         pass
+    if provider_def.id == "amazon":
+        from .amazon import bedrock_openai_base_url
+
+        return bedrock_openai_base_url(provider_def.default_base_url)
     return provider_def.default_base_url
 
 

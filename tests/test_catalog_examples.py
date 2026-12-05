@@ -272,7 +272,7 @@ def test_connection_catalog_adds_models_the_provider_api_has_before_models_dev(m
         assert api_key == "dw-key"
         assert timeout == 15.0
         assert block is True
-        assert force is True
+        assert force is False
         return [
             "Amazon-FMR/Ergo",
             "Qwen/Qwen3-Embedding-8B",

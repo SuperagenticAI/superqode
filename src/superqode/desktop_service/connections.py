@@ -228,7 +228,9 @@ def _provider_api_model_ids(
     if provider_id == "doubleword":
         if not refresh:
             return cached_chat_ids(provider_id, base, key, block=False), False
-        ids = cached_chat_ids(provider_id, base, key, timeout=15.0, block=True, force=True)
+        # Returns instantly when startup prefetch already loaded this key;
+        # waits once on a cold cache (on-demand mode, new key, or CLI).
+        ids = cached_chat_ids(provider_id, base, key, timeout=15.0, block=True, force=False)
         return ids, False
     ids = cached_openai_model_ids(provider_id, base, key, block=False)
     return ids, catalog_fetch_pending(provider_id, base, key)

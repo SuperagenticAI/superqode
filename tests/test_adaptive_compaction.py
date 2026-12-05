@@ -59,6 +59,42 @@ def test_effective_window_prefers_config():
     assert _make_loop(64000)._effective_context_window() == 64000
 
 
+def test_1m_window_compaction_is_capped_and_overridable(monkeypatch):
+    from superqode.pipy.compaction import CompactionSettings, should_compact
+
+    monkeypatch.delenv("SUPERQODE_COMPACT_AT_TOKENS", raising=False)
+    threshold, _keep, window = _make_loop(1_000_000)._compaction_budgets()
+    assert window == 1_000_000
+    assert threshold == AgentLoop.DEFAULT_MAX_COMPACTION_TOKENS == 200_000
+    assert should_compact(205_000, 1_000_000, CompactionSettings()) is True
+    assert should_compact(190_000, 1_000_000, CompactionSettings()) is False
+
+    monkeypatch.setenv("SUPERQODE_COMPACT_AT_TOKENS", "128000")
+    assert _make_loop(1_000_000)._compaction_budgets()[0] == 128_000
+    assert should_compact(130_000, 1_000_000, CompactionSettings()) is True
+
+    monkeypatch.setenv("SUPERQODE_COMPACT_AT_TOKENS", "full")
+    assert _make_loop(1_000_000)._compaction_budgets()[0] == 1_000_000 - 16384
+    assert should_compact(500_000, 1_000_000, CompactionSettings()) is False
+
+
+def test_session_budget_guardrails(monkeypatch):
+    monkeypatch.delenv("SUPERQODE_MAX_SESSION_TOKENS", raising=False)
+    monkeypatch.delenv("SUPERQODE_MAX_SESSION_COST_USD", raising=False)
+    assert AgentLoop._session_budget_exceeded(50_000_000, 100.0) is None
+
+    monkeypatch.setenv("SUPERQODE_MAX_SESSION_TOKENS", "2000000")
+    assert AgentLoop._session_budget_exceeded(1_999_999, 0.0) is None
+    msg = AgentLoop._session_budget_exceeded(2_000_000, 0.0)
+    assert msg is not None and "SUPERQODE_MAX_SESSION_TOKENS" in msg
+
+    monkeypatch.delenv("SUPERQODE_MAX_SESSION_TOKENS", raising=False)
+    monkeypatch.setenv("SUPERQODE_MAX_SESSION_COST_USD", "2.50")
+    assert AgentLoop._session_budget_exceeded(0, 2.49) is None
+    cost_msg = AgentLoop._session_budget_exceeded(0, 2.50)
+    assert cost_msg is not None and "SUPERQODE_MAX_SESSION_COST_USD" in cost_msg
+
+
 def test_token_budgeted_split_keeps_recent_tail():
     loop = _make_loop(8192)
     # 10 messages, ~400 tokens each (1600 chars). keep_recent=1000 => ~3 kept.

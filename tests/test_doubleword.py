@@ -40,6 +40,7 @@ ERGO_PAYLOAD = {
             ],
             "cache_pricing": {
                 "enabled": True,
+                "write_multiplier_5m": "1.2500",
                 "write_multiplier_1h": "2.0000",
                 "read_multiplier": "0.3000",
                 "min_prefix_tokens": 1024,
@@ -67,6 +68,7 @@ ERGO_PAYLOAD = {
 def _clear_tariffs(monkeypatch):
     clear_tariff_cache()
     monkeypatch.delenv("SUPERQODE_DOUBLEWORD_TIER", raising=False)
+    monkeypatch.delenv("SUPERQODE_DOUBLEWORD_CACHE", raising=False)
     yield
     clear_tariff_cache()
 
@@ -77,7 +79,9 @@ def test_pricing_payload_splits_realtime_and_async_and_skips_ocr():
     assert ergo.realtime.input_per_million == pytest.approx(1.0)
     assert ergo.realtime.output_per_million == pytest.approx(3.0)
     assert ergo.realtime.cache_read_per_million == pytest.approx(0.30)
-    assert ergo.realtime.cache_write_per_million == pytest.approx(2.0)
+    assert ergo.realtime.cache_write_per_million == pytest.approx(1.25)
+    assert ergo.realtime.cache_write_5m_per_million == pytest.approx(1.25)
+    assert ergo.realtime.cache_write_1h_per_million == pytest.approx(2.0)
     assert ergo.realtime.explicit_cache is True
     assert ergo.flex.input_per_million == pytest.approx(0.75)
     assert ergo.flex.output_per_million == pytest.approx(2.25)
@@ -99,8 +103,15 @@ def test_usage_cost_separates_fresh_cache_read_and_cache_write(monkeypatch):
         cache_creation_input_tokens=500,
     )
     cost = price_usage("Amazon-FMR/Ergo", usage)
-    # 500 fresh at $1, 2000 reads at $0.30, 500 writes at $2, 100 output at $3.
-    assert cost.total_cost == pytest.approx((500 * 1 + 2000 * 0.30 + 500 * 2 + 100 * 3) / 1_000_000)
+    # Default 5m mode: 500 fresh at $1, 2000 reads at $0.30, 500 writes at $1.25, 100 output at $3.
+    assert cost.total_cost == pytest.approx(
+        (500 * 1 + 2000 * 0.30 + 500 * 1.25 + 100 * 3) / 1_000_000
+    )
+    monkeypatch.setenv("SUPERQODE_DOUBLEWORD_CACHE", "1h")
+    cost_1h = price_usage("Amazon-FMR/Ergo", usage)
+    assert cost_1h.total_cost == pytest.approx(
+        (500 * 1 + 2000 * 0.30 + 500 * 2.0 + 100 * 3) / 1_000_000
+    )
 
 
 def test_factory_tier_uses_the_async_price(monkeypatch):
@@ -164,16 +175,27 @@ def test_explicit_cache_needs_a_long_prefix(monkeypatch):
     )
     load_prices("dw-key", "https://api.doubleword.ai/v1")
     short = [{"role": "system", "content": "be brief"}]
-    long = [{"role": "system", "content": "x" * 5000}]
+    long = [
+        {"role": "system", "content": "x" * 5000},
+        {"role": "user", "content": "run tests"},
+    ]
     assert explicit_cache_ready("Amazon-FMR/Ergo", short) is False
     assert explicit_cache_ready("Amazon-FMR/Ergo", long) is True
     from superqode.providers.gateway.litellm_gateway import LiteLLMGateway
 
     gateway = LiteLLMGateway()
     marked = gateway._apply_prompt_caching(long, "doubleword", "Amazon-FMR/Ergo")
-    assert marked[0]["content"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
+    # Default 5m TTL, system prefix only (no write tax on the changing user/tool tail).
+    assert marked[0]["content"][0]["cache_control"] == {"type": "ephemeral", "ttl": "5m"}
+    assert marked[1] == {"role": "user", "content": "run tests"}
     unmarked = gateway._apply_prompt_caching(short, "doubleword", "Amazon-FMR/Ergo")
     assert unmarked == short
+    # 1h opt-in and implicit opt-out.
+    monkeypatch.setenv("SUPERQODE_DOUBLEWORD_CACHE", "1h")
+    marked_1h = gateway._apply_prompt_caching(long, "doubleword", "Amazon-FMR/Ergo")
+    assert marked_1h[0]["content"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
+    monkeypatch.setenv("SUPERQODE_DOUBLEWORD_CACHE", "implicit")
+    assert gateway._apply_prompt_caching(long, "doubleword", "Amazon-FMR/Ergo") == long
 
 
 def test_ergo_context_survives_a_short_catalog_row():
@@ -203,7 +225,7 @@ def test_chat_catalog_drops_ocr_and_models_without_realtime(monkeypatch):
         assert api_key == "dw-key"
         assert timeout == 15.0
         assert block is True
-        assert force is True
+        assert force is False
         del base_url
         return ["Amazon-FMR/Ergo"]
 

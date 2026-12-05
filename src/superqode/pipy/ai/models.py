@@ -24,6 +24,7 @@ _REASONING_PROVIDERS = frozenset(
         "qwen-intl",
         "qwen-cn",
         "doubleword",
+        "amazon",
     }
 )
 
@@ -41,6 +42,7 @@ _PROVIDER_APIS: dict[str, str] = {
     "qwen-intl": "openai-completions",
     "qwen-cn": "openai-completions",
     "doubleword": "openai-completions",
+    "amazon": "openai-completions",
 }
 
 

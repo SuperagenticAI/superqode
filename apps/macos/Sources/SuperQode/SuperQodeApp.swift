@@ -1650,24 +1650,72 @@ func editDiffMarkdown(_ payload: [String: Any]) -> String {
   return blocks.joined(separator: "\n\n")
 }
 
+/// Strip inline model control/tool-call tags if a reply mixes prose with protocol debris.
+func stripToolProtocolLeaks(_ text: String) -> String {
+  var value = text
+  var changed = false
+  if value.range(of: "<tool_call", options: .caseInsensitive) != nil {
+    value = value.replacingOccurrences(
+      of: #"(?is)<tool_call\b[^>]*>.*?</tool_call>"#,
+      with: "",
+      options: .regularExpression
+    )
+    changed = true
+  }
+  if value.range(of: "<ctrl", options: .caseInsensitive) != nil {
+    value = value.replacingOccurrences(
+      of: #"(?i)<ctrl\d*>"#,
+      with: "",
+      options: .regularExpression
+    )
+    changed = true
+  }
+  return changed ? value.trimmingCharacters(in: .whitespacesAndNewlines) : value
+}
+
 /// True when a model echoed tool-call arguments into the answer channel.
 /// Amazon Ergo leaves `<ctrl4>` and partial JSON there. The tool_call event
 /// already belongs in Agent Activity.
 func toolProtocolLeak(_ text: String) -> Bool {
   let stripped = text.trimmingCharacters(in: .whitespacesAndNewlines)
   if stripped.isEmpty { return false }
-  if stripped.lowercased().contains("<ctrl") { return true }
+  let lower = stripped.lowercased()
+  if lower.contains("<ctrl")
+    || lower.contains("<tool_call")
+    || lower.contains("</tool_call>")
+    || lower.contains("<|call|>")
+    || lower.contains("<|tool_call|>")
+    || lower.hasPrefix("<function=") {
+    return true
+  }
   if stripped.hasPrefix("#") || stripped.hasPrefix("```") { return false }
   let sample = String(stripped.prefix(4000))
   let first = sample.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? sample
-  let protocolFragment = sample.contains("\"arguments\"")
-    || sample.contains("command\":")
-    || sample.contains("\"working_dir\"")
-    || first.hasPrefix("\":")
+  let trimmedFirst = first.trimmingCharacters(in: .whitespaces)
+  let protocolMarkers = [
+    "\"arguments\"",
+    "command\":",
+    "\"working_dir\"",
+    "\"file_path\":",
+    "\"path\":",
+    "\"pattern\":",
+    "\"old_string\":",
+    "\"new_string\":",
+    "\"tool_name\":",
+    "\"tool_call\":",
+    "\"directory\":",
+    "\"glob\":",
+    "\"query\":",
+  ]
+  let protocolFragment = trimmedFirst.hasPrefix("\":")
+    || protocolMarkers.contains { sample.contains($0) }
   if !protocolFragment { return false }
-  let start = first.first
+  let start = trimmedFirst.first
   if start != "{" && start != "[" && start != "\""
-    && !first.hasPrefix("command\":") && !first.hasPrefix("name\":") && !first.hasPrefix("\":") {
+    && !trimmedFirst.hasPrefix("command\":")
+    && !trimmedFirst.hasPrefix("name\":")
+    && !trimmedFirst.hasPrefix("path\":")
+    && !trimmedFirst.hasPrefix("\":") {
     return false
   }
   return true
@@ -1680,8 +1728,12 @@ func displayEvents(_ events: [[String: Any]]) -> [[String: Any]] {
   var seenEdits = Set<String>()
   func flush() {
     guard !parts.isEmpty else { return }
-    rows.append(["type": "output", "data": ["text": parts.joined()], "coalesced": true])
+    let joined = parts.joined()
     parts.removeAll(keepingCapacity: true)
+    if toolProtocolLeak(joined) { return }
+    let cleaned = stripToolProtocolLeaks(joined)
+    guard !cleaned.isEmpty, !toolProtocolLeak(cleaned) else { return }
+    rows.append(["type": "output", "data": ["text": cleaned], "coalesced": true])
   }
   let lastSnapshot = events.lastIndex { event in
     string(event["data"] as? [String: Any] ?? [:], "event") == "acp_message"

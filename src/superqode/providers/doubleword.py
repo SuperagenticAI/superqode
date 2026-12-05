@@ -45,6 +45,8 @@ class Tariff:
     cache_write_per_million: float
     min_prefix_tokens: int
     explicit_cache: bool
+    cache_write_5m_per_million: float | None = None
+    cache_write_1h_per_million: float | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,25 @@ def async_tier():
         _tier.reset(token)
 
 
+def cache_mode() -> str:
+    """Return ``5m`` (default), ``1h``, or ``implicit``.
+
+    ``SUPERQODE_DOUBLEWORD_CACHE`` selects the strategy:
+
+    * ``5m`` (default): explicit 5-minute TTL on the stable system prefix
+      (1.25x write, 0.30x read) instead of 1-hour (2.0x write).
+    * ``implicit`` / ``off`` / ``none``: omit ``cache_control`` markers so
+      Doubleword uses implicit caching (1.0x write, 0.30x read).
+    * ``1h``: explicit 1-hour TTL (2.0x write) for long pauses between turns.
+    """
+    value = os.environ.get("SUPERQODE_DOUBLEWORD_CACHE", "").strip().lower()
+    if value in {"implicit", "off", "none", "0", "false"}:
+        return "implicit"
+    if value in {"1h", "1hour"}:
+        return "1h"
+    return "5m"
+
+
 def active_service_tier() -> str:
     """Return ``flex`` or ``""`` for realtime.
 
@@ -118,22 +139,33 @@ def _tariff(row: dict, cache: dict) -> Tariff | None:
     except (TypeError, ValueError):
         read_multiplier = 0.0
     try:
-        write_multiplier = float(cache.get("write_multiplier_1h") or 0)
+        write_multiplier_5m = float(cache.get("write_multiplier_5m") or 0)
     except (TypeError, ValueError):
-        write_multiplier = 0.0
+        write_multiplier_5m = 0.0
+    try:
+        write_multiplier_1h = float(cache.get("write_multiplier_1h") or 0)
+    except (TypeError, ValueError):
+        write_multiplier_1h = 0.0
     try:
         minimum = int(cache.get("min_prefix_tokens") or 1024)
     except (TypeError, ValueError):
         minimum = 1024
-    explicit = enabled and write_multiplier > 0
+    explicit = enabled and (write_multiplier_5m > 0 or write_multiplier_1h > 0)
     read_price = input_price * read_multiplier if enabled and read_multiplier > 0 else input_price
+    write_5m = input_price * write_multiplier_5m if enabled and write_multiplier_5m > 0 else None
+    write_1h = input_price * write_multiplier_1h if enabled and write_multiplier_1h > 0 else None
+    default_write = (
+        write_5m if write_5m is not None else (write_1h if write_1h is not None else input_price)
+    )
     return Tariff(
         input_per_million=input_price,
         output_per_million=output_price,
         cache_read_per_million=read_price,
-        cache_write_per_million=input_price * write_multiplier if explicit else input_price,
+        cache_write_per_million=default_write,
         min_prefix_tokens=max(1, minimum),
         explicit_cache=explicit,
+        cache_write_5m_per_million=write_5m,
+        cache_write_1h_per_million=write_1h,
     )
 
 
@@ -394,10 +426,13 @@ def price_summary(model_id: str) -> dict[str, dict[str, float]]:
 def explicit_cache_ready(model_id: str, messages: list) -> bool:
     """True when this model bills explicit cache writes and the prefix is long enough.
 
-    A marker opts the request out of implicit caching. Short prompts keep the
-    implicit path. The character floor tracks the model's published minimum
-    prefix, at about four characters per token.
+    A marker opts the request out of implicit caching. Short prompts and
+    ``SUPERQODE_DOUBLEWORD_CACHE=implicit`` keep the implicit path. The
+    character floor tracks the model's published minimum prefix, at about
+    four characters per token.
     """
+    if cache_mode() == "implicit":
+        return False
     row = _prices_for(model_id)
     tariff = row.realtime or row.flex if row else None
     if tariff is None or not tariff.explicit_cache:
@@ -414,6 +449,14 @@ def explicit_cache_ready(model_id: str, messages: list) -> bool:
                 if isinstance(block, dict) and isinstance(block.get("text"), str):
                     characters += len(block["text"])
     return characters >= tariff.min_prefix_tokens * 4
+
+
+def cache_control_marker(model_id: str, messages: list) -> dict[str, str] | None:
+    """Return the Doubleword ``cache_control`` marker for this request, or ``None``."""
+    mode = cache_mode()
+    if mode == "implicit" or not explicit_cache_ready(model_id, messages):
+        return None
+    return {"type": "ephemeral", "ttl": mode}
 
 
 def _fallback_tariff(model_id: str) -> Tariff | None:
@@ -489,10 +532,19 @@ def price_usage(model_id: str, usage: object):
     reads = min(_cache_reads(usage), prompt)
     writes = min(_cache_writes(usage), max(0, prompt - reads))
     fresh = max(0, prompt - reads - writes)
+    mode = cache_mode()
+    if mode == "1h" and tariff.cache_write_1h_per_million is not None:
+        write_price = tariff.cache_write_1h_per_million
+    elif mode == "5m" and tariff.cache_write_5m_per_million is not None:
+        write_price = tariff.cache_write_5m_per_million
+    elif mode == "implicit":
+        write_price = tariff.input_per_million
+    else:
+        write_price = tariff.cache_write_per_million
     input_cost = (
         fresh * tariff.input_per_million
         + reads * tariff.cache_read_per_million
-        + writes * tariff.cache_write_per_million
+        + writes * write_price
     ) / 1_000_000
     output_cost = completion * tariff.output_per_million / 1_000_000
     return Cost(

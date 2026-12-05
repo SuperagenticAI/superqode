@@ -10,6 +10,7 @@ context builder where to cut, so the full history stays in the tree.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -203,11 +204,33 @@ def estimate_context_tokens(messages: list[AgentMessage]) -> int:
     return sum(estimate_message_tokens(message) for message in messages)
 
 
+#: Default ceiling on auto-compaction so 1M-context models do not accumulate
+#: hundreds of thousands of tokens per turn before compacting.
+DEFAULT_MAX_COMPACTION_TOKENS = 200_000
+
+
+def _compaction_ceiling() -> int | None:
+    raw = os.environ.get("SUPERQODE_COMPACT_AT_TOKENS", "").strip().lower()
+    if not raw:
+        return DEFAULT_MAX_COMPACTION_TOKENS
+    if raw in {"0", "off", "none", "full", "unlimited"}:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return DEFAULT_MAX_COMPACTION_TOKENS
+    return max(1024, value) if value > 0 else None
+
+
 def should_compact(context_tokens: int, context_window: int, settings: CompactionSettings) -> bool:
     """Whether the next turn would run too close to the context limit."""
     if not settings.enabled:
         return False
-    return context_tokens > context_window - settings.reserve_tokens
+    threshold = context_window - settings.reserve_tokens
+    ceiling = _compaction_ceiling()
+    if ceiling is not None and threshold > ceiling:
+        threshold = ceiling
+    return context_tokens > threshold
 
 
 def _entry_message(entry: SessionTreeEntry) -> AgentMessage | None:

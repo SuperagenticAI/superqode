@@ -1460,6 +1460,10 @@ class ProviderManager:
                 from .doubleword import shape_request
 
                 shape_request(kwargs, model_id, kwargs.get("reasoning_effort"))
+            elif provider_id == "amazon":
+                from .amazon import shape_request as shape_amazon_request
+
+                shape_amazon_request(kwargs, model_id, kwargs.get("reasoning_effort"))
 
             # Lazy import litellm to avoid import errors when CWD doesn't exist
             litellm = _safe_import_litellm()

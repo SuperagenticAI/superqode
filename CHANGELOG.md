@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.12] - 2026-12-05
+
+### Added
+
+- **Amazon Ergo (`amazon` provider) full parity.** Bedrock API-key routes (`global.amazon.ergo-1.0`, `us.amazon.ergo-1.0`, `amazon.ergo-1.0`) now honor `AWS_REGION` when building the Bedrock OpenAI-compatible URL, pass `reasoning_effort` (including `none`) through `extra_body` and PiPy, apply the 4096-token Ergo reasoning floor on capped requests and `connect byok amazon`, attach prompt-cache markers, request streaming usage, and compute catalog cost when LiteLLM's cost map has no entry.
+
+### Changed
+
+- **Doubleword prefetches at startup when a key is configured.** Providers without a key are still skipped, and `SUPERQODE_MODEL_PREFETCH=on-demand` still disables startup prefetch. Opening Doubleword in Connect now returns instantly from the warmed cache instead of waiting on a forced network call.
+
+### Fixed
+
+- **Streamed Ergo tool-call JSON stays out of the macOS conversation area.** Both the macOS transcript coalescer and the desktop conversation store now filter tool-call JSON fragments (including `path`, `file_path`, `pattern`, `query`, `old_string`, `new_string`, and `<tool_call>`/`<ctrl>` tags) after coalescing token-by-token deltas instead of only on individual tokens.
+- **Tighter token & cost defaults for 1M-context models and Doubleword.**
+  - Doubleword explicit prompt caching now defaults to `5m` TTL (1.25× write instead of `1h`'s 2.0× write) on the stable system prefix only, so changing user/tool turns don't pay a cache-write tax every turn. Set `SUPERQODE_DOUBLEWORD_CACHE=implicit` (1.0× write, 0.30× read) or `1h` to override.
+  - Default auto-compaction on 1M-context models now triggers at 200,000 tokens instead of ~984,000 tokens (`SUPERQODE_COMPACT_AT_TOKENS` overrides or disables with `full`/`0`).
+  - Default per-tool terminal output ceiling lowered from 100 KB to 32 KB.
+  - Added optional session spend/token guardrails via `SUPERQODE_MAX_SESSION_TOKENS` and `SUPERQODE_MAX_SESSION_COST_USD`.
+
 ## [2.37.11] - 2026-12-05
 
 ### Fixed

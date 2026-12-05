@@ -1330,6 +1330,20 @@ def test_visible_answer_includes_a_committed_message_once():
         )
         == prose
     )
+    # Token-by-token streamed Ergo tool-call JSON must be filtered once coalesced.
+    streamed_leak = [
+        {"type": "harness_event", "data": {"event": "delta", "payload": {"text": "{"}}},
+        {"type": "harness_event", "data": {"event": "delta", "payload": {"text": '"path"'}}},
+        {"type": "harness_event", "data": {"event": "delta", "payload": {"text": ": "}}},
+        {"type": "harness_event", "data": {"event": "delta", "payload": {"text": '"README.md"'}}},
+        {"type": "harness_event", "data": {"event": "delta", "payload": {"text": "}"}}},
+        {
+            "type": "harness_event",
+            "data": {"event": "tool_call", "payload": {"tool_name": "read_file"}},
+        },
+        {"type": "harness_event", "data": {"event": "delta", "payload": {"text": prose}}},
+    ]
+    assert visible_answer(streamed_leak) == prose
     assert (
         visible_answer(
             [
