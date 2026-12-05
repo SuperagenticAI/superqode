@@ -4,7 +4,7 @@
     "title": "Coding and planning",
     "group": "Daily development",
     "status": "On device",
-    "detail": "Fresh conversations, explicit shared connections, supported Code/Plan/Direct Chat, live agent plan checklists, timing and reported token usage, one-tap private copy, per-turn changed files with guarded undo, protected drafts and recovery of interrupted submissions. Native mobile tasks use Ask; Auto-edit and Full overrides remain Mac controls.",
+    "detail": "Fresh conversations, explicit shared connections, supported Code/Plan/Direct Chat, live agent plan checklists, timing and reported token usage, one-tap private copy, per-turn changed files with guarded undo, protected drafts and recovery of interrupted submissions. Native mobile tasks use Full. Ask and Auto-edit remain explicit Mac choices.",
     "workflow": "Code",
     "mac_sections": [
       "Workspace"

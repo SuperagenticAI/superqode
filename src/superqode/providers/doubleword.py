@@ -373,6 +373,24 @@ def realtime_prices(model_id: str) -> tuple[float, float, float] | None:
     )
 
 
+def price_summary(model_id: str) -> dict[str, dict[str, float]]:
+    """Realtime and flex input/output USD per million tokens from the cached list.
+
+    Empty when no live list has been read for this process.
+    """
+    row = _prices_for(model_id)
+    if row is None:
+        return {}
+    summary: dict[str, dict[str, float]] = {}
+    for name, tariff in (("realtime", row.realtime), ("flex", row.flex)):
+        if tariff is not None:
+            summary[name] = {
+                "input": round(tariff.input_per_million, 6),
+                "output": round(tariff.output_per_million, 6),
+            }
+    return summary
+
+
 def explicit_cache_ready(model_id: str, messages: list) -> bool:
     """True when this model bills explicit cache writes and the prefix is long enough.
 

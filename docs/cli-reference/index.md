@@ -106,6 +106,20 @@ superqode --mode jsonl "review this repository"
 superqode -p --fork abc123 "try a safer implementation"
 ```
 
+Root options can sit before or after the prompt. These three lines run the same
+task. Releases before this change read the options only in the first two forms,
+so put them before the prompt when you need to support an older install:
+
+```bash
+superqode --provider doubleword --model Amazon-FMR/Ergo --approval-mode auto -p "summarize this repository"
+superqode -p --provider doubleword --model Amazon-FMR/Ergo --approval-mode auto "summarize this repository"
+superqode -p "summarize this repository" --provider doubleword --model Amazon-FMR/Ergo --approval-mode auto
+```
+
+Only SuperQode's own root options are moved. Subcommands such as
+`superqode providers models doubleword` and `superqode connect byok ...` are
+never rewritten, and everything after a bare `--` stays part of the prompt.
+
 Continuation restores the saved connection; explicit provider and model
 selections still take precedence. The saved runtime overrides general defaults
 unless `--runtime` is supplied. Headless forks support native SuperQode and

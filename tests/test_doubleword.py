@@ -226,16 +226,96 @@ def test_chat_catalog_drops_ocr_and_models_without_realtime(monkeypatch):
     assert listed["example_models"] == ["Amazon-FMR/Ergo", "moonshotai/Kimi-K3.1-Pro"]
 
 
-def test_providers_models_prints_the_live_doubleword_list(monkeypatch):
+def _invoke_models(*args):
     from click.testing import CliRunner
 
     from superqode.commands.providers import providers
 
+    return CliRunner().invoke(providers, ["models", "doubleword", *args])
+
+
+def test_providers_models_matches_the_connect_picker_with_live_prices(monkeypatch, tmp_path):
+    import json
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("DOUBLEWORD_API_KEY", "dw-test-key")
+    clear_tariff_cache()
+    live = parse_pricing_payload(ERGO_PAYLOAD)
     monkeypatch.setattr(
-        "superqode.providers.doubleword.listed_chat_ids",
-        lambda timeout=15.0: ["zai-org/GLM-5.3", "moonshotai/Kimi-K3.1-Pro"],
+        "superqode.providers.doubleword._fetch_pricing", lambda *_args, **_kwargs: live
     )
-    result = CliRunner().invoke(providers, ["models", "doubleword"])
+    try:
+        text = _invoke_models()
+        data = json.loads(_invoke_models("--json").output)
+    finally:
+        clear_tariff_cache()
+    assert text.exit_code == 0
+    lines = text.output.splitlines()
+    assert lines[0] == "Doubleword (doubleword)"
+    assert lines[1].split()[0] == "Amazon-FMR/Ergo"
+    assert "(Amazon Ergo)" in lines[1]
+    assert "realtime $1/$3" in lines[1]
+    assert "flex $0.75/$2.25" in lines[1]
+    assert "dw-test-key" not in text.output
+    assert data["models"][0] == "Amazon-FMR/Ergo"
+    assert data["labels"]["Amazon-FMR/Ergo"] == "Amazon Ergo"
+    assert data["live"] is True
+    assert data["prices_usd_per_million_tokens"]["Amazon-FMR/Ergo"] == {
+        "realtime": {"input": 1.0, "output": 3.0},
+        "flex": {"input": 0.75, "output": 2.25},
+    }
+
+
+def test_providers_models_without_a_key_keeps_the_pinned_catalog(monkeypatch, tmp_path):
+    import json
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("DOUBLEWORD_API_KEY", raising=False)
+    clear_tariff_cache()
+    text = _invoke_models()
+    data = json.loads(_invoke_models("--json").output)
+    assert text.exit_code == 0
+    lines = text.output.splitlines()
+    assert lines[1].split()[0] == "Amazon-FMR/Ergo"
+    assert "(Amazon Ergo)" in lines[1]
+    assert "$" not in text.output
+    assert "live" not in data
+    assert "prices_usd_per_million_tokens" not in data
+
+
+def test_providers_models_other_hosts_are_unchanged():
+    from click.testing import CliRunner
+
+    from superqode.commands.providers import providers
+
+    result = CliRunner().invoke(providers, ["models", "openrouter"])
     assert result.exit_code == 0
-    assert "zai-org/GLM-5.3" in result.output
-    assert result.output.index("zai-org/GLM-5.3") < result.output.index("moonshotai/Kimi-K3.1-Pro")
+    assert "amazon/ergo-1.0" in result.output
+
+
+def _manager_request(monkeypatch, provider, model):
+    from superqode.providers import manager as manager_module
+
+    seen = {}
+
+    def completion(**kwargs):
+        seen.update(kwargs)
+        message = SimpleNamespace(content="ok")
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    monkeypatch.setattr(
+        manager_module, "_safe_import_litellm", lambda: SimpleNamespace(completion=completion)
+    )
+    ok, error = manager_module.ProviderManager().test_connection(provider, model)
+    assert ok, error
+    return seen
+
+
+def test_connection_check_gives_ergo_room_to_reason_before_it_answers(monkeypatch):
+    seen = _manager_request(monkeypatch, "doubleword", "Amazon-FMR/Ergo")
+    assert seen["max_tokens"] == ERGO_MIN_COMPLETION_TOKENS
+
+
+def test_connection_check_keeps_the_small_budget_for_other_doubleword_models(monkeypatch):
+    seen = _manager_request(monkeypatch, "doubleword", "zai-org/GLM-5.3-Flash")
+    assert seen["max_tokens"] == 5

@@ -664,6 +664,74 @@ class SuperQodeGroup(click.Group):
         finally:
             machine_events.reset(token)
 
+    def _root_option_arity(self) -> dict[str, int]:
+        """Root option spelling -> number of values it consumes (0 for flags)."""
+        arity: dict[str, int] = {}
+        for param in self.params:
+            if not isinstance(param, click.Option):
+                continue
+            count = 0 if (param.is_flag or param.count) else max(1, param.nargs)
+            for spelling in (*param.opts, *param.secondary_opts):
+                arity[spelling] = count
+        return arity
+
+    def _headless_args(self, args: list[str]) -> list[str]:
+        """Let root options follow the prompt in a headless run.
+
+        ``superqode -p "task" --provider X --model Y`` would otherwise treat
+        the prompt as a command name and fold every later option into the
+        prompt text. Known root options are moved in front of the prompt, in
+        their original order. Anything else, including subcommand names and
+        subcommand options, is left alone.
+        """
+        if not args or "--help" in args or "-h" in args:
+            return args
+        arity = self._root_option_arity()
+        commands = set(self.list_commands(None))  # type: ignore[arg-type]
+        options: list[str] = []
+        prompt: list[str] = []
+        index = 0
+        in_prompt = False
+        while index < len(args):
+            token = args[index]
+            if token == "--":
+                prompt.extend(args[index:])  # Everything after -- is prompt text.
+                break
+            name, has_inline_value, _ = token.partition("=")
+            known = name in arity and (has_inline_value or token == name)
+            if known and token.startswith("-"):
+                count = arity[name]
+                if has_inline_value or count == 0:
+                    options.append(token)
+                    index += 1
+                else:
+                    options.extend(args[index : index + 1 + count])
+                    index += 1 + count
+                continue
+            if not in_prompt:
+                if not token.startswith("-") and token in commands:
+                    return args  # A real subcommand owns the rest of the line.
+                if not token.startswith("-"):
+                    in_prompt = True
+            prompt.append(token)
+            index += 1
+        if not in_prompt:
+            return args
+        wants_headless = any(
+            item in {"-p", "--print"} or item.startswith("--print=") for item in options
+        )
+        for position, item in enumerate(options):
+            if item == "--mode" and position + 1 < len(options):
+                wants_headless = wants_headless or options[position + 1] in {"json", "jsonl"}
+            elif item in {"--mode=json", "--mode=jsonl"}:
+                wants_headless = True
+        if not wants_headless:
+            return args
+        return [*options, *prompt]
+
+    def parse_args(self, ctx, args):
+        return super().parse_args(ctx, self._headless_args(list(args)))
+
     def register_lazy(self, name, module, attribute, help_text, short_help=None, hidden=False):
         if not hasattr(self, "lazy_commands"):
             self.lazy_commands = {}

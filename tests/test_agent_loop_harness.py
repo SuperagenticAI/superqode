@@ -17,6 +17,7 @@ from superqode.providers.gateway.base import (
     Usage,
 )
 from superqode.tools.base import ToolRegistry
+from superqode.tools.permissions import Permission, PermissionConfig, PermissionManager
 
 
 class ScriptedGateway(GatewayInterface):
@@ -85,7 +86,17 @@ def _tool_call(name: str, arguments: str) -> Dict[str, Any]:
     }
 
 
-def _loop(gateway: ScriptedGateway, *, require_confirmation: bool = False) -> AgentLoop:
+def _loop(
+    gateway: ScriptedGateway,
+    *,
+    require_confirmation: bool = False,
+    permission_default: Permission | None = None,
+) -> AgentLoop:
+    permission_manager = (
+        PermissionManager(PermissionConfig(default=permission_default))
+        if permission_default is not None
+        else None
+    )
     return AgentLoop(
         gateway=gateway,
         tools=ToolRegistry.full(),
@@ -94,6 +105,7 @@ def _loop(gateway: ScriptedGateway, *, require_confirmation: bool = False) -> Ag
             model="test-model",
             require_confirmation=require_confirmation,
         ),
+        permission_manager=permission_manager,
         parallel_tools=False,
     )
 
@@ -170,7 +182,9 @@ async def test_agent_loop_blocks_dangerous_shell_commands_before_execution():
         ]
     )
 
-    result = await _loop(gateway).run("run a dangerous command")
+    # Full (ALLOW) deliberately runs dangerous commands; Ask/Deny still block
+    # the catastrophic patterns instead of prompting.
+    result = await _loop(gateway, permission_default=Permission.ASK).run("run a dangerous command")
 
     assert result.content == "saw denial"
     assert result.tool_calls_made == 1

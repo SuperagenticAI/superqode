@@ -1453,6 +1453,14 @@ class ProviderManager:
             else:
                 full_model = f"{provider_id}/{model_id}"
 
+            if provider_id == "doubleword":
+                # Ergo reasons before it answers. Without Doubleword's output
+                # floor a tiny connection check spends its whole budget on
+                # reasoning and comes back empty.
+                from .doubleword import shape_request
+
+                shape_request(kwargs, model_id, kwargs.get("reasoning_effort"))
+
             # Lazy import litellm to avoid import errors when CWD doesn't exist
             litellm = _safe_import_litellm()
 

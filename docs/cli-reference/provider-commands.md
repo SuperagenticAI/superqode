@@ -279,6 +279,18 @@ superqode providers models ds4
 superqode providers models anthropic
 ```
 
+`providers models doubleword` lists the same models as the Mac app's Connect
+screen. Amazon Ergo (`Amazon-FMR/Ergo`) is first and carries its published
+title. With `DOUBLEWORD_API_KEY` set, the list merges your key's live models and
+prints each model's realtime and flex prices in USD per million tokens
+(input/output). Without a key it prints the saved catalog with Ergo pinned first
+and no prices. `--json` adds `labels`, `live`, and
+`prices_usd_per_million_tokens`.
+
+```bash
+superqode providers models doubleword
+```
+
 ---
 
 ## providers recommend
