@@ -219,3 +219,22 @@ func currentAgentActivity(_ events: [[String: Any]]) -> String {
   let action = agentToolAction(tool)
   return action + webSearchVia(tool)
 }
+
+/// Tool calls stay in the activity list. Thinking notes are counted, not dumped as raw JSON.
+func presentedActivityEvents(_ events: [[String: Any]]) -> (rows: [[String: Any]], thinking: Int, toolCalls: Int) {
+  let hidden = ["thinking", "reasoning", "model.thinking", "model.reasoning"]
+  var rows: [[String: Any]] = []
+  var thinking = 0
+  var toolCalls = 0
+  for event in events {
+    let data = event["data"] as? [String: Any] ?? [:]
+    let name = string(data, "event", string(event, "type"))
+    if hidden.contains(name) {
+      thinking += 1
+      continue
+    }
+    if name == "tool_call" { toolCalls += 1 }
+    rows.append(event)
+  }
+  return (rows, thinking, toolCalls)
+}

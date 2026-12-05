@@ -300,7 +300,7 @@ def test_idempotency_prevents_duplicate_launch_and_rejects_changed_request(compa
     assert access.rpc(device, "tasks.start", params, "stable") == {"id": "new-run"}
     assert access.rpc(device, "tasks.start", params, "stable") == {"id": "new-run"}
     assert len(recorded) == 1
-    assert recorded[0]["permission_mode"] == "ask"
+    assert recorded[0]["permission_mode"] == "full"
     assert recorded[0]["remote_origin"]["device"] == device["id"]
     with pytest.raises(ValueError, match="already used"):
         access.rpc(device, "tasks.start", {**params, "prompt": "different"}, "stable")

@@ -211,7 +211,7 @@ class ColorfulStatusBar(Static):
     can_go_back: reactive[bool] = reactive(False)
     sidebar_open: reactive[bool] = reactive(False)
     interaction_mode: reactive[str] = reactive("build")
-    approval_mode: reactive[str] = reactive("ask")
+    approval_mode: reactive[str] = reactive("auto")
     plan_state: reactive[str] = reactive("")
     vim_state: reactive[str] = reactive("off")
     #: Non-empty while a catalogue refresh is in flight, so the first

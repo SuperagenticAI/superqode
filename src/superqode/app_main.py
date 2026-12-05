@@ -342,8 +342,8 @@ class SuperQodeApp(
     thinking_verbosity = reactive("normal")
     show_verbose_agent_logs = reactive(False)  # Show raw [agent] session logs (verbose mode)
     approval_mode = reactive(
-        "ask"
-    )  # "auto", "ask", "deny" - default to ask for safety - permission handling mode
+        "auto"
+    )  # "auto", "ask", "deny" - SuperQode harnesses run tools without a prompt
     _agent_process = None  # Track running agent process for cancellation
     _cancel_requested = False  # Flag to signal cancellation
     _stream_animation_frame = 0  # Frame counter for streaming animation

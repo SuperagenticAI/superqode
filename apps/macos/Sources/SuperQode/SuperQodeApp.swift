@@ -886,7 +886,7 @@ struct PendingApprovalBanner: View {
             app.approve(requestID, allow: true, conversation: true)
           }
           .disabled(app.busy)
-          .help("Allow this action, then edits and commands for the rest of this conversation. Destructive commands still ask.")
+          .help("Allow this action, then every later tool in this conversation, without another prompt.")
           Button {
             app.approve(requestID, allow: true)
           } label: {
@@ -1311,7 +1311,7 @@ struct CodingComposer: View {
           .font(.caption).foregroundStyle(.secondary)
       }
       if app.enforcesSessionControls && app.interactionMode != "plan" && app.interactionMode != "chat" && app.permissionMode == "full" {
-        Text("Full runs writes and shell without a prompt. Network still asks. This app is not an OS sandbox.")
+        Text("Full runs tools without a prompt. Plan mode stays closed. This app is not an OS sandbox.")
           .font(.caption).foregroundStyle(.orange)
       }
       if app.isACP {
@@ -1650,6 +1650,29 @@ func editDiffMarkdown(_ payload: [String: Any]) -> String {
   return blocks.joined(separator: "\n\n")
 }
 
+/// True when a model echoed tool-call arguments into the answer channel.
+/// Amazon Ergo leaves `<ctrl4>` and partial JSON there. The tool_call event
+/// already belongs in Agent Activity.
+func toolProtocolLeak(_ text: String) -> Bool {
+  let stripped = text.trimmingCharacters(in: .whitespacesAndNewlines)
+  if stripped.isEmpty { return false }
+  if stripped.lowercased().contains("<ctrl") { return true }
+  if stripped.hasPrefix("#") || stripped.hasPrefix("```") { return false }
+  let sample = String(stripped.prefix(4000))
+  let first = sample.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? sample
+  let protocolFragment = sample.contains("\"arguments\"")
+    || sample.contains("command\":")
+    || sample.contains("\"working_dir\"")
+    || first.hasPrefix("\":")
+  if !protocolFragment { return false }
+  let start = first.first
+  if start != "{" && start != "[" && start != "\""
+    && !first.hasPrefix("command\":") && !first.hasPrefix("name\":") && !first.hasPrefix("\":") {
+    return false
+  }
+  return true
+}
+
 /// Coalesce consecutive model deltas for readable paragraphs while retaining raw evidence.
 func displayEvents(_ events: [[String: Any]]) -> [[String: Any]] {
   var rows: [[String: Any]] = []
@@ -1691,7 +1714,9 @@ func displayEvents(_ events: [[String: Any]]) -> [[String: Any]] {
       parts = [string(payload, "text")]
     } else if delta || answer || committed {
       let text = answer ? string(data, "text") : string(payload, "text", string(payload, "content"))
-      if committed {
+      if toolProtocolLeak(text) {
+        // Tool-call debris is not the reply. The structured call stays in activity.
+      } else if committed {
         let joined = parts.joined()
         if text.isEmpty {
           // An empty commit is bookkeeping, not a second answer.
@@ -2117,7 +2142,7 @@ struct EventRow: View {
               Button("Allow for this conversation") {
                 app.approve(string(data, "request_id"), allow: true, conversation: true)
               }
-              .help("Allow this action, then edits and commands for the rest of this conversation. Destructive commands still ask.")
+              .help("Allow this action, then every later tool in this conversation, without another prompt.")
               if (data["options"] as? [[String: Any]] ?? []).contains(where: {
                 string($0, "kind") == "allow_always"
               }) {

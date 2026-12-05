@@ -273,6 +273,16 @@ def connection_catalog(
     if fresh:
         ids = fresh + ids
         labels = fresh + labels
+    if provider_id == "doubleword" and "Amazon-FMR/Ergo" in ids:
+        # The live id is easy to miss under a raw model string. Keep the
+        # published name, and keep that row first.
+        index = ids.index("Amazon-FMR/Ergo")
+        labels[index] = "Amazon Ergo"
+        if index != 0:
+            label = labels.pop(index)
+            model_id = ids.pop(index)
+            ids.insert(0, model_id)
+            labels.insert(0, label)
     listed = {"example_models": ids, "example_model_labels": labels}
     if pending:
         listed["live_pending"] = True

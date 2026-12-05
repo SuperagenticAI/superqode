@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.9] - 2026-12-05
+
+### Fixed
+
+- **Amazon Ergo stays visible in the Mac model picker.** models.dev’s Doubleword catalog does not list Ergo, and build 87 only added it after a Doubleword key reached the engine. The picker now titles that row Amazon Ergo (`Amazon-FMR/Ergo`) and keeps it first, including before a key is pasted. The Amazon provider titles its rows Amazon Ergo 1.0 (Global), Amazon Ergo 1.0 (US), and Amazon Ergo 1.0 instead of the raw Bedrock ids.
+- **SuperQode harnesses run tools without a permission prompt.** New conversations start on Full. A one-time migration moves saved Ask and Auto-edit choices to Full; choosing Ask or Auto-edit afterward still sticks. Full covers writes, shell, and other tools, including commands that used to ask again after “Allow for this conversation.” Plan mode and a harness that turns a tool off stay closed. The TUI approval default is auto. The phone companion and reviewed handoffs use the same default.
+- **Tool-call text stays in Agent Activity.** When a model echoes tool arguments, including Amazon Ergo’s `<ctrl4>` fragments, that text is not shown as the reply. The structured tool call remains in Agent Activity, and thinking notes are counted instead of listed as raw JSON.
+
 ## [2.37.8] - 2026-12-05
 
 ### Added

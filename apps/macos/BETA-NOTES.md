@@ -1,5 +1,13 @@
 # SuperQode for macOS public beta
 
+## 0.8.11 (build 88)
+
+This build bundles Python engine 2.37.9.
+
+- Open **Doubleword** or **Amazon** in Connect. The model list leads with **Amazon Ergo**. On Doubleword the row is titled Amazon Ergo and the id underneath is `Amazon-FMR/Ergo`. On Amazon the rows are titled Amazon Ergo 1.0 (Global), Amazon Ergo 1.0 (US), and Amazon Ergo 1.0. A search for “Argo” does not match; the model name is Ergo. The row is there before you paste a key.
+- New Workbench conversations start on **Full**. Tools run without a permission prompt. Ask and Auto-edit remain in the picker. Plan mode still does not edit files or run commands. Saved Ask and Auto-edit choices move to Full once; a choice you make after that stays.
+- Tool calls show in **Agent activity**, with the command or path on the row. A model that echoes those arguments into the reply, including Amazon Ergo, no longer puts that JSON in the conversation. Thinking notes are counted in the activity header.
+
 ## 0.8.10 (build 87)
 
 This build bundles Python engine 2.37.8.

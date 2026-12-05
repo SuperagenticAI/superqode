@@ -161,7 +161,7 @@ class EnhancedStatusHeader(Static):
     model_name: reactive[str] = reactive("")
     connection_type: reactive[str] = reactive("")
     state: reactive[AgentState] = reactive(AgentState.IDLE)
-    approval_mode: reactive[str] = reactive("ask")
+    approval_mode: reactive[str] = reactive("auto")
 
     def __init__(self, **kwargs):
         super().__init__("", **kwargs)

@@ -93,7 +93,7 @@ async def test_approval_command_updates_header_and_runtime_decisions_without_los
 
         app._handle_command(":mode plan", log)
         assert app._current_interaction_mode_name() == "plan"
-        assert app.approval_mode == "ask"
+        assert app.approval_mode == "auto"
         app._handle_command(":mode build", log)
 
         for mode in ("auto", "deny", "ask"):

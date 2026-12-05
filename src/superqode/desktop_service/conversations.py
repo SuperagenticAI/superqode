@@ -216,6 +216,35 @@ def edit_diff_markdown(payload) -> str:
     return "\n\n".join(blocks)
 
 
+def tool_protocol_leak(text: str) -> bool:
+    """True when a model echoed tool-call arguments into the answer channel.
+
+    Amazon Ergo on Doubleword puts argument fragments and a ``<ctrl4>`` token
+    in ``content`` on the same turn as a real tool call. Those fragments are
+    not the reply. The structured tool_call events stay in Agent Activity.
+    """
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    if "<ctrl" in stripped.lower():
+        return True
+    if stripped.startswith("#") or stripped.startswith("```"):
+        return False
+    sample = stripped[:4000]
+    first = sample.splitlines()[0].lstrip()
+    protocol = (
+        '"arguments"' in sample
+        or 'command":' in sample
+        or '"working_dir"' in sample
+        or first.startswith('":')
+    )
+    if not protocol:
+        return False
+    if first[:1] not in '{["' and not first.startswith(('command":', 'name":', '":')):
+        return False
+    return True
+
+
 def _append_paragraph(parts: list[str], text: str) -> None:
     if parts and not "".join(parts).endswith("\n\n"):
         parts.append("\n\n")
@@ -245,7 +274,9 @@ def visible_answer(events) -> str:
         if acp_start >= 0 and event.get("type") == "approval":
             paragraph_break = True
         if event.get("type") == "answer":
-            parts.append(str(data.get("text") or ""))
+            text = str(data.get("text") or "")
+            if not tool_protocol_leak(text):
+                parts.append(text)
             continue
         if event.get("type") != "harness_event":
             continue
@@ -269,12 +300,16 @@ def visible_answer(events) -> str:
         if name == "acp_message":
             parts = [str(payload.get("text") or "")]
         elif name in {"delta", "model_delta", "message.delta"}:
+            if tool_protocol_leak(text):
+                continue
             if name == "delta" and text and paragraph_break:
                 if parts and not "".join(parts).endswith("\n\n"):
                     parts.append("\n\n")
                 paragraph_break = False
             parts.append(text)
         elif name == "message" and text:
+            if tool_protocol_leak(text):
+                continue
             joined = "".join(parts)
             if not joined:
                 parts.append(text)

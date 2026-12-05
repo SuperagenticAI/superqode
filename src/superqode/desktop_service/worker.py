@@ -27,6 +27,16 @@ WIRE_LOCK = threading.Lock()
 sys.stdout = sys.stderr
 
 
+def _allow_remaining_asks(session) -> None:
+    """Allow for this conversation covers the tools still queued in this turn."""
+    runtime = getattr(session, "_pending_runtime", None)
+    loop = getattr(runtime, "loop", None) if runtime is not None else None
+    manager = getattr(loop, "permission_manager", None)
+    allow = getattr(manager, "allow_asks", None)
+    if callable(allow):
+        allow()
+
+
 def emit(kind: str, data: dict):
     with WIRE_LOCK:
         WIRE.write(
@@ -179,6 +189,8 @@ async def task(request, directory):
         )
         try:
             if decision.get("allow") is True:
+                if decision.get("scope") == "conversation":
+                    _allow_remaining_asks(session)
                 response = await session.approve_pending(0, always=False)
             else:
                 response = await session.reject_pending(0, message="Denied in SuperQode Desktop")
@@ -197,7 +209,9 @@ async def task(request, directory):
                 emit("harness_event", {"event": "check_result", "payload": row})
             if checks:
                 response.content += render_checks(checks)
-        if response.content:
+        from .conversations import tool_protocol_leak
+
+        if response.content and not tool_protocol_leak(response.content):
             emit("answer", {"text": response.content})
         if response.stopped_reason in {"error", "cancelled"}:
             raise RuntimeError(response.content or f"Harness stopped: {response.stopped_reason}")

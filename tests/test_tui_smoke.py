@@ -5862,12 +5862,12 @@ def test_approval_commands_are_discoverable_and_distinct_from_interaction_mode()
     app._runtime_permission_allow_all = True
     log = FakeLog()
     app._handle_command(":approval invalid", log)
-    assert app.approval_mode == "ask"
+    assert app.approval_mode == "auto"
     assert app._runtime_permission_allow_all
     assert "Usage: :approval [ask|auto|deny]" in log.items
 
     app._handle_command(":mode auto", log)
-    assert app.approval_mode == "ask"
+    assert app.approval_mode == "auto"
     assert "Use :approval auto to change tool approval policy." in log.items
 
 

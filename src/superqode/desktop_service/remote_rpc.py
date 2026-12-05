@@ -352,7 +352,7 @@ def dispatch(access, device, method, params, key):
                         "Direct Chat requires a local or API model connection. Use Code for conversations with this agent."
                     )
                 if profile["enforces_controls"]:
-                    request["permission_mode"] = "ask"
+                    request["permission_mode"] = "full"
                 if request.get("parent_id"):
                     parent = service._all(
                         "SELECT project FROM jobs WHERE id=?", (request["parent_id"],)

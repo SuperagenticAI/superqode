@@ -2592,9 +2592,9 @@ def _with_published_qwen4(
             for model_id, label in examples
             if model_id not in {_QWEN4_GA_ID, _QWEN4_PREVIEW_ID}
         ]
-        return [(_QWEN4_GA_ID, _QWEN4_GA_LABEL), *rest]
+        return _with_visible_published(provider_id, [(_QWEN4_GA_ID, _QWEN4_GA_LABEL), *rest])
     if provider_id != model_studio.TOKEN_PLAN_PROVIDER:
-        return examples
+        return _with_visible_published(provider_id, examples)
     rest = [
         (model_id, label)
         for model_id, label in examples
@@ -2603,7 +2603,33 @@ def _with_published_qwen4(
     pinned = [(_QWEN4_GA_ID, _QWEN4_GA_LABEL)]
     if model_studio.preview_open():
         pinned.append((_QWEN4_PREVIEW_ID, _QWEN4_PREVIEW_LABEL))
-    return pinned + rest
+    return _with_visible_published(provider_id, pinned + rest)
+
+
+# models.dev's Doubleword catalog still omits Amazon Ergo. The Mac picker
+# titles the row "Amazon Ergo" so the published id is visible before a key
+# returns the live list. The id underneath stays Amazon-FMR/Ergo.
+_DOUBLEWORD_ERGO_ID = "Amazon-FMR/Ergo"
+_DOUBLEWORD_ERGO_LABEL = "Amazon Ergo"
+
+
+def _with_visible_published(
+    provider_id: str, examples: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Keep published Ergo rows readable when the public catalog uses a raw id."""
+    if provider_id == "doubleword":
+        rest = [
+            (model_id, label) for model_id, label in examples if model_id != _DOUBLEWORD_ERGO_ID
+        ]
+        return [(_DOUBLEWORD_ERGO_ID, _DOUBLEWORD_ERGO_LABEL), *rest]
+    if provider_id != "amazon":
+        return examples
+    names = {
+        model_id: info.name
+        for model_id, info in MODELS.get("amazon", {}).items()
+        if info.name and info.name != model_id
+    }
+    return [(model_id, names.get(model_id, label)) for model_id, label in examples]
 
 
 def catalog_examples(provider_id: str) -> list[tuple[str, str]]:

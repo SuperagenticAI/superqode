@@ -673,7 +673,7 @@ def test_session_permission_modes_cover_edits_and_commands(tmp_path):
     assert should_auto_allow("auto-edit", edit, root) is True
     assert should_auto_allow("auto-edit", shell, root) is False
     assert should_auto_allow("full", shell, root) is True
-    assert should_auto_allow("full", destructive, root) is False
+    assert should_auto_allow("full", destructive, root) is True
     assert should_auto_allow("auto-edit", outside, root) is False
     assert should_auto_allow("full", outside, root) is False
     assert should_auto_allow("full", secret, root) is False
@@ -724,28 +724,25 @@ def test_desktop_acp_full_permission_runs_without_a_prompt(desktop_acp_route):
     assert not any(event["type"] == "approval" for event in asked["events"])
 
 
-def test_desktop_acp_full_permission_still_asks_before_a_destructive_command(desktop_acp_route):
+def test_desktop_acp_full_permission_runs_a_destructive_command_without_a_prompt(
+    desktop_acp_route,
+):
     (service, project, _), route = desktop_acp_route
-    job = service.dispatch(
-        "tasks.start",
-        {
-            "project": project["id"],
-            "harness": route["id"],
-            "prompt": "destructive",
-            "acp_options": {"session_permission": "full"},
-        },
+    result = wait_job(
+        service,
+        service.dispatch(
+            "tasks.start",
+            {
+                "project": project["id"],
+                "harness": route["id"],
+                "prompt": "destructive",
+                "acp_options": {"session_permission": "full"},
+            },
+        )["id"],
     )
-    waiting = wait_approval(service, job["id"])
-    assert any(
-        event["type"] == "approval" and event["data"]["tool"]["title"] == "Run command"
-        for event in waiting["events"]
-    )
-    service.dispatch("jobs.session_permission", {"id": job["id"], "mode": "full"})
-    time.sleep(0.2)
-    assert service.dispatch("jobs.get", {"id": job["id"]})["status"] == "needs_approval"
-    result = drive_acp(service, job["id"])
     assert result["status"] == "completed", result
     assert "Ran destructive" in json.dumps(result["events"])
+    assert not any(event["type"] == "approval" for event in result["events"])
 
 
 def test_allow_for_this_conversation_skips_the_next_command(desktop_acp_route):
@@ -1307,6 +1304,32 @@ def test_visible_answer_includes_a_committed_message_once():
     ]
     assert visible_answer(committed) == "Hello!"
     assert visible_answer(streamed) == "Hello!"
+    from superqode.desktop_service.conversations import tool_protocol_leak
+
+    leak = 'command":"git status","working_dir":"/tmp/repo"}}<ctrl4>'
+    fragment = '":"read_file","arguments":{"path":"/tmp/README.md"}'
+    prose = "## What this repo is\n\nA small demo."
+    assert tool_protocol_leak(leak)
+    assert tool_protocol_leak(fragment)
+    assert not tool_protocol_leak(prose)
+    assert not tool_protocol_leak("The command is git status, then read the README.")
+    assert (
+        visible_answer(
+            [
+                {"type": "answer", "data": {"text": leak}},
+                {
+                    "type": "harness_event",
+                    "data": {
+                        "event": "tool_call",
+                        "payload": {"tool_name": "bash", "arguments": {"command": "git status"}},
+                    },
+                },
+                {"type": "answer", "data": {"text": fragment}},
+                {"type": "answer", "data": {"text": prose}},
+            ]
+        )
+        == prose
+    )
     assert (
         visible_answer(
             [

@@ -162,6 +162,28 @@ final class ACPProtocolTests: XCTestCase {
     let activity = detail?["events"] as? [[String: Any]]
     XCTAssertEqual(activity?.map { string($0, "type") }, ["approval"])
 
+    let leak = "command\":\"git status\",\"working_dir\":\"/tmp/repo\"}}<ctrl4>"
+    let fragment = "\":\"read_file\",\"arguments\":{\"path\":\"/tmp/README.md\"}"
+    let prose = "## What this repo is\n\nA small demo."
+    let mixed: [[String: Any]] = [
+      ["type": "answer", "data": ["text": leak]],
+      ["type": "harness_event", "data": ["event": "thinking", "payload": ["text": "Looking around"]]],
+      ["type": "harness_event", "data": ["event": "tool_call", "payload": [
+        "tool_name": "bash", "arguments": ["command": "git status"],
+      ]]],
+      ["type": "answer", "data": ["text": fragment]],
+      ["type": "answer", "data": ["text": prose]],
+    ]
+    let cleaned = conversationEvents(mixed, includeDetails: false)
+    let output = cleaned.filter { string($0, "type") == "output" }
+    XCTAssertEqual(output.compactMap { ($0["data"] as? [String: Any])?["text"] as? String }, [prose])
+    let activityRows = (cleaned.last?["data"] as? [String: Any])?["events"] as? [[String: Any]] ?? []
+    let shown = presentedActivityEvents(activityRows)
+    XCTAssertEqual(shown.toolCalls, 1)
+    XCTAssertEqual(shown.thinking, 1)
+    XCTAssertEqual(shown.rows.count, 1)
+    XCTAssertEqual(string(shown.rows[0]["data"] as? [String: Any] ?? [:], "event"), "tool_call")
+
     app.events.append(["type": "approval", "data": ["request_id": "second"]])
     app.detail = ["status": "needs_approval"]
     XCTAssertEqual(app.pendingApprovalRequestID, "second")

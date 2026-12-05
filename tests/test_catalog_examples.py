@@ -29,6 +29,37 @@ def _client(catalog: dict[str, dict[str, ModelInfo]]) -> ModelsDev:
     return client
 
 
+def test_doubleword_picker_shows_amazon_ergo_when_models_dev_omits_it(monkeypatch):
+    client = _client(
+        {
+            "doubleword": {
+                "moonshotai/Kimi-K3.1-Pro": _info(
+                    "moonshotai/Kimi-K3.1-Pro", "doubleword", "2026-10-23"
+                ),
+            }
+        }
+    )
+    monkeypatch.setattr("superqode.providers.models_dev.get_models_dev", lambda: client)
+    listed = catalog_examples("doubleword")
+    assert listed[0] == ("Amazon-FMR/Ergo", "Amazon Ergo")
+    assert listed[1][0] == "moonshotai/Kimi-K3.1-Pro"
+
+
+def test_amazon_picker_titles_ergo_rows(monkeypatch):
+    client = _client(
+        {
+            "amazon": {
+                "global.amazon.ergo-1.0": _info("global.amazon.ergo-1.0", "amazon", "2026-12-01"),
+                "amazon.nova-pro-v1:0": _info("amazon.nova-pro-v1:0", "amazon", "2025-01-01"),
+            }
+        }
+    )
+    monkeypatch.setattr("superqode.providers.models_dev.get_models_dev", lambda: client)
+    listed = dict(catalog_examples("amazon"))
+    assert listed["global.amazon.ergo-1.0"] == "Amazon Ergo 1.0 (Global)"
+    assert listed["amazon.nova-pro-v1:0"].endswith("amazon.nova-pro-v1:0")
+
+
 def test_hosted_catalog_is_every_chat_model_newest_first(monkeypatch):
     client = _client(
         {
@@ -257,7 +288,7 @@ def test_connection_catalog_adds_models_the_provider_api_has_before_models_dev(m
     listed = connections.connection_catalog("doubleword", "dw-key", refresh=True)
     assert listed == {
         "example_models": ["Amazon-FMR/Ergo", "moonshotai/Kimi-K3.1-Pro"],
-        "example_model_labels": ["Amazon-FMR/Ergo", "Kimi K3.1 Pro"],
+        "example_model_labels": ["Amazon Ergo", "Kimi K3.1 Pro"],
         "fetched_live": True,
     }
 

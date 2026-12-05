@@ -67,12 +67,11 @@ The welcome page and **Help → Getting Started & Learning** guide you through c
 
 For a harness that enforces SuperQode controls, choose **Code**, **Plan** or
 **Chat** beside the composer. Plan inspects without writes, shell or network;
-Chat answers without tools. In Code, **Ask** prompts for changes, **Auto-edit**
-permits edits while keeping shell approval, and **Full** permits writes and shell
-within the harness's existing limits. Network still asks when the harness allows
-it. These are tool policies, not an OS sandbox. Unsupported agent/backend controls
-are hidden and rejected by the engine. The next new conversation returns to Ask
-after a Full task starts.
+Chat answers without tools. In Code, new conversations start on **Full**, which
+runs tools without a prompt. **Ask** prompts for changes, and **Auto-edit**
+permits edits while keeping shell approval. A harness that turns a tool off stays
+off. These are tool policies, not an OS sandbox. Unsupported agent/backend controls
+are hidden and rejected by the engine. The next new conversation returns to Full.
 
 Use `@` to attach an available project file, paste an image, or drop supported
 files into the composer. **Tasks → Isolate draft in a worktree** creates a branch

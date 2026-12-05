@@ -16,7 +16,7 @@ The home screen promotes Code, Review, Evaluate and Optimize. Harness Lab opens 
 
 | Workflow | Phone parity | Current behavior and gaps | Mac entry point |
 | --- | --- | --- | --- |
-| Coding and planning | Partial | Fresh conversations, explicit shared connections, supported Code/Plan/Direct Chat, live agent plan checklists, timing and reported token usage, one-tap private copy, per-turn changed files with guarded undo, protected drafts and recovery of interrupted submissions. Native mobile tasks use Ask; Auto-edit and Full overrides remain Mac controls. | Threads workspace → composer |
+| Coding and planning | Partial | Fresh conversations, explicit shared connections, supported Code/Plan/Direct Chat, live agent plan checklists, timing and reported token usage, one-tap private copy, per-turn changed files with guarded undo, protected drafts and recovery of interrupted submissions. Native mobile tasks use Full. Ask and Auto-edit remain explicit Mac choices. | Threads workspace → composer |
 | Conversation library | Available | Search, paginate, rename, pin, archive and continue recorded project conversations. | Threads workspace |
 | Contextual review | Available | Review uncommitted, branch or completed-turn changes. Prepare line-bound feedback. Staging requires a separate permission approved on the Mac. | Features → Review |
 | Project files | Available | Read highlighted project source, create files and save edits against the exact loaded revision with a separately approved editing grant. Conflicting saves can be compared with current Mac content before an explicit new save. | Features → Files |

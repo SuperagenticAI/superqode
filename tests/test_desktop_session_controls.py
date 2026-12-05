@@ -52,6 +52,34 @@ def test_plan_mode_does_not_auto_allow_web_search():
     assert "web_search" not in (spec.execution_policy.config.get("allow_patterns") or [])
 
 
+def test_full_runs_shell_and_ungrouped_tools_without_asking():
+    spec = apply_controls(core_template(), {"interaction_mode": "code", "permission_mode": "full"})
+    profile = compile_to_headless_profile(spec)
+    assert profile.permissions.get_permission("bash") is Permission.ALLOW
+    assert profile.permissions.get_permission("edit") is Permission.ALLOW
+    assert profile.permissions.get_permission("todo_write") is Permission.ALLOW
+    assert profile.permissions.groups[ToolGroup.NETWORK] is Permission.DENY
+
+    opened = replace(
+        core_template(),
+        execution_policy=replace(core_template().execution_policy, allow_network=True),
+    )
+    networked = compile_to_headless_profile(
+        apply_controls(opened, {"interaction_mode": "code", "permission_mode": "full"})
+    )
+    assert networked.permissions.groups[ToolGroup.NETWORK] is Permission.ALLOW
+
+    from superqode.tools.permissions import PermissionManager
+
+    manager = PermissionManager(profile.permissions)
+    manager.config.groups[ToolGroup.SHELL] = Permission.ASK
+    manager.config.default = Permission.ASK
+    assert manager.check_permission("bash", {"command": "mkdir build"}) is Permission.ASK
+    manager.allow_asks()
+    assert manager.check_permission("bash", {"command": "mkdir build"}) is Permission.ALLOW
+    assert manager.check_permission("todo_write", {"todos": []}) is Permission.ALLOW
+
+
 def test_auto_edit_allows_writes_and_still_asks_for_shell():
     spec = apply_controls(
         core_template(), {"interaction_mode": "code", "permission_mode": "auto-edit"}

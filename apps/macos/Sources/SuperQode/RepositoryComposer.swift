@@ -92,16 +92,16 @@ enum ComposerSlashCommands {
 enum PermissionMemory {
   static let storageKey = "nativePermissionModes"
   static let modes = ["ask", "auto-edit", "full"]
-  /// New conversations start on Auto-edit. Ask and Full stay available in the picker.
-  static let fallback = "auto-edit"
-  /// One-time move of the old Ask default. A later choice of Ask is left alone.
+  /// New conversations start on Full. Ask and Auto-edit stay available in the picker.
+  static let fallback = "full"
+  /// One-time move of the old Ask and Auto-edit defaults. A later choice is left alone.
   static let defaultVersionKey = "nativePermissionDefaultVersion"
-  static let defaultVersion = 2
+  static let defaultVersion = 3
 
   static func migrateDefault(defaults: UserDefaults = .standard) {
     guard defaults.integer(forKey: defaultVersionKey) < defaultVersion else { return }
     var stored = defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
-    for (key, value) in stored where value == "ask" {
+    for (key, value) in stored where value == "ask" || value == "auto-edit" {
       stored[key] = fallback
     }
     defaults.set(stored, forKey: storageKey)
@@ -122,7 +122,7 @@ enum PermissionMemory {
   }
 
   /// Remember the mode on the conversation that was just created, and put the
-  /// shared new-conversation draft back on Auto-edit.
+  /// shared new-conversation draft back on Full.
   static func commitNewConversation(
     _ mode: String, project: String, conversation: String, defaults: UserDefaults = .standard
   ) {
@@ -135,14 +135,14 @@ enum PermissionMemory {
 
 /// Prompt-box copy for an ACP agent. The same three modes as a native harness,
 /// applied to this conversation: Ask confirms, Auto-edit allows project file
-/// edits, and Full allows edits and commands. Destructive commands still ask.
+/// edits, and Full allows edits and commands without a prompt.
 enum ACPPermissionCopy {
   static func caption(_ mode: String) -> String {
     switch mode {
     case "auto-edit":
       return "Auto-edit allows file edits in this project. Commands still ask."
     case "full":
-      return "Full allows edits and commands in this conversation without a prompt. Destructive commands still ask. This app is not an OS sandbox."
+      return "Full allows edits and commands in this conversation without a prompt. This app is not an OS sandbox."
     default:
       return "Ask confirms each edit and command."
     }

@@ -599,7 +599,7 @@ def test_handoff_targets_preview_and_start_through_exo(desktop, exo_server, monk
     assert kind == "task"
     assert args["harness"] == "silicon-demo" and args["provider"] == "local-openai"
     assert args["model"] == model and args["prompt"] == "Reviewed text"
-    assert args["permission_mode"] == "ask" and args["interaction_mode"] == "code"
+    assert args["permission_mode"] == "full" and args["interaction_mode"] == "code"
     bound = service._all(
         "SELECT harness FROM local_runtime_bindings WHERE project=? AND runtime='exo-home'", (pid,)
     )

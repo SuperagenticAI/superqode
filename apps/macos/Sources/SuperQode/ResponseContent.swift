@@ -250,6 +250,7 @@ struct AgentActivityView: View {
       let data = event["data"] as? [String: Any] ?? [:]
       return string(data, "event") != "systemone.decision"
     }
+    let presented = presentedActivityEvents(otherEvents)
     DisclosureGroup(isExpanded: $expanded) {
       if !decisions.isEmpty {
         SystemOneActivityList(decisions: decisions)
@@ -259,14 +260,18 @@ struct AgentActivityView: View {
           .font(.caption).foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.top, 8)
-      } else if !otherEvents.isEmpty {
+      } else if !presented.rows.isEmpty {
         ScrollViewReader { proxy in
           ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
-              ForEach(Array(otherEvents.enumerated()), id: \.offset) { index, event in
+              ForEach(Array(presented.rows.enumerated()), id: \.offset) { index, event in
                 let data = event["data"] as? [String: Any] ?? [:]
                 let payload = data["payload"] as? [String: Any] ?? data
                 let name = string(data, "event", string(event, "type"))
+                let action = agentToolAction(payload)
+                let heading = (name == "tool_call" || name == "tool_result") && !action.isEmpty
+                  ? action
+                  : agentActivityTitle(name, payload)
                 DisclosureGroup {
                   if string(event, "type") == "output" {
                     ResponseCodeBlock(language: "", code: string(data, "text"))
@@ -277,27 +282,35 @@ struct AgentActivityView: View {
                 } label: {
                   VStack(alignment: .leading, spacing: 3) {
                     Text(agentActivityTitle(name, payload)).font(.caption.weight(.medium))
-                    let title = agentToolAction(payload)
-                    let label = agentActivityTitle(name, payload)
-                    if !title.isEmpty && title != label && title != string(payload, "tool_name") {
-                      Text(title).font(.caption.monospaced()).lineLimit(3).help(title).textSelection(.enabled)
+                    if heading != agentActivityTitle(name, payload) {
+                      Text(heading).font(.caption.monospaced()).lineLimit(3).help(heading).textSelection(.enabled)
                     }
                   }
                 }.id(index)
               }
             }.padding(.top, 10).padding(.trailing, 6)
           }
-          .frame(height: min(180, CGFloat(otherEvents.count) * 54))
-          .onAppear { scrollToLatest(proxy, count: otherEvents.count) }
-          .onChange(of: otherEvents.count) { _, count in scrollToLatest(proxy, count: count) }
+          .frame(height: min(180, CGFloat(presented.rows.count) * 54))
+          .onAppear { scrollToLatest(proxy, count: presented.rows.count) }
+          .onChange(of: presented.rows.count) { _, count in scrollToLatest(proxy, count: count) }
         }
       }
     } label: {
       HStack(spacing: 8) {
         Image(systemName: "terminal").font(.caption).foregroundStyle(Color.qAccent)
         Text(active ? "Agent activity · Working" : "Agent activity").font(.system(size: 12, weight: .medium))
-        Text(events.count == 1 ? "1 event" : "\(events.count) events")
-          .font(.caption).foregroundStyle(.secondary)
+        if presented.toolCalls > 0 {
+          Text(presented.toolCalls == 1 ? "1 tool call" : "\(presented.toolCalls) tool calls")
+            .font(.caption).foregroundStyle(.secondary)
+        } else {
+          Text(presented.rows.count == 1 ? "1 event" : "\(presented.rows.count) events")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        if presented.thinking > 0 {
+          Text("·").font(.caption).foregroundStyle(.tertiary)
+          Text(presented.thinking == 1 ? "1 thinking note" : "\(presented.thinking) thinking notes")
+            .font(.caption).foregroundStyle(.secondary)
+        }
         let search = latestWebSearchActivity(events)
         if !search.isEmpty {
           Text("·").font(.caption).foregroundStyle(.tertiary)

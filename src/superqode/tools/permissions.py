@@ -277,11 +277,13 @@ class PermissionManager:
         if self._matches_allow_pattern(tool_name, arguments):
             return Permission.ALLOW
 
-        # Check for dangerous commands in shell
+        # Check for dangerous commands in shell. Full (ALLOW) runs them.
+        # Ask and Deny still block the catastrophic patterns instead of prompting.
         if tool_name == "bash":
             command = arguments.get("command", "")
             if self._is_dangerous_command(command):
-                return Permission.DENY
+                if self.config.get_permission(tool_name) != Permission.ALLOW:
+                    return Permission.DENY
 
             # Auto-allow known read-only commands (ls, cat, grep, git status…)
             # and trusted-registry network commands (pip/npm/git clone github…)
@@ -318,6 +320,17 @@ class PermissionManager:
     def grant_session_permission(self, tool_name: str) -> None:
         """Allow a tool for the rest of the session (user-approved escalation)."""
         self._session_tool_grants.add(tool_name)
+
+    def allow_asks(self) -> None:
+        """Turn remaining ASK rules into ALLOW for this process. DENY stays closed."""
+        if self.config.default == Permission.ASK:
+            self.config.default = Permission.ALLOW
+        for group, perm in list(self.config.groups.items()):
+            if perm == Permission.ASK:
+                self.config.groups[group] = Permission.ALLOW
+        for name, perm in list(self.config.tools.items()):
+            if perm == Permission.ASK:
+                self.config.tools[name] = Permission.ALLOW
 
     def session_grants(self) -> Set[str]:
         return set(self._session_tool_grants)

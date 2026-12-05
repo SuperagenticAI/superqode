@@ -132,7 +132,12 @@ def test_canonicalization_keeps_legit_quoted_args_safe():
 
 
 def test_permission_manager_auto_allows_safe_and_denies_destructive():
-    from superqode.tools.permissions import Permission, PermissionConfig, PermissionManager
+    from superqode.tools.permissions import (
+        Permission,
+        PermissionConfig,
+        PermissionManager,
+        ToolGroup,
+    )
 
     # Default policy prompts (ASK) for bash.
     manager = PermissionManager(config=PermissionConfig())
@@ -145,6 +150,12 @@ def test_permission_manager_auto_allows_safe_and_denies_destructive():
     assert manager.check_permission("bash", {"command": "git commit -m x"}) == Permission.ASK
     # ... and destructive commands are blocked outright.
     assert manager.check_permission("bash", {"command": "rm -rf /"}) == Permission.DENY
+    allowed = PermissionManager(
+        config=PermissionConfig(
+            default=Permission.ALLOW, groups={ToolGroup.SHELL: Permission.ALLOW}
+        )
+    )
+    assert allowed.check_permission("bash", {"command": "rm -rf build"}) == Permission.ALLOW
 
 
 @pytest.mark.parametrize(

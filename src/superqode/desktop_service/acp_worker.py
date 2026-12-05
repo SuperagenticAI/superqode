@@ -188,33 +188,18 @@ def project_scoped(root: Path, tool: dict) -> bool:
 def should_auto_allow(mode: str, tool: dict, root: Path) -> bool:
     """Whether this conversation's permission mode covers the request.
 
-    Auto-edit covers project file edits. Full also covers commands. A
-    destructive command still asks, and a file outside the project still asks.
+    Auto-edit covers project file edits. Full covers edits and commands,
+    including destructive commands. A file outside the project, or a secret
+    such as ``.env``, still asks.
     """
     if mode not in {"auto-edit", "full"} or not isinstance(tool, dict):
         return False
     action = tool_action(tool)
     if action == "shell":
-        if mode != "full":
-            return False
-        command = tool_command(tool)
-        if command:
-            from superqode.agent.command_safety import is_destructive
-
-            if is_destructive(command):
-                return False
-        return True
+        return mode == "full"
     if action == "edit":
         return project_scoped(root, tool)
-    if mode == "full":
-        command = tool_command(tool)
-        if command:
-            from superqode.agent.command_safety import is_destructive
-
-            if is_destructive(command):
-                return False
-        return True
-    return False
+    return mode == "full"
 
 
 def allow_choice(options) -> str:

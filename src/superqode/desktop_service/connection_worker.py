@@ -160,7 +160,10 @@ async def run_connection(request, directory, emit, secrets):
             response = await runtime.run(prompt)
             if response.stopped_reason in {"error", "cancelled"}:
                 raise RuntimeError(response.error or response.content or "Agent did not complete")
-            emit("answer", {"text": response.content})
+            from .conversations import tool_protocol_leak
+
+            if response.content and not tool_protocol_leak(response.content):
+                emit("answer", {"text": response.content})
         session_id = getattr(runtime, "thread_id", None) or getattr(runtime, "session_id", None)
         emit(
             "result",

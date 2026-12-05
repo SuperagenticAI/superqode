@@ -1,8 +1,9 @@
 """Per-task Code, Plan, and permission overlays for a native desktop harness.
 
-The saved HarnessSpec stays unchanged. Ask is the safe default when the
-desktop sends a permission mode. A missing mode leaves the spec alone so
-older clients and tests keep their current behavior.
+The saved HarnessSpec stays unchanged. Full is the product default: writes,
+shell, and other tools run without a prompt. A missing mode leaves the spec
+alone so older clients and tests keep their current behavior. Plan mode and a
+closed spec gate stay closed.
 """
 
 from __future__ import annotations
@@ -103,7 +104,7 @@ def apply_controls(spec, request: dict):
         if policy.allow_shell:
             groups["shell"] = "allow"
         groups["agent"] = "allow"
-        groups["network"] = "ask" if policy.allow_network else "deny"
+        groups["network"] = "allow" if policy.allow_network else "deny"
     agents = spec.agents
     runtime = spec.runtime
     if mode == "plan":

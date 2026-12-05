@@ -9,7 +9,7 @@ from superqode.herdr import HerdrReporter, launch_prefix, valid_resume_argv
 
 def resume_command(app) -> tuple[str, tuple[str, ...]]:
     """Advertise only a durable active session, never a recent-session fallback."""
-    approval = getattr(app, "approval_mode", "ask")
+    approval = getattr(app, "approval_mode", "auto")
     mode = "plan" if getattr(app, "_plan_mode_enabled", False) else "build"
     base = (*launch_prefix(), "--tui", "--approval-mode", approval, "--interaction-mode", mode)
     # Replacing a previous restore command with a fresh launch prevents Herdr
