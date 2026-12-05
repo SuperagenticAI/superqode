@@ -681,7 +681,7 @@ struct JobScreen: View {
       if !targetPath.isEmpty {
         Label(targetPath, systemImage: "doc.text").font(.caption.monospaced()).textSelection(.enabled)
       }
-      JSONDetails(title: "Action details", value: .object(tool))
+      JSONDetails(title: "Action details", value: .object(tool), identifier: "approval.action-details")
       HStack {
         Button("Approve once") { approvalSnapshot = snapshot; confirmApproval = true }.buttonStyle(CompanionPrimaryButton())
         Button("Deny", role: .destructive) {
@@ -854,14 +854,29 @@ func activityEventSummary(_ event: RemoteRecord) -> ActivityEventSummary {
 struct JSONDetails: View {
   let title: String
   let value: JSONValue
+  var identifier: String? = nil
   @State private var expanded = false
   @State private var formatted = ""
   var body: some View {
-    DisclosureGroup(isExpanded: $expanded) {
-      if expanded {
-        Text(formatted).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+    VStack(alignment: .leading, spacing: 8) {
+      Button {
+        expanded.toggle()
+      } label: {
+        HStack {
+          Text(title).font(.caption)
+          Spacer()
+          Image(systemName: expanded ? "chevron.down" : "chevron.forward")
+            .font(.caption2.weight(.semibold))
+        }.contentShape(Rectangle())
       }
-    } label: { Text(title).font(.caption) }
+      .buttonStyle(.plain)
+      .accessibilityValue(Text(expanded ? "Expanded" : "Collapsed"))
+      .accessibilityIdentifier(identifier ?? title)
+      if expanded && !formatted.isEmpty {
+        Text(formatted).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+          .accessibilityIdentifier((identifier ?? title) + ".payload")
+      }
+    }
       .task(id: expanded ? value : .null) {
         guard expanded else { formatted = ""; return }
         let current = value
