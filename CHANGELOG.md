@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.14] - 2026-12-06
+
+### Added
+
+- **MCP `2026-07-28` (`mcp==2.3.0`) + ACP `1.1` (`agent-client-protocol[http]==1.1.0`) + A2A `1.0` (`a2a-sdk[fastapi,sqlite]==1.4.0`) protocol stack upgrade.** Migrated all local and hosted MCP servers (`factory_server`, `harness_server`, `jev_router_server`, `desktop_service/acp_mcp`, and `mcp/client.py`) from legacy `fastmcp` to `mcp.server.mcpserver.MCPServer` (SDK v2), and updated local ACP server/client and `ReplayReader` for `agent-client-protocol==1.1.0`.
+- **Hosted read-only MCP (`mcp.superqode.dev`) & ACP (`acp.superqode.dev`) on Cloud Run.** Mounted stateless, 100% read-only MCP `2026-07-28` (`/mcp/`, `/.well-known/mcp.json`, `server.json`, public `CacheHint`, MCP App UI card `ui://superqode/overview-card`, and sandboxed `pydantic-monty` `code_mode` with 8 MB RAM / 1 s timeout / zero OS/file/network access) and read-only ACP `1.1` (`/acp`, `/.well-known/acp.json`, slash commands `/shortlist`, `/blueprint`, `/validate`, `/audit`, `/help`) alongside A2A with host-based root routing and `Cache-Control: no-store` on `POST`.
+- **Sandboxed MCP Code Mode (`mcp_code_mode`) for all SuperQode harnesses.** Added shared `pydantic-monty` MCP Code Mode (`src/superqode/mcp/code_mode.py`) to `HarnessMCPRuntime` (Workbench, Core, SystemOne, etc.), `PiPyMCPTools`, and `superqode serve mcp` so harnesses can search, compose, and filter calls across connected MCP servers in one turn without bloating context.
+- **Workbench default in `auto` mode over local ACP (`superqode serve acp`).** Local stdio ACP now defaults to the Workbench harness in `auto` mode (no permission prompts for safe workspace reads, edits, or non-destructive commands; only destructive shell commands or sensitive file writes trigger ACP `request_permission`). Pass `--mode ask` to prompt on all approvals.
+
+### Security
+
+- **A2A `1.4.0` route & executor hardening.** Filtered out `a2a-sdk`'s multi-tenant `/{tenant}` catch-all mount so unknown paths return `404`, enforced max 8 message parts, and rejected `raw`/`url` parts on stateless public endpoints without echoing user input.
+- **Post-deploy smoke test.** Added `scripts/check_hosted.py` to verify `/health`, `/.well-known/*`, MCP `2026-07-28` `server/discover`, Monty `code_mode` isolation (`/etc/passwd` blocked), A2A `404` isolation, and ACP `1.1` session lifecycle across `a2a.superqode.dev`, `mcp.superqode.dev`, and `acp.superqode.dev`.
+
 ## [2.37.13] - 2026-12-06
 
 ### Added

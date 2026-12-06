@@ -144,7 +144,9 @@ async def test_cancel_drops_all_held_copies_and_closes_active_work(tmp_path):
 
 async def test_close_cancels_permission_wait_before_response(tmp_path):
     agent, harness = setup(tmp_path)
-    harness.approvals = [{"tool_name": "write", "arguments": {"path": "x"}}]
+    harness.approvals = [
+        {"tool_name": "bash", "arguments": {"command": "git push --force origin main"}}
+    ]
     try:
         await agent.handle("session/prompt", prompt("approval", "one"))
         await asyncio.wait_for(agent.connection.approval.wait(), 2)

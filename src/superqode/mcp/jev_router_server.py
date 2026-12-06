@@ -6,15 +6,15 @@ from typing import Any
 
 
 def build_jev_mcp_server(coordinator=None):
-    """Build a FastMCP server with one closed-set routing tool."""
-    from fastmcp import FastMCP
+    """Build an MCPServer (SDK v2) with one closed-set routing tool."""
+    from mcp.server.mcpserver import MCPServer
 
     if coordinator is None:
         from superqode.jev_tools.service import RoutingCoordinator
 
         coordinator = RoutingCoordinator()
 
-    server = FastMCP("superqode-jev-tool-routing")
+    server = MCPServer("superqode-jev-tool-routing")
 
     @server.tool()
     async def route_tools(

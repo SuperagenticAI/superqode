@@ -477,6 +477,10 @@ def _create_runtime_for_request(
         hook_kwargs = {"hooks": registry}
 
     tools = _tool_registry_for_request(request, profile, model_policy)
+    if mcp_runtime and mcp_runtime.available and tools.get("mcp_code_mode") is None:
+        from ...mcp.code_mode import MCPCodeModeTool
+
+        tools.register(MCPCodeModeTool(mcp_runtime))
     if model_policy.profile == "silicon" and mcp_runtime and mcp_runtime.silicon_allowlist:
         from ...tools.silicon import SiliconCodeExecute, SiliconExecute, SiliconSearch
 

@@ -42,7 +42,6 @@ from acp import (
     Client,
     RequestError,
     connect_to_agent,
-    text_block,
 )
 from acp.core import ClientSideConnection
 from acp.schema import (
@@ -65,6 +64,7 @@ from acp.schema import (
     RequestPermissionResponse,
     ResourceContentBlock,
     TerminalOutputResponse,
+    TextContentBlock,
     ToolCall,
     ToolCallProgress,
     ToolCallStart,
@@ -72,6 +72,11 @@ from acp.schema import (
     WaitForTerminalExitResponse,
     WriteTextFileResponse,
 )
+
+
+def text_block(text: str) -> TextContentBlock:
+    return TextContentBlock(type="text", text=text)
+
 
 from superqode.herdr import child_env
 

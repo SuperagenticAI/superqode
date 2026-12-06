@@ -184,10 +184,10 @@ async def run_harness_workflow(
 
 
 def build_harness_mcp_server(harness_dir: Optional[str] = None):
-    """Construct a FastMCP server exposing the harness tools."""
-    from fastmcp import FastMCP
+    """Construct an MCPServer (SDK v2) exposing the harness tools."""
+    from mcp.server.mcpserver import MCPServer
 
-    server = FastMCP("superqode-harness")
+    server = MCPServer("superqode-harness")
 
     @server.tool()
     def list_harnesses() -> str:
@@ -237,6 +237,55 @@ def build_harness_mcp_server(harness_dir: Optional[str] = None):
             return await run_harness_workflow(path, task, provider, model)
         except Exception as exc:
             return f"Harness run failed: {exc}"
+
+    @server.tool()
+    async def code_mode(code: str) -> dict:
+        """Run a read-only Python snippet in a pydantic-monty sandbox (8 MB RAM, 1 s timeout, zero OS/file/network access).
+
+        Available helpers: ``harnesses()`` and ``describe(name)``.
+        """
+        import asyncio
+        import json
+
+        if not isinstance(code, str) or not code.strip():
+            raise ValueError("code must be a non-empty Python snippet")
+        if len(code.encode("utf-8")) > 8_192:
+            raise ValueError("code exceeds 8192 byte limit")
+
+        def _run() -> dict:
+            from pydantic_monty import Monty
+
+            preamble = (
+                "def harnesses():\n"
+                "    return _lookup('harnesses', {})\n"
+                "def describe(name):\n"
+                "    return _lookup('describe', {'name': name})\n"
+            )
+
+            def _lookup(op: str, kwargs: dict | None = None):
+                params = kwargs or {}
+                if op == "harnesses":
+                    return {k: str(v) for k, v in discover_harness_specs(harness_dir).items()}
+                if op == "describe":
+                    return describe_harness(str(params.get("name") or ""))
+                raise ValueError(f"Unsupported operation: {op}")
+
+            with Monty(max_processes=1, checkout_timeout=2.0, request_timeout=5.0) as pool:
+                with pool.checkout(
+                    limits={
+                        "max_memory": 8 * 1024 * 1024,
+                        "max_feed_duration_secs": 1.0,
+                        "max_suspensions": 16,
+                    }
+                ) as kernel:
+                    kernel.feed_run(preamble)
+                    result = kernel.feed_run(code, external_lookup={"_lookup": _lookup})
+            encoded = json.dumps(result, ensure_ascii=False, default=str)
+            if len(encoded.encode("utf-8")) > 16_384:
+                raise ValueError("code_mode output exceeds 16 KB limit")
+            return {"result": result}
+
+        return await asyncio.to_thread(_run)
 
     return server
 

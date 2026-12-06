@@ -67,6 +67,26 @@ class PiPyMCPTools:
                     execute_fn=self._call_cancellable,
                     execution_mode="sequential",
                 ),
+                AgentTool(
+                    name="mcp_code_mode",
+                    label="MCP Code Mode",
+                    description=(
+                        "Run a short Python snippet in a pydantic-monty sandbox (no OS/file/network "
+                        "access) to search, compose, and filter calls across connected MCP servers. "
+                        "Helpers: mcp_search(query='', server=None, limit=10) and "
+                        "mcp_call(server, tool, arguments={})."
+                    ),
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "code": {"type": "string"},
+                        },
+                        "required": ["code"],
+                        "additionalProperties": False,
+                    },
+                    execute_fn=self._code_mode_cancellable,
+                    execution_mode="sequential",
+                ),
             )
 
     @classmethod
@@ -111,6 +131,50 @@ class PiPyMCPTools:
 
     async def _call_cancellable(self, call_id, args, signal=None, on_update=None):
         return await self._cancellable(self._call(call_id, args, signal, on_update), signal)
+
+    async def _code_mode_cancellable(self, call_id, args, signal=None, on_update=None):
+        return await self._cancellable(self._code_mode(call_id, args, signal, on_update), signal)
+
+    async def _code_mode(
+        self, call_id: str, args: dict, signal=None, on_update=None
+    ) -> AgentToolResult:
+        from superqode.mcp.code_mode import run_mcp_code_mode
+
+        assert self.manager is not None
+        if signal:
+            signal.throw_if_aborted()
+
+        async def _search(query: str, server: str | None, limit: int) -> list[dict[str, Any]]:
+            res = await self._search(
+                call_id,
+                {"query": query, **({"server": server} if server else {}), "limit": limit},
+                signal=signal,
+            )
+            return list((res.details or {}).get("tools") or [])
+
+        async def _call(server: str, tool: str, arguments: dict[str, Any]) -> Any:
+            res = await self._call(
+                call_id,
+                {"server": server, "tool": tool, "arguments": arguments},
+                signal=signal,
+            )
+            details = res.details or {}
+            if "structured_content" in details:
+                return details["structured_content"]
+            try:
+                return json.loads(res.text)
+            except Exception:
+                return res.text
+
+        payload = await run_mcp_code_mode(
+            str(args.get("code") or ""),
+            search_fn=_search,
+            call_fn=_call,
+        )
+        return AgentToolResult(
+            content=[TextContent(json.dumps(payload["result"], ensure_ascii=False, default=str))],
+            details=payload,
+        )
 
     async def _search(
         self, call_id: str, args: dict, signal=None, on_update=None

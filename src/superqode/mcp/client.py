@@ -14,8 +14,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Optional
 
-from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
 from mcp.types import LATEST_PROTOCOL_VERSION
+
+try:
+    from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
+except ImportError:
+    SUPPORTED_PROTOCOL_VERSIONS = (LATEST_PROTOCOL_VERSION,)
 
 from superqode import __version__
 from superqode.mcp.config import (
@@ -410,7 +414,13 @@ class MCPClientManager:
             import mcp
             from mcp.client.stdio import StdioServerParameters, stdio_client
             from mcp.client.sse import sse_client
-            from mcp.client.streamable_http import streamablehttp_client
+
+            try:
+                from mcp.client.streamable_http import streamable_http_client
+            except ImportError:
+                from mcp.client.streamable_http import (
+                    streamablehttp_client as streamable_http_client,
+                )
         except ImportError as e:
             raise RuntimeError(
                 f"MCP package import error: {e}. Install with: pip install mcp>=1.25.0"
@@ -460,13 +470,12 @@ class MCPClientManager:
                 )
                 await connection._exit_stack.enter_async_context(http_client)
 
-                transport = streamablehttp_client(
+                transport = streamable_http_client(
                     url=config.url,
                     http_client=http_client,
                 )
-                read_stream, write_stream, _ = await connection._exit_stack.enter_async_context(
-                    transport
-                )
+                streams = await connection._exit_stack.enter_async_context(transport)
+                read_stream, write_stream = streams[0], streams[1]
 
             # Create and initialize session
             session = await connection._exit_stack.enter_async_context(
@@ -487,9 +496,12 @@ class MCPClientManager:
 
             # Parse server capabilities
             connection.capabilities = self._parse_capabilities(result.capabilities)
+            server_info = getattr(result, "server_info", None) or getattr(
+                result, "serverInfo", None
+            )
             connection.server_info = MCPServerInfo(
-                name=result.serverInfo.name,
-                version=result.serverInfo.version,
+                name=server_info.name if server_info else server_id,
+                version=server_info.version if server_info else "",
                 capabilities=connection.capabilities,
                 protocol_version=str(result.protocolVersion)
                 if hasattr(result, "protocolVersion")
@@ -667,17 +679,33 @@ class MCPClientManager:
         if hasattr(tool, "annotations") and tool.annotations:
             annotations = ToolAnnotations(
                 title=getattr(tool.annotations, "title", None),
-                read_only_hint=getattr(tool.annotations, "readOnlyHint", None),
-                destructive_hint=getattr(tool.annotations, "destructiveHint", None),
-                idempotent_hint=getattr(tool.annotations, "idempotentHint", None),
-                open_world_hint=getattr(tool.annotations, "openWorldHint", None),
+                read_only_hint=getattr(
+                    tool.annotations,
+                    "read_only_hint",
+                    getattr(tool.annotations, "readOnlyHint", None),
+                ),
+                destructive_hint=getattr(
+                    tool.annotations,
+                    "destructive_hint",
+                    getattr(tool.annotations, "destructiveHint", None),
+                ),
+                idempotent_hint=getattr(
+                    tool.annotations,
+                    "idempotent_hint",
+                    getattr(tool.annotations, "idempotentHint", None),
+                ),
+                open_world_hint=getattr(
+                    tool.annotations,
+                    "open_world_hint",
+                    getattr(tool.annotations, "openWorldHint", None),
+                ),
             )
 
         return MCPTool(
             name=tool.name,
             description=tool.description or "",
-            input_schema=tool.inputSchema if hasattr(tool, "inputSchema") else {},
-            output_schema=getattr(tool, "outputSchema", None),
+            input_schema=getattr(tool, "input_schema", getattr(tool, "inputSchema", None)) or {},
+            output_schema=getattr(tool, "output_schema", getattr(tool, "outputSchema", None)),
             server_id=server_id,
             annotations=annotations,
         )
@@ -873,7 +901,9 @@ class MCPClientManager:
             return MCPToolResult(
                 content=content,
                 is_error=is_error,
-                structured_content=getattr(result, "structuredContent", None),
+                structured_content=getattr(
+                    result, "structured_content", getattr(result, "structuredContent", None)
+                ),
             )
         except Exception as e:
             logger.error(f"Tool execution failed: {e}")

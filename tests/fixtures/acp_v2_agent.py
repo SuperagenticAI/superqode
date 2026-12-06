@@ -6,7 +6,8 @@ import sys
 from types import SimpleNamespace
 import uuid
 
-from acp import run_agent, NewSessionResponse
+from acp import run_agent
+from acp.schema import NewSessionResponse
 from superqode.acp.server import SuperQodeAcpAgent, _AcpSessionState
 from superqode.acp.server_v2 import SuperQodeAcpV2Agent
 from superqode.acp.transport import run_dual_agent

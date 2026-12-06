@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def build_factory_mcp_server(project, *, allow_execution=False):
-    from fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
     from superqode.factory import improvement as imp
     from superqode.factory.definition import load_factory
     from superqode.factory.snapshot import resolve_factory
@@ -13,7 +13,7 @@ def build_factory_mcp_server(project, *, allow_execution=False):
     root = Path(project).resolve(strict=True)
     if not root.is_dir():
         raise ValueError("Choose one existing Factory project")
-    server = FastMCP("superqode-factory")
+    server = MCPServer("superqode-factory")
 
     @server.tool()
     def factory_evidence_trace(work_order: str) -> dict:

@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from acp import PROTOCOL_VERSION, text_block
+from acp import PROTOCOL_VERSION
+from superqode.acp.server import text_block
 from acp.schema import (
     AgentMessageChunk,
     AgentThoughtChunk,
@@ -416,6 +417,51 @@ async def test_cancel_stops_streaming_turn():
     assert response.stop_reason == "cancelled"
 
 
+async def test_default_acp_loads_workbench_in_auto_mode(tmp_path):
+    agent = SuperQodeAcpAgent()
+    spec = agent._load_spec(tmp_path)
+    assert spec.name.lower() == "workbench"
+    assert spec.execution_policy.approval_profile == "auto"
+
+
+async def test_auto_mode_approves_safe_tools_without_prompting():
+    session = FakeSession(
+        events=[HarnessEvent(type="delta", data={"text": "running tests"})],
+        pending=[
+            {
+                "index": 0,
+                "tool_name": "bash",
+                "arguments": {"command": "pytest -q"},
+                "tool_call_id": "tc-safe",
+            }
+        ],
+    )
+    agent, client = make_agent_with_session(session)
+    response = await agent.prompt(prompt=[text_block("go")], session_id="sess-1")
+    assert response.stop_reason == "end_turn"
+    assert client.permission_requests == []
+    assert session.approved == [{"index": 0, "always": True}]
+
+
+async def test_auto_mode_prompts_for_destructive_command():
+    session = FakeSession(
+        events=[HarnessEvent(type="delta", data={"text": "pushing"})],
+        pending=[
+            {
+                "index": 0,
+                "tool_name": "bash",
+                "arguments": {"command": "git push --force origin main"},
+                "tool_call_id": "tc-danger",
+            }
+        ],
+    )
+    agent, client = make_agent_with_session(session)
+    response = await agent.prompt(prompt=[text_block("go")], session_id="sess-1")
+    assert response.stop_reason == "end_turn"
+    assert len(client.permission_requests) == 1
+    assert client.permission_requests[0].tool_call_id == "tc-danger"
+
+
 async def test_approval_flow_requests_permission_and_resumes():
     session = FakeSession(
         events=[HarnessEvent(type="delta", data={"text": "needs a tool"})],
@@ -429,6 +475,7 @@ async def test_approval_flow_requests_permission_and_resumes():
         ],
     )
     agent, client = make_agent_with_session(session)
+    agent._approval_mode = "ask"
     response = await agent.prompt(prompt=[text_block("go")], session_id="sess-1")
     assert response.stop_reason == "end_turn"
     assert len(client.permission_requests) == 1
@@ -447,6 +494,7 @@ async def test_approval_flow_always_allow():
         pending=[{"index": 0, "tool_name": "bash", "arguments": {}, "tool_call_id": "tc-1"}],
     )
     agent, client = make_agent_with_session(session)
+    agent._approval_mode = "ask"
     client.permission_option = "allow_always"
     await agent.prompt(prompt=[text_block("go")], session_id="sess-1")
     assert session.approved == [{"index": 0, "always": True}]
@@ -457,6 +505,7 @@ async def test_approval_flow_reject():
         pending=[{"index": 0, "tool_name": "bash", "arguments": {}, "tool_call_id": "tc-1"}],
     )
     agent, client = make_agent_with_session(session)
+    agent._approval_mode = "ask"
     client.permission_option = "reject_once"
     response = await agent.prompt(prompt=[text_block("go")], session_id="sess-1")
     assert response.stop_reason == "end_turn"

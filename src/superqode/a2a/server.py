@@ -238,6 +238,19 @@ class SuperQodeA2AExecutor:
 
     async def execute(self, context: Any, event_queue: Any) -> None:
         sdk = _a2a_sdk()
+        message = getattr(context, "message", None)
+        if message is not None:
+            parts = getattr(message, "parts", None) or []
+            if len(parts) > 8:
+                from a2a.utils.errors import InvalidParamsError
+
+                raise InvalidParamsError("Send at most 8 message parts.")
+            if not self.config.harness_skill_enabled and any(
+                (hasattr(p, "HasField") and (p.HasField("raw") or p.HasField("url"))) for p in parts
+            ):
+                from a2a.utils.errors import InvalidParamsError
+
+                raise InvalidParamsError("Only text or JSON data parts are supported.")
         task_id = _required_id(context.task_id, "task")
         context_id = _required_id(context.context_id, "context")
         updater = sdk["TaskUpdater"](event_queue, task_id, context_id)
@@ -869,11 +882,66 @@ class A2AServer:
         self.app = self._build_app()
 
     def _build_app(self) -> FastAPI:
+        from contextlib import asynccontextmanager
+        import os as _os
+        from urllib.parse import urlsplit as _urlsplit
+
         from fastapi.middleware.cors import CORSMiddleware
         from starlette.responses import Response as StarletteResponse
 
         sdk = _a2a_sdk()
-        app = sdk["FastAPI"](title="SuperQode A2A Server", version=_package_version())
+        mcp_public_url = (
+            _os.environ.get("SUPERQODE_MCP_PUBLIC_URL", "").strip() or "https://mcp.superqode.dev"
+        )
+        acp_public_url = (
+            _os.environ.get("SUPERQODE_ACP_PUBLIC_URL", "").strip() or "https://acp.superqode.dev"
+        )
+
+        hosted_mcp = None
+        mcp_http_app = None
+        mcp_discovery_fn = None
+        MCP_PROTOCOL_VERSION = "2026-07-28"
+        try:
+            from superqode.mcp.hosted_server import (
+                MCP_PROTOCOL_VERSION,
+                create_hosted_mcp_http_app,
+                create_hosted_mcp_server,
+                mcp_discovery_document as mcp_discovery_fn,
+            )
+
+            allowed_hosts = [
+                host
+                for host in (
+                    _urlsplit(self.config.url).netloc,
+                    _urlsplit(mcp_public_url).netloc,
+                    _urlsplit(acp_public_url).netloc,
+                    "a2a.superqode.dev",
+                    "mcp.superqode.dev",
+                    "acp.superqode.dev",
+                    "testserver",
+                )
+                if host
+            ]
+            hosted_mcp = create_hosted_mcp_server()
+            mcp_http_app = create_hosted_mcp_http_app(
+                hosted_mcp, allowed_hosts=list(dict.fromkeys(allowed_hosts))
+            )
+        except ImportError:
+            pass
+
+        @asynccontextmanager
+        async def _lifespan(_app: Any):
+            if hosted_mcp is not None:
+                async with hosted_mcp.session_manager.run():
+                    yield
+            else:
+                yield
+
+        app = sdk["FastAPI"](
+            title="SuperQode A2A Server",
+            version=_package_version(),
+            lifespan=_lifespan,
+        )
         card = _agent_card(self.controller, self.config, sdk)
         self.agent_card = card
         task_store = self._task_store_override or self._create_task_store(sdk)
@@ -899,7 +967,48 @@ class A2AServer:
                 media_type="application/json",
             )
 
+        # Mount hosted read-only MCP 2026-07-28 (/mcp/) and ACP 1.1 (/acp).
+        if mcp_http_app is not None and mcp_discovery_fn is not None:
+            app.mount("/mcp", mcp_http_app)
+
+            @app.api_route("/.well-known/mcp.json", methods=["GET", "HEAD"])
+            async def well_known_mcp() -> Any:
+                return sdk["JSONResponse"](
+                    content=mcp_discovery_fn(mcp_public_url),
+                    media_type="application/json",
+                    headers={"Cache-Control": f"public, max-age={self.config.card_cache_max_age}"},
+                )
+
+        try:
+            from superqode.acp.hosted_server import (
+                acp_discovery_document,
+                create_hosted_acp_server,
+                mount_hosted_acp_http,
+            )
+
+            hosted_acp = create_hosted_acp_server()
+            mount_hosted_acp_http(app, hosted_acp)
+
+            @app.api_route("/.well-known/acp.json", methods=["GET", "HEAD"])
+            async def well_known_acp() -> Any:
+                return sdk["JSONResponse"](
+                    content=acp_discovery_document(acp_public_url),
+                    media_type="application/json",
+                    headers={"Cache-Control": f"public, max-age={self.config.card_cache_max_age}"},
+                )
+        except ImportError:
+            pass
+
         context_builder = _AccessContextBuilder(sdk)
+        # Filter out the SDK's multi-tenant /{tenant} catch-all mount so unknown
+        # paths return 404 instead of matching a synthetic tenant route.
+        rest_routes = [
+            route
+            for route in sdk["create_rest_routes"](
+                handler, enable_v0_3_compat=compat, context_builder=context_builder
+            )
+            if not getattr(route, "path", "").startswith("/{tenant}")
+        ]
         sdk["add_a2a_routes_to_fastapi"](
             app,
             agent_card_routes=sdk["create_agent_card_routes"](card),
@@ -909,9 +1018,7 @@ class A2AServer:
                 enable_v0_3_compat=compat,
                 context_builder=context_builder,
             ),
-            rest_routes=sdk["create_rest_routes"](
-                handler, enable_v0_3_compat=compat, context_builder=context_builder
-            ),
+            rest_routes=rest_routes,
         )
 
         @app.api_route("/health", methods=["GET", "HEAD"])
@@ -923,6 +1030,8 @@ class A2AServer:
                 "a2a_protocol_version": "1.0",
                 "a2a_protocol_versions": ["1.0", "0.3"] if self.config.legacy_v0_3 else ["1.0"],
                 "a2a_protocol_bindings": ["JSONRPC", "HTTP+JSON"],
+                "mcp_protocol_version": MCP_PROTOCOL_VERSION,
+                "acp_protocol_version": 1,
                 "harnesses": [item.id for item in self.controller.descriptors()],
                 "limits": self.limiter.snapshot(),
             }
@@ -964,8 +1073,36 @@ class A2AServer:
                         response.headers[name] = value
                 return response
 
-            if request.url.path in {"/health", "/docs", "/openapi.json"}:
+            if request.url.path in {
+                "/health",
+                "/docs",
+                "/openapi.json",
+                "/.well-known/mcp.json",
+                "/.well-known/acp.json",
+            }:
                 return await call_next(request)
+
+            # Hosted MCP (/mcp/) and ACP (/acp) handle their own content types
+            # and are 100% stateless read-only endpoints; still apply rate limits.
+            if request.url.path in {"/mcp", "/mcp/", "/acp", "/acp/"}:
+                decision = decide_access(
+                    request.headers.get("authorization"),
+                    static_token=config.bearer_token,
+                    secret=config.key_secret,
+                    allow_anonymous=True,
+                )
+                identity = request_principal(decision, request)
+                limit = limiter.check(identity, decision.tier)
+                if not limit.allowed:
+                    return sdk["JSONResponse"](
+                        status_code=429,
+                        content={"detail": limit.reason},
+                        headers={"Retry-After": str(limit.retry_after_seconds)},
+                    )
+                response = await call_next(request)
+                if request.method == "POST" and "cache-control" not in response.headers:
+                    response.headers["Cache-Control"] = "no-store"
+                return response
 
             # A JSON-RPC caller that sends the wrong media type gets the
             # spec's ContentTypeNotSupportedError. Without this the body was
@@ -1001,10 +1138,17 @@ class A2AServer:
             # the executor, can see which tier is asking.
             request.state.superqode_access = decision
             request.state.superqode_identity = identity
-            return await call_next(request)
+            response = await call_next(request)
+            if request.method == "POST" and "cache-control" not in response.headers:
+                response.headers["Cache-Control"] = "no-store"
+            return response
 
         if self._task_engine is not None:
             app.router.add_event_handler("shutdown", self._task_engine.dispose)
+
+        # Host-based root routing for mcp.superqode.dev and acp.superqode.dev,
+        # plus zero-redirect POST /mcp -> /mcp/.
+        app.add_middleware(_HostedSubdomainRoutingMiddleware)
 
         # Streaming ASGI body size cap runs before request parsing and rejects
         # oversized payloads mid-stream without buffering the full body.
@@ -1025,6 +1169,11 @@ class A2AServer:
                 "Cache-Control",
                 "Retry-After",
                 "WWW-Authenticate",
+                "A2A-Version",
+                "MCP-Session-Id",
+                "MCP-Protocol-Version",
+                "Acp-Connection-Id",
+                "Acp-Session-Id",
             ],
         )
 
@@ -1488,6 +1637,34 @@ def _restore_protobuf_ints(value: Any) -> Any:
     if isinstance(value, list):
         return [_restore_protobuf_ints(item) for item in value]
     return value
+
+
+class _HostedSubdomainRoutingMiddleware:
+    """Zero-redirect path normalization for hosted MCP (/mcp/) and ACP (/acp).
+
+    - ``POST /mcp`` -> ``/mcp/`` (avoids 307 redirect on Streamable HTTP clients)
+    - ``Host: mcp.*`` + ``/`` -> ``/mcp/``
+    - ``Host: acp.*`` + ``/`` -> ``/acp``
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") == "http":
+            path = scope.get("path", "")
+            host = ""
+            for raw_key, raw_val in scope.get("headers") or ():
+                if raw_key.lower() == b"host":
+                    host = raw_val.decode("latin-1", errors="ignore").split(":", 1)[0].lower()
+                    break
+            if path == "/mcp":
+                scope = dict(scope, path="/mcp/", raw_path=b"/mcp/")
+            elif path == "/" and host.startswith("mcp."):
+                scope = dict(scope, path="/mcp/", raw_path=b"/mcp/")
+            elif path == "/" and host.startswith("acp."):
+                scope = dict(scope, path="/acp", raw_path=b"/acp")
+        await self.app(scope, receive, send)
 
 
 class _BodySizeLimitMiddleware:

@@ -31,10 +31,12 @@ RUN uv export --frozen --no-dev --extra a2a --no-emit-project -o /tmp/requiremen
     && uv pip install --system --no-cache --no-deps . \
     && rm -f /tmp/requirements-a2a.txt
 
-# The advertised interface URL. Cloud Run cannot know the custom domain mapped
-# in front of it, and a card that advertises the run.app hostname would pin
-# callers to an address you cannot move. Set this on the service.
+# The advertised interface URLs. Cloud Run cannot know the custom domains mapped
+# in front of it, and cards/discovery documents that advertise the run.app
+# hostname would pin callers to an address you cannot move.
 ENV SUPERQODE_A2A_PUBLIC_URL=https://a2a.superqode.dev \
+    SUPERQODE_MCP_PUBLIC_URL=https://mcp.superqode.dev \
+    SUPERQODE_ACP_PUBLIC_URL=https://acp.superqode.dev \
     SUPERQODE_A2A_UNDERSTAND_REQUESTS=0 \
     SUPERQODE_A2A_MAX_REQUEST_BYTES=262144
 

@@ -1,6 +1,6 @@
 [project]
 name = "superqode"
-version = "2.37.13"
+version = "2.37.14"
 description = "The harness layer for coding agents"
 readme = "README.md"
 license = "Apache-2.0"
@@ -28,18 +28,17 @@ dependencies = [
     "click>=8.0.0",
     "cryptography>=50.0.2,<51",
     "litellm>=1.83.14,<1.92",
-    "agent-client-protocol>=0.10.0,<0.12",
+    "agent-client-protocol[http]==1.1.0",
     "prompt_toolkit>=3.0.52",
     "rich>=15.0.0",
     "textual>=8.2.8",
     "coloraide>=8.13",
-    "fastmcp==3.4.10",
     "authlib>=1.9.1",
     "certifi>=2026.10.19",
     "dnspython>=2.9.0",
     "fsspec>=2026.6.0",
     "joserfc>=1.7.6",
-    "mcp>=1.30.0,<2",
+    "mcp==2.3.0",
     "anyio>=4.0.0",
     "httpx>=0.28.1",
     "h2>=4.1.0",
@@ -98,9 +97,10 @@ extras = [
     "exa-py>=1.0.0",
 ]
 a2a = [
-    "a2a-sdk[fastapi,sqlite]>=1.1.2,<2.0.0",
+    "a2a-sdk[fastapi,sqlite]==1.4.0",
     "fastapi>=0.115.0",
-    "uvicorn>=0.32.0",
+    "uvicorn>=0.34.0,<1",
+    "pydantic-monty==1.0.0",
 ]
 uhp = [
     "fastapi>=0.115.0",
@@ -140,10 +140,11 @@ deepagents = [
     "langchain-openai>=0.3.0",
 ]
 pydanticai = [
-    "pydantic-ai>=1.98.0,<2.0.0",
+    # pydantic-ai>=1.107.6 pins fastmcp-slim<4 which caps mcp<2.
+    "pydantic-ai>=1.98.0,<=1.107.5",
 ]
 pydanticai-logfire = [
-    "pydantic-ai>=1.98.0,<2.0.0",
+    "pydantic-ai>=1.98.0,<=1.107.5",
     "logfire>=4.0.0",
 ]
 rlm-code = [
@@ -263,14 +264,6 @@ concurrent-downloads = 8
 concurrent-installs = 2
 conflicts = [
     [
-        { extra = "a2a" },
-        { extra = "antigravity-sdk" },
-    ],
-    [
-        { extra = "a2a" },
-        { extra = "vendor-sdks" },
-    ],
-    [
         { extra = "antigravity-sdk" },
         { extra = "mem0" },
     ],
@@ -285,18 +278,10 @@ conflicts = [
     [
         { extra = "vendor-sdks" },
         { extra = "memory-providers" },
-    ],
-    [
-        { extra = "antigravity-sdk" },
-        { extra = "adk" },
     ],
     [
         { extra = "antigravity-sdk" },
         { extra = "observability" },
-    ],
-    [
-        { extra = "vendor-sdks" },
-        { extra = "adk" },
     ],
     [
         { extra = "vendor-sdks" },
@@ -317,22 +302,6 @@ conflicts = [
     [
         { extra = "vendor-sdks" },
         { extra = "sandbox-cloud" },
-    ],
-    [
-        { extra = "antigravity-sdk" },
-        { extra = "pydanticai" },
-    ],
-    [
-        { extra = "antigravity-sdk" },
-        { extra = "pydanticai-logfire" },
-    ],
-    [
-        { extra = "vendor-sdks" },
-        { extra = "pydanticai" },
-    ],
-    [
-        { extra = "vendor-sdks" },
-        { extra = "pydanticai-logfire" },
     ],
 ]
 

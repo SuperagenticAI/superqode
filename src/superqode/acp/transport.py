@@ -23,6 +23,37 @@ class ReplayReader(asyncio.StreamReader):
             return line
         return await self.reader.readline()
 
+    async def readuntil(self, separator: bytes = b"\n") -> bytes:
+        if self.initial:
+            idx = self.initial.find(separator)
+            if idx != -1:
+                end = idx + len(separator)
+                chunk, self.initial = self.initial[:end], self.initial[end:]
+                return chunk
+            prefix, self.initial = self.initial, b""
+            rest = await self.reader.readuntil(separator)
+            return prefix + rest
+        return await self.reader.readuntil(separator)
+
+    async def readexactly(self, n: int) -> bytes:
+        if self.initial:
+            if len(self.initial) >= n:
+                chunk, self.initial = self.initial[:n], self.initial[n:]
+                return chunk
+            prefix, self.initial = self.initial, b""
+            rest = await self.reader.readexactly(n - len(prefix))
+            return prefix + rest
+        return await self.reader.readexactly(n)
+
+    async def read(self, n: int = -1) -> bytes:
+        if self.initial:
+            if n < 0 or len(self.initial) <= n:
+                chunk, self.initial = self.initial, b""
+                return chunk
+            chunk, self.initial = self.initial[:n], self.initial[n:]
+            return chunk
+        return await self.reader.read(n)
+
 
 class RpcConnection:
     def __init__(

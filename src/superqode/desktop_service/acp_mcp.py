@@ -66,10 +66,10 @@ class HostMcpBridge:
         return await self.terminals.kill({"terminalId": terminal_id})
 
     async def start(self) -> dict:
-        from fastmcp import FastMCP
+        from mcp.server.mcpserver import MCPServer
         import uvicorn
 
-        mcp = FastMCP("SuperQode desktop host")
+        mcp = MCPServer("SuperQode desktop host")
         for tool in [
             self.read_text_file,
             self.write_text_file,
@@ -78,8 +78,12 @@ class HostMcpBridge:
             self.terminal_wait,
             self.terminal_cancel,
         ]:
-            mcp.tool(tool)
-        application = mcp.http_app(path="/mcp", json_response=True, stateless_http=True)
+            mcp.add_tool(tool)
+        application = mcp.streamable_http_app(
+            streamable_http_path="/mcp",
+            json_response=True,
+            stateless_http=True,
+        )
         token = self.token
 
         async def authorized(scope, receive, send):

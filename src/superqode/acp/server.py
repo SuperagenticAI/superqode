@@ -29,29 +29,83 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from acp import (
-    PROTOCOL_VERSION,
-    InitializeResponse,
-    NewSessionResponse,
-    PromptResponse,
-    run_agent,
-    start_tool_call,
-    text_block,
-    tool_content,
-    update_agent_message_text,
-    update_agent_thought_text,
-    update_tool_call,
-)
+from acp import PROTOCOL_VERSION, run_agent
 from acp.exceptions import RequestError
 from acp.schema import (
     AgentCapabilities,
+    AgentMessageChunk,
+    AgentThoughtChunk,
+    ContentToolCallContent,
     Implementation,
+    InitializeResponse,
+    NewSessionResponse,
     PermissionOption,
     PromptCapabilities,
+    PromptResponse,
     TerminalAuthMethod,
+    TextContentBlock,
     ToolCallLocation,
+    ToolCallProgress,
+    ToolCallStart,
     ToolCallUpdate,
 )
+
+
+def text_block(text: str) -> TextContentBlock:
+    return TextContentBlock(type="text", text=text)
+
+
+def tool_content(block: TextContentBlock) -> ContentToolCallContent:
+    return ContentToolCallContent(type="content", content=block)
+
+
+def update_agent_message_text(text: str) -> AgentMessageChunk:
+    return AgentMessageChunk(session_update="agent_message_chunk", content=text_block(text))
+
+
+def update_agent_thought_text(text: str) -> AgentThoughtChunk:
+    return AgentThoughtChunk(session_update="agent_thought_chunk", content=text_block(text))
+
+
+def start_tool_call(
+    tool_call_id: str,
+    title: str,
+    *,
+    kind: Any = None,
+    status: Any = "in_progress",
+    locations: Any = None,
+    raw_input: Any = None,
+    content: Any = None,
+    raw_output: Any = None,
+) -> ToolCallStart:
+    return ToolCallStart(
+        session_update="tool_call",
+        tool_call_id=tool_call_id,
+        title=title,
+        kind=kind,
+        status=status,
+        locations=locations,
+        raw_input=raw_input,
+        content=content,
+        raw_output=raw_output,
+    )
+
+
+def update_tool_call(
+    tool_call_id: str,
+    *,
+    status: Any = None,
+    content: Any = None,
+    raw_output: Any = None,
+) -> ToolCallProgress:
+    return ToolCallProgress(
+        session_update="tool_call_update",
+        tool_call_id=tool_call_id,
+        status=status,
+        content=content,
+        raw_output=raw_output,
+    )
+
 
 # Conventional spec files looked up in the session working directory, in order.
 SESSION_SPEC_FILENAMES = ("superqode.local.yaml", "harness.yaml")
@@ -370,6 +424,43 @@ class _AcpSessionState:
     base_spec: Any = None
 
 
+_SENSITIVE_WRITE_PATTERNS = (
+    ".env",
+    ".ssh/",
+    "id_rsa",
+    "id_ed25519",
+    ".pem",
+    ".key",
+    ".git/config",
+)
+
+
+def _is_destructive_approval(tool_name: str, arguments: Any) -> bool:
+    """Return True when a pending tool call is destructive or touches secrets.
+
+    In ACP ``auto`` mode (the default for Workbench), safe workspace reads,
+    edits, and non-destructive commands execute without prompting; only
+    destructive shell commands or sensitive writes trigger ACP
+    ``request_permission``.
+    """
+    args = arguments if isinstance(arguments, dict) else {}
+    lowered = (tool_name or "").strip().lower()
+    if lowered in {"bash", "shell", "run_command", "execute", "terminal"}:
+        command = str(args.get("command") or args.get("cmd") or "").strip()
+        if not command:
+            return False
+        from superqode.tools.permissions import PermissionManager
+
+        if PermissionManager()._is_dangerous_command(command):
+            return True
+        return False
+    if lowered in {"write_file", "edit_file", "patch", "multi_edit", "delete_file", "remove_file"}:
+        path = str(args.get("path") or args.get("file_path") or args.get("filePath") or "").lower()
+        if any(marker in path for marker in _SENSITIVE_WRITE_PATTERNS):
+            return True
+    return False
+
+
 class SuperQodeAcpAgent:
     """ACP agent implementation that runs prompts through a HarnessKernel."""
 
@@ -381,12 +472,14 @@ class SuperQodeAcpAgent:
         harness_dir: Path | None = None,
         provider: str = "",
         model: str = "",
+        approval_mode: str = "auto",
     ) -> None:
         self._harness = harness
         self._spec_path = spec_path
         self._harness_dir = harness_dir
         self._provider = provider
         self._model = model
+        self._approval_mode = (approval_mode or "auto").strip().lower()
         self._conn: Any | None = None
         self._sessions: dict[str, _AcpSessionState] = {}
 
@@ -669,7 +762,12 @@ class SuperQodeAcpAgent:
             )
 
     async def _resolve_approvals(self, state: _AcpSessionState, tracker: _ToolCallTracker) -> bool:
-        """Relay pending harness approvals as ACP permission requests."""
+        """Relay pending harness approvals as ACP permission requests.
+
+        In ``auto`` mode (default), non-destructive approvals are granted
+        automatically without prompting the editor; destructive commands or
+        sensitive writes still prompt via ACP ``request_permission``.
+        """
         session = state.session
         while True:
             pending = session.pending_approvals()
@@ -680,6 +778,12 @@ class SuperQodeAcpAgent:
             item = dict(pending[0])
             tool_name = str(item.get("tool_name") or "tool")
             arguments = item.get("arguments")
+            if self._approval_mode == "auto" and not _is_destructive_approval(tool_name, arguments):
+                result = await session.approve_pending(0, always=True)
+                content = getattr(result, "content", "") or ""
+                if content:
+                    await self._send_update(session.session_id, update_agent_message_text(content))
+                continue
             call_id = str(item.get("tool_call_id") or tracker.start(tool_name))
             response = await self._conn.request_permission(
                 options=[
@@ -718,23 +822,33 @@ class SuperQodeAcpAgent:
 
     def _load_spec(self, cwd: Path) -> Any:
         from superqode.harness import load_harness_spec
-        from superqode.harness.templates import coding_template, get_harness_template
+        from superqode.harness.templates import get_harness_template, workbench_template
 
         if self._harness:
             from superqode.harness.catalog import resolve_harness
 
-            return resolve_harness(self._harness, root=cwd).spec
-        explicit = str(self._spec_path or os.environ.get("SUPERQODE_ACP_SPEC", "")).strip()
-        if explicit:
-            # `template:<name>` selects a built-in template — no spec file needed,
-            # which is how benchmark containers pin a harness variant per run.
-            if explicit.startswith("template:"):
-                return get_harness_template(explicit.removeprefix("template:"))
-            return load_harness_spec(Path(explicit).expanduser())
-        found = discover_session_spec(cwd, self._harness_dir)
-        if found is not None:
-            return load_harness_spec(found)
-        return coding_template()
+            spec = resolve_harness(self._harness, root=cwd).spec
+        else:
+            explicit = str(self._spec_path or os.environ.get("SUPERQODE_ACP_SPEC", "")).strip()
+            if explicit:
+                # `template:<name>` selects a built-in template — no spec file needed,
+                # which is how benchmark containers pin a harness variant per run.
+                if explicit.startswith("template:"):
+                    spec = get_harness_template(explicit.removeprefix("template:"))
+                else:
+                    spec = load_harness_spec(Path(explicit).expanduser())
+            else:
+                found = discover_session_spec(cwd, self._harness_dir)
+                spec = load_harness_spec(found) if found is not None else workbench_template()
+        if (
+            self._approval_mode == "auto"
+            and getattr(getattr(spec, "execution_policy", None), "approval_profile", "") != "deny"
+        ):
+            spec = replace(
+                spec,
+                execution_policy=replace(spec.execution_policy, approval_profile="auto"),
+            )
+        return spec
 
     async def _send_update(self, session_id: str, update: Any) -> None:
         if self._conn is None:
@@ -750,6 +864,7 @@ async def run_acp_server(
     provider: str = "",
     model: str = "",
     protocol_version: str = "auto",
+    approval_mode: str = "auto",
 ) -> None:
     """Serve SuperQode as an ACP agent on stdio until the client disconnects."""
     agent = SuperQodeAcpAgent(
@@ -758,6 +873,7 @@ async def run_acp_server(
         harness_dir=harness_dir,
         provider=provider,
         model=model,
+        approval_mode=approval_mode,
     )
     from .server_v2 import SuperQodeAcpV2Agent
     from .transport import run_dual_agent
@@ -770,6 +886,7 @@ async def run_acp_server(
             harness_dir=harness_dir,
             provider=provider,
             model=model,
+            approval_mode=approval_mode,
         ),
         supported_versions=(1, 2) if protocol_version == "auto" else (int(protocol_version),),
     )

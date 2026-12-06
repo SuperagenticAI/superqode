@@ -710,10 +710,24 @@ class SuperQodeAcpV2Agent:
             await self.emit(identity, {"sessionUpdate": kind, **data})
 
     async def resolve_approvals(self, identity, namespace):
+        from .server import _is_destructive_approval
+
         session = self.live[identity].harness.session
+        approval_mode = getattr(self.core, "_approval_mode", "auto")
         while pending := session.pending_approvals():
             item = pending[0]
             name = str(item.get("tool_name") or "tool")
+            if approval_mode == "auto" and not _is_destructive_approval(
+                name, item.get("arguments")
+            ):
+                result = await session.approve_pending(0, always=True)
+                text = getattr(result, "content", "")
+                if text:
+                    await self.emit(
+                        identity,
+                        {"sessionUpdate": "agent_message_chunk", "content": _text_block(text)},
+                    )
+                continue
             tool = {
                 "toolCallId": namespace + "-approval-" + uuid.uuid4().hex,
                 "name": name,

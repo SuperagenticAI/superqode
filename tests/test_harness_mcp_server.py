@@ -29,7 +29,7 @@ def test_server_registers_three_tools():
     server = build_harness_mcp_server(str(EXAMPLES))
     import asyncio
 
-    assert type(server).__module__.startswith("fastmcp.")
+    assert type(server).__module__.startswith("mcp.server.mcpserver")
     tools = asyncio.run(server.list_tools())
     names = {t.name for t in tools}
     assert {"list_harnesses", "describe_harness", "run_harness"} <= names

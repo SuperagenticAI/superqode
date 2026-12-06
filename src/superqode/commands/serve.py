@@ -278,6 +278,15 @@ def serve_harness(
     show_default=True,
     help="Serve both ACP versions, or restrict new connections to one version",
 )
+@click.option(
+    "--mode",
+    "approval_mode",
+    type=click.Choice(["auto", "ask"]),
+    default="auto",
+    envvar="SUPERQODE_ACP_MODE",
+    show_default=True,
+    help="Approval mode: 'auto' runs Workbench without prompts except for destructive actions; 'ask' prompts for all approvals.",
+)
 def serve_acp(
     spec_path: Optional[Path],
     harness_dir: Optional[Path],
@@ -285,13 +294,13 @@ def serve_acp(
     model: str,
     harness_ref: str,
     protocol_version: str = "auto",
+    approval_mode: str = "auto",
 ):
-    """Run SuperQode as an ACP agent on stdio (Zed, JetBrains, Neovim, ...).
+    """Run SuperQode's Workbench harness as an ACP agent on stdio (Zed, JetBrains, Neovim, ...).
 
-    The agent loop is a HarnessSpec: --harness pins a catalog entry, --spec
-    pins one file, otherwise each
-    session resolves superqode.local.yaml / harness.yaml in its working
-    directory, then the conventional harness dirs, then the coding template.
+    Defaults to the Workbench harness in ``auto`` mode (no permission prompts
+    unless a command or write is destructive). Pass ``--mode ask`` to prompt
+    for all tool approvals, or ``--spec`` / ``--harness`` to override.
     """
     import asyncio
 
@@ -307,7 +316,10 @@ def serve_acp(
         except (ValueError, FileNotFoundError) as exc:
             raise click.ClickException(str(exc)) from exc
     # stdout carries JSON-RPC, so any human-facing output must go to stderr.
-    click.echo("SuperQode ACP agent listening on stdio", err=True)
+    click.echo(
+        f"SuperQode ACP agent listening on stdio (harness={harness_ref or 'workbench'}, mode={approval_mode})",
+        err=True,
+    )
     try:
         asyncio.run(
             run_acp_server(
@@ -317,6 +329,7 @@ def serve_acp(
                 provider=provider,
                 model=model,
                 protocol_version=protocol_version,
+                approval_mode=approval_mode,
             )
         )
     except KeyboardInterrupt:
