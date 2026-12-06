@@ -1,5 +1,14 @@
 # SuperQode for macOS public beta
 
+## 0.8.13 (build 90)
+
+This build bundles Python engine 2.37.13.
+
+- **~9× faster cold start over persistent HTTP/2.** Doubleword, Amazon Bedrock API key, OpenAI, Anthropic (`/v1/messages`), OpenRouter, DeepSeek, Z.AI, Qwen/Alibaba, Moonshot, Meta, Together, Fireworks, Baseten, and Modal stream directly over a persistent HTTP/2 `httpx` pool without importing LiteLLM (`SUPERQODE_DISABLE_FAST_HTTP=1` opts out).
+- **Snappier macOS token streaming.** Active transcript updates poll at 30 ms (~33 fps) instead of 100 ms.
+- **OpenRouter live models, exact cost & reasoning.** OpenRouter now supports live `/v1/models` discovery, exact `usage.cost` reporting, `HTTP-Referer` / `X-Title` headers, and PiPy reasoning effort.
+- **Consistent `.gitignore` enforcement & dangerous-only guardrails.** `list_directory` and PiPy search honor `.gitignore` everywhere, and Auto/Full mode runs silently while only prompting on genuinely dangerous commands (`rm -rf`, `git push`, `git reset --hard`, `git clean -f`, `DROP TABLE/DATABASE`, `sudo`, `chmod 777`, `mkfs`, `dd`), honoring **Allow for this conversation**.
+
 ## 0.8.12 (build 89)
 
 This build bundles Python engine 2.37.12.

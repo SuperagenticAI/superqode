@@ -636,6 +636,8 @@ PROVIDERS: Dict[str, ProviderDef] = {
         category=ProviderCategory.MODEL_HOSTS,
         env_vars=["OPENROUTER_API_KEY"],
         litellm_prefix="openrouter/",
+        base_url_env="OPENROUTER_API_BASE",
+        default_base_url="https://openrouter.ai/api/v1",
         docs_url="https://openrouter.ai/",
         example_models=[
             "amazon/ergo-1.0",

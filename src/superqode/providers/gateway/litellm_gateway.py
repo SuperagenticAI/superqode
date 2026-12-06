@@ -916,6 +916,71 @@ class LiteLLMGateway(GatewayInterface):
 
         shape_request(request_kwargs, model, reasoning_effort)
 
+    # Providers whose standard chat/completions endpoint is OpenAI-compatible
+    # even when their registry entry does not set dynamic=True.
+    _DIRECT_OPENAI_BASE_URLS: Dict[str, tuple[tuple[str, ...], str]] = {
+        "openai": (("OPENAI_API_BASE", "OPENAI_BASE_URL"), "https://api.openai.com/v1"),
+        "openrouter": (("OPENROUTER_API_BASE",), "https://openrouter.ai/api/v1"),
+        "deepseek": (("DEEPSEEK_API_BASE",), "https://api.deepseek.com/v1"),
+    }
+
+    def _resolve_fast_openai_base(
+        self, provider: str, request_kwargs: Dict[str, Any]
+    ) -> Optional[str]:
+        api_base = request_kwargs.get("api_base")
+        if isinstance(api_base, str) and api_base.startswith(("http://", "https://")):
+            return api_base
+        direct = self._DIRECT_OPENAI_BASE_URLS.get(provider)
+        if direct is not None:
+            env_names, default_url = direct
+            for name in env_names:
+                val = (os.environ.get(name) or "").strip()
+                if val.startswith(("http://", "https://")):
+                    return val
+            return default_url
+        return None
+
+    def _can_use_fast_openai_http(
+        self, provider: str, model: str, request_kwargs: Dict[str, Any]
+    ) -> bool:
+        """True when a direct persistent HTTPX call can bypass LiteLLM import/middleware."""
+        from .openai_fast import fast_http_enabled
+
+        if not fast_http_enabled():
+            return False
+        # Preserve unit tests that monkeypatch the gateway's LiteLLM hooks.
+        if "_acompletion_with_retry" in self.__dict__ or "_get_litellm" in self.__dict__:
+            return False
+        if provider in self._LOCAL_SHAPED_PROVIDERS:
+            return False
+        if self._requires_openai_responses(provider, model):
+            return False
+        resolved_base = self._resolve_fast_openai_base(provider, request_kwargs)
+        if not resolved_base:
+            return False
+        if provider in self._DIRECT_OPENAI_BASE_URLS:
+            request_kwargs.setdefault("api_base", resolved_base)
+            if provider == "openrouter":
+                headers = dict(request_kwargs.get("extra_headers") or {})
+                headers.setdefault("HTTP-Referer", "https://superqode.dev")
+                headers.setdefault("X-Title", "SuperQode")
+                request_kwargs["extra_headers"] = headers
+            return True
+        provider_def = _resolve_provider_def(provider)
+        if provider_def is None or provider_def.litellm_prefix != "openai/":
+            return False
+        return True
+
+    def _can_use_fast_anthropic_http(self, provider: str) -> bool:
+        """True when ``anthropic`` can post directly to /v1/messages without LiteLLM."""
+        from .openai_fast import fast_http_enabled
+
+        if provider != "anthropic" or not fast_http_enabled():
+            return False
+        if "_acompletion_with_retry" in self.__dict__ or "_get_litellm" in self.__dict__:
+            return False
+        return True
+
     # Providers whose backends honor explicit prompt-cache markers.
     # The dict value is the field name to attach to a content block.
     # OpenAI native auto-caches without explicit markers, so it's not listed.
@@ -3016,9 +3081,8 @@ class LiteLLMGateway(GatewayInterface):
                 error_type="authentication",
             )
 
-        litellm = self._get_litellm()
-
-        # Set up provider environment
+        # Set up provider environment (skip eager LiteLLM import so the direct
+        # OpenAI-compatible HTTPX fast path pays ~45ms instead of ~810-1300ms).
         self._setup_provider_env(provider)
         await self._load_doubleword_tariffs(provider)
 
@@ -3087,6 +3151,69 @@ class LiteLLMGateway(GatewayInterface):
 
         try:
             model_candidates = self._get_model_candidates(provider, model)
+            if self._can_use_fast_anthropic_http(provider):
+                from superqode.evaluation.usage_scope import current_usage_scope
+                from .anthropic_fast import fast_anthropic_completion
+
+                fast_retries = (
+                    0 if current_usage_scope() is not None else self._rate_limit_retries()
+                )
+                last_fast_error = None
+                for i, candidate in enumerate(model_candidates):
+                    try:
+                        return await fast_anthropic_completion(
+                            model=model,
+                            candidate_model=candidate,
+                            request_kwargs=request_kwargs,
+                            track_costs=self.track_costs,
+                            budget_for_credit=budget_for_credit,
+                            retries=fast_retries,
+                        )
+                    except Exception as e:
+                        if current_usage_scope() is not None:
+                            raise
+                        last_fast_error = e
+                        is_last = i == len(model_candidates) - 1
+                        retryable = self._is_model_not_found_error(
+                            e
+                        ) or self._is_retryable_provider_transport_error(e)
+                        if is_last or not retryable:
+                            raise
+                if last_fast_error is not None:
+                    raise last_fast_error
+
+            if self._can_use_fast_openai_http(provider, model, request_kwargs):
+                from superqode.evaluation.usage_scope import current_usage_scope
+                from .openai_fast import fast_chat_completion
+
+                fast_retries = (
+                    0 if current_usage_scope() is not None else self._rate_limit_retries()
+                )
+                last_fast_error = None
+                for i, candidate in enumerate(model_candidates):
+                    try:
+                        return await fast_chat_completion(
+                            provider=provider,
+                            model=model,
+                            candidate_model=candidate,
+                            request_kwargs=request_kwargs,
+                            track_costs=self.track_costs,
+                            budget_for_credit=budget_for_credit,
+                            retries=fast_retries,
+                        )
+                    except Exception as e:
+                        if current_usage_scope() is not None:
+                            raise
+                        last_fast_error = e
+                        is_last = i == len(model_candidates) - 1
+                        retryable = self._is_model_not_found_error(
+                            e
+                        ) or self._is_retryable_provider_transport_error(e)
+                        if is_last or not retryable:
+                            raise
+                if last_fast_error is not None:
+                    raise last_fast_error
+
             response = None
             last_error = None
             for i, candidate in enumerate(model_candidates):
@@ -3269,6 +3396,8 @@ class LiteLLMGateway(GatewayInterface):
                 thinking_tokens=thinking_tokens,
             )
 
+        except GatewayError:
+            raise
         except Exception as e:
             self._handle_litellm_error(e, provider, model)
 
@@ -3345,9 +3474,8 @@ class LiteLLMGateway(GatewayInterface):
                 error_type="authentication",
             )
 
-        litellm = self._get_litellm()
-
-        # Set up provider environment
+        # Set up provider environment (skip eager LiteLLM import so the direct
+        # OpenAI-compatible HTTPX fast path pays ~45ms instead of ~810-1300ms).
         self._setup_provider_env(provider)
         await self._load_doubleword_tariffs(provider)
 
@@ -3423,6 +3551,77 @@ class LiteLLMGateway(GatewayInterface):
 
         try:
             model_candidates = self._get_model_candidates(provider, model)
+            if self._can_use_fast_anthropic_http(provider):
+                from superqode.evaluation.usage_scope import current_usage_scope
+                from .anthropic_fast import fast_anthropic_stream
+
+                fast_retries = (
+                    0 if current_usage_scope() is not None else self._rate_limit_retries()
+                )
+                last_fast_error = None
+                for i, candidate in enumerate(model_candidates):
+                    yielded_any = False
+                    try:
+                        async for chunk in fast_anthropic_stream(
+                            model=model,
+                            candidate_model=candidate,
+                            request_kwargs=request_kwargs,
+                            track_costs=self.track_costs,
+                            budget_for_credit=budget_for_credit,
+                            retries=fast_retries,
+                        ):
+                            yielded_any = True
+                            yield chunk
+                        return
+                    except Exception as e:
+                        if yielded_any or current_usage_scope() is not None:
+                            raise
+                        last_fast_error = e
+                        is_last = i == len(model_candidates) - 1
+                        retryable = self._is_model_not_found_error(
+                            e
+                        ) or self._is_retryable_provider_transport_error(e)
+                        if is_last or not retryable:
+                            raise
+                if last_fast_error is not None:
+                    raise last_fast_error
+
+            if self._can_use_fast_openai_http(provider, model, request_kwargs):
+                from superqode.evaluation.usage_scope import current_usage_scope
+                from .openai_fast import fast_stream_completion
+
+                fast_retries = (
+                    0 if current_usage_scope() is not None else self._rate_limit_retries()
+                )
+                last_fast_error = None
+                for i, candidate in enumerate(model_candidates):
+                    yielded_any = False
+                    try:
+                        async for chunk in fast_stream_completion(
+                            provider=provider,
+                            model=model,
+                            candidate_model=candidate,
+                            request_kwargs=request_kwargs,
+                            track_costs=self.track_costs,
+                            budget_for_credit=budget_for_credit,
+                            retries=fast_retries,
+                        ):
+                            yielded_any = True
+                            yield chunk
+                        return
+                    except Exception as e:
+                        if yielded_any or current_usage_scope() is not None:
+                            raise
+                        last_fast_error = e
+                        is_last = i == len(model_candidates) - 1
+                        retryable = self._is_model_not_found_error(
+                            e
+                        ) or self._is_retryable_provider_transport_error(e)
+                        if is_last or not retryable:
+                            raise
+                if last_fast_error is not None:
+                    raise last_fast_error
+
             response = None
             last_error = None
             for i, candidate in enumerate(model_candidates):

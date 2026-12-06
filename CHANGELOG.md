@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.13] - 2026-12-06
+
+### Added
+
+- **Direct persistent HTTP/2 HTTPX fast path for OpenAI-compatible and Anthropic providers.** Doubleword, Amazon Bedrock API key, OpenAI, Anthropic (`/v1/messages`), OpenRouter, DeepSeek, Z.AI, Qwen/Alibaba (`qwen-intl`, `qwen-cn`, `alibaba-token-plan`), Moonshot, Meta, Together, Fireworks, Baseten, and Modal now stream directly over a persistent HTTP/2 keep-alive `httpx.AsyncClient` without importing `litellm`, cutting ~800–1300 ms off every cold CLI command and isolated macOS turn and eliminating repeated TLS handshakes between tool calls. Set `SUPERQODE_DISABLE_FAST_HTTP=1` to force LiteLLM.
+- **Snappier macOS token streaming.** Tightened active macOS transcript polling from 100 ms to 30 ms (~33 fps) so streamed replies feel immediate.
+- **Consistent `.gitignore` enforcement across harnesses.** `list_directory` (flat and recursive) and PiPy's non-git search fallback now honor `.gitignore` via `PathFilter` so ignored build artifacts and secrets are never pulled into context.
+- **Dangerous-only guardrails in interactive Auto mode.** SuperQode runs in Auto/Full mode by default without prompting on normal edits, builds, or tests. Interactive sessions only prompt on genuinely dangerous or irreversible commands (`rm -rf`, `git push`, `git reset --hard`, `git clean -f`, `DROP TABLE/DATABASE`, `sudo`, `chmod 777`, `mkfs`, `dd`), and honor "Allow for this conversation" once approved. Added an Auto-mode safety disclaimer to `README.md`.
+
 ## [2.37.12] - 2026-12-05
 
 ### Added

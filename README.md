@@ -62,7 +62,9 @@ The **public beta** supports Apple Silicon Macs running macOS 14 or later. Some 
 - **Optimize:** run bounded optimization, review candidate diffs and adopt a validated harness revision.
 - **Keep control:** inspect recorded work, manage queued tasks and use guarded checkpoints for recovery.
 
-Projects and history remain on your Mac. Requests and selected context go to the agent or provider you choose. Agent tools execute with your Mac user's access; work in a backed-up repository and review commands and changes.
+Projects and history remain on your Mac. Requests and selected context go to the agent or provider you choose.
+
+> **Auto Mode & Safety Notice:** SuperQode runs in **Auto / Full mode by default** across the macOS app, TUI, and CLI so coding agents can read, edit, build, and run tests without constant permission prompts. Interactive sessions only pause for high-risk commands (such as `rm -rf`, `git push`, `git reset --hard`, `git clean -f`, `DROP TABLE/DATABASE`, `sudo`, `chmod 777`, `mkfs`, `dd`, or shell-piped remote scripts), and honor **Allow for this conversation** once approved. Because agents execute file changes and shell commands automatically with your user account's access, run SuperQode in a safe, backed-up, version-controlled, or sandboxed environment. Switch to **Ask** mode (`--approval-mode ask`, or **Ask** in the TUI / macOS picker) if you want manual confirmation for every tool call.
 
 ## What is SuperQode?
 

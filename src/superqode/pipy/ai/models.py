@@ -25,6 +25,7 @@ _REASONING_PROVIDERS = frozenset(
         "qwen-cn",
         "doubleword",
         "amazon",
+        "openrouter",
     }
 )
 

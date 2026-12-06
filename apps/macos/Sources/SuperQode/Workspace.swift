@@ -1002,7 +1002,8 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         var nextJobs = ContinuousClock.now
         while !Task.isCancelled {
           guard let self, self.connected else { return }
-          do { try await Task.sleep(for: self.active ? .milliseconds(100) : .seconds(1)) }
+          // 30ms (~33fps) while streaming so tokens feel immediate instead of choppy.
+          do { try await Task.sleep(for: self.active ? .milliseconds(30) : .seconds(1)) }
           catch { return }
           guard !Task.isCancelled else { return }
           if ContinuousClock.now >= nextJobs {
