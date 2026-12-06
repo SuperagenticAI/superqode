@@ -212,6 +212,7 @@ nav:
       - 🔁 Recursive Dynamic Coding: local-recursive-dynamic-coding.md
       - ✈️ Airplane Mode: advanced/airplane-mode.md
     - 🔗 Protocol Connections:
+      - 🌐 Hosted Protocols (A2A, MCP, ACP): integrations/hosted-protocols.md
       - 🔁 A2A Agents: providers/a2a.md
       - 🧩 Unified Harness Protocol: providers/uhp.md
       - 🔧 MCP Configuration: configuration/mcp-config.md
@@ -289,6 +290,7 @@ nav:
     - 🧠 Models & Inference: integrations/models-inference.md
     - ⚙️ Runtimes & Harnesses: integrations/runtimes-harnesses.md
     - 🔌 Protocols & Tools: integrations/protocols-tools.md
+    - 🌐 Hosted Protocols (A2A, MCP, ACP): integrations/hosted-protocols.md
     - 📈 Optimization: integrations/optimization.md
     - 🧠 Memory: integrations/memory.md
     - 🏖️ Sandboxes: integrations/sandboxes.md

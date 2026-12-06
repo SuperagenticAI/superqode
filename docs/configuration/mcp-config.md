@@ -14,6 +14,41 @@ MCP servers provide tools and resources that agents can use during SuperQode ses
 
 This page describes SuperQode **consuming** external MCP servers. To expose
 HarnessSpec workflows as an MCP server, use [`superqode mcp`](../cli-reference/mcp-command.md).
+To connect to SuperQode's public read-only MCP `2026-07-28` endpoint (`https://mcp.superqode.dev`),
+see [Hosted Protocols](../integrations/hosted-protocols.md).
+
+---
+
+## Sandboxed MCP Code Mode (`mcp_code_mode`)
+
+When one or more MCP servers are connected to a SuperQode harness (Workbench, Core, SystemOne, or PiPy), SuperQode automatically registers the `mcp_code_mode` tool backed by `pydantic-monty`.
+
+Instead of pulling dozens of raw tool schemas and large JSON responses into model context across multiple turns, the harness can run a short Python snippet inside a restricted Monty sandbox (16 MB RAM limit, 5 second timeout, up to 8 MCP calls per snippet, zero direct OS, filesystem, or network access):
+
+- `mcp_search(query="", server=None, limit=10)`: search connected MCP tools by keyword or server.
+- `mcp_call(server, tool, arguments=None)`: invoke a connected MCP tool and return structured JSON or text to Python for filtering.
+
+Only the final filtered expression is returned to the model context. Install the optional `monty` (or `a2a`) extra if `pydantic-monty` is not already present in your environment:
+
+```bash
+uv tool install "superqode[monty]"
+```
+
+### Connecting to SuperQode's Hosted Read-Only MCP Server
+
+You can add SuperQode's public `2026-07-28` MCP endpoint directly in `.superqode/mcp.json` (no API key required):
+
+```json
+{
+  "mcpServers": {
+    "superqode-public": {
+      "transport": "http",
+      "url": "https://mcp.superqode.dev/mcp",
+      "enabled": true
+    }
+  }
+}
+```
 
 ---
 

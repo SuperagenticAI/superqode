@@ -16,7 +16,10 @@ description: Configure ACP, MCP, A2A, semantic search, and execution tools.
 | Harness Protocol | **Included** | `superqode harness protocol list` | `superqode harness protocol conformance` | [Harness Protocol](../advanced/harness-protocol.md) |
 
 SuperQode can expose a harness as an MCP, ACP, or A2A service. See
-[Serve a Harness over ACP](../advanced/acp-agent-server.md), the
+[Hosted Protocols (A2A, MCP, ACP)](hosted-protocols.md) for the live read-only
+Cloud Run endpoints (`https://a2a.superqode.dev`, `https://mcp.superqode.dev`,
+`https://acp.superqode.dev`), [Serve a Harness over ACP](../advanced/acp-agent-server.md)
+for local Workbench over ACP in `auto` mode, the
 [MCP command](../cli-reference/mcp-command.md), and the
 [A2A server guide](../providers/a2a.md#expose-a-harness).
 
