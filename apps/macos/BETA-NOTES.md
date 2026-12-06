@@ -1,5 +1,13 @@
 # SuperQode for macOS public beta
 
+## 0.8.12 (build 89)
+
+This build bundles Python engine 2.37.12.
+
+- **Cleaner Amazon Ergo conversations.** Streamed token-by-token tool-call JSON fragments (including `path`, `file_path`, `pattern`, `query`, `old_string`, `new_string`, and `<tool_call>`/`<ctrl>` tags) are filtered after coalescing so tool calls stay in **Agent activity** instead of appearing in the conversation area.
+- **Lower token spend on 1M-context models and Doubleword.** Doubleword prompt caching defaults to `5m` TTL on the stable system prefix only (instead of `1h` 2× writes every turn), auto-compaction caps at 200k tokens by default (`SUPERQODE_COMPACT_AT_TOKENS` overrides), per-tool output caps at 32 KB, and optional session guardrails (`SUPERQODE_MAX_SESSION_TOKENS`, `SUPERQODE_MAX_SESSION_COST_USD`) are available.
+- **Instant Doubleword Connect when keyed & Amazon Bedrock Ergo parity.** Keyed Doubleword accounts prefetch in the background at launch, and the **Amazon** provider (`AWS_BEARER_TOKEN_BEDROCK`) now supports `AWS_REGION`, Ergo reasoning effort, the 4096-token output floor, prompt caching, and catalog cost tracking.
+
 ## 0.8.11 (build 88)
 
 This build bundles Python engine 2.37.9.
