@@ -43,6 +43,10 @@ import AppKit
         symbol: "cpu", keywords: "ollama hugging face lm studio mlx gguf kv cache models local inference", disabledReason: engineReason ?? idleReason),
       .init(action: .section("A2A"), title: "A2A", detail: "Inspect the SuperQode Agent Card, A2A Market, Microsoft Foundry, and live A2A calls",
         symbol: "point.3.connected.trianglepath.dotted", keywords: "a2a agent card market foundry jsonrpc supergauge factory", disabledReason: idleReason),
+      .init(action: .section("MCP"), title: "MCP", detail: "Inspect mcp.superqode.dev (2026-07-28), live tools, and dynamic Monty code_mode playground",
+        symbol: "puzzlepiece.extension", keywords: "mcp monty code_mode streamable http 2026-07-28 server discover", disabledReason: idleReason),
+      .init(action: .section("ACP"), title: "ACP", detail: "Test hosted ACP 1.1 at acp.superqode.dev and configure local Workbench in auto mode for Zed",
+        symbol: "terminal.fill", keywords: "acp 1.1 workbench zed jetbrains stdio auto mode", disabledReason: idleReason),
       .init(action: .section("Local harnesses"), title: "Advanced: Harnesses on local models",
         detail: "Run a supported harness on a loaded Ollama or LM Studio model",
         symbol: "cpu.fill", keywords: "advanced local harness opencode goose codex",
@@ -88,7 +92,7 @@ import AppKit
       .init(action: .learning, title: "Getting Started & Learning", detail: "Open the local learning guide",
         symbol: "book", keywords: "help documentation guide", key: "?"),
     ]
-    commands += Sections.names.enumerated().filter { !["Agent activity", "Models", "A2A", "Local harnesses", "Recursive agents"].contains($0.element) }.map { index, name in
+    commands += Sections.names.enumerated().filter { !["Agent activity", "Models", "A2A", "MCP", "ACP", "Local harnesses", "Recursive agents"].contains($0.element) }.map { index, name in
       WorkspaceCommand(action: .section(name), title: Sections.title(for: name),
         detail: "Navigate to " + Sections.title(for: name), symbol: Sections.icons[index],
         keywords: name == "Workspace" ? "chat conversation coding" : name.lowercased(),
