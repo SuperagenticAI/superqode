@@ -1305,6 +1305,9 @@ class SlashCommandMixin:
     def _dispatch_gauge(self, args, log, cmd, c):
         self._run_cli_group("gauge", args, log, "Gauge command")
 
+    def _dispatch_trace(self, args, log, cmd, c):
+        self._run_cli_group("trace", args, log, "SuperTrace command")
+
     async def _invoke_project_command(self, name, args, log):
         from superqode.command_registry import COMMAND_ROUTES
         from superqode.project_commands import command_scope, discover_project_commands

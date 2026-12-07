@@ -1403,4 +1403,4 @@ nested tool scopes. Omitting it preserves the harness's existing policy;
 it never grants new permissions. Trust is checked again before execution,
 and symlinked files, malformed headers and permission-widening metadata are
 rejected. Use `:settings` for appearance, `:trial` for connection validation
-and a first task, and `:feedback` for a reviewed diagnostic export.
+and a first task, `:trace` for local SuperTrace MCP observability, and `:feedback` for a reviewed diagnostic export.

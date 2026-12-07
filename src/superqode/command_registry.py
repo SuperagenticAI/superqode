@@ -963,6 +963,17 @@ COMMANDS = [
     ":select response",
     ":select transcript",
     ":open",
+    # SuperTrace MCP observability commands
+    ":trace",
+    ":trace ui",
+    ":trace mcp",
+    ":trace search",
+    ":trace wrap",
+    ":trace proxy",
+    ":trace mcp-server",
+    ":trace import",
+    ":trace export",
+    ":trace clear",
     # MCP commands
     ":mcp",
     ":mcp list",
@@ -1583,6 +1594,7 @@ DEFAULT_COMMANDS: list[SlashCommand] = [
 
 COMMAND_ROUTES = {
     "gauge": "_dispatch_gauge",
+    "trace": "_dispatch_trace",
     "help": "_dispatch_help",
     "keys": "_dispatch_keys",
     "search": "_dispatch_search",
