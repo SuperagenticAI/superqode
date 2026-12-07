@@ -205,6 +205,7 @@ Chat allowlists and defaults live in `~/.superqode/channels.yaml`. See [Chat Cha
 | `SUPERQODE_OBS_LANGSMITH_ENABLED` | `0`/`1` | off | Enable the LangSmith harness-event sink. |
 | `SUPERQODE_OBS_LOGFIRE_ENABLED` | `0`/`1` | off | Enable the Logfire harness-event sink. |
 | `SUPERQODE_OBS_ARIZE_ENABLED` | `0`/`1` | off | Enable the Arize Phoenix harness-event sink. |
+| `SUPERQODE_SUPERTRACE_DB` | path | `~/.superqode/supertrace/traces.db` | Override the local SQLite database path used by SuperTrace MCP observability (`SUPERTRACE_DB` is also accepted). |
 
 Exporter endpoints, project names, service names, and credentials use the
 exporter's standard environment variables or the HarnessSpec observability
@@ -233,6 +234,8 @@ terminal use; it is not a model-performance setting.
 | `SUPERQODE_ACP_HARNESS` | catalog harness id | unset | Select the ACP server's catalog harness, equivalent to `serve acp --harness`; for example `strands`. |
 | `SUPERQODE_STRANDS_PYTHON` | absolute interpreter path | `~/.superqode/runtimes/strands/bin/python` (Windows: `Scripts/python.exe`) | Override the isolated Strands interpreter. Run `superqode harness strands setup --python PATH` first. Finder-launched apps may not inherit shell exports. |
 | `SUPERQODE_ACP_MODEL` | model id | HarnessSpec route | Override the model used by the SuperQode ACP server. |
+| `SUPERQODE_ACP_MODE` | `stdio` or `http` | `stdio` | Select the ACP server transport mode when launching hosted or local ACP services. |
+| `SUPERQODE_ACP_PUBLIC_URL` | URL | `https://acp.superqode.dev` | Public base URL advertised in `/.well-known/acp.json` discovery documents. |
 
 ## MCP harness server
 
@@ -240,6 +243,7 @@ terminal use; it is not a model-performance setting.
 | --- | --- | --- | --- |
 | `SUPERQODE_MCP_PROVIDER` | provider id | HarnessSpec route | Override the provider used by the harness MCP server. |
 | `SUPERQODE_MCP_MODEL` | model id | HarnessSpec route | Override the model used by the harness MCP server. |
+| `SUPERQODE_MCP_PUBLIC_URL` | URL | `https://mcp.superqode.dev` | Public base URL advertised in `/.well-known/mcp.json` discovery documents. |
 
 ## Jev Tool Routing
 

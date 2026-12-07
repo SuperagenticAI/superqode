@@ -346,6 +346,7 @@ nav:
       - 🧰 Tools: cli-reference/tools-commands.md
       - 📱 Daemon: cli-reference/daemon-command.md
       - 🔧 MCP: cli-reference/mcp-command.md
+      - 👁️ Trace (SuperTrace): cli-reference/trace-commands.md
       - 🔌 Plugins: cli-reference/plugins-commands.md
       - ⚓ Harness: cli-reference/harness-commands.md
       - 🧭 Hub: cli-reference/hub-commands.md

@@ -60,6 +60,7 @@ superqode [OPTIONS] COMMAND [ARGS]...
 | `skills` | [Skills Commands](skills-commands.md) |
 | `tools` | [Tools Commands](tools-commands.md) |
 | `theme` | [Theme Commands](theme-commands.md) |
+| `trace` | [Trace Commands](trace-commands.md) |
 | `trust` | [Trust Commands](trust-commands.md) |
 | `update` | [Update Command](update-command.md) |
 | `websearch` | [Web Search Commands](websearch-commands.md) |
