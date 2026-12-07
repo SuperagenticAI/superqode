@@ -344,6 +344,7 @@ failures are never misreported as successes.
 
    mcp = wrap_mcp_server(MCPServer("acme-devtools-mcp"))
 
+
    @mcp.tool()
    async def search_docs(query: str) -> dict:
        return {"query": query, "hits": 3}
