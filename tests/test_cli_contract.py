@@ -12,7 +12,7 @@ import click
 from superqode.main import cli_main
 
 
-EXPECTED_COMMAND_COUNT = 470
+EXPECTED_COMMAND_COUNT = 480
 # Rebaselined for `superqode update` (261 -> 262: exactly one command added),
 # and again for the `copilot-cli` / `grok-cli` subscription runtimes, which
 # widen the --runtime choice list without adding a Click command. The same work
@@ -222,11 +222,14 @@ EXPECTED_COMMAND_COUNT = 470
 # Rebaselined for the `sq factory traces` group (454 -> 470: 16 new help pages,
 # including `rollout queue --task`). Regenerated with Click 8.1.8 and 8.5.1.
 # The harness observability export adds --otlp-json. The command count is unchanged.
-EXPECTED_HELP_TREE_SHA256 = "73247d26a6d82670d5e6b73545f71b390808417e56967b42b62e05fdc51ceac5"
+# Rebaselined for `superqode trace` (SuperTrace local-first MCP observability:
+# 470 -> 480: 10 new help pages for trace + ui/wrap/proxy/mcp/search/mcp-server/import/export/clear).
+# Regenerated with Click 8.1.8 and Click 8.5.1.
+EXPECTED_HELP_TREE_SHA256 = "ee52afe7b31223efcb6f22d2ea1b97ea14f3447eede8937eadd770120697e2bd"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "cf2129fa2624df4a4aa191f7b6cc3022a455cec77368d5e7273c1e217f776409"
+    "10154314989851c947532a7299604f7eaacab9860cb39c7d6af04a02bcec5726"
 )
 
 
