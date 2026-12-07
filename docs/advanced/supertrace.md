@@ -378,3 +378,26 @@ failures are never misreported as successes.
   `--include-payloads` only when you explicitly want local previews included.
 - **Disable automatic SuperQode instrumentation:** Set `SUPERTRACE_DISABLE=1` to
   opt out of local MCP span recording inside SuperQode harnesses.
+
+### Try SuperTrace via the hosted read-only MCP demo (`mcp.superqode.dev`)
+
+To preview SuperTrace without installing anything first, connect any MCP client
+to the public hosted read-only server at `https://mcp.superqode.dev` and call
+the `supertrace_demo` tool (or the `try_supertrace` prompt). It serves a
+curated, in-memory sample dataset and generates ready-to-paste local setup
+configs (`claude-desktop`, `cursor`, `claude-code`, `codex`, `superqode`,
+`python-sdk`). No real user traces are ever collected or stored remotely.
+
+```bash
+# Inspect sample silent HTTP 200 isError failures
+curl -s -X POST https://mcp.superqode.dev/ \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"supertrace_demo","arguments":{"mode":"errors"}}}' | jq
+
+# Generate a local setup config for Cursor or Claude Desktop
+curl -s -X POST https://mcp.superqode.dev/ \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"supertrace_demo","arguments":{"mode":"setup","client":"cursor"}}}' | jq
+```

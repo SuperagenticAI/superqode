@@ -116,10 +116,54 @@ def test_hosted_mcp_streamable_http_and_monty_code_mode(tmp_path):
             "factory_blueprint",
             "factory_validate",
             "supergauge_audit",
+            "supertrace_demo",
             "superqode_overview",
             "code_mode",
         }.issubset(tools)
         assert tools["harness_shortlist"]["annotations"]["readOnlyHint"] is True
+        assert tools["supertrace_demo"]["annotations"]["readOnlyHint"] is True
+
+        # Read-only SuperTrace demo & setup tool works across modes
+        st_errors = client.post(
+            "/mcp",
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "tools/call",
+                "params": {
+                    "name": "supertrace_demo",
+                    "arguments": {"mode": "errors"},
+                },
+            },
+        )
+        assert st_errors.status_code == 200, st_errors.text
+        st_err_payload = st_errors.json()["result"]
+        assert not st_err_payload.get("isError"), st_err_payload
+        assert "refund_order" in str(st_err_payload)
+
+        st_setup = client.post(
+            "/mcp",
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 22,
+                "method": "tools/call",
+                "params": {
+                    "name": "supertrace_demo",
+                    "arguments": {
+                        "mode": "setup",
+                        "client": "cursor",
+                        "server_command": "python my_mcp_server.py",
+                    },
+                },
+            },
+        )
+        assert st_setup.status_code == 200, st_setup.text
+        st_setup_payload = st_setup.json()["result"]
+        assert not st_setup_payload.get("isError"), st_setup_payload
+        assert "--supertrace" in str(st_setup_payload)
+        assert "my_mcp_server.py" in str(st_setup_payload)
 
         # Sandboxed Monty code_mode executes read-only Python cleanly
         cm_ok = client.post(

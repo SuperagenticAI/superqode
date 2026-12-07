@@ -5,6 +5,7 @@ Exposes SuperQode's stateless, zero-shell, zero-model-spend public capabilities:
 - Software Factory blueprint designer (`factory_blueprint`)
 - Software Factory spec validator (`factory_validate`)
 - SuperGauge static evidence auditor (`supergauge_audit`)
+- SuperTrace read-only MCP observability demo and local setup generator (`supertrace_demo`)
 - Sandboxed read-only Python `code_mode` (`pydantic-monty`, 8MB RAM, 1s timeout,
   zero OS/file/network escape)
 - Static `superqode://` resources, MCP Prompts, and MCP App UI card (`ui://`)
@@ -48,6 +49,9 @@ def audit(payload=""):
 
 def overview():
     return _lookup("overview", {})
+
+def supertrace_demo(mode="overview", client="claude-desktop", server_command=""):
+    return _lookup("supertrace_demo", {"mode": mode, "client": client, "server_command": server_command})
 """
 
 _READ_ONLY = ToolAnnotations(
@@ -84,6 +88,14 @@ def _dispatch_stateless(operation: str, kwargs: dict[str, Any] | None = None) ->
     if operation == "overview":
         text, data = render_capabilities_overview()
         return {"summary": text, "data": data}
+    if operation == "supertrace_demo":
+        from superqode.supertrace.demo import build_supertrace_demo
+
+        return build_supertrace_demo(
+            mode=str(params.get("mode") or "overview"),
+            client=str(params.get("client") or "claude-desktop"),
+            server_command=str(params.get("server_command") or ""),
+        )
     raise ValueError(f"Unsupported read-only operation: {operation}")
 
 
@@ -142,6 +154,7 @@ def _render_overview_card() -> str:
         "<span class='chip'>factory_blueprint</span>"
         "<span class='chip'>factory_validate</span>"
         "<span class='chip'>supergauge_audit</span>"
+        "<span class='chip'>supertrace_demo</span>"
         "<span class='chip'>code_mode (Monty)</span>"
         "</div></div></body></html>"
     )
@@ -159,8 +172,9 @@ def create_hosted_mcp_server() -> MCPServer:
             "SuperQode hosted read-only MCP server. Use harness_shortlist to rank "
             "coding-agent harnesses, factory_blueprint to draft a 7-layer Software "
             "Factory spec, factory_validate to check a spec, supergauge_audit to "
-            "audit diffs or AQRs, or code_mode to run sandboxed read-only Python "
-            "queries over these outputs."
+            "audit diffs or AQRs, supertrace_demo to preview read-only SuperTrace "
+            "MCP observability sample traces and generate local setup snippets, or "
+            "code_mode to run sandboxed read-only Python queries over these outputs."
         ),
         cache_hints={
             "server/discover": CacheHint(ttl_ms=300_000, scope="public"),
@@ -220,12 +234,35 @@ def create_hosted_mcp_server() -> MCPServer:
         return await asyncio.to_thread(_dispatch_stateless, "overview", {})
 
     @mcp.tool(
+        name="supertrace_demo",
+        title="SuperTrace MCP Observability Demo & Setup",
+        description=(
+            "Preview read-only curated SuperTrace OpenTelemetry MCP traces (including "
+            "HTTP 200 isError detection and P50/P75/P95 analytics) and generate "
+            "copy-pasteable local setup configs without sending any user traces remotely. "
+            "Modes: overview, traces, errors, setup."
+        ),
+        annotations=_READ_ONLY,
+    )
+    async def supertrace_demo(
+        mode: str = "overview",
+        client: str = "claude-desktop",
+        server_command: str = "",
+    ) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            _dispatch_stateless,
+            "supertrace_demo",
+            {"mode": mode, "client": client, "server_command": server_command},
+        )
+
+    @mcp.tool(
         name="code_mode",
         title="Sandboxed Read-Only Python Code Mode",
         description=(
             "Execute a short read-only Python snippet in a pydantic-monty sandbox "
             "(8 MB RAM, 1 s timeout, zero OS/file/network access). Available helpers: "
-            "shortlist(query), blueprint(request), validate(spec), audit(payload), overview()."
+            "shortlist(query), blueprint(request), validate(spec), audit(payload), "
+            "overview(), supertrace_demo(mode, client, server_command)."
         ),
         annotations=_READ_ONLY,
     )
@@ -275,6 +312,19 @@ def create_hosted_mcp_server() -> MCPServer:
             "candidates with licence, runtime, and setup tradeoffs."
         )
 
+    @mcp.prompt(
+        name="try_supertrace",
+        title="Try SuperTrace MCP Observability",
+        description="Preview sample MCP traces, inspect silent HTTP 200 isError failures, and generate a local setup config.",
+    )
+    def prompt_try_supertrace(client: str = "claude-desktop") -> str:
+        return (
+            f"Call `supertrace_demo` with mode='errors' to inspect how SuperTrace catches "
+            f"silent HTTP 200 MCP tool failures, then call `supertrace_demo` with "
+            f"mode='setup' and client={client!r} to show the exact local-first install "
+            "and config snippet."
+        )
+
     return mcp
 
 
@@ -289,6 +339,20 @@ def create_hosted_mcp_http_app(
     for local in ("127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*", "[::1]", "[::1]:*"):
         if local not in hosts:
             hosts.append(local)
+
+    @mcp.prompt(
+        name="try_supertrace",
+        title="Try SuperTrace MCP Observability",
+        description="Preview sample MCP traces, inspect silent HTTP 200 isError failures, and generate a local setup config.",
+    )
+    def prompt_try_supertrace(client: str = "claude-desktop") -> str:
+        return (
+            f"Call `supertrace_demo` with mode='errors' to inspect how SuperTrace catches "
+            f"silent HTTP 200 MCP tool failures, then call `supertrace_demo` with "
+            f"mode='setup' and client={client!r} to show the exact local-first install "
+            "and config snippet."
+        )
+
     return mcp.streamable_http_app(
         streamable_http_path="/",
         stateless_http=True,
@@ -314,6 +378,7 @@ def mcp_discovery_document(mcp_url: str) -> dict[str, Any]:
         "description": (
             "Read-only hosted MCP server for SuperQode: Harness Hub shortlist, "
             "Software Factory blueprints and spec validation, SuperGauge static audits, "
+            "SuperTrace read-only MCP observability demo and setup generator, "
             "and sandboxed pydantic-monty code_mode."
         ),
         "transports": [

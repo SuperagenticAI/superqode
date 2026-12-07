@@ -21,7 +21,7 @@ The legacy A2A discovery alias `https://a2a.superqode.dev/.well-known/agent.json
 
 SuperQode separates public hosted endpoints from local repository execution:
 
-- **Hosted Cloud Run endpoints (`a2a.superqode.dev`, `mcp.superqode.dev`, `acp.superqode.dev`)** are 100% read-only and stateless. They expose Harness Hub shortlists, Software Factory blueprints, Factory Spec static validation, SuperGauge static audits, and sandboxed Monty `code_mode`. They have zero shell access, zero host filesystem access, and zero model spend on the server.
+- **Hosted Cloud Run endpoints (`a2a.superqode.dev`, `mcp.superqode.dev`, `acp.superqode.dev`)** are 100% read-only and stateless. They expose Harness Hub shortlists, Software Factory blueprints, Factory Spec static validation, SuperGauge static audits, the curated read-only SuperTrace demo and local setup generator (`supertrace_demo`), and sandboxed Monty `code_mode`. They have zero shell access, zero host filesystem access, and zero model spend on the server.
 - **Local stdio ACP (`superqode serve acp`)** runs the **Workbench** coding harness on your own machine with your own repository and BYOK provider keys (or local Ollama). See [ACP Agent Server](../advanced/acp-agent-server.md).
 - **Local MCP (`superqode mcp`)** exposes your repository's HarnessSpec workflows over local stdio or loopback HTTP. See [MCP Command](../cli-reference/mcp-command.md).
 
@@ -72,7 +72,7 @@ curl -s -X POST https://mcp.superqode.dev/ \
   }' | jq
 ```
 
-List read-only tools (`harness_shortlist`, `factory_blueprint`, `factory_validate`, `supergauge_audit`, `superqode_overview`, `code_mode`):
+List read-only tools (`harness_shortlist`, `factory_blueprint`, `factory_validate`, `supergauge_audit`, `supertrace_demo`, `superqode_overview`, `code_mode`):
 
 ```bash
 curl -s -X POST https://mcp.superqode.dev/ \
@@ -117,6 +117,26 @@ curl -s -X POST https://mcp.superqode.dev/ \
       }
     }
   }' | jq '.result.isError'
+```
+
+Preview curated SuperTrace MCP observability traces and generate a local setup config via `supertrace_demo` (read-only, zero user data stored):
+
+```bash
+curl -s -X POST https://mcp.superqode.dev/ \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 5,
+    "method": "tools/call",
+    "params": {
+      "name": "supertrace_demo",
+      "arguments": {
+        "mode": "setup",
+        "client": "claude-desktop"
+      }
+    }
+  }' | jq
 ```
 
 Connect from Claude Desktop, Cursor, Zed, or SuperQode's `.superqode/mcp.json`:
