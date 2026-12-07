@@ -22,6 +22,7 @@ supertrace<span class=w> </span>proxy<span class=w> </span>--target<span class=w
 
 <span class=n>mcp</span> <span class=o>=</span> <span class=n>wrap_mcp_server</span><span class=p>(</span><span class=n>MCPServer</span><span class=p>(</span><span class=s2>"acme-devtools-mcp"</span><span class=p>))</span>
 
+
 <span class=nd>@mcp</span><span class=o>.</span><span class=n>tool</span><span class=p>()</span>
 <span class=k>async</span> <span class=k>def</span><span class=w> </span><span class=nf>search_docs</span><span class=p>(</span><span class=n>query</span><span class=p>:</span> <span class=nb>str</span><span class=p>)</span> <span class=o>-&gt;</span> <span class=nb>dict</span><span class=p>:</span>
     <span class=k>return</span> <span class=p>{</span><span class=s2>"query"</span><span class=p>:</span> <span class=n>query</span><span class=p>,</span> <span class=s2>"hits"</span><span class=p>:</span> <span class=mi>3</span><span class=p>}</span>
