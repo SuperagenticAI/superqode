@@ -232,12 +232,14 @@ routes = load_context("repo:src/routes").chunk("files")
 findings = []
 
 for route in routes:
-    findings.append(spawn_harness(
-        task=f"Audit auth checks in {route.path}",
-        context_handle=route.handle,
-        mode="read-only",
-        sandbox="docker",
-    ))
+    findings.append(
+        spawn_harness(
+            task=f"Audit auth checks in {route.path}",
+            context_handle=route.handle,
+            mode="read-only",
+            sandbox="docker",
+        )
+    )
 
 FINAL(summarize(findings))
 ```

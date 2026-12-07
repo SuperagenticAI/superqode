@@ -266,8 +266,10 @@ async def test_mounted_startup_fork_reports_child_and_keeps_original(mounted_sta
     async with app.run_test() as pilot:
         await _settle(
             pilot,
-            lambda: app._pure_mode.get_current_session_id() not in {None, "", "saved"}
-            and calls[-1][1]["session_id"] == app._pure_mode.get_current_session_id(),
+            lambda: (
+                app._pure_mode.get_current_session_id() not in {None, "", "saved"}
+                and calls[-1][1]["session_id"] == app._pure_mode.get_current_session_id()
+            ),
         )
         sid = app._pure_mode.get_current_session_id()
         assert sid != "saved"

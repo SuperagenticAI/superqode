@@ -208,9 +208,7 @@ from superqode.harness import (
     RLMCodeHarnessProtocolAdapter,
 )
 
-adapter = RLMCodeHarnessProtocolAdapter(
-    config={"profile": "lid", "context_profile": "evidence"}
-)
+adapter = RLMCodeHarnessProtocolAdapter(config={"profile": "lid", "context_profile": "evidence"})
 controller = HarnessProtocolController([adapter])
 session = await controller.create(
     HarnessCreateRequest(

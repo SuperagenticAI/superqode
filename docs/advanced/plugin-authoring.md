@@ -228,7 +228,6 @@ from superqode.tools.base import Tool, ToolContext, ToolResult
 
 
 class AnalyzeComplexityTool(Tool):
-
     @property
     def name(self) -> str:
         return "analyze_complexity"
@@ -242,12 +241,9 @@ class AnalyzeComplexityTool(Tool):
         return {
             "type": "object",
             "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "Path to the file to analyze"
-                }
+                "path": {"type": "string", "description": "Path to the file to analyze"}
             },
-            "required": ["path"]
+            "required": ["path"],
         }
 
     async def execute(self, args: dict, ctx: ToolContext) -> ToolResult:

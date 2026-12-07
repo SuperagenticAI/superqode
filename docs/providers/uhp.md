@@ -272,9 +272,7 @@ async with UHPClient("https://your-server", api_key=key) as client:
         harness_id="chrn_codex",
         input_files=["src/example.py"],
     )
-    await client.download_citations(
-        with_files.file_citations, ".superqode/uhp/artifacts"
-    )
+    await client.download_citations(with_files.file_citations, ".superqode/uhp/artifacts")
 ```
 
 Stream instead of waiting:

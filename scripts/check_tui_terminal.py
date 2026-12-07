@@ -320,19 +320,23 @@ def probe(term: str, size: tuple[int, int]):
             send(b"ayu-light")
             wait_for(
                 "whole workspace light preview",
-                lambda s: s["palette_bg"] == "#f0f0f0"
-                and s["theme_name"] == "system"
-                and s["text"] == "keep this draft",
+                lambda s: (
+                    s["palette_bg"] == "#f0f0f0"
+                    and s["theme_name"] == "system"
+                    and s["text"] == "keep this draft"
+                ),
             )
             send(b"\x1bOS")
             wait_for("compact workspace preview", lambda s: s["workspace_preview"])
             send(b"\x1b")
             wait_for(
                 "preview Escape restores palette draft and focus",
-                lambda s: not s["appearance_preview"]
-                and s["palette_bg"] == "#1a1b26"
-                and s["focused"] == "prompt-input"
-                and s["text"] == "keep this draft",
+                lambda s: (
+                    not s["appearance_preview"]
+                    and s["palette_bg"] == "#1a1b26"
+                    and s["focused"] == "prompt-input"
+                    and s["text"] == "keep this draft"
+                ),
             )
             for key, screen in (
                 (b"\x1b[15~", "MCPConnectionsScreen"),
@@ -343,40 +347,49 @@ def probe(term: str, size: tuple[int, int]):
                 send(key)
                 wait_for(
                     f"{screen} opens with draft",
-                    lambda s, screen=screen: s["screen"] == screen
-                    and s["text"] == "keep this draft",
+                    lambda s, screen=screen: (
+                        s["screen"] == screen and s["text"] == "keep this draft"
+                    ),
                 )
                 send(b"\x1b")
                 wait_for(
                     f"{screen} Escape restores focus",
-                    lambda s, screen=screen: s["screen"] != screen
-                    and s["focused"] == "prompt-input"
-                    and s["text"] == "keep this draft",
+                    lambda s, screen=screen: (
+                        s["screen"] != screen
+                        and s["focused"] == "prompt-input"
+                        and s["text"] == "keep this draft"
+                    ),
                 )
             mouse_off_before = mouse_commands.count(b"\x1b[?1000l")
             send(b"\x1b[21~")
             wait_for(
                 "steady cursor and terminal selection",
-                lambda s: not s["mouse_reporting"]
-                and not s["cursor_blink"]
-                and mouse_commands.count(b"\x1b[?1000l") > mouse_off_before
-                and s["text"] == "keep this draft",
+                lambda s: (
+                    not s["mouse_reporting"]
+                    and not s["cursor_blink"]
+                    and mouse_commands.count(b"\x1b[?1000l") > mouse_off_before
+                    and s["text"] == "keep this draft"
+                ),
             )
             mouse_on_before = mouse_commands.count(b"\x1b[?1000h")
             send(b"\x1b[21~")
             wait_for(
                 "restore cursor and application mouse",
-                lambda s: s["mouse_reporting"]
-                and s["cursor_blink"]
-                and mouse_commands.count(b"\x1b[?1000h") > mouse_on_before
-                and s["text"] == "keep this draft",
+                lambda s: (
+                    s["mouse_reporting"]
+                    and s["cursor_blink"]
+                    and mouse_commands.count(b"\x1b[?1000h") > mouse_on_before
+                    and s["text"] == "keep this draft"
+                ),
             )
             send(b"\x1b[23~")
             wait_for(
                 "Vim panel opens with draft",
-                lambda s: s["screen"] == "HotkeysScreen"
-                and s["vim_enabled"]
-                and s["text"] == "keep this draft",
+                lambda s: (
+                    s["screen"] == "HotkeysScreen"
+                    and s["vim_enabled"]
+                    and s["text"] == "keep this draft"
+                ),
             )
             send(b"\t")
             wait_for("Vim list focus", lambda s: s["focused"] == "hotkeys-list")
@@ -393,10 +406,12 @@ def probe(term: str, size: tuple[int, int]):
             send(b"\x1b")
             wait_for(
                 "Vim Escape restores draft focus and editing",
-                lambda s: s["screen"] != "HotkeysScreen"
-                and not s["vim_enabled"]
-                and s["focused"] == "prompt-input"
-                and s["text"] == "keep this draft",
+                lambda s: (
+                    s["screen"] != "HotkeysScreen"
+                    and not s["vim_enabled"]
+                    and s["focused"] == "prompt-input"
+                    and s["text"] == "keep this draft"
+                ),
             )
             send(b"\x0b")
             wait_for("command palette keyboard focus", lambda s: s["focused"] != "prompt-input")
@@ -413,9 +428,11 @@ def probe(term: str, size: tuple[int, int]):
             send(b"\x1b")
             wait_for(
                 "overview Escape restores draft and focus",
-                lambda s: s["screen"] != "RunOverviewScreen"
-                and s["focused"] == "prompt-input"
-                and s["text"] == "keep this draft",
+                lambda s: (
+                    s["screen"] != "RunOverviewScreen"
+                    and s["focused"] == "prompt-input"
+                    and s["text"] == "keep this draft"
+                ),
             )
             large_paste = "\n".join(f"paste line {n}" for n in range(30))
             send(b"\x1b[200~" + large_paste.encode() + b"\x1b[201~")

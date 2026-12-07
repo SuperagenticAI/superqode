@@ -187,9 +187,11 @@ register_model_profile(
 from importlib.metadata import version
 from packaging.version import Version
 
+
 def _require_min_sdk(spec: str) -> None:
     if Version(version("my-sdk")) < Version("2.0"):
         raise ImportError("my-sdk>=2.0 required for spec " + spec)
+
 
 register_model_profile(
     "my_provider",
@@ -201,6 +203,7 @@ register_model_profile(
 
 ```python
 from superqode.providers.profiles import clear_registry
+
 
 # In a pytest fixture:
 @pytest.fixture(autouse=True)

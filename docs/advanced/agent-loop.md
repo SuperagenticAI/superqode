@@ -51,7 +51,7 @@ On connections that cannot be steered, including ACP agents and `codex-sdk`, mes
 From Python, the same mechanism:
 
 ```python
-loop.steer("also check the README")   # thread-safe; returns True if a run is live
+loop.steer("also check the README")  # thread-safe; returns True if a run is live
 ```
 
 ## 4. Deferred tools and `tool_search`

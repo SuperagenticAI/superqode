@@ -534,15 +534,18 @@ from superqode.codex import run_codex, stream_codex, codex_session
 resp = run_codex("Add a docstring to main.py", cwd="myrepo")
 print(resp.content, resp.stopped_reason)
 
+
 # stream typed harness events
 async def go():
     async for ev in stream_codex("Write tests for utils.py", cwd="myrepo"):
         print(ev.type, ev.data)
+
+
 asyncio.run(go())
 
 # multi-turn on one Codex thread; list models your account exposes
 with codex_session(cwd="myrepo") as cx:
-    print(cx.models())                       # e.g. <openai-model> (default), <openai-fast-model>, <openai-small-model>
+    print(cx.models())  # e.g. <openai-model> (default), <openai-fast-model>, <openai-small-model>
     asyncio.run(cx.run("Summarize the repo"))
 ```
 

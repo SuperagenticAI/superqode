@@ -26,8 +26,10 @@ def test_private_cloud_conflict_precedes_connection_check(project):
     report = inspect_models(
         project,
         drafting_model="openai/frontier",
-        check_connection=lambda *args: calls.append(args)
-        or {"ready": True, "state": "model-discovered", "message": "Discovered"},
+        check_connection=lambda *args: (
+            calls.append(args)
+            or {"ready": True, "state": "model-discovered", "message": "Discovered"}
+        ),
     )
     assert report["drafting"]["state"] == "privacy-blocked"
     assert report["drafting"]["next_step"] == "review-privacy"

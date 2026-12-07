@@ -242,8 +242,8 @@ Large outputs are saved to `.superqode/outputs/`:
 from superqode.agent.output_handler import OutputConfig, LargeOutputHandler
 
 config = OutputConfig(
-    max_output_size=50000,           # Max chars before saving
-    save_to_file_threshold=10000,   # Save to file if exceeded
+    max_output_size=50000,  # Max chars before saving
+    save_to_file_threshold=10000,  # Save to file if exceeded
     output_dir=".superqode/outputs",
 )
 

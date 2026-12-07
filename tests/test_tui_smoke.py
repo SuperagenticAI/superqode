@@ -1544,8 +1544,8 @@ def test_work_command_renders_last_run_trace():
     log = FakeLog()
     app.current_provider = "ds4"
     app.current_model = "deepseek-v4-flash"
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app._last_run_summary = {
         "provider": "ds4",
@@ -1767,8 +1767,8 @@ context:
 
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd(f"events {run.run_id}", log)
@@ -1818,8 +1818,8 @@ context:
 
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd(f"replay {run.run_id}", log)
@@ -2145,8 +2145,8 @@ def test_tui_harness_wizard_writes_and_loads_spec(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd(
@@ -2652,8 +2652,8 @@ def test_tui_harness_wizard_guided_steps_write_and_load_spec(tmp_path, monkeypat
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd("wizard", log)
@@ -2694,8 +2694,8 @@ def test_tui_harness_wizard_enter_defaults_create_runnable_spec(tmp_path, monkey
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd("wizard", log)
@@ -2714,8 +2714,8 @@ def test_tui_harness_wizard_final_yes_loads_and_exits(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd("wizard", log)
@@ -2742,8 +2742,8 @@ def test_tui_harness_wizard_yes_on_output_step_loads_default_path(tmp_path, monk
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd("wizard", log)
@@ -2774,8 +2774,8 @@ def test_tui_harness_wizard_defaults_use_next_available_output(tmp_path, monkeyp
     (tmp_path / "harness.yaml").write_text("existing: true\n")
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd("wizard", log)
@@ -3570,8 +3570,8 @@ def test_skills_command_creates_and_lists_local_skill(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._skills_cmd("add repo-review Repository review workflow", log)
@@ -3608,8 +3608,8 @@ def test_attach_command_lists_removes_and_clears_refs(tmp_path, monkeypatch):
     log = FakeLog()
     captured = []
     app._set_prompt_prefill = lambda value: captured.append(value)
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._attach_cmd("README.md https://example.com/spec", log)
@@ -3636,8 +3636,8 @@ def test_skills_doctor_reports_missing_description(tmp_path, monkeypatch):
     (skill_dir / "SKILL.md").write_text("---\nname: thin\nenabled: true\n---\n\n# Thin\n")
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._skills_cmd("doctor", log)
@@ -3683,8 +3683,8 @@ def test_recipes_command_lists_and_doctors_local_recipe(tmp_path, monkeypatch):
     )
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     asyncio.run(app._recipe_cmd("list", log))
@@ -3866,8 +3866,8 @@ def test_workflow_center_renders_active_harness():
     app._active_harness_spec = lambda: (spec, "superqode.yaml")
     app.current_provider = "anthropic"
     app.current_model = "claude-sonnet"
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._show_workflow_center(log)
@@ -3883,8 +3883,8 @@ def test_workflow_center_renders_active_harness():
 def test_workflow_presets_command_lists_builtin_presets():
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._show_workflow_presets(log)
@@ -3905,8 +3905,8 @@ def test_workflow_preview_renders_readiness():
     app._active_harness_spec = lambda: (spec, "superqode.yaml")
     app.current_provider = "anthropic"
     app.current_model = "claude-sonnet"
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._show_workflow_preview(log, "fix auth bug")
@@ -3926,8 +3926,8 @@ def test_workflow_preview_reports_missing_model():
     log = FakeLog()
     spec = HarnessSpec(name="blocked-flow", workflow=WorkflowSpec(mode=WorkflowMode.CHAIN))
     app._active_harness_spec = lambda: (spec, "")
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._show_workflow_preview(log, "ship it")
@@ -3984,8 +3984,8 @@ def test_doctor_tui_dashboard_renders_readiness(tmp_path, monkeypatch):
     log = FakeLog()
     app.current_provider = "anthropic"
     app.current_model = "claude-sonnet"
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._doctor_cmd("connection", log)
@@ -4011,8 +4011,8 @@ def test_doctor_tui_dashboard_recognizes_an_acp_agent(tmp_path, monkeypatch):
     app.current_agent = "opencode"
     app.current_provider = ""
     app.current_model = ""
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._doctor_cmd("tui", log)
@@ -6463,8 +6463,8 @@ def test_cleanup_on_exit_cancels_and_tears_down_local_runtime():
 def test_recommend_command_renders_actionable_picker(monkeypatch):
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     recommendation = SimpleNamespace(
@@ -6516,8 +6516,8 @@ def test_free_command_opens_actionable_picker_without_replacing_harness():
     log = FakeLog()
     active_harness = object()
     app._pure_mode = active_harness
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     asyncio.run(app._free_cmd("", log))
@@ -6570,8 +6570,8 @@ def test_free_live_openrouter_choice_connects_through_openrouter(monkeypatch):
     app = make_app()
     log = FakeLog()
     connected = []
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app._connect_byok_mode = lambda provider, model, target_log: connected.append((provider, model))
     candidate = LiveFreeInferenceCandidate(
@@ -7282,8 +7282,8 @@ def test_tui_local_smoke_command_renders_mvp_readiness(monkeypatch):
 
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app.run_worker = lambda coro: asyncio.run(coro)
 
@@ -7318,8 +7318,8 @@ def test_tui_local_init_writes_harness(monkeypatch, tmp_path):
 
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app.run_worker = lambda coro: asyncio.run(coro)
 
@@ -7627,8 +7627,8 @@ def test_tui_local_no_model_hints_avoid_llama(monkeypatch):
 def test_providers_smoke_command_renders_local_health(monkeypatch):
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app.run_worker = lambda coro: asyncio.run(coro)
 
@@ -7669,8 +7669,8 @@ def test_providers_smoke_command_renders_local_health(monkeypatch):
 def test_doctor_live_routes_to_provider_smoke(monkeypatch):
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app.run_worker = lambda coro: asyncio.run(coro)
 
@@ -7709,8 +7709,8 @@ def test_doctor_live_routes_to_provider_smoke(monkeypatch):
 def test_acp_doctor_command_renders_agent_status(monkeypatch):
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app.run_worker = lambda coro: asyncio.run(coro)
 
@@ -7772,8 +7772,8 @@ def test_wizard_lets_typed_commands_through_to_dispatcher(tmp_path, monkeypatch)
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd("wizard", log)
@@ -8542,8 +8542,8 @@ def test_sessions_list_groups_by_harness(tmp_path, monkeypatch):
     app = make_app()
     log = FakeLog()
     pushed = []
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     monkeypatch.setattr(
         app,
