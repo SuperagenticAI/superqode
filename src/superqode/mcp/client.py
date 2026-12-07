@@ -839,19 +839,85 @@ class MCPClientManager:
         timeout: float | None = None,
     ) -> MCPToolResult:
         """Execute a tool on an MCP server."""
+        import os
+        import time
+
+        trace_enabled = os.environ.get("SUPERTRACE_DISABLE", "").lower() not in {"1", "true", "yes"}
+        start_ts = time.time()
+
+        def _record_mcp_span(
+            *,
+            is_error: bool,
+            error_type: str = "",
+            error_message: str = "",
+            output_preview: Any = None,
+            transport: str = "",
+        ) -> None:
+            if not trace_enabled:
+                return
+            try:
+                from superqode.supertrace.models import MCPSpan, SpanKind, safe_preview
+                from superqode.supertrace.store import get_default_store
+
+                span = MCPSpan(
+                    kind=SpanKind.CLIENT,
+                    start_time=start_ts,
+                    mcp_method="tools/call",
+                    tool_name=tool_name,
+                    protocol_version=str(LATEST_PROTOCOL_VERSION),
+                    transport=transport,
+                    server_name=server_id,
+                    client_name="superqode",
+                    service_name=server_id,
+                    source="native",
+                    code_mode=(tool_name in {"code_mode", "mcp_code_mode"}),
+                    input_preview=safe_preview(arguments),
+                )
+                span.finalize(
+                    is_error=is_error,
+                    error_type=error_type,
+                    error_message=error_message,
+                    output_preview=safe_preview(output_preview),
+                )
+                get_default_store().record(span)
+            except Exception:
+                pass
+
         connection = self._connections.get(server_id)
         if not connection or connection.state != MCPConnectionState.CONNECTED:
+            _record_mcp_span(
+                is_error=True,
+                error_type="not_connected",
+                error_message=f"Not connected to server: {server_id}",
+            )
             return MCPToolResult(
                 content=[],
                 is_error=True,
                 error_message=f"Not connected to server: {server_id}",
             )
 
+        cfg = connection.server_config
+        transport_label = (
+            "stdio"
+            if isinstance(cfg, MCPStdioConfig)
+            else "streamable-http"
+            if isinstance(cfg, MCPHttpConfig)
+            else "sse"
+            if isinstance(cfg, MCPSSEConfig)
+            else ""
+        )
+
         try:
             import jsonschema
 
             tool = self.get_tool(server_id, tool_name)
             if tool is None:
+                _record_mcp_span(
+                    is_error=True,
+                    error_type="not_found",
+                    error_message=f"Unknown MCP tool: {server_id}/{tool_name}",
+                    transport=transport_label,
+                )
                 return MCPToolResult(
                     content=[],
                     is_error=True,
@@ -897,6 +963,15 @@ class MCPClientManager:
                     content.append({"type": "unknown", "data": str(item)})
 
             is_error = getattr(result, "isError", False) or getattr(result, "is_error", False)
+            _record_mcp_span(
+                is_error=bool(is_error),
+                error_type="tool_error" if is_error else "",
+                error_message=str(content[0].get("text", ""))[:300]
+                if is_error and content and isinstance(content[0], dict)
+                else "",
+                output_preview=content,
+                transport=transport_label,
+            )
 
             return MCPToolResult(
                 content=content,
@@ -907,6 +982,12 @@ class MCPClientManager:
             )
         except Exception as e:
             logger.error(f"Tool execution failed: {e}")
+            _record_mcp_span(
+                is_error=True,
+                error_type=type(e).__name__,
+                error_message=str(e),
+                transport=transport_label,
+            )
             return MCPToolResult(
                 content=[],
                 is_error=True,

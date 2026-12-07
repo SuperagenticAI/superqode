@@ -62,6 +62,7 @@ struct WorkspaceNavigationGroup: Identifiable {
       sections: ["Harness Hub", "Harness Studio", "Factory Studio", "Super Agent"]),
     .init(id: "quality", title: "Quality", symbol: "checkmark.seal",
       sections: ["Evaluations", "Optimization"]),
+    .init(id: "supertrace", title: "SuperTrace", symbol: "eye", sections: ["SuperTrace"]),
     .init(id: "local", title: "Local AI", symbol: "cpu", sections: ["Models"]),
     .init(id: "a2a", title: "A2A", symbol: "point.3.connected.trianglepath.dotted", sections: ["A2A"]),
     .init(id: "mcp", title: "MCP", symbol: "puzzlepiece.extension", sections: ["MCP"]),
@@ -86,7 +87,7 @@ struct WorkspaceNavigationGroup: Identifiable {
     Sections.icons[Sections.names.firstIndex(of: section) ?? 0]
   }
   static func available(_ section: String, hasProject: Bool) -> Bool {
-    hasProject || ["Models", "A2A", "MCP", "ACP", "Agent activity", "Workspace"].contains(section)
+    hasProject || ["Models", "A2A", "MCP", "ACP", "SuperTrace", "Agent activity", "Workspace"].contains(section)
   }
 }
 
@@ -94,7 +95,7 @@ struct WorkspaceNavigationRail: View {
   /// Main left-hand tabs. Super Agent, Tools and Local harnesses stay in Features.
   static let starterSections = [
     "Workspace", "Harness Hub", "Harness Studio", "Factory Studio", "Recursive agents",
-    "Evaluations", "Optimization", "Models", "A2A", "MCP", "ACP",
+    "Evaluations", "Optimization", "SuperTrace", "Models", "A2A", "MCP", "ACP",
   ]
   @EnvironmentObject var app: Workspace
   var body: some View {

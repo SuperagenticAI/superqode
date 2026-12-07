@@ -2479,6 +2479,16 @@ cli_main.register_lazy(
     hidden=False,
 )
 
+# Add top-level SuperTrace MCP observability CLI (sq trace ui/wrap/proxy/mcp/import/export)
+cli_main.register_lazy(
+    "trace",
+    "superqode.commands.trace",
+    "trace",
+    "SuperTrace: local-first OpenTelemetry MCP tracer, OTLP receiver, and analytics UI.",
+    short_help="Local-first OpenTelemetry MCP tracer and dashboard",
+    hidden=False,
+)
+
 # Note: agents command already exists, so we add the new one with a different approach
 # The existing agents command handles ACP agents, we'll enhance it
 

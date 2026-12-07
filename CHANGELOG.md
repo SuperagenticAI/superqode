@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.15] - 2026-12-07
+
+### Added
+
+- **SuperTrace: Open-Source, Local-First OpenTelemetry MCP Observability (`supertrace` / `sq trace`).** Vendor-neutral local tracing for any MCP server or client using standard OpenTelemetry MCP semantic conventions (`mcp.method.name`, `gen_ai.tool.name`, `mcp.protocol.version`, `mcp.session.id`, `mcp.resource.uri`, `error.type`), W3C `traceparent` propagation via `_meta`, and protocol-level failure detection even on HTTP 200 (`isError: true`, JSON-RPC error codes, timeouts, Monty sandbox denials).
+- **Localhost Analytics Dashboard + OTLP/HTTP Receiver (`supertrace ui`).** Serves an offline-ready local observability UI (`http://127.0.0.1:4319`) with KPI cards, call volume/error charts, P50/P75/P95 latency by tool, failure reasons, client breakdown, time-window filters (`15m`, `1h`, `24h`, `7d`), distributed trace waterfall drawer, metadata-only OTLP JSON export, and a built-in `POST /v1/traces` OTLP receiver.
+- **Zero-Code MCP Wrappers, Python SDK & Trace-Driven MCP Server.** Added `supertrace wrap -- <stdio-cmd>`, `supertrace proxy --target <url>`, `supertrace search`, `supertrace mcp-server` (exposing local traces to coding agents over MCP), and `from superqode.supertrace import wrap_mcp_server` for any Python MCP SDK v2 `MCPServer`.
+- **Native macOS SuperTrace Tab (`SuperQode for macOS 0.8.15` build 92).** Promoted SuperTrace to a top-level sidebar tab right after Optimization with a pure black UI, custom SuperTrace logo, native Swift Charts, failure/client panels, and waterfall viewer, plus `--supertrace` support in `install.sh`.
+
 ## [2.37.14] - 2026-12-06
 
 ### Added

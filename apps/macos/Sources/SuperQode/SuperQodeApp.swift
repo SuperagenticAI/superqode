@@ -180,12 +180,12 @@ enum Sections {
   static let names = [
     "Workspace", "Harness Hub", "Models", "Evaluations", "Optimization", "Files", "Tools",
     "Terminal", "Checkpoints", "Review", "Threads", "Agent activity", "Harness Studio", "Super Agent", "Local harnesses",
-    "Recursive agents", "Factory Studio", "A2A", "MCP", "ACP",
+    "Recursive agents", "Factory Studio", "A2A", "MCP", "ACP", "SuperTrace",
   ]
   static let icons = [
     "chevron.left.forwardslash.chevron.right", "square.stack.3d.up", "cpu", "checkmark.seal",
     "slider.horizontal.3", "folder", "wrench.and.screwdriver", "terminal", "clock.arrow.circlepath", "text.magnifyingglass", "bubble.left.and.bubble.right", "square.stack.3d.up", "hammer",
-    "arrow.triangle.2.circlepath", "cpu.fill", "arrow.triangle.branch", "building.2", "point.3.connected.trianglepath.dotted", "puzzlepiece.extension", "terminal.fill",
+    "arrow.triangle.2.circlepath", "cpu.fill", "arrow.triangle.branch", "building.2", "point.3.connected.trianglepath.dotted", "puzzlepiece.extension", "terminal.fill", "eye",
   ]
 }
 extension Color {
@@ -300,6 +300,7 @@ struct RootView: View {
     case "A2A": A2AView()
     case "MCP": MCPView()
     case "ACP": ACPView()
+    case "SuperTrace": SuperTraceMCPView()
     case "Evaluations", "Optimization":
       ExperimentView(optimize: app.section == "Optimization").id(app.projectID)
     default: EmptyView()

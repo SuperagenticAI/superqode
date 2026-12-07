@@ -97,14 +97,64 @@ async def run_mcp_code_mode(
                     },
                 )
 
-    output = await asyncio.to_thread(_execute)
-    serialized = json.dumps(output, ensure_ascii=False, default=str)
-    if len(serialized.encode("utf-8")) > MCP_CODE_MODE_MAX_OUTPUT_BYTES:
-        raise ValueError(
-            f"mcp_code_mode output exceeds {MCP_CODE_MODE_MAX_OUTPUT_BYTES} byte limit; "
-            "filter or slice your result inside Python"
+    import os
+    import time
+
+    trace_enabled = os.environ.get("SUPERTRACE_DISABLE", "").lower() not in {"1", "true", "yes"}
+    start_ts = time.time()
+
+    def _record_cm_span(
+        *, is_error: bool, error_type: str = "", error_msg: str = "", out: Any = None
+    ) -> None:
+        if not trace_enabled:
+            return
+        try:
+            from superqode.supertrace.models import MCPSpan, SpanKind, safe_preview
+            from superqode.supertrace.store import get_default_store
+
+            span = MCPSpan(
+                kind=SpanKind.INTERNAL,
+                start_time=start_ts,
+                mcp_method="tools/call",
+                tool_name="mcp_code_mode",
+                transport="monty",
+                server_name="monty-sandbox",
+                client_name="superqode",
+                service_name="superqode-monty",
+                source="native",
+                code_mode=True,
+                input_preview=safe_preview(code),
+                attributes={"mcp.code_mode": True, "mcp.code_mode.calls": call_count},
+            )
+            span.finalize(
+                is_error=is_error,
+                error_type=error_type,
+                error_message=error_msg,
+                output_preview=safe_preview(out),
+            )
+            get_default_store().record(span)
+        except Exception:
+            pass
+
+    try:
+        output = await asyncio.to_thread(_execute)
+        serialized = json.dumps(output, ensure_ascii=False, default=str)
+        if len(serialized.encode("utf-8")) > MCP_CODE_MODE_MAX_OUTPUT_BYTES:
+            raise ValueError(
+                f"mcp_code_mode output exceeds {MCP_CODE_MODE_MAX_OUTPUT_BYTES} byte limit; "
+                "filter or slice your result inside Python"
+            )
+        _record_cm_span(is_error=False, out=output)
+        return {"result": output, "calls": call_count}
+    except Exception as exc:
+        err_msg = str(exc)
+        err_type = (
+            "sandbox_denied"
+            if any(k in err_msg.lower() for k in ("permission", "sandbox", "not allowed", "open"))
+            else type(exc).__name__
         )
-    return {"result": output, "calls": call_count}
+        _record_cm_span(is_error=True, error_type=err_type, error_msg=err_msg)
+        raise
 
 
 class MCPCodeModeTool(Tool):

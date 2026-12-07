@@ -1,6 +1,6 @@
 [project]
 name = "superqode"
-version = "2.37.14"
+version = "2.37.15"
 description = "The harness layer for coding agents"
 readme = "README.md"
 license = "Apache-2.0"
@@ -227,6 +227,7 @@ Changelog = "https://github.com/SuperagenticAI/superqode/blob/main/CHANGELOG.md"
 [project.scripts]
 superqode = "superqode.main:cli_main"
 sq = "superqode.main:cli_main"
+supertrace = "superqode.commands.trace:trace"
 superqode-pydantic-coder = "superqode.pydantic_coder.launcher:main"
 superqode-codegem-index = "superqode.codegem.index_cli:main"
 superqode-codegem-download = "superqode.codegem.download_cli:main"
@@ -255,6 +256,7 @@ superqode = [
     "local/data/*.yaml",
     "local/data/*.json",
     "local/data/model-packs/*.yaml",
+    "supertrace/assets/*.png",
     "py.typed",
 ]
 

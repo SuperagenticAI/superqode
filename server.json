@@ -7,7 +7,7 @@
     "url": "https://github.com/SuperagenticAI/superqode",
     "source": "github"
   },
-  "version": "2.37.14",
+  "version": "2.37.15",
   "remotes": [
     {
       "type": "streamable-http",
