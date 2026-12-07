@@ -9,21 +9,16 @@
 <span class=n>registry</span><span class=o>.</span><span class=n>register</span><span class=p>(</span><span class=n>WriteFileTool</span><span class=p>())</span>
 <span class=c1># ... add tools as needed</span>
 </code></pre></div> <hr> <h2 id=tool-format>Tool Format<a class=headerlink href=#tool-format title="Permanent link">&para;</a></h2> <p>All tools use OpenAI-compatible format:</p> <div class=highlight><pre><span></span><code><span class=p>{</span>
-  <span class=s2>"type"</span><span class=p>:</span> <span class=s2>"function"</span><span class=p>,</span>
-  <span class=s2>"function"</span><span class=p>:</span> <span class=p>{</span>
-    <span class=s2>"name"</span><span class=p>:</span> <span class=s2>"read_file"</span><span class=p>,</span>
-    <span class=s2>"description"</span><span class=p>:</span> <span class=s2>"Read contents of a file"</span><span class=p>,</span>
-    <span class=s2>"parameters"</span><span class=p>:</span> <span class=p>{</span>
-      <span class=s2>"type"</span><span class=p>:</span> <span class=s2>"object"</span><span class=p>,</span>
-      <span class=s2>"properties"</span><span class=p>:</span> <span class=p>{</span>
-        <span class=s2>"path"</span><span class=p>:</span> <span class=p>{</span>
-          <span class=s2>"type"</span><span class=p>:</span> <span class=s2>"string"</span><span class=p>,</span>
-          <span class=s2>"description"</span><span class=p>:</span> <span class=s2>"Path to file"</span>
-        <span class=p>}</span>
-      <span class=p>},</span>
-      <span class=s2>"required"</span><span class=p>:</span> <span class=p>[</span><span class=s2>"path"</span><span class=p>]</span>
-    <span class=p>}</span>
-  <span class=p>}</span>
+    <span class=s2>"type"</span><span class=p>:</span> <span class=s2>"function"</span><span class=p>,</span>
+    <span class=s2>"function"</span><span class=p>:</span> <span class=p>{</span>
+        <span class=s2>"name"</span><span class=p>:</span> <span class=s2>"read_file"</span><span class=p>,</span>
+        <span class=s2>"description"</span><span class=p>:</span> <span class=s2>"Read contents of a file"</span><span class=p>,</span>
+        <span class=s2>"parameters"</span><span class=p>:</span> <span class=p>{</span>
+            <span class=s2>"type"</span><span class=p>:</span> <span class=s2>"object"</span><span class=p>,</span>
+            <span class=s2>"properties"</span><span class=p>:</span> <span class=p>{</span><span class=s2>"path"</span><span class=p>:</span> <span class=p>{</span><span class=s2>"type"</span><span class=p>:</span> <span class=s2>"string"</span><span class=p>,</span> <span class=s2>"description"</span><span class=p>:</span> <span class=s2>"Path to file"</span><span class=p>}},</span>
+            <span class=s2>"required"</span><span class=p>:</span> <span class=p>[</span><span class=s2>"path"</span><span class=p>],</span>
+        <span class=p>},</span>
+    <span class=p>},</span>
 <span class=p>}</span>
 </code></pre></div> <hr> <h2 id=permission-system>Permission System<a class=headerlink href=#permission-system title="Permanent link">&para;</a></h2> <p>Fine-grained permission control:</p> <h3 id=permission-levels>Permission Levels<a class=headerlink href=#permission-levels title="Permanent link">&para;</a></h3> <table> <thead> <tr> <th>Level</th> <th>Description</th> </tr> </thead> <tbody> <tr> <td><code>ALLOW</code></td> <td>Always allow execution</td> </tr> <tr> <td><code>DENY</code></td> <td>Block execution</td> </tr> <tr> <td><code>ASK</code></td> <td>Prompt user for confirmation</td> </tr> </tbody> </table> <h3 id=tool-groups>Tool Groups<a class=headerlink href=#tool-groups title="Permanent link">&para;</a></h3> <p>Tools organized into groups:</p> <ul> <li><strong>READ</strong>: <code>read_file</code>, <code>list_directory</code>, <code>grep</code>, <code>glob</code></li> <li><strong>WRITE</strong>: <code>write_file</code>, <code>edit_file</code>, <code>insert_text</code>, <code>patch</code></li> <li><strong>SHELL</strong>: <code>bash</code></li> <li><strong>NETWORK</strong>: <code>fetch</code>, <code>download</code> (<code>web_search</code> and <code>web_fetch</code> follow the default approval policy today)</li> <li><strong>DIAGNOSTICS</strong>: <code>diagnostics</code></li> <li><strong>SEARCH</strong>: <code>code_search</code></li> <li><strong>AGENT</strong>: <code>sub_agent</code>, <code>task_coordinator</code></li> </ul> <h3 id=permission-configuration>Permission Configuration<a class=headerlink href=#permission-configuration title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=nt>tools</span><span class=p>:</span>
 <span class=w>  </span><span class=nt>permissions</span><span class=p>:</span>
@@ -42,40 +37,34 @@
     <span class=o>...</span>
 </code></pre></div> <h3 id=metrics-tracking>Metrics Tracking<a class=headerlink href=#metrics-tracking title="Permanent link">&para;</a></h3> <p>Track tool usage:</p> <div class=highlight><pre><span></span><code><span class=n>registry</span><span class=o>.</span><span class=n>get_execution_history</span><span class=p>(</span><span class=n>limit</span><span class=o>=</span><span class=mi>100</span><span class=p>)</span>
 <span class=n>registry</span><span class=o>.</span><span class=n>get_tool_metrics</span><span class=p>()</span>
-</code></pre></div> <h3 id=batch-execution>Batch Execution<a class=headerlink href=#batch-execution title="Permanent link">&para;</a></h3> <p>Execute multiple tools in parallel:</p> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=k>await</span> <span class=n>batch_tool</span><span class=o>.</span><span class=n>execute</span><span class=p>([</span>
-    <span class=p>{</span><span class=s2>"tool"</span><span class=p>:</span> <span class=s2>"read_file"</span><span class=p>,</span> <span class=s2>"args"</span><span class=p>:</span> <span class=p>{</span><span class=s2>"path"</span><span class=p>:</span> <span class=s2>"file1.py"</span><span class=p>}},</span>
-    <span class=p>{</span><span class=s2>"tool"</span><span class=p>:</span> <span class=s2>"read_file"</span><span class=p>,</span> <span class=s2>"args"</span><span class=p>:</span> <span class=p>{</span><span class=s2>"path"</span><span class=p>:</span> <span class=s2>"file2.py"</span><span class=p>}},</span>
-<span class=p>])</span>
-</code></pre></div> <hr> <h2 id=tool-examples>Tool Examples<a class=headerlink href=#tool-examples title="Permanent link">&para;</a></h2> <h3 id=read-file>Read File<a class=headerlink href=#read-file title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=n>read_file_tool</span><span class=o>.</span><span class=n>execute</span><span class=p>({</span>
-    <span class=s2>"path"</span><span class=p>:</span> <span class=s2>"src/api/users.py"</span>
-<span class=p>})</span>
+</code></pre></div> <h3 id=batch-execution>Batch Execution<a class=headerlink href=#batch-execution title="Permanent link">&para;</a></h3> <p>Execute multiple tools in parallel:</p> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=k>await</span> <span class=n>batch_tool</span><span class=o>.</span><span class=n>execute</span><span class=p>(</span>
+    <span class=p>[</span>
+        <span class=p>{</span><span class=s2>"tool"</span><span class=p>:</span> <span class=s2>"read_file"</span><span class=p>,</span> <span class=s2>"args"</span><span class=p>:</span> <span class=p>{</span><span class=s2>"path"</span><span class=p>:</span> <span class=s2>"file1.py"</span><span class=p>}},</span>
+        <span class=p>{</span><span class=s2>"tool"</span><span class=p>:</span> <span class=s2>"read_file"</span><span class=p>,</span> <span class=s2>"args"</span><span class=p>:</span> <span class=p>{</span><span class=s2>"path"</span><span class=p>:</span> <span class=s2>"file2.py"</span><span class=p>}},</span>
+    <span class=p>]</span>
+<span class=p>)</span>
+</code></pre></div> <hr> <h2 id=tool-examples>Tool Examples<a class=headerlink href=#tool-examples title="Permanent link">&para;</a></h2> <h3 id=read-file>Read File<a class=headerlink href=#read-file title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=n>read_file_tool</span><span class=o>.</span><span class=n>execute</span><span class=p>({</span><span class=s2>"path"</span><span class=p>:</span> <span class=s2>"src/api/users.py"</span><span class=p>})</span>
 
 <span class=k>if</span> <span class=n>result</span><span class=o>.</span><span class=n>success</span><span class=p>:</span>
     <span class=n>content</span> <span class=o>=</span> <span class=n>result</span><span class=o>.</span><span class=n>content</span>
-</code></pre></div> <h3 id=edit-file>Edit File<a class=headerlink href=#edit-file title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=n>edit_file_tool</span><span class=o>.</span><span class=n>execute</span><span class=p>({</span>
-    <span class=s2>"path"</span><span class=p>:</span> <span class=s2>"src/api/users.py"</span><span class=p>,</span>
-    <span class=s2>"old_string"</span><span class=p>:</span> <span class=s2>"def get_user(id):"</span><span class=p>,</span>
-    <span class=s2>"new_string"</span><span class=p>:</span> <span class=s2>"def get_user(user_id: int):"</span>
-<span class=p>})</span>
-</code></pre></div> <h3 id=grep-search>Grep Search<a class=headerlink href=#grep-search title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=n>grep_tool</span><span class=o>.</span><span class=n>execute</span><span class=p>({</span>
-    <span class=s2>"pattern"</span><span class=p>:</span> <span class=s2>"def get_user"</span><span class=p>,</span>
-    <span class=s2>"path"</span><span class=p>:</span> <span class=s2>"src/"</span><span class=p>,</span>
-    <span class=s2>"recursive"</span><span class=p>:</span> <span class=kc>True</span>
-<span class=p>})</span>
+</code></pre></div> <h3 id=edit-file>Edit File<a class=headerlink href=#edit-file title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=n>edit_file_tool</span><span class=o>.</span><span class=n>execute</span><span class=p>(</span>
+    <span class=p>{</span>
+        <span class=s2>"path"</span><span class=p>:</span> <span class=s2>"src/api/users.py"</span><span class=p>,</span>
+        <span class=s2>"old_string"</span><span class=p>:</span> <span class=s2>"def get_user(id):"</span><span class=p>,</span>
+        <span class=s2>"new_string"</span><span class=p>:</span> <span class=s2>"def get_user(user_id: int):"</span><span class=p>,</span>
+    <span class=p>}</span>
+<span class=p>)</span>
+</code></pre></div> <h3 id=grep-search>Grep Search<a class=headerlink href=#grep-search title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=n>grep_tool</span><span class=o>.</span><span class=n>execute</span><span class=p>({</span><span class=s2>"pattern"</span><span class=p>:</span> <span class=s2>"def get_user"</span><span class=p>,</span> <span class=s2>"path"</span><span class=p>:</span> <span class=s2>"src/"</span><span class=p>,</span> <span class=s2>"recursive"</span><span class=p>:</span> <span class=kc>True</span><span class=p>})</span>
 
 <span class=c1># Returns: List of matches with file paths and line numbers</span>
-</code></pre></div> <h3 id=bash-command>Bash Command<a class=headerlink href=#bash-command title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=n>bash_tool</span><span class=o>.</span><span class=n>execute</span><span class=p>({</span>
-    <span class=s2>"command"</span><span class=p>:</span> <span class=s2>"python -m pytest tests/"</span><span class=p>,</span>
-    <span class=s2>"cwd"</span><span class=p>:</span> <span class=s2>"/path/to/project"</span>
-<span class=p>})</span>
+</code></pre></div> <h3 id=bash-command>Bash Command<a class=headerlink href=#bash-command title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=n>bash_tool</span><span class=o>.</span><span class=n>execute</span><span class=p>({</span><span class=s2>"command"</span><span class=p>:</span> <span class=s2>"python -m pytest tests/"</span><span class=p>,</span> <span class=s2>"cwd"</span><span class=p>:</span> <span class=s2>"/path/to/project"</span><span class=p>})</span>
 
 <span class=c1># Supports streaming output</span>
-</code></pre></div> <h3 id=diagnostics_1>Diagnostics<a class=headerlink href=#diagnostics_1 title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=n>diagnostics_tool</span><span class=o>.</span><span class=n>execute</span><span class=p>({</span>
-    <span class=s2>"path"</span><span class=p>:</span> <span class=s2>"src/api/users.py"</span>
-<span class=p>})</span>
+</code></pre></div> <h3 id=diagnostics_1>Diagnostics<a class=headerlink href=#diagnostics_1 title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=n>diagnostics_tool</span><span class=o>.</span><span class=n>execute</span><span class=p>({</span><span class=s2>"path"</span><span class=p>:</span> <span class=s2>"src/api/users.py"</span><span class=p>})</span>
 
 <span class=c1># Returns: LSP diagnostics (errors, warnings)</span>
 </code></pre></div> <hr> <h2 id=custom-tools>Custom Tools<a class=headerlink href=#custom-tools title="Permanent link">&para;</a></h2> <h3 id=creating-a-tool>Creating a Tool<a class=headerlink href=#creating-a-tool title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=kn>from</span><span class=w> </span><span class=nn>superqode.tools</span><span class=w> </span><span class=kn>import</span> <span class=n>Tool</span><span class=p>,</span> <span class=n>ToolResult</span>
+
 
 <span class=k>class</span><span class=w> </span><span class=nc>CustomTool</span><span class=p>(</span><span class=n>Tool</span><span class=p>):</span>
     <span class=n>name</span> <span class=o>=</span> <span class=s2>"custom_tool"</span>
@@ -83,10 +72,7 @@
 
     <span class=k>def</span><span class=w> </span><span class=nf>execute</span><span class=p>(</span><span class=bp>self</span><span class=p>,</span> <span class=n>args</span><span class=p>:</span> <span class=n>Dict</span><span class=p>[</span><span class=nb>str</span><span class=p>,</span> <span class=n>Any</span><span class=p>],</span> <span class=n>context</span><span class=p>:</span> <span class=n>ToolContext</span><span class=p>)</span> <span class=o>-&gt;</span> <span class=n>ToolResult</span><span class=p>:</span>
         <span class=c1># Implementation</span>
-        <span class=k>return</span> <span class=n>ToolResult</span><span class=p>(</span>
-            <span class=n>success</span><span class=o>=</span><span class=kc>True</span><span class=p>,</span>
-            <span class=n>content</span><span class=o>=</span><span class=s2>"Result"</span>
-        <span class=p>)</span>
+        <span class=k>return</span> <span class=n>ToolResult</span><span class=p>(</span><span class=n>success</span><span class=o>=</span><span class=kc>True</span><span class=p>,</span> <span class=n>content</span><span class=o>=</span><span class=s2>"Result"</span><span class=p>)</span>
 </code></pre></div> <h3 id=registering-a-tool>Registering a Tool<a class=headerlink href=#registering-a-tool title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=n>registry</span> <span class=o>=</span> <span class=n>ToolRegistry</span><span class=p>()</span>
 <span class=n>registry</span><span class=o>.</span><span class=n>register</span><span class=p>(</span><span class=n>CustomTool</span><span class=p>())</span>
 </code></pre></div> <hr> <h2 id=best-practices>Best Practices<a class=headerlink href=#best-practices title="Permanent link">&para;</a></h2> <h3 id=1-use-appropriate-tools>1. Use Appropriate Tools<a class=headerlink href=#1-use-appropriate-tools title="Permanent link">&para;</a></h3> <ul> <li><strong>Read-only tasks</strong>: Use <code>read_file</code>, <code>grep</code>, <code>list_directory</code></li> <li><strong>File edits</strong>: Use <code>edit_file</code> or <code>patch</code> (not <code>write_file</code>)</li> <li><strong>Search</strong>: Use <code>grep</code> for text, <code>code_search</code> for semantic</li> </ul> <h3 id=2-handle-errors>2. Handle Errors<a class=headerlink href=#2-handle-errors title="Permanent link">&para;</a></h3> <p>Always check <code>ToolResult.success</code>:</p> <div class=highlight><pre><span></span><code><span class=n>result</span> <span class=o>=</span> <span class=n>tool</span><span class=o>.</span><span class=n>execute</span><span class=p>(</span><span class=n>args</span><span class=p>)</span>

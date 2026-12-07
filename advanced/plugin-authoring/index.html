@@ -86,7 +86,6 @@
 
 
 <span class=k>class</span><span class=w> </span><span class=nc>AnalyzeComplexityTool</span><span class=p>(</span><span class=n>Tool</span><span class=p>):</span>
-
     <span class=nd>@property</span>
     <span class=k>def</span><span class=w> </span><span class=nf>name</span><span class=p>(</span><span class=bp>self</span><span class=p>)</span> <span class=o>-&gt;</span> <span class=nb>str</span><span class=p>:</span>
         <span class=k>return</span> <span class=s2>"analyze_complexity"</span>
@@ -100,12 +99,9 @@
         <span class=k>return</span> <span class=p>{</span>
             <span class=s2>"type"</span><span class=p>:</span> <span class=s2>"object"</span><span class=p>,</span>
             <span class=s2>"properties"</span><span class=p>:</span> <span class=p>{</span>
-                <span class=s2>"path"</span><span class=p>:</span> <span class=p>{</span>
-                    <span class=s2>"type"</span><span class=p>:</span> <span class=s2>"string"</span><span class=p>,</span>
-                    <span class=s2>"description"</span><span class=p>:</span> <span class=s2>"Path to the file to analyze"</span>
-                <span class=p>}</span>
+                <span class=s2>"path"</span><span class=p>:</span> <span class=p>{</span><span class=s2>"type"</span><span class=p>:</span> <span class=s2>"string"</span><span class=p>,</span> <span class=s2>"description"</span><span class=p>:</span> <span class=s2>"Path to the file to analyze"</span><span class=p>}</span>
             <span class=p>},</span>
-            <span class=s2>"required"</span><span class=p>:</span> <span class=p>[</span><span class=s2>"path"</span><span class=p>]</span>
+            <span class=s2>"required"</span><span class=p>:</span> <span class=p>[</span><span class=s2>"path"</span><span class=p>],</span>
         <span class=p>}</span>
 
     <span class=k>async</span> <span class=k>def</span><span class=w> </span><span class=nf>execute</span><span class=p>(</span><span class=bp>self</span><span class=p>,</span> <span class=n>args</span><span class=p>:</span> <span class=nb>dict</span><span class=p>,</span> <span class=n>ctx</span><span class=p>:</span> <span class=n>ToolContext</span><span class=p>)</span> <span class=o>-&gt;</span> <span class=n>ToolResult</span><span class=p>:</span>

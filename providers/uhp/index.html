@@ -52,9 +52,7 @@ sq<span class=w> </span>hub<span class=w> </span>show<span class=w> </span>uhp
         <span class=n>harness_id</span><span class=o>=</span><span class=s2>"chrn_codex"</span><span class=p>,</span>
         <span class=n>input_files</span><span class=o>=</span><span class=p>[</span><span class=s2>"src/example.py"</span><span class=p>],</span>
     <span class=p>)</span>
-    <span class=k>await</span> <span class=n>client</span><span class=o>.</span><span class=n>download_citations</span><span class=p>(</span>
-        <span class=n>with_files</span><span class=o>.</span><span class=n>file_citations</span><span class=p>,</span> <span class=s2>".superqode/uhp/artifacts"</span>
-    <span class=p>)</span>
+    <span class=k>await</span> <span class=n>client</span><span class=o>.</span><span class=n>download_citations</span><span class=p>(</span><span class=n>with_files</span><span class=o>.</span><span class=n>file_citations</span><span class=p>,</span> <span class=s2>".superqode/uhp/artifacts"</span><span class=p>)</span>
 </code></pre></div> <p>Stream instead of waiting:</p> <div class=highlight><pre><span></span><code><span class=k>async</span> <span class=k>for</span> <span class=n>event</span> <span class=ow>in</span> <span class=n>client</span><span class=o>.</span><span class=n>stream_response</span><span class=p>(</span><span class=s2>"Fix the failing test"</span><span class=p>,</span> <span class=n>harness_id</span><span class=o>=</span><span class=s2>"chrn_codex"</span><span class=p>):</span>
     <span class=k>if</span> <span class=n>event</span><span class=o>.</span><span class=n>type</span> <span class=o>==</span> <span class=s2>"response.output_text.delta"</span><span class=p>:</span>
         <span class=nb>print</span><span class=p>(</span><span class=n>event</span><span class=o>.</span><span class=n>data</span><span class=p>[</span><span class=s2>"delta"</span><span class=p>],</span> <span class=n>end</span><span class=o>=</span><span class=s2>""</span><span class=p>)</span>

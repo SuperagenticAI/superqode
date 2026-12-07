@@ -61,9 +61,7 @@ SuperQode events, graph, evidence and evals
     <span class=n>RLMCodeHarnessProtocolAdapter</span><span class=p>,</span>
 <span class=p>)</span>
 
-<span class=n>adapter</span> <span class=o>=</span> <span class=n>RLMCodeHarnessProtocolAdapter</span><span class=p>(</span>
-    <span class=n>config</span><span class=o>=</span><span class=p>{</span><span class=s2>"profile"</span><span class=p>:</span> <span class=s2>"lid"</span><span class=p>,</span> <span class=s2>"context_profile"</span><span class=p>:</span> <span class=s2>"evidence"</span><span class=p>}</span>
-<span class=p>)</span>
+<span class=n>adapter</span> <span class=o>=</span> <span class=n>RLMCodeHarnessProtocolAdapter</span><span class=p>(</span><span class=n>config</span><span class=o>=</span><span class=p>{</span><span class=s2>"profile"</span><span class=p>:</span> <span class=s2>"lid"</span><span class=p>,</span> <span class=s2>"context_profile"</span><span class=p>:</span> <span class=s2>"evidence"</span><span class=p>})</span>
 <span class=n>controller</span> <span class=o>=</span> <span class=n>HarnessProtocolController</span><span class=p>([</span><span class=n>adapter</span><span class=p>])</span>
 <span class=n>session</span> <span class=o>=</span> <span class=k>await</span> <span class=n>controller</span><span class=o>.</span><span class=n>create</span><span class=p>(</span>
     <span class=n>HarnessCreateRequest</span><span class=p>(</span>

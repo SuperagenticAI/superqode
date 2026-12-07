@@ -33,15 +33,18 @@
 </code></pre></div> <h3 id=pre-init-version-pin>Pre-init version pin<a class=headerlink href=#pre-init-version-pin title="Permanent link">&para;</a></h3> <div class=highlight><pre><span></span><code><span class=kn>from</span><span class=w> </span><span class=nn>importlib.metadata</span><span class=w> </span><span class=kn>import</span> <span class=n>version</span>
 <span class=kn>from</span><span class=w> </span><span class=nn>packaging.version</span><span class=w> </span><span class=kn>import</span> <span class=n>Version</span>
 
+
 <span class=k>def</span><span class=w> </span><span class=nf>_require_min_sdk</span><span class=p>(</span><span class=n>spec</span><span class=p>:</span> <span class=nb>str</span><span class=p>)</span> <span class=o>-&gt;</span> <span class=kc>None</span><span class=p>:</span>
     <span class=k>if</span> <span class=n>Version</span><span class=p>(</span><span class=n>version</span><span class=p>(</span><span class=s2>"my-sdk"</span><span class=p>))</span> <span class=o>&lt;</span> <span class=n>Version</span><span class=p>(</span><span class=s2>"2.0"</span><span class=p>):</span>
         <span class=k>raise</span> <span class=ne>ImportError</span><span class=p>(</span><span class=s2>"my-sdk&gt;=2.0 required for spec "</span> <span class=o>+</span> <span class=n>spec</span><span class=p>)</span>
+
 
 <span class=n>register_model_profile</span><span class=p>(</span>
     <span class=s2>"my_provider"</span><span class=p>,</span>
     <span class=n>ModelProfile</span><span class=p>(</span><span class=n>pre_init</span><span class=o>=</span><span class=n>_require_min_sdk</span><span class=p>),</span>
 <span class=p>)</span>
 </code></pre></div> <h2 id=test-helpers>Test helpers<a class=headerlink href=#test-helpers title="Permanent link">&para;</a></h2> <div class=highlight><pre><span></span><code><span class=kn>from</span><span class=w> </span><span class=nn>superqode.providers.profiles</span><span class=w> </span><span class=kn>import</span> <span class=n>clear_registry</span>
+
 
 <span class=c1># In a pytest fixture:</span>
 <span class=nd>@pytest</span><span class=o>.</span><span class=n>fixture</span><span class=p>(</span><span class=n>autouse</span><span class=o>=</span><span class=kc>True</span><span class=p>)</span>
