@@ -271,3 +271,110 @@ sq harness observability export RUN_ID --otlp-json > trace.json
 Use `--store` if the run uses a different harness store. This explicit command
 reads the saved run and writes JSON to stdout. It starts no recorders or sinks.
 An OTLP/HTTP JSON receiver can ingest the file.
+
+## Local-first MCP observability (`supertrace` / `sq trace`)
+
+SuperTrace also ships an open-source, vendor-neutral OpenTelemetry tracer, OTLP
+receiver, and analytics dashboard for **any** Model Context Protocol (MCP)
+server or client. It does not require SuperQode to be your coding agent and does
+not send tool arguments or outputs to any cloud service.
+
+### Install SuperTrace
+
+Install SuperTrace with the dedicated `--supertrace` flag:
+
+```bash
+curl -fsSL https://superqode.dev/install.sh | sh -s -- --supertrace
+```
+
+Or run with zero installation via `uvx`:
+
+```bash
+uvx --from superqode supertrace ui
+```
+
+### Standard OpenTelemetry MCP semantic conventions
+
+Every MCP span stored in your local SQLite WAL database
+(`~/.superqode/supertrace/traces.db`, override via `SUPERTRACE_DB`) follows the
+OpenTelemetry GenAI and MCP semantic conventions:
+
+| Attribute | Purpose |
+| --- | --- |
+| `mcp.method.name` | JSON-RPC method (`tools/call`, `resources/read`, `prompts/get`, `server/discover`, `initialize`) |
+| `gen_ai.tool.name` / `gen_ai.prompt.name` | Invoked tool or prompt name |
+| `mcp.protocol.version` | Negotiated MCP protocol version |
+| `mcp.session.id` | MCP session identifier |
+| `mcp.resource.uri` | Target resource URI |
+| `mcp.transport` | `stdio`, `streamable-http`, `sse`, or `monty` |
+| `error.type` | Classified protocol error (`tool_error`, `rate_limited`, `timeout`, `validation_error`, `auth_error`, `sandbox_denied`, `jsonrpc_*`) |
+
+SuperTrace propagates W3C `traceparent` via MCP `params._meta` and HTTP headers
+so client and server spans stitch into one distributed waterfall. Even when an
+MCP HTTP route returns `200 OK`, SuperTrace inspects JSON-RPC responses and SSE
+`data:` frames for `result.isError: true` and JSON-RPC error objects so tool
+failures are never misreported as successes.
+
+### Three ways to trace any MCP server
+
+1. **Built-in local OTLP/HTTP receiver (`POST /v1/traces`):** Point any
+   OpenTelemetry-instrumented MCP server (official MCP TypeScript or Python SDK,
+   Vercel `mcp-handler`, or custom OTel exporter) at SuperTrace:
+
+   ```bash
+   supertrace ui
+   export OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:4319"
+   ```
+
+2. **Zero-code wrappers for existing stdio and HTTP MCP servers:**
+
+   ```bash
+   # Wrap any stdio MCP server (Claude Desktop, Cursor, Zed, Codex)
+   supertrace wrap -- npx -y @modelcontextprotocol/server-filesystem .
+
+   # Proxy any Streamable HTTP MCP server
+   supertrace proxy --target http://127.0.0.1:8000/mcp --listen 127.0.0.1:8787
+   ```
+
+3. **One-line Python SDK wrapper (`wrap_mcp_server`):**
+
+   ```python
+   from mcp.server.mcpserver import MCPServer
+   from superqode.supertrace import wrap_mcp_server
+
+   mcp = wrap_mcp_server(MCPServer("acme-devtools-mcp"))
+
+   @mcp.tool()
+   async def search_docs(query: str) -> dict:
+       return {"query": query, "hits": 3}
+   ```
+
+### Localhost UI, CLI search, MCP server, and macOS app
+
+- **Localhost dashboard (`supertrace ui`):** Opens `http://127.0.0.1:4319` with
+  offline-ready KPIs (volume, failure rate, HTTP 200 tool failures, P50/P75/P95
+  latency, Monty Code Mode calls), call volume and error charts, latency by tool,
+  failure reasons, client breakdown, time-window filters (`15m`, `1h`, `24h`,
+  `7d`, `All`), distributed trace waterfall drawer, and OTLP import/export.
+- **CLI analytics and search:**
+
+  ```bash
+  supertrace mcp
+  supertrace search --status error --error-type rate_limited --since 1h
+  supertrace import traces.json
+  supertrace export --out supertrace-otlp.json
+  supertrace clear
+  ```
+
+- **Trace-Driven Development MCP server (`supertrace mcp-server`):** Exposes
+  four read-only tools (`supertrace_analytics`, `supertrace_failing_tools`,
+  `supertrace_search_spans`, `supertrace_get_trace`) over stdio so coding agents
+  can inspect failing MCP spans directly while fixing your server.
+- **SuperQode for macOS:** Open the top-level **SuperTrace** sidebar tab (right
+  after Optimization) for a pure black native Swift Charts view of the same local
+  SQLite store.
+- **Privacy-first export:** `supertrace export` strips raw tool inputs, outputs,
+  and error messages by default (metadata-only OTLP JSON). Pass
+  `--include-payloads` only when you explicitly want local previews included.
+- **Disable automatic SuperQode instrumentation:** Set `SUPERTRACE_DISABLE=1` to
+  opt out of local MCP span recording inside SuperQode harnesses.
