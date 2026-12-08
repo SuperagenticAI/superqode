@@ -218,6 +218,16 @@ nav:
       - 🔧 MCP Configuration: configuration/mcp-config.md
       - 🔐 MCP OAuth: advanced/mcp-oauth.md
 
+  - ⚡ Native Harnesses:
+    - 🧭 Native Harnesses Overview: harnesses/index.md
+    - ⚙️ Core, Workbench & No-Tool: harnesses/core-and-workbench.md
+    - 🔁 RLM Workbench & Architect: harnesses/rlm.md
+    - π PiPy: harnesses/pipy.md
+    - 🧭 SystemOne & Jev Tool Routing: harnesses/systemone-jev.md
+    - 🍎 Apple Silicon & Local (apple-local & silicon): harnesses/apple-silicon-local.md
+    - 💎 CodeGem (Gemini & Gemma): harnesses/codegem.md
+    - 🔺 Pydantic Coder & PydanticAI: harnesses/pydantic-coder.md
+
   - ⚓ Build Harness:
     - 🧭 What Is Harness Engineering: harness-engineering.md
     - 🎯 Your First Harness: getting-started/bring-your-own-harness.md
