@@ -224,6 +224,7 @@ nav:
     - 🔁 RLM Workbench & Architect: harnesses/rlm.md
     - π PiPy: harnesses/pipy.md
     - 🧭 SystemOne & Jev Tool Routing: harnesses/systemone-jev.md
+    - 📋 SystemOne submission profile: harnesses/systemone-submission.md
     - 🍎 Apple Silicon & Local (apple-local & silicon): harnesses/apple-silicon-local.md
     - 💎 CodeGem (Gemini & Gemma): harnesses/codegem.md
     - 🔺 Pydantic Coder & PydanticAI: harnesses/pydantic-coder.md

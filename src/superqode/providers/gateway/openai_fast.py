@@ -181,12 +181,21 @@ def _extract_cached_tokens(usage_dict: Dict[str, Any]) -> int:
     return 0
 
 
+def _usage_count(usage_dict: Dict[str, Any], *names: str) -> int:
+    """First positive integer among usage aliases. Zero when none are set."""
+    for name in names:
+        raw = usage_dict.get(name)
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+            return int(raw)
+    return 0
+
+
 def _build_usage(usage_dict: Any) -> Optional[Usage]:
     if not isinstance(usage_dict, dict):
         return None
-    prompt = int(usage_dict.get("prompt_tokens") or 0)
-    completion = int(usage_dict.get("completion_tokens") or 0)
-    total = int(usage_dict.get("total_tokens") or 0)
+    prompt = _usage_count(usage_dict, "prompt_tokens", "input_tokens")
+    completion = _usage_count(usage_dict, "completion_tokens", "output_tokens")
+    total = _usage_count(usage_dict, "total_tokens")
     if total <= 0:
         total = prompt + completion
     return Usage(
@@ -224,8 +233,8 @@ def _compute_cost(
         return None
     if info is None or not (info.input_price or info.output_price):
         return None
-    prompt = int(usage_dict.get("prompt_tokens") or 0)
-    completion = int(usage_dict.get("completion_tokens") or 0)
+    prompt = _usage_count(usage_dict, "prompt_tokens", "input_tokens")
+    completion = _usage_count(usage_dict, "completion_tokens", "output_tokens")
     reads = min(_extract_cached_tokens(usage_dict), prompt)
     fresh = max(0, prompt - reads)
     in_price = float(info.input_price or 0.0)

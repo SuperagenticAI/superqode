@@ -108,14 +108,16 @@ sq gauge run --spec core.yaml --tasks eval-tasks.yaml \
   --canary tsk_c1 --evaluator-independent --out core-record.yaml
 sq gauge gate core-record.yaml --level L2 --require-ship
 
-# 4. Terminal-Bench 4.0 via Harbor over ACP (uses benchmark-coding preset)
-harbor run -d terminal-bench/terminal-bench@4.0.0 -a acp \
+# 4. Terminal-Bench 2.1 via Harbor over ACP (Workbench)
+harbor run -d terminal-bench/terminal-bench-2-1 -a acp \
   --ak registry_entry_path=install/acp-registry/superqode/agent.json \
   --ak auth_policy=disabled \
-  -m deepseek/deepseek-v3 \
-  --ae SUPERQODE_ACP_SPEC=template:benchmark-coding \
-  --ae SUPERQODE_PROVIDER=deepseek --ae SUPERQODE_MODEL=deepseek-v3 \
-  --ae DEEPSEEK_API_KEY -k 1 -n 1 -o jobs/tb4-k1
+  --ak permission_mode=allow \
+  -m openai/deepseek-ai/DeepSeek-V4.1-Flash \
+  --ae SUPERQODE_ACP_SPEC=template:workbench \
+  --ae SUPERQODE_ACP_PROVIDER=openai \
+  --ae SUPERQODE_ACP_MODEL=deepseek-ai/DeepSeek-V4.1-Flash \
+  --ae OPENAI_API_KEY="$OPENAI_API_KEY" -k 1 -n 1 -o jobs/tb21-workbench
 
 # 5. Real-app verification after edits
 sq verify --config .superqode/verify.yaml

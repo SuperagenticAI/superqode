@@ -42,6 +42,8 @@ from acp.schema import (
     PermissionOption,
     PromptCapabilities,
     PromptResponse,
+    SessionConfigOptionSelect,
+    SessionConfigSelectOption,
     TerminalAuthMethod,
     TextContentBlock,
     ToolCallLocation,
@@ -53,6 +55,41 @@ from acp.schema import (
 
 def text_block(text: str) -> TextContentBlock:
     return TextContentBlock(type="text", text=text)
+
+
+def model_config_option(provider: str, model: str) -> SessionConfigOptionSelect:
+    """Advertise the resolved model so Harbor will send the prompt.
+
+    Harbor 0.23 stops before session/prompt when a requested model is set and
+    the new-session result has neither legacy session models nor a config
+    option whose category is ``model``. ``type`` is set explicitly because
+    ACP 0.9 requires it and ACP 1.1 treats it as a default.
+    """
+    current = f"{provider}/{model}" if provider and model else (model or provider)
+    values: list[str] = []
+    for value in (current, model):
+        if value and value not in values:
+            values.append(value)
+    return SessionConfigOptionSelect(
+        id="model",
+        name="Model",
+        type="select",
+        category="model",
+        current_value=current,
+        options=[SessionConfigSelectOption(name=value, value=value) for value in values],
+    )
+
+
+def model_config_result(provider: str, model: str) -> dict[str, Any]:
+    """Return a set-config payload that keeps the required ``type`` field.
+
+    The ACP router dumps BaseModel results with ``exclude_defaults``, which
+    drops ``type: select``. Harbor 0.9 then rejects the response. A plain dict
+    is forwarded unchanged.
+    """
+    option = model_config_option(provider, model)
+    dumped = option.model_dump(mode="json", by_alias=True, exclude_none=True, exclude_unset=False)
+    return {"configOptions": [dumped]}
 
 
 def tool_content(block: TextContentBlock) -> ContentToolCallContent:
@@ -576,7 +613,10 @@ class SuperQodeAcpAgent:
             cwd=working_dir,
             base_spec=base_spec,
         )
-        return NewSessionResponse(session_id=session.session_id)
+        return NewSessionResponse(
+            session_id=session.session_id,
+            config_options=[model_config_option(provider, model)],
+        )
 
     async def close_session(self, session_id: str, **kwargs: Any) -> None:
         await self.cancel(session_id)
@@ -605,6 +645,18 @@ class SuperQodeAcpAgent:
         else:
             state.model = str(model_id)
         return None
+
+    async def set_config_option(
+        self, config_id: str, session_id: str, value: str | bool, **kwargs: Any
+    ) -> dict[str, Any]:
+        """Apply Harbor's model selection and return the full option list."""
+        state = self._sessions.get(session_id)
+        if state is None:
+            raise RequestError(-32002, "Unknown session", {"sessionId": session_id})
+        if config_id == "model" and isinstance(value, str) and value:
+            await self.set_session_model(model_id=value, session_id=session_id)
+            state = self._sessions[session_id]
+        return model_config_result(state.provider, state.model)
 
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
         state = self._sessions.get(session_id)

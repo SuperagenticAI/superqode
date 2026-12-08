@@ -966,6 +966,15 @@ class AgentLoop:
         except ImportError:
             self._discovery_settings = None
 
+        # Offline DeepSWE must not leave web tools deferred: tool_search would
+        # activate them, and the container has no network.
+        try:
+            from ..tools.tool_search import drop_offline_tools
+
+            drop_offline_tools(self.tools)
+        except ImportError:
+            pass
+
         # PERFORMANCE: Cache tool definitions, recomputed when the registry
         # version changes (deferred-tool activation).
         self._cached_tool_defs: List[ToolDefinition] = self._compute_tool_definitions()
@@ -2306,6 +2315,33 @@ class AgentLoop:
                 )
         return None
 
+    def _bounded_max_tokens(self, messages, tools) -> Optional[int]:
+        """Reply limit for this call.
+
+        An explicit ``context_window`` (Harbor env, run metadata, or the spec)
+        clamps the limit under the window. An unknown window leaves the
+        configured limit unchanged, including None.
+        """
+        requested = self.config.max_tokens
+        window = int(self.config.context_window or 0)
+        if window <= 0:
+            return requested
+        estimated = 0
+        try:
+            estimated = self.context_manager.count_tokens(messages, tools)
+        except Exception:
+            try:
+                estimated = self.context_manager.count_tokens(messages, None)
+            except Exception:
+                estimated = 0
+        from .reply_limit import clamp_max_output_tokens
+
+        return clamp_max_output_tokens(
+            requested,
+            context_window=window,
+            estimated_input_tokens=estimated,
+        )
+
     def _compaction_budgets(self) -> tuple[int, int, int]:
         """Return (trigger_threshold, keep_recent_tokens, window) for this model.
 
@@ -3503,13 +3539,14 @@ class AgentLoop:
             await self.hooks.fire(BEFORE_LLM_CALL, lifecycle_ctx, messages, tools_to_send)
             try:
                 self._record_request_payload(gateway_messages, tools_to_send)
+                reply_limit = self._bounded_max_tokens(gateway_messages, tools_to_send)
                 response = await self.gateway.chat_completion(
                     messages=gateway_messages,
                     model=self.config.model,
                     provider=self.config.provider,
                     tools=tools_to_send,
                     temperature=self.config.temperature,
-                    max_tokens=self.config.max_tokens,
+                    max_tokens=reply_limit,
                     reasoning_effort=self.config.reasoning_effort,
                     **self._profile_kwargs(),
                 )
@@ -4044,6 +4081,7 @@ class AgentLoop:
             import time as _time
 
             last_thinking_emit = _time.time()
+            reply_limit = self._bounded_max_tokens(gateway_messages, tools_to_send)
 
             try:
                 self._record_request_payload(gateway_messages, tools_to_send)
@@ -4053,7 +4091,7 @@ class AgentLoop:
                     provider=self.config.provider,
                     tools=tools_to_send,
                     temperature=self.config.temperature,
-                    max_tokens=self.config.max_tokens,
+                    max_tokens=reply_limit,
                     reasoning_effort=self.config.reasoning_effort,
                     **self._profile_kwargs(),
                 ):
@@ -4144,7 +4182,7 @@ class AgentLoop:
                         provider=self.config.provider,
                         tools=tools_to_send,
                         temperature=self.config.temperature,
-                        max_tokens=self.config.max_tokens,
+                        max_tokens=reply_limit,
                         reasoning_effort=self.config.reasoning_effort,
                         **self._profile_kwargs(),
                     )
@@ -4182,7 +4220,7 @@ class AgentLoop:
                         provider=self.config.provider,
                         tools=tools_to_send,
                         temperature=self.config.temperature,
-                        max_tokens=self.config.max_tokens,
+                        max_tokens=reply_limit,
                         reasoning_effort=self.config.reasoning_effort,
                         **self._profile_kwargs(),
                     )

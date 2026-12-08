@@ -8,6 +8,39 @@ import click
 from ._group import harness
 
 
+def _write_atif(path, events, **kwargs):
+    """Write one ATIF trajectory. Returns the path string, or None when unset."""
+    if path is None:
+        return None
+    from superqode.harness.atif_export import build_atif_trajectory, write_atif_trajectory
+
+    write_atif_trajectory(path, build_atif_trajectory(events, **kwargs))
+    return str(path)
+
+
+def _protocol_usage(events) -> dict:
+    for event in reversed(events):
+        if getattr(event, "type", "") != "model.completed":
+            continue
+        usage = event.data.get("usage") if isinstance(event.data, dict) else None
+        if isinstance(usage, dict):
+            return usage
+    return {}
+
+
+def _protocol_stopped_reason(events) -> str | None:
+    for event in reversed(events):
+        if getattr(event, "type", "") == "model.completed":
+            reason = event.data.get("stopped_reason") if isinstance(event.data, dict) else None
+            if reason:
+                return str(reason)
+        if getattr(event, "type", "") == "run.completed":
+            status = event.data.get("status") if isinstance(event.data, dict) else None
+            if status:
+                return str(status)
+    return None
+
+
 @harness.command("run")
 @click.argument("reference", required=False)
 @click.argument("task", required=False)
@@ -58,6 +91,13 @@ from ._group import harness
 )
 @click.option("--json", "json_output", is_flag=True, help="Emit JSON")
 @click.option(
+    "--atif",
+    "atif_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Write an ATIF-v1.8 trajectory JSON file for this run",
+)
+@click.option(
     "--file",
     "input_files",
     multiple=True,
@@ -91,6 +131,7 @@ def harness_run(
     stream,
     single_step,
     json_output,
+    atif_path,
 ):
     """Run a HarnessSpec or installed Python harness."""
     import asyncio
@@ -180,6 +221,29 @@ def harness_run(
                 sandbox_backend=sandbox_backend,
                 session_id=session_id,
             )
+            atif_written = None
+            if atif_path is not None and workflow_result.results:
+                for index, item in enumerate(workflow_result.results, start=1):
+                    dest = (
+                        atif_path
+                        if len(workflow_result.results) == 1
+                        else atif_path.with_name(f"{atif_path.stem}-{index}{atif_path.suffix}")
+                    )
+                    written = _write_atif(
+                        dest,
+                        item.events,
+                        prompt=prompt,
+                        final_message=item.content,
+                        session_id=item.session_id,
+                        trajectory_id=item.run_id,
+                        harness=spec.name,
+                        provider=provider,
+                        model=model_name,
+                        prompt_tokens=item.tokens_in,
+                        completion_tokens=item.tokens_out,
+                        cost_usd=item.cost_usd,
+                    )
+                    atif_written = atif_written or written
             if json_output:
                 click.echo(
                     json.dumps(
@@ -205,6 +269,7 @@ def harness_run(
                                 }
                                 for item in workflow_result.results
                             ],
+                            **({"atif": atif_written} if atif_written else {}),
                         },
                         indent=2,
                     )
@@ -238,6 +303,15 @@ def harness_run(
                     click.echo(json.dumps(item))
                 elif event.type in {"delta", "model_delta"}:
                     click.echo(event.data.get("text", ""), nl=False)
+            _write_atif(
+                atif_path,
+                events,
+                prompt=prompt,
+                session_id=session_id,
+                harness=spec.name,
+                provider=provider,
+                model=model_name,
+            )
             if json_output:
                 return None
             click.echo()
@@ -251,6 +325,20 @@ def harness_run(
             sandbox_backend=sandbox_backend,
         )
         pending_approvals = list(session_obj.pending_approvals())
+        atif_written = _write_atif(
+            atif_path,
+            result.events,
+            prompt=prompt,
+            final_message=result.content,
+            session_id=result.session_id,
+            trajectory_id=result.run_id,
+            harness=result.spec.name,
+            provider=provider,
+            model=model_name,
+            prompt_tokens=result.tokens_in,
+            completion_tokens=result.tokens_out,
+            cost_usd=result.cost_usd,
+        )
         if json_output:
             click.echo(
                 json.dumps(
@@ -272,6 +360,7 @@ def harness_run(
                         "cost_usd": result.cost_usd,
                         "cost_currency": result.response.cost_currency,
                         "pending_approvals": pending_approvals,
+                        **({"atif": atif_written} if atif_written else {}),
                         "context_events": [
                             event.to_dict()
                             for event in result.events
@@ -359,6 +448,27 @@ def harness_run(
             None,
         )
         content = str(assistant.data.get("content") or "") if assistant else ""
+        usage = _protocol_usage(events)
+        descriptor_meta = {}
+        started = next((event for event in events if event.type == "run.started"), None)
+        if started is not None:
+            descriptor = started.data.get("descriptor") if isinstance(started.data, dict) else None
+            if isinstance(descriptor, dict) and isinstance(descriptor.get("metadata"), dict):
+                descriptor_meta = descriptor["metadata"]
+        atif_written = _write_atif(
+            atif_path,
+            events,
+            prompt=prompt,
+            final_message=content,
+            session_id=session.session_id,
+            trajectory_id=terminal.run_id,
+            harness=str(descriptor_meta.get("spec") or adapter.descriptor.id),
+            provider=provider,
+            model=model_name,
+            prompt_tokens=usage.get("input_tokens"),
+            completion_tokens=usage.get("output_tokens"),
+            cost_usd=usage.get("cost_usd"),
+        )
         if stream:
             if not json_output:
                 click.echo()
@@ -371,6 +481,12 @@ def harness_run(
                         "session_id": session.session_id,
                         "run_id": terminal.run_id,
                         "harness": adapter.descriptor.id,
+                        "tokens_in": usage.get("input_tokens"),
+                        "tokens_out": usage.get("output_tokens"),
+                        "total_tokens": usage.get("total_tokens"),
+                        "cost_usd": usage.get("cost_usd"),
+                        "stopped_reason": _protocol_stopped_reason(events),
+                        **({"atif": atif_written} if atif_written else {}),
                         "events": [event.to_dict() for event in events],
                     },
                     indent=2,

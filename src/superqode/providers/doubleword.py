@@ -527,8 +527,8 @@ def price_usage(model_id: str, usage: object):
     tariff = tariff_for_request(model_id)
     if tariff is None or usage is None:
         return None
-    prompt = _usage_number(usage, "prompt_tokens")
-    completion = _usage_number(usage, "completion_tokens")
+    prompt = _usage_number(usage, "prompt_tokens") or _usage_number(usage, "input_tokens")
+    completion = _usage_number(usage, "completion_tokens") or _usage_number(usage, "output_tokens")
     reads = min(_cache_reads(usage), prompt)
     writes = min(_cache_writes(usage), max(0, prompt - reads))
     fresh = max(0, prompt - reads - writes)

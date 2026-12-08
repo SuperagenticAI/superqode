@@ -327,11 +327,37 @@ class ToolSearchTool(Tool):
         )
 
 
+OFFLINE_ENVS = ("SUPERQODE_OFFLINE", "HLB_OFFLINE")
+# DeepSWE containers have no network. Discarding these names keeps
+# tool_search from activating a call that can only fail at the socket.
+OFFLINE_TOOL_NAMES = ("web_search", "web_fetch", "fetch", "download")
+
+
+def _env_enabled(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def offline_requested() -> bool:
+    """True when a Harbor or local offline flag asks for no web tools."""
+    return any(_env_enabled(name) for name in OFFLINE_ENVS)
+
+
+def drop_offline_tools(registry: ToolRegistry) -> int:
+    """Discard web tools when offline mode is set. Returns the count removed."""
+    if not offline_requested() or not hasattr(registry, "discard"):
+        return 0
+    return registry.discard(*OFFLINE_TOOL_NAMES)
+
+
 __all__ = [
     "DEFAULT_DEFERRABLE",
     "DEFERRED_TOOLS_ENV",
+    "OFFLINE_ENVS",
+    "OFFLINE_TOOL_NAMES",
     "ToolSearchTool",
     "apply_deferred_tool_policy",
+    "drop_offline_tools",
+    "offline_requested",
     "score_tool",
     "search_deferred",
 ]

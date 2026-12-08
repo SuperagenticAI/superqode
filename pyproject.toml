@@ -1,6 +1,6 @@
 [project]
 name = "superqode"
-version = "2.37.15"
+version = "2.37.16"
 description = "The harness layer for coding agents"
 readme = "README.md"
 license = "Apache-2.0"
@@ -215,6 +215,12 @@ observability = [
     "mlflow>=3.14.0",
     "opentelemetry-exporter-otlp-proto-grpc>=1.39.1",
     "opentelemetry-sdk>=1.39.1",
+]
+# Harbor 0.23 requires litellm>=1.92. SuperQode pins litellm<1.92, so
+# `uv tool install "harbor==0.23.0"` is the Harbor install. This extra
+# is the trajectory checker that shares the SuperQode environment.
+bench = [
+    "atif>=1.8.0,<2",
 ]
 
 [project.urls]

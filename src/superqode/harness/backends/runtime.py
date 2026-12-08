@@ -428,13 +428,14 @@ def _create_runtime_for_request(
         max_tokens=_optional_positive_int(request.metadata.get("agent_max_tokens"))
         or _env_positive_int("SUPERQODE_MAX_OUTPUT_TOKENS", "HLB_MAX_OUTPUT_TOKENS"),
         context_window=_optional_positive_int(request.metadata.get("agent_context_window"))
-        or _env_positive_int("SUPERQODE_CONTEXT_WINDOW")
+        or _env_positive_int("SUPERQODE_CONTEXT_WINDOW", "HLB_CONTEXT_WINDOW")
         or request.spec.model_policy.context_window
         or 0,
         enable_summarization=request.metadata.get("enable_summarization") is True
         or _env_flag("SUPERQODE_ENABLE_SUMMARIZATION"),
         temperature=model_policy.temperature,
-        reasoning_effort=model_policy.reasoning,
+        reasoning_effort=model_policy.reasoning
+        or _env_text("SUPERQODE_REASONING_EFFORT", "HLB_REASONING_EFFORT"),
         enable_session_storage=True,
         session_storage_dir=str(session_storage.resolve()),
         session_id=request.session_id,
@@ -676,3 +677,14 @@ def _env_flag(name: str) -> bool:
     import os
 
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_text(*names: str) -> str | None:
+    """First non-empty environment value, for Harbor effort and similar knobs."""
+    import os
+
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return None

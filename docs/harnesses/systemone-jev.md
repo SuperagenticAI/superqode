@@ -72,6 +72,8 @@ SystemOne pairs cleanly with **local Apple Silicon coding models** (Ollama, LM S
 
 ---
 
+The Harbor and Harness Lens submission profile, with source-linked dimensions, is in [SystemOne submission profile](systemone-submission.md).
+
 ## Reproducible Evaluation & Benchmark Commands
 
 ```bash

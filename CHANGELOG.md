@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.16] - 2026-12-08
+
+### Added
+
+- **Harbor and Harness Leaderboard preview for Workbench.** `sq harness run --atif PATH` writes an ATIF-v1.8 trajectory. `SUPERQODE_OFFLINE` or `HLB_OFFLINE` removes `web_search`, `web_fetch`, `fetch`, and `download` from the tool registry so `tool_search` cannot turn them back on. The optional `bench` extra installs `atif` for that check. Harbor itself stays a separate `uv tool install "harbor==0.23.0"` because it requires a newer LiteLLM than SuperQode.
+- **ACP model selection for Harbor.** `session/new` advertises a model config option, and `session/set_config_option` applies it. Harbor 0.23 asks for that option before it sends the task.
+- **Meter-shaped limits.** `HLB_CONTEXT_WINDOW`, `HLB_MAX_OUTPUT_TOKENS`, and `HLB_REASONING_EFFORT` are read alongside the `SUPERQODE_*` names. A known context window clamps the reply. Usage objects that say `input_tokens` and `output_tokens` count toward tokens and cost.
+
 ## [2.37.15] - 2026-12-07
 
 ### Added

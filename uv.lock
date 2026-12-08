@@ -668,6 +668,18 @@ wheels = [
 ]
 
 [[package]]
+name = "atif"
+version = "1.8.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/80/25/88f175844855543a26cf9d7812df1ea0ca7ccdb6ec965c8f13a8daa248cc/atif-1.8.0.tar.gz", hash = "sha256:f5b07100f9bf93d035f0b6103e6dbd7f0a90d9308eaaf610044ddd8cd3e50858", size = 10031, upload-time = "2026-10-11T19:50:55.872Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/88/37/0326a9f875b0acbd4d065a93e26ec7cbb5c148375221051f83b5847e812e/atif-1.8.0-py3-none-any.whl", hash = "sha256:b002ade91e50a5925e6f540adc0f5f5cdc6afdd806efc6282b69f03d461958cc", size = 12832, upload-time = "2026-10-11T19:50:54.702Z" },
+]
+
+[[package]]
 name = "attrs"
 version = "26.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -6923,7 +6935,7 @@ wheels = [
 
 [[package]]
 name = "superqode"
-version = "2.37.15"
+version = "2.37.16"
 source = { editable = "." }
 dependencies = [
     { name = "agent-client-protocol", extra = ["http"] },
@@ -6968,6 +6980,9 @@ adk = [
 antigravity-sdk = [
     { name = "google-antigravity" },
     { name = "protobuf", version = "7.36.2", source = { registry = "https://pypi.org/simple" } },
+]
+bench = [
+    { name = "atif" },
 ]
 channels = [
     { name = "websocket-client" },
@@ -7123,6 +7138,7 @@ requires-dist = [
     { name = "anyio", specifier = ">=4.0.0" },
     { name = "arize-phoenix", marker = "extra == 'observability'", specifier = ">=17.7.0" },
     { name = "arize-phoenix-otel", marker = "extra == 'observability'", specifier = ">=0.16.1" },
+    { name = "atif", marker = "extra == 'bench'", specifier = ">=1.8.0,<2" },
     { name = "authlib", specifier = ">=1.9.1" },
     { name = "bandit", marker = "extra == 'linters'", specifier = ">=1.8.0" },
     { name = "bandit", marker = "extra == 'testing'", specifier = ">=1.8.0" },
@@ -7228,7 +7244,7 @@ requires-dist = [
     { name = "websocket-client", marker = "extra == 'channels'", specifier = ">=1.6.0" },
     { name = "websockets", specifier = ">=15,<16" },
 ]
-provides-extras = ["hf", "mlx", "mlx-vlm", "monty", "semantic", "semantic-local", "channels", "sandbox-e2b", "sandbox-modal", "sandbox-daytona", "sandbox-cloud", "web", "extras", "a2a", "uhp", "adk", "openai-agents", "codex-sdk", "copilot-sdk", "claude-agent-sdk", "antigravity-sdk", "vendor-sdks", "deepagents", "pydanticai", "pydanticai-logfire", "rlm-code", "tau", "deepseek-harness", "mem0", "supermemory", "memory-providers", "dev", "testing", "linters", "ui-testing", "performance", "docs", "optimization", "observability"]
+provides-extras = ["hf", "mlx", "mlx-vlm", "monty", "semantic", "semantic-local", "channels", "sandbox-e2b", "sandbox-modal", "sandbox-daytona", "sandbox-cloud", "web", "extras", "a2a", "uhp", "adk", "openai-agents", "codex-sdk", "copilot-sdk", "claude-agent-sdk", "antigravity-sdk", "vendor-sdks", "deepagents", "pydanticai", "pydanticai-logfire", "rlm-code", "tau", "deepseek-harness", "mem0", "supermemory", "memory-providers", "dev", "testing", "linters", "ui-testing", "performance", "docs", "optimization", "observability", "bench"]
 
 [[package]]
 name = "sympy"

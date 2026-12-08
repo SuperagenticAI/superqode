@@ -27,6 +27,7 @@ from superqode.acp.server import (
     _tool_locations,
     _tool_title,
     discover_session_spec,
+    model_config_option,
     resolve_provider_model,
 )
 from superqode.harness.events import HarnessEvent
@@ -209,6 +210,40 @@ async def test_set_session_model_unknown_session_raises():
         await agent.set_session_model(model_id="x/y", session_id="nope")
 
 
+def test_model_config_option_keeps_type_for_harbor():
+    option = model_config_option("openai", "deepseek-ai/DeepSeek-V4.1-Flash")
+    dumped = option.model_dump(mode="json", by_alias=True, exclude_none=True, exclude_unset=True)
+    assert dumped["type"] == "select"
+    assert dumped["category"] == "model"
+    assert dumped["currentValue"] == "openai/deepseek-ai/DeepSeek-V4.1-Flash"
+    assert {item["value"] for item in dumped["options"]} == {
+        "openai/deepseek-ai/DeepSeek-V4.1-Flash",
+        "deepseek-ai/DeepSeek-V4.1-Flash",
+    }
+
+
+async def test_set_config_option_updates_provider_and_model():
+    session = FakeSession()
+    agent, _ = make_agent_with_session(session)
+    response = await agent.set_config_option(
+        config_id="model",
+        session_id="sess-1",
+        value="openai/deepseek-ai/DeepSeek-V4.1-Flash",
+    )
+    state = agent._sessions["sess-1"]
+    assert state.provider == "openai"
+    assert state.model == "deepseek-ai/DeepSeek-V4.1-Flash"
+    option = response["configOptions"][0]
+    assert option["type"] == "select"
+    assert option["currentValue"] == "openai/deepseek-ai/DeepSeek-V4.1-Flash"
+
+
+async def test_set_config_option_unknown_session_raises():
+    agent = SuperQodeAcpAgent()
+    with pytest.raises(Exception):
+        await agent.set_config_option(config_id="model", session_id="nope", value="openai/gpt")
+
+
 def test_load_spec_template_name_from_env(monkeypatch, tmp_path):
     monkeypatch.setenv("SUPERQODE_ACP_SPEC", "template:workbench")
     agent = SuperQodeAcpAgent()
@@ -277,6 +312,11 @@ async def test_new_session_passes_mcp_servers_into_harness_spec(tmp_path):
     state = agent._sessions[resp.session_id]
     assert "editor-tool" in state.spec.runtime.config["acp_mcp_servers"]
     assert "acp_mcp_servers" not in state.base_spec.runtime.config
+    dumped = resp.model_dump(mode="json", by_alias=True, exclude_none=True, exclude_unset=True)
+    model_option = next(item for item in dumped["configOptions"] if item["id"] == "model")
+    assert model_option["type"] == "select"
+    assert model_option["category"] == "model"
+    assert model_option["currentValue"] == "synthetic/passthrough"
 
 
 async def test_prompt_streams_events_as_session_updates():
