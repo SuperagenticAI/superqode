@@ -256,5 +256,15 @@ def run_quorum_verify(
         quorum_advisory=None if skip_review else result.advisory_summary,
     )
     result.verification = verification
+    from .report import write_visual_reports
+
+    html_path, md_path = write_visual_reports(
+        root_path,
+        result.run_dir / "supergauge",
+        verification=verification,
+        quorum_result=None if skip_review else result,
+    )
+    verification.html_report_path = html_path
+    verification.pr_summary_path = md_path
     _persist_run(result, diff)
     return result

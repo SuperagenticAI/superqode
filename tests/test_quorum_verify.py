@@ -248,6 +248,19 @@ def test_live_verification_suite_all_layers_and_supergauge_record(tmp_path: Path
         assert (
             q_res.verification.record_path is not None and q_res.verification.record_path.exists()
         )
+        assert (
+            q_res.verification.html_report_path is not None
+            and q_res.verification.html_report_path.exists()
+        )
+        assert (
+            q_res.verification.pr_summary_path is not None
+            and q_res.verification.pr_summary_path.exists()
+        )
+        html_text = q_res.verification.html_report_path.read_text(encoding="utf-8")
+        assert "Cross-Model Quorum Ballots" in html_text
+        assert "data:image/png;base64," in html_text
+        md_text = q_res.verification.pr_summary_path.read_text(encoding="utf-8")
+        assert "SuperGauge Verification Gate" in md_text
     finally:
         server.shutdown()
 

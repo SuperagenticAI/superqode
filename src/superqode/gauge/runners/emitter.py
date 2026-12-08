@@ -33,6 +33,8 @@ class VerificationRun:
     layers: list[LayerResult] = field(default_factory=list)
     record: dict[str, Any] = field(default_factory=dict)
     record_path: Path | None = None
+    html_report_path: Path | None = None
+    pr_summary_path: Path | None = None
 
 
 def _git_head(root: Path) -> str:
@@ -114,12 +116,18 @@ def run_verification_suite(
         yaml.safe_dump(record_dict, sort_keys=False, default_flow_style=False, width=100),
         encoding="utf-8",
     )
-    return VerificationRun(
+    run = VerificationRun(
         passed=all_passed,
         layers=layers,
         record=record_dict,
         record_path=record_path,
     )
+    from superqode.quorum.report import write_visual_reports
+
+    html_path, md_path = write_visual_reports(root_path, out_dir, verification=run)
+    run.html_report_path = html_path
+    run.pr_summary_path = md_path
+    return run
 
 
 def emit_verification_record(

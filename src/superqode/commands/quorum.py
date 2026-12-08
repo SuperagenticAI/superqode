@@ -15,6 +15,9 @@ from superqode.gauge.runners import (
     seal_tests,
     verify_test_seal,
 )
+import webbrowser
+
+from superqode.quorum.report import render_rich_summary, write_visual_reports
 from superqode.quorum import (
     QuorumSpec,
     approve_proposal,
@@ -82,7 +85,7 @@ def quorum_init(force: bool) -> None:
 
 @quorum.command("review")
 @click.option(
-    "--agents", default="", help="Comma-separated native CLIs (e.g. claude,codex,gemini)."
+    "--agents", default="", help="Comma-separated native CLIs (e.g. antigravity,opencode,codex)."
 )
 @click.option(
     "--policy",
@@ -94,8 +97,15 @@ def quorum_init(force: bool) -> None:
     "--base", "base_ref", default="HEAD", show_default=True, help="Git ref to diff against."
 )
 @click.option("--config", "config_path", type=click.Path(path_type=Path), default=None)
+@click.option(
+    "--open", "open_report", is_flag=True, help="Open the visual HTML report in your browser."
+)
 def quorum_review_cmd(
-    agents: str, policy: str | None, base_ref: str, config_path: Path | None
+    agents: str,
+    policy: str | None,
+    base_ref: str,
+    config_path: Path | None,
+    open_report: bool,
 ) -> None:
     """Run a fast cross-model blind review over the current git diff."""
     root = Path.cwd()
@@ -110,31 +120,30 @@ def quorum_review_cmd(
     if not result.model_diverse:
         click.echo("Warning: Selected members belong to a single model family.", err=True)
 
-    click.echo(f"Quorum Run: {result.run_id} ({result.rounds_executed} round(s))")
-    if result.ballots_by_round:
-        for ballot in result.ballots_by_round[-1]:
-            click.echo(
-                f"  - {ballot.member_id:10s} | {ballot.verdict:15s} | "
-                f"{len(ballot.blocking_issues)} issue(s) | {ballot.summary[:80]}"
-            )
-    if result.decision:
-        click.echo(f"\nDecision: {result.decision.verdict} — {result.decision.reason}")
-        if not result.decision.consensus_reached:
-            raise SystemExit(1)
+    html_path, md_path = write_visual_reports(root, result.run_dir, quorum_result=result)
+    render_rich_summary(quorum_result=result, html_path=html_path, md_path=md_path)
+    if open_report:
+        webbrowser.open(html_path.as_uri())
+    if result.decision and not result.decision.consensus_reached:
+        raise SystemExit(1)
 
 
 @quorum.command("verify")
 @click.option(
-    "--agents", default="", help="Comma-separated native CLIs (e.g. claude,codex,gemini)."
+    "--agents", default="", help="Comma-separated native CLIs (e.g. antigravity,opencode,codex)."
 )
 @click.option("--verify-config", type=click.Path(path_type=Path), default=None)
 @click.option("--skip-review", is_flag=True, help="Run deterministic SuperGauge verification only.")
 @click.option("--base", "base_ref", default="HEAD", show_default=True)
+@click.option(
+    "--open", "open_report", is_flag=True, help="Open the visual HTML report in your browser."
+)
 def quorum_verify_cmd(
     agents: str,
     verify_config: Path | None,
     skip_review: bool,
     base_ref: str,
+    open_report: bool,
 ) -> None:
     """Run cross-model blind review + deterministic SuperGauge real-app verification."""
     root = Path.cwd()
@@ -157,17 +166,17 @@ def quorum_verify_cmd(
         base_ref=base_ref,
         skip_review=skip_review,
     )
-    click.echo(f"Quorum Verify Run: {result.run_id}")
-    if result.verification:
-        for layer in result.verification.layers:
-            status = "PASS" if layer.passed else "FAIL"
-            click.echo(f"  [{status}] {layer.measure_id}: {layer.summary}")
-        verdict = str(
-            (result.verification.record.get("decision") or {}).get("verdict") or "unknown"
-        ).upper()
-        click.echo(f"\nSuperGauge Verdict: {verdict}")
-        if result.verification.record_path:
-            click.echo(f"Agent Quality Record: {result.verification.record_path}")
+    v = result.verification
+    render_rich_summary(
+        verification=v,
+        quorum_result=None if skip_review else result,
+        html_path=v.html_report_path if v else None,
+        md_path=v.pr_summary_path if v else None,
+    )
+    if open_report and v and v.html_report_path:
+        webbrowser.open(v.html_report_path.as_uri())
+    if v:
+        verdict = str((v.record.get("decision") or {}).get("verdict") or "unknown").upper()
         if verdict != "SHIP":
             raise SystemExit(1)
 
@@ -329,7 +338,10 @@ def quorum_author_cmd(author_member: str, focus: str, base_ref: str) -> None:
     help="Path to SuperGauge verification YAML config.",
 )
 @click.option("--out", "out_dir", type=click.Path(path_type=Path), default=None)
-def verify_cmd(config_path: Path, out_dir: Path | None) -> None:
+@click.option(
+    "--open", "open_report", is_flag=True, help="Open the visual HTML report in your browser."
+)
+def verify_cmd(config_path: Path, out_dir: Path | None, open_report: bool) -> None:
     """Standalone SuperGauge real-app verification loop (API, Pact/Contract, Browser, Mobile, A11y)."""
     root = Path.cwd()
     cfg_file = config_path if config_path.is_absolute() else (root / config_path)
@@ -339,12 +351,12 @@ def verify_cmd(config_path: Path, out_dir: Path | None) -> None:
         )
     cfg = load_verify_config(cfg_file)
     run = run_verification_suite(root, cfg, artifact_dir=out_dir)
-    for layer in run.layers:
-        status = "PASS" if layer.passed else "FAIL"
-        click.echo(f"  [{status}] {layer.measure_id}: {layer.summary}")
-    verdict = str((run.record.get("decision") or {}).get("verdict") or "unknown").upper()
-    click.echo(f"\nSuperGauge Verdict: {verdict}")
-    if run.record_path:
-        click.echo(f"Agent Quality Record: {run.record_path}")
+    render_rich_summary(
+        verification=run,
+        html_path=run.html_report_path,
+        md_path=run.pr_summary_path,
+    )
+    if open_report and run.html_report_path:
+        webbrowser.open(run.html_report_path.as_uri())
     if not run.passed:
         raise SystemExit(1)
