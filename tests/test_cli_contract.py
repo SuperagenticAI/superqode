@@ -12,7 +12,7 @@ import click
 from superqode.main import cli_main
 
 
-EXPECTED_COMMAND_COUNT = 480
+EXPECTED_COMMAND_COUNT = 491
 # Rebaselined for `superqode update` (261 -> 262: exactly one command added),
 # and again for the `copilot-cli` / `grok-cli` subscription runtimes, which
 # widen the --runtime choice list without adding a Click command. The same work
@@ -225,11 +225,13 @@ EXPECTED_COMMAND_COUNT = 480
 # Rebaselined for `superqode trace` (SuperTrace local-first MCP observability:
 # 470 -> 480: 10 new help pages for trace + ui/wrap/proxy/mcp/search/mcp-server/import/export/clear).
 # Regenerated with Click 8.1.8 and Click 8.5.1.
+# Rebaselined for 11 subscription-only native CLI adapters (480 -> 491).
+# Regenerated with Click 8.5.1.
 EXPECTED_HELP_TREE_SHA256 = "ee52afe7b31223efcb6f22d2ea1b97ea14f3447eede8937eadd770120697e2bd"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "10154314989851c947532a7299604f7eaacab9860cb39c7d6af04a02bcec5726"
+    "9254ef549b1531d8df9c1a885cd778e10f432e38acd733fd93f842677ce59d69"
 )
 
 
