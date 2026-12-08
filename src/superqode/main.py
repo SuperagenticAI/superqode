@@ -2052,6 +2052,26 @@ cli_main.register_lazy(
 
 
 cli_main.register_lazy(
+    "quorum",
+    "superqode.commands.quorum",
+    "quorum",
+    "Zero-harness cross-model review and SuperGauge verification using installed native CLIs.",
+    short_help=None,
+    hidden=False,
+)
+
+
+cli_main.register_lazy(
+    "verify",
+    "superqode.commands.quorum",
+    "verify_cmd",
+    "Run standalone SuperGauge real-app verification (API, Contract/Pact, Browser, Mobile, A11y).",
+    short_help=None,
+    hidden=False,
+)
+
+
+cli_main.register_lazy(
     "hub",
     "superqode.commands.hub",
     "hub",

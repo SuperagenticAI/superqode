@@ -266,6 +266,7 @@ nav:
     - 🧠 Skill Optimization: advanced/skill-optimization.md
     - 🚦 Harness Promotion: advanced/harness-promotion.md
     - 🧭 Agent Quality Records: advanced/agent-quality-record.md
+    - ⚖️ Quorum & Real-App Verification: advanced/quorum-verification.md
 
   - 🛠️ Operate:
     - 🧭 Terminal User Interface: advanced/tui.md
@@ -336,6 +337,7 @@ nav:
       - ⏱️ Sessions: cli-reference/sessions-commands.md
       - 📦 WorkOrders: cli-reference/work-commands.md
       - 🧭 Gauge: cli-reference/gauge-commands.md
+      - ⚖️ Quorum & Verify: cli-reference/quorum-commands.md
       - 🔐 Policy: cli-reference/policy-commands.md
       - 🏭 Factory: cli-reference/factory-commands.md
       - Pydantic Coder: cli-reference/pydantic-coder-commands.md

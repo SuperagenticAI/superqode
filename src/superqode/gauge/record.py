@@ -15,7 +15,7 @@ SUPERGAUGE_VERSION = "0.1"
 
 # Measures graded by a model. The specification forbids these from backing a
 # gate, and `gates_from_policy` refuses to emit one.
-MODEL_GRADED = frozenset({"answer.grounded", "robustness.multi_turn"})
+MODEL_GRADED = frozenset({"answer.grounded", "robustness.multi_turn", "assurance.quorum_review"})
 
 
 def _now() -> str:
