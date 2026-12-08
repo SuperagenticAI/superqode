@@ -1,0 +1,24 @@
+# Verbatim prompt pulls for Harness Lens. Run from a lens checkout after sha is set:
+#   npm run extract -- --only superqode-systemone
+artifacts:
+  - id: system_prompt
+    title: Full coding system prompt
+    kind: system_prompt
+    assembled: true
+    note: "SystemOne uses SystemPromptLevel.FULL. The loop also appends model identity and AGENTS.md after this text."
+    fragments:
+      - path: src/superqode/agent/system_prompts.py
+        start: "SystemPromptLevel.FULL:"
+        end: "SystemPromptLevel.EXPERT:"
+        trim_markers: true
+        label: "FULL prompt body"
+  - id: compaction_prompt
+    title: Structured compaction prompt
+    kind: compaction_prompt
+    assembled: false
+    fragments:
+      - path: src/superqode/agent/compaction.py
+        start: "COMPACTION_PROMPT = "
+        end: "def serialize_for_compaction"
+        trim_markers: false
+        label: "COMPACTION_PROMPT"
