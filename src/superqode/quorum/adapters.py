@@ -18,6 +18,7 @@ NATIVE_CLI_COMMANDS: dict[str, list[str]] = {
     "claude": ["claude", "-p", "{prompt}", "--output-format", "text"],
     "codex": ["codex", "exec", "{prompt}"],
     "gemini": ["gemini", "-p", "{prompt}"],
+    "grok": ["grok", "-p", "{prompt}", "--output-format", "plain"],
     "opencode": ["opencode", "run", "{prompt}"],
 }
 
@@ -26,6 +27,7 @@ MODEL_FAMILY: dict[str, str] = {
     "claude": "anthropic",
     "codex": "openai",
     "gemini": "google",
+    "grok": "xai",
     "opencode": "opencode",
 }
 
