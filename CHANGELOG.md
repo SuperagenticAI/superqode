@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.37.17] - 2026-12-08
+## [2.37.18] - 2026-12-08
 
 ### Added
 
@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ACP model selection for Harbor.** `session/new` advertises a model config option, and `session/set_config_option` applies it. Harbor 0.23 asks for that option before it sends the task.
 - **Meter-shaped limits.** `HLB_CONTEXT_WINDOW`, `HLB_MAX_OUTPUT_TOKENS`, and `HLB_REASONING_EFFORT` are read alongside the `SUPERQODE_*` names. A known context window clamps the reply. Usage objects that say `input_tokens` and `output_tokens` count toward tokens and cost.
 - **CLI help baseline.** The release contract now expects 491 help pages, including the 11 subscription-only native CLI adapters.
+
+### Fixed
+
+- **Release docs cover Quorum, Verify, and Harbor settings.** `sq quorum` and `sq verify` have CLI reference pages, and the TUI routes `:quorum` and `:verify` to those commands. The installation page lists the `bench` extra. The environment reference lists `SUPERQODE_CONTEXT_WINDOW`, `SUPERQODE_MAX_OUTPUT_TOKENS`, `SUPERQODE_ENABLE_SUMMARIZATION`, and `SUPERQODE_OFFLINE`.
+
+## [2.37.17] - 2026-12-08
+
+Tag v2.37.17 was not uploaded. The Codex release contract failed before PyPI upload. Those notes ship in 2.37.18.
 
 ## [2.37.16] - 2026-12-08
 

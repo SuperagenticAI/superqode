@@ -368,6 +368,7 @@ uv tool install --python 3.13 "superqode[<extra>]"
 | `memory-providers` | Mem0 and Supermemory together |
 | `optimization` | GEPA optimization engine |
 | `observability` | OpenTelemetry, MLflow, LangSmith, Logfire, and Arize Phoenix exporters |
+| `bench` | ATIF trajectory check for `sq harness run --atif`. Harbor itself stays a separate install, `uv tool install "harbor==0.23.0"`, because Harbor needs a newer LiteLLM than SuperQode |
 
 The default install remains intentionally small. Install only the integrations
 used by the current repository or runtime.

@@ -51,6 +51,7 @@ superqode [OPTIONS] COMMAND [ARGS]...
 | `profiles` | [Profiles and Tools Commands](profiles-commands.md) |
 | `providers` | [Provider Commands](provider-commands.md) |
 | `pydantic-coder` | [Pydantic Coder Commands](pydantic-coder-commands.md) |
+| `quorum` | [Quorum Commands](quorum-commands.md) |
 | `runtime` | [Runtime Commands](runtime-commands.md) |
 | `sandbox` | [Sandbox Commands](sandbox-commands.md) |
 | `serve` | [Serve Commands](serve-commands.md) |
@@ -63,6 +64,7 @@ superqode [OPTIONS] COMMAND [ARGS]...
 | `trace` | [Trace Commands](trace-commands.md) |
 | `trust` | [Trust Commands](trust-commands.md) |
 | `update` | [Update Command](update-command.md) |
+| `verify` | [Verify Command](verify-commands.md) |
 | `websearch` | [Web Search Commands](websearch-commands.md) |
 | `work` | [WorkOrder Commands](work-commands.md) |
 
@@ -695,6 +697,8 @@ For detailed documentation of each command group:
 - [Factory Commands](factory-commands.md) - Model, harness, and route lineage
 - [WorkOrder Commands](work-commands.md) - Durable task scheduling, evidence, and decisions
 - [Gauge Commands](gauge-commands.md) - Emit and check Agent Quality Records
+- [Quorum Commands](quorum-commands.md) - Cross-model review with installed native CLIs
+- [Verify Command](verify-commands.md) - Standalone SuperGauge real-app verification
 - [Share Commands](share-commands.md) - Portable session artifact management
 - [Trust Commands](trust-commands.md) - Project trust management
 - [Update Command](update-command.md) - Upgrade SuperQode to the latest release

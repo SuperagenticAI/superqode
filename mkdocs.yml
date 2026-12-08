@@ -348,7 +348,8 @@ nav:
       - ⏱️ Sessions: cli-reference/sessions-commands.md
       - 📦 WorkOrders: cli-reference/work-commands.md
       - 🧭 Gauge: cli-reference/gauge-commands.md
-      - ⚖️ Quorum & Verify: cli-reference/quorum-commands.md
+      - ⚖️ Quorum: cli-reference/quorum-commands.md
+      - ✅ Verify: cli-reference/verify-commands.md
       - 🔐 Policy: cli-reference/policy-commands.md
       - 🏭 Factory: cli-reference/factory-commands.md
       - Pydantic Coder: cli-reference/pydantic-coder-commands.md

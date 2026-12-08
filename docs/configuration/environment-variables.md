@@ -17,6 +17,9 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | Variable | Values | Default | Effect |
 |---|---|---|---|
 | `SUPERQODE_AUTO_COMPACT` | `0`/`1` | on | Adaptive context compaction (prune stale tool output first, summarize only if still needed). |
+| `SUPERQODE_ENABLE_SUMMARIZATION` | `1`, `true`, `yes`, or `on` | unset | Legacy flag copied onto a harness run. Auto-compaction stays controlled by `SUPERQODE_AUTO_COMPACT`. |
+| `SUPERQODE_CONTEXT_WINDOW` | positive integer | unset | Context window for a harness run when the run metadata does not set one. `HLB_CONTEXT_WINDOW` is read when this is empty. |
+| `SUPERQODE_MAX_OUTPUT_TOKENS` | positive integer | unset | Output-token cap for a harness run when the run metadata does not set one. `HLB_MAX_OUTPUT_TOKENS` is read when this is empty. |
 | `SUPERQODE_DOOM_LOOP_THRESHOLD` | int | `3` | Consecutive identical tool calls before the guard intercepts; `0` disables. |
 | `SUPERQODE_RATE_LIMIT_RETRIES` | int | `3` | Retries with backoff on 429/503/529/overloaded (honors `Retry-After`). |
 | `SUPERQODE_REMINDERS` | `0`/`1` | on | `<system-reminder>` notes: externally-changed files, stale todos. |
@@ -37,6 +40,7 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_ZAI_SEARCH_RECENCY` | `noLimit`, `oneDay`, `oneWeek`, `oneMonth`, `oneYear` | `noLimit` | Default recency filter for Z.AI General API Web Search when a tool call does not pass `after_date`. |
 | `SUPERQODE_ZAI_SEARCH_CONTENT_SIZE` | `high`, `medium` | `high` | Default excerpt depth for Z.AI General API Web Search (`high` for detailed excerpts, `medium` for compact excerpts). |
 | `SUPERQODE_ALLOW_EXTERNAL_SEARCH` | `0`/`1` | off | Permission-gate for absolute search paths outside the workspace. |
+| `SUPERQODE_OFFLINE` | `1`, `true`, `yes`, or `on` | unset | Remove `web_search`, `web_fetch`, `fetch`, and `download` from the tool registry for this process. `HLB_OFFLINE` is the same switch. `tool_search` cannot turn a removed tool back on. |
 | `SUPERQODE_RLM_TOOLS` | `0`/`1`/`true`/`on` | off | Add governed host functions to the standalone Monty `python_repl` tool; does not modify the resident RLM research kernel. |
 | `SUPERQODE_MCP_SEARCH` | `0`/`1` | off | Inject MCP search/execute tools into the registry. |
 | `SUPERQODE_TOOL_DISCOVERY` | `0`/`1`/`legacy`/`shadow`/`unified` | per harness | Enable portable progressive discovery or select its rollout mode. |
