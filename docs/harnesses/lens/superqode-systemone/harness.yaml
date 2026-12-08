@@ -13,11 +13,11 @@ language: Python
 source_kind: open
 surfaces: [cli-tui, sdk]
 ref: main
-sha: PENDING
+sha: c08414412ed508baf34f6ce9fb46a1deb719e88e
 snapshot_date: 2026-12-08
 enabled: false
 notes:
-  - "Draft. enabled stays false until sha is a commit whose lines match these refs."
+  - "sha is SuperQode 2.37.16. enabled stays false until npm run verify passes on harness-lens."
   - "Leaderboard listing is separate and is launched by the Space owner, not by this folder."
 
 dimensions:
