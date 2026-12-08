@@ -425,11 +425,14 @@ def _create_runtime_for_request(
         plan_mode=profile.name == "plan",
         tools_enabled=request.spec.flavor != HarnessFlavor.NO_TOOL,
         max_iterations=_max_iterations_for_request(request, model_policy),
-        max_tokens=_optional_positive_int(request.metadata.get("agent_max_tokens")),
+        max_tokens=_optional_positive_int(request.metadata.get("agent_max_tokens"))
+        or _env_positive_int("SUPERQODE_MAX_OUTPUT_TOKENS", "HLB_MAX_OUTPUT_TOKENS"),
         context_window=_optional_positive_int(request.metadata.get("agent_context_window"))
+        or _env_positive_int("SUPERQODE_CONTEXT_WINDOW")
         or request.spec.model_policy.context_window
         or 0,
-        enable_summarization=request.metadata.get("enable_summarization") is True,
+        enable_summarization=request.metadata.get("enable_summarization") is True
+        or _env_flag("SUPERQODE_ENABLE_SUMMARIZATION"),
         temperature=model_policy.temperature,
         reasoning_effort=model_policy.reasoning,
         enable_session_storage=True,
@@ -656,3 +659,20 @@ def _optional_positive_int(value: Any) -> int | None:
     except (TypeError, ValueError):
         return None
     return parsed if parsed > 0 else None
+
+
+def _env_positive_int(*names: str) -> int | None:
+    """First positive integer found in the given environment variables (Harbor/HLB overrides)."""
+    import os
+
+    for name in names:
+        parsed = _optional_positive_int(os.environ.get(name))
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _env_flag(name: str) -> bool:
+    import os
+
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
