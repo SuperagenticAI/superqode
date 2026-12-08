@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from superqode.gauge.runners import verify_test_seal
-from .adapters import detect_native_clis
+from .adapters import detect_exposed_api_keys, detect_native_clis
 
 
 @dataclass
@@ -105,6 +105,20 @@ def run_doctor(root: str | Path) -> list[DoctorCheck]:
             seal.sealed and seal.passed,
             seal.summary,
             "sq quorum seal",
+        )
+    )
+
+    exposed_keys = detect_exposed_api_keys()
+    checks.append(
+        DoctorCheck(
+            "Subscription-Only Guardrail (No API Key Burn)",
+            len(exposed_keys) == 0,
+            (
+                "No paid API key env vars in shell; CLIs will use native subscriptions."
+                if not exposed_keys
+                else f"Detected {', '.join(exposed_keys)} in shell (Quorum automatically strips them from child CLIs to prevent API billing)."
+            ),
+            "Unset unused API keys in your shell to avoid accidental pay-per-token billing",
         )
     )
     return checks

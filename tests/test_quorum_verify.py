@@ -394,3 +394,48 @@ def test_human_seal_blocks_agent_cheating_and_author_proposal_approval(tmp_path:
     checks = {c.name: c for c in run_doctor(tmp_path)}
     assert checks["Playwright MCP (.mcp.json)"].ok is True
     assert checks["Human Test & Contract Seal"].ok is True
+
+
+def test_subscription_only_guardrail_and_global_cli_registry():
+    from superqode.quorum.adapters import (
+        NATIVE_CLI_COMMANDS,
+        detect_exposed_api_keys,
+        subscription_only_env,
+    )
+
+    expected_members = {
+        "antigravity",
+        "gemini",
+        "grok",
+        "codex",
+        "claude",
+        "copilot",
+        "kiro",
+        "muse",
+        "junie",
+        "opencode",
+        "amp",
+        "droid",
+        "qoder",
+        "qwen",
+        "kimi",
+        "mcode",
+        "zcode",
+    }
+    assert expected_members == set(NATIVE_CLI_COMMANDS.keys())
+    assert "vibe" not in NATIVE_CLI_COMMANDS
+    assert "auggie" not in NATIVE_CLI_COMMANDS
+
+    fake_env = {
+        "PATH": "/usr/bin",
+        "OPENAI_API_KEY": "sk-test-123",
+        "ANTHROPIC_API_KEY": "sk-ant-456",
+        "HOME": "/tmp",
+    }
+    exposed = detect_exposed_api_keys(fake_env)
+    assert exposed == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+
+    clean_env = subscription_only_env(fake_env)
+    assert "OPENAI_API_KEY" not in clean_env
+    assert "ANTHROPIC_API_KEY" not in clean_env
+    assert clean_env["PATH"] == "/usr/bin"

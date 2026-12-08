@@ -17,7 +17,9 @@ Exits non-zero if any enabled deterministic gate or the human test seal fails, a
 
 ## `sq quorum detect`
 
-Lists unmodified official coding-agent CLIs detected on `PATH` (`antigravity`, `claude`, `codex`, `gemini`, `opencode`).
+Lists unmodified official subscription-backed coding-agent CLIs detected on `PATH` (`antigravity`, `gemini`, `grok`, `codex`, `claude`, `copilot`, `kiro`, `muse`, `junie`, `opencode`, `amp`, `droid`, `qoder`, `qwen`, `kimi`, `mcode`, `zcode`).
+
+Quorum automatically strips paid pay-per-token API key environment variables from child CLI subprocesses so every CLI runs strictly on its native subscription authentication.
 
 ```bash
 sq quorum detect
