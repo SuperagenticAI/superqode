@@ -1,6 +1,6 @@
 # Apple Silicon & Local Harnesses (`apple-local` & `silicon`)
 
-SuperQode ships two purpose-built local coding harnesses—**Apple On-Device (`apple-local`)** and **Silicon Harness (`silicon`)**—engineered for Apple Silicon unified memory, on-device Apple Foundation Models, native Swift MLX, and small quantized local models (`src/superqode/harness/templates.py`, `src/superqode/harness/silicon.py`, `src/superqode/local/`).
+SuperQode ships two purpose-built local coding harnesses - **Apple On-Device (`apple-local`)** and **Silicon Harness (`silicon`)** - engineered for Apple Silicon unified memory, on-device Apple Foundation Models, native Swift MLX, and small quantized local models (`src/superqode/harness/templates.py`, `src/superqode/harness/silicon.py`, `src/superqode/local/`).
 
 ---
 
@@ -49,7 +49,7 @@ flowchart TD
 
 ### Permission, Sandbox & Host Verification Model
 - **Zero Shell / Zero Network by Default:** Both `apple-local` and `silicon` set `allow_read: true`, `allow_write: true`, **`allow_shell: false`**, **`allow_network: false`**, `approval_profile: balanced`.
-- **Isolated Helper Environment:** `SuperQodeAppleModel` inherits only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, and `__CF_USER_TEXT_ENCODING`—zero API keys.
+- **Isolated Helper Environment:** `SuperQodeAppleModel` inherits only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, and `__CF_USER_TEXT_ENCODING` - zero API keys.
 - **Host Verification Checks (`silicon.run_checks()`):** Runs `checks.custom_steps` strictly outside the model's tool loop, either in the local OS sandbox (`MODE_WORKSPACE_WRITE`, `allow_network=False`, stripped env, `SIGKILL` process-group timeout) or inside **Apple Container** (`src/superqode/sandbox/apple_container.py`: macOS 26+ `container` CLI, OCI image pinned by `@sha256:<64 hex>`, `O_NOFOLLOW` file staging, `--rm --network none --no-dns --read-only --tmpfs /tmp --cpus 1 --memory 512M`).
 - **Loopback Enforcement (`src/superqode/local/runtimes.py`):** Restricts external local servers to `127.0.0.1` / `localhost` / `[::1]` with no redirects or embedded credentials.
 
@@ -57,7 +57,7 @@ flowchart TD
 
 ## Apple Silicon Hardware Matrix & Local Engines
 
-`src/superqode/local/hardware.py` detects chip generation (`M1`–`M5+`), unified memory tiers (`apple_16`, `apple_32`, `apple_48`, `apple_64`, `apple_128`), macOS version, and `neural_accelerators` (**M5+ on macOS 26.2+**).
+`src/superqode/local/hardware.py` detects chip generation (`M1`-`M5+`), unified memory tiers (`apple_16`, `apple_32`, `apple_48`, `apple_64`, `apple_128`), macOS version, and `neural_accelerators` (**M5+ on macOS 26.2+**).
 
 | Local Engine / Runtime | Default Endpoint | Key Capabilities |
 | :--- | :--- | :--- |

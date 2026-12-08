@@ -86,7 +86,7 @@ Native RLM routes model calls through `superqode.pipy.ai.models.resolve_model()`
 
 ## How RLM Differs from Other Native Harnesses
 
-- **vs. Core / Workbench:** Instead of 4–17 discrete file/search tools and stuffing raw files into chat history, RLM exposes **one persistent Python kernel** where files are lazy `RLMContext` data objects and work fans out via `rlm.run()` and `llm_query_batched()`.
+- **vs. Core / Workbench:** Instead of 4-17 discrete file/search tools and stuffing raw files into chat history, RLM exposes **one persistent Python kernel** where files are lazy `RLMContext` data objects and work fans out via `rlm.run()` and `llm_query_batched()`.
 - **vs. PiPy:** RLM builds on `PiPyCodingSession` for transcripts and provider streaming, adding the persistent kernel, recursive child supervisor, SQLite budget ledger, and Docker/Monty kernel isolation.
 - **vs. CodeGem / Apple-Local:** RLM is provider-agnostic and optimized for deep multi-file analysis, algorithmic refactors, and recursive decomposition rather than single-family signed history or 3-tool on-device budgets.
 

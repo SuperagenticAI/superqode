@@ -27,7 +27,7 @@ flowchart TD
 ### Context & Memory Management
 - **Exact-Resume Signed History (`codegem-jsonl-v1`):**
   - Sessions persist under `.superqode/codegem/sessions/` (overridable via `runtime.config.session_root`) and support **`exact-resume`**.
-  - `gemini_contents()` preserves `AssistantMessage.provider_content` verbatim—including part order, `functionCall` IDs, and Gemini **`thoughtSignature`** blocks—across disk resume.
+  - `gemini_contents()` preserves `AssistantMessage.provider_content` verbatim - including part order, `functionCall` IDs, and Gemini **`thoughtSignature`** blocks - across disk resume.
   - Switching models mid-session raises `ValueError("Start a new CodeGem session when changing the model")` so signed history is never corrupted.
 - **Family-Aware Compaction:**
   - Gemini 4: `reserve_tokens = 65,536`, `keep_recent_tokens = 32,768`.
@@ -66,9 +66,9 @@ flowchart TD
 
 ## How CodeGem Differs from Other Native Harnesses
 
-- **vs. PiPy:** CodeGem shares `PiPyCodingSession` but specializes exclusively for Gemini/Gemma—preserving verbatim Gemini `thoughtSignature` wire history, adding `search` (with EmbeddingGemma) and `python`, and handling Gemini continuation hops and Gemma 3/4 tool dialects.
+- **vs. PiPy:** CodeGem shares `PiPyCodingSession` but specializes exclusively for Gemini/Gemma - preserving verbatim Gemini `thoughtSignature` wire history, adding `search` (with EmbeddingGemma) and `python`, and handling Gemini continuation hops and Gemma 3/4 tool dialects.
 - **vs. Core / Workbench:** No MCP or approval prompts; optimized for maximum Gemini/Gemma wire fidelity and zero prompt bloat.
-- **vs. Apple-Local / Silicon:** CodeGem includes `python` and `bash` host tools and targets larger local Gemma 4 models (e.g., 12B–26B) or hosted Gemini 3/4, whereas `apple-local`/`silicon` prohibit shell/network for tiny on-device models.
+- **vs. Apple-Local / Silicon:** CodeGem includes `python` and `bash` host tools and targets larger local Gemma 4 models (e.g., 12B-26B) or hosted Gemini 3/4, whereas `apple-local`/`silicon` prohibit shell/network for tiny on-device models.
 
 ---
 

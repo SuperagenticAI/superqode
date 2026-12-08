@@ -80,7 +80,7 @@ sq harness bench --manifest harnessbench.yaml --output results/comparison --live
 sq harness bench-verify results/comparison
 ```
 
-### 2. SuperGauge Agent Quality Records (L1–L4)
+### 2. SuperGauge Agent Quality Records (L1-L4)
 Emit a machine-verifiable SuperGauge `0.1` `AgentQualityRecord` with sealed held-out splits, canary checks, and pass^k reliability (`src/superqode/gauge/levels.py`):
 
 ```bash

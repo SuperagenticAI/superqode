@@ -1,6 +1,6 @@
 # SystemOne & Jev Tool Routing
 
-**SystemOne** (`systemone`, alias `systemone-coding`) separates **code generation** from **bounded operational decisions**. Your coding model writes the code while an independent decision provider—**TypeSafe Jev**, **Google Gemini Decision**, or **OpenAI Decisions**—answers typed `ChoiceQuestion`, `ScoreQuestion`, and `NoulQuestion` packs for progressive tool discovery, tool gating, turn-stable tool routing, and query-aware context pruning (`src/superqode/systemone/`, `src/superqode/jev_tools/`, `src/superqode/harness/backends/systemone.py`).
+**SystemOne** (`systemone`, alias `systemone-coding`) separates **code generation** from **bounded operational decisions**. Your coding model writes the code while an independent decision provider - **TypeSafe Jev**, **Google Gemini Decision**, or **OpenAI Decisions** - answers typed `ChoiceQuestion`, `ScoreQuestion`, and `NoulQuestion` packs for progressive tool discovery, tool gating, turn-stable tool routing, and query-aware context pruning (`src/superqode/systemone/`, `src/superqode/jev_tools/`, `src/superqode/harness/backends/systemone.py`).
 
 ---
 
@@ -34,7 +34,7 @@ flowchart LR
 ### 2. Standalone Decision Backend (`SystemOneHarnessBackend`, `src/superqode/harness/backends/systemone.py`)
 - `runtime.backend: systemone`, `flavor: decision`. Single-iteration (`iterations=1, tool_calls_made=0`), zero-tool evaluation of a frozen YAML/JSON `QuestionPack` (`src/superqode/systemone/pack.py`).
 - Built-in packs (`src/superqode/systemone/packs/`): `tool_gate.yaml`, `context_prune.yaml`, `factory_route.yaml`, `provider_check.yaml`, `rubric.yaml`.
-- Question types (`src/superqode/systemone/types.py`): `ChoiceQuestion` (closed set up to 255 options), `ScoreQuestion` (ordered levels >= 2), `NoulQuestion` (0–1 probability; near `0.5` indicates uncertainty).
+- Question types (`src/superqode/systemone/types.py`): `ChoiceQuestion` (closed set up to 255 options), `ScoreQuestion` (ordered levels >= 2), `NoulQuestion` (0-1 probability; near `0.5` indicates uncertainty).
 - Validates optional Draft 2020-12 `state_schema`, enforces a 32,000-char limit, and redacts secret-named fields and credential patterns before HTTP dispatch or trace recording.
 
 ### 3. Jev Tool Routing (`src/superqode/systemone/tool_router.py`, `src/superqode/jev_tools/`)

@@ -41,8 +41,8 @@ flowchart TD
 - **Continuity:** `context-replay` via JSONL session files under `.superqode/sessions` (`session_history_limit: 20` for Core/Workbench, `8` for No-Tool).
 
 ### Tool Discovery & Toolsets (`src/superqode/tools/base.py`)
-- **Core (`tool_profile: core`):** 4 tools — `read`, `write`, `edit`, `bash`.
-- **Workbench (`tool_profile: coding` filtered by `workbench_template`):** 17 tools — `read_file`, `write_file`, `list_directory`, `edit_file`, `insert_text`, `patch`, `multi_edit`, `grep`, `glob`, `local_code_search`, `repo_search`, `code_search`, `bash`, `todo_write`, `todo_read`, `web_search`, `web_fetch`, plus MCP tools and `mcp_code_mode` when MCP servers are attached.
+- **Core (`tool_profile: core`):** 4 tools: `read`, `write`, `edit`, `bash`.
+- **Workbench (`tool_profile: coding` filtered by `workbench_template`):** 17 tools: `read_file`, `write_file`, `list_directory`, `edit_file`, `insert_text`, `patch`, `multi_edit`, `grep`, `glob`, `local_code_search`, `repo_search`, `code_search`, `bash`, `todo_write`, `todo_read`, `web_search`, `web_fetch`, plus MCP tools and `mcp_code_mode` when MCP servers are attached.
 - **No-Tool (`tool_profile: none`):** Empty `ToolRegistry`.
 
 ### Recovery & Error Handling
@@ -60,7 +60,7 @@ flowchart TD
 
 ## Apple Silicon & Local Hardware Support
 
-Core, Workbench, and No-Tool route through `LiteLLMGateway` (supporting `ollama`, `lmstudio`, `local-openai`) and also support Apple on-device providers (`apple-foundation`, `swift-mlx`) when tool counts fit the Apple IPC contract (<= 5 tools — `core` with 4 tools fits directly). For small local models, `harness/model_policy.py` auto-selects compact profiles (`ds4-coding`, `laguna-coding`, `gemma4-coding`) with `SystemPromptLevel.MINIMAL` and `parallel_tools=False`. For dedicated on-device Apple Silicon defaults (no shell, no network, 76% context projection), see [Apple Silicon & Local Harnesses](apple-silicon-local.md).
+Core, Workbench, and No-Tool route through `LiteLLMGateway` (supporting `ollama`, `lmstudio`, `local-openai`) and also support Apple on-device providers (`apple-foundation`, `swift-mlx`) when tool counts fit the Apple IPC contract (<= 5 tools: `core` with 4 tools fits directly). For small local models, `harness/model_policy.py` auto-selects compact profiles (`ds4-coding`, `laguna-coding`, `gemma4-coding`) with `SystemPromptLevel.MINIMAL` and `parallel_tools=False`. For dedicated on-device Apple Silicon defaults (no shell, no network, 76% context projection), see [Apple Silicon & Local Harnesses](apple-silicon-local.md).
 
 ---
 

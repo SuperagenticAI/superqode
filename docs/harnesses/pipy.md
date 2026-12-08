@@ -43,11 +43,11 @@ flowchart TD
   - Supports Pydantic-validated custom tools via `create_typed_tool`.
 - **Shared MCP Bridge (`src/superqode/harness/pipy_mcp.py`):**
   - Connects configured MCP servers in the background and exposes 3 sequential tools:
-    1. `mcp_search` — deferred schema discovery (`superqode.tools.discovery.retrieve`).
-    2. `mcp_call` — schema-validated execution of MCP tools, resources (including typed `ImageContent`), and prompts.
-    3. `mcp_code_mode` — short Python scripts inside a `pydantic-monty` sandbox calling `mcp_search` and `mcp_call`.
+    1. `mcp_search`: deferred schema discovery (`superqode.tools.discovery.retrieve`).
+    2. `mcp_call`: schema-validated execution of MCP tools, resources (including typed `ImageContent`), and prompts.
+    3. `mcp_code_mode`: short Python scripts inside a `pydantic-monty` sandbox calling `mcp_search` and `mcp_call`.
 - **Optional Monty Program Composition (`src/superqode/harness/pipy_program.py`):**
-  - Enabled via `runtime.config.monty.enabled: true`. Exposes `python_program` composing read-only native tools and up to 32 explicit `read_only: true` MCP tools with `tool_call`, `tool_parallel` (1–8 calls), `tool_search`, and `store`/`load` persisted in `CustomEntry` (`16 KB`/value, `32 KB` total).
+  - Enabled via `runtime.config.monty.enabled: true`. Exposes `python_program` composing read-only native tools and up to 32 explicit `read_only: true` MCP tools with `tool_call`, `tool_parallel` (1-8 calls), `tool_search`, and `store`/`load` persisted in `CustomEntry` (`16 KB`/value, `32 KB` total).
 
 ### Recovery & Error Handling
 - **WorkOrder Recovery (`src/superqode/harness/pipy_recovery.py`):**

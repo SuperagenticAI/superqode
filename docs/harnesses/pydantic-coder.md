@@ -24,7 +24,7 @@ flowchart LR
     end
 ```
 
-### 1. Pydantic Coder (ACP Connector — `src/superqode/pydantic_coder/`)
+### 1. Pydantic Coder (ACP Connector: `src/superqode/pydantic_coder/`)
 - **Isolated Runtime:** Managed in `~/.superqode/runtimes/pydantic-coder/` with pinned versions (`pydantic-ai-harness[coder,acp]==0.75.0`, `pydantic-ai-slim[openai,anthropic,google,mcp]==2.75.0`, `agent-client-protocol==0.11.1`) verified by `worker.py --check` and recorded in `superqode-pydantic-coder.json`.
 - **Launcher & Loop:** `launcher.py` (`superqode-pydantic-coder`) uses `os.execve` with a whitelisted environment (`BASE_VARIABLES` + OpenAI/Anthropic/Google keys + `SUPERQODE_PYDANTIC_CODER_MODEL`). `worker.py` runs `run_acp_stdio_sync()` with `Coder(sub_agents=False)`, `Permissions(mode="read-only")`, and `UsageLimits(request_limit=40, tool_calls_limit=80)`.
 - **Context & Memory:** `FileSessionStore` persists project-scoped sessions under `sessions/<sha256(project_path)>/<sha256(session_id)>.json` with atomic temp-file writes, `0o700` directory permissions, and a hard **32 MB** per-session storage cap.
