@@ -69,7 +69,7 @@ sq quorum seal --approve <proposal-id>
 
 ## `sq quorum author`
 
-Asks an independent native CLI to propose real, un-mocked tests based on the current git diff. **Never modifies sealed repository files directly**—writes staged files into `.superqode/quorum/proposals/<proposal-id>/files/` pending human approval.
+Asks an independent native CLI to propose real, un-mocked tests based on the current git diff. **Never modifies sealed repository files directly**; writes staged files into `.superqode/quorum/proposals/<proposal-id>/files/` pending human approval.
 
 ```bash
 sq quorum author --agent codex --focus playwright,api,pact

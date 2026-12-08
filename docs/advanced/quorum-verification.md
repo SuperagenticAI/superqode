@@ -1,11 +1,11 @@
 # Quorum & Real-App Verification
 
-**SuperQode Quorum** brings independent cross-model peer review and deterministic **SuperGauge** real-app verification into the coding workflows your team already uses—with **zero custom agent harness**, **zero auth proxying**, and **zero vendor lock-in**.
+**SuperQode Quorum** brings independent cross-model peer review and deterministic **SuperGauge** real-app verification into the coding workflows your team already uses, with **zero custom agent harness**, **zero auth proxying**, and **zero vendor lock-in**.
 
 ## Core Principles
 
 1. **Native CLIs own their own loop & auth:** Quorum invokes the unmodified official binaries already installed on your machine (`claude`, `codex`, `gemini`, `opencode`). SuperQode never extracts, stores, or proxies vendor OAuth tokens.
-2. **Real-app verification over mocked unit tests:** SuperGauge (`sg/app-verification`) gates releases on deterministic checks against the real running application—Live HTTP APIs, Consumer-Driven Contracts (Pact/OpenAPI), Browser E2E (Playwright/Selenium), Mobile E2E (XCUITest/Appium/Android), plus optional Performance (`k6`), Shift-Left Security, and Human WCAG 2.2 AA + Agent Accessibility (ARIA).
+2. **Real-app verification over mocked unit tests:** SuperGauge (`sg/app-verification`) gates releases on deterministic checks against the real running application: Live HTTP APIs, Consumer-Driven Contracts (Pact/OpenAPI), Browser E2E (Playwright/Selenium), Mobile E2E (XCUITest/Appium/Android), plus optional Performance (`k6`), Shift-Left Security, and Human WCAG 2.2 AA + Agent Accessibility (ARIA).
 3. **Human-authorized test & contract seal:** AI coding agents cannot silently weaken or rewrite tests/contracts to match buggy code. Sealed tests and Pact contracts are cryptographically hashed in `.superqode/test-seal.json`; any unauthorized edit deterministically fails `verification.tests_preserved`.
 4. **Advisory Quorum, deterministic gates:** Cross-model peer review (`assurance.quorum_review`) is strictly advisory (`type: judged`) and may hold a candidate for human review, but only deterministic SuperGauge gates can clear a release (`ship`).
 
@@ -40,7 +40,7 @@ sq quorum verify --agents claude,codex
 When an autonomous coding agent edits both implementation code and test/contract files in the same run, it can weaken assertions or relax Pact contracts to force a green build. SuperQode prevents this with a strict two-step separation:
 
 1. **Sealing (`sq quorum seal`):** A human hashes all protected test & contract files (`e2e/**`, `contracts/**`, `pacts/**`, `tests/**`, `**/*.spec.ts`, `**/*.pact.json`) into `.superqode/test-seal.json` stamped with their identity (`git config user.name/email` or `--actor`).
-2. **Proposal-only blind authoring (`sq quorum author`):** When an independent CLI (such as `codex` or `gemini`) authors new tests, it writes ONLY into `.superqode/quorum/proposals/<proposal-id>/files/`—never directly into the repo.
+2. **Proposal-only blind authoring (`sq quorum author`):** When an independent CLI (such as `codex` or `gemini`) authors new tests, it writes ONLY into `.superqode/quorum/proposals/<proposal-id>/files/` and never directly into the repo.
 3. **Human approval (`sq quorum seal --approve <proposal-id>`):** After a human inspects the staged files, approval promotes them into the repository and updates `.superqode/test-seal.json`.
 
 Any unapproved edit or deletion of a sealed test/contract file causes `sq verify` and `sq quorum seal --check` to fail deterministically.
