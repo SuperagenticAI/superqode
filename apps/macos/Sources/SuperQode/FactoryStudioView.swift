@@ -11,6 +11,9 @@ struct FactoryStudioView: View {
   @State private var experimentTask = ""
   @State private var reason = ""
   @State private var goal = ""
+  @State private var originKind = "idea"
+  @State private var originLocator = ""
+  @State private var originNote = ""
   @State private var gateReason = ""
   @State private var confirmation = ""
   @State private var activeAction = ""
@@ -211,7 +214,7 @@ struct FactoryStudioView: View {
       .onChange(of: string(library.review, "snapshot_digest")) { _, value in
         if !value.isEmpty, !controlsHaveChanges { syncControls() }
       }
-      .onChange(of: app.projectID) { _, _ in confirmation = ""; activeAction = ""; reason = ""; goal = ""; journeyStep = .intent; experimentStage = ""; experimentGoal = ""; experimentTask = "" }
+      .onChange(of: app.projectID) { _, _ in confirmation = ""; activeAction = ""; reason = ""; goal = ""; originKind = "idea"; originLocator = ""; originNote = ""; journeyStep = .intent; experimentStage = ""; experimentGoal = ""; experimentTask = "" }
       .factoryConfirmation(
         isPresented: Binding(get: { showingSheetConfirm }, set: { if !$0 { dismissConfirmation() } }),
         title: confirmationTitle,
@@ -305,7 +308,9 @@ struct FactoryStudioView: View {
           }
           if !library.canApplyProposal {
           FactoryGuidedBuilderView(
-            studio: library, step: $journeyStep, trialGoal: $goal, setup: setup, idle: idle,
+            studio: library, step: $journeyStep, trialGoal: $goal,
+            originKind: $originKind, originLocator: $originLocator, originNote: $originNote,
+            setup: setup, idle: idle,
             onBuild: { execute("rlm-architect") },
             onStarter: { id in
               preset = id
@@ -769,6 +774,7 @@ struct FactoryStudioView: View {
           .buttonStyle(BrandButtonStyle())
           .disabled(!idle || !setup.saved || controlsHaveChanges || goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
+      FactoryOriginFields(kind: $originKind, locator: $originLocator, note: $originNote)
       if library.runs.isEmpty {
         if !string(library.gettingStarted, "demo_goal").isEmpty {
           Button("Use the sample repair task") { goal = string(library.gettingStarted, "demo_goal") }
@@ -864,6 +870,7 @@ struct FactoryStudioView: View {
       .padding(.vertical, 48)
     } else {
       let metadata = order["metadata"] as? [String: Any] ?? [:]
+      let origin = metadata["origin"] as? [String: Any] ?? [:]
       let factory = metadata["factory"] as? [String: Any] ?? [:]
       let gaugeSnapshot = SuperGaugeSnapshot.parse(detail: library.detail)
       let orderStatus = FactoryStatus(raw: string(order, "status"))
@@ -877,6 +884,20 @@ struct FactoryStudioView: View {
             Text(string(order, "goal"))
               .font(.headline)
               .fixedSize(horizontal: false, vertical: true)
+            if !string(origin, "kind").isEmpty {
+              Text(FactoryOrigin.line(string(origin, "kind"), locator: string(origin, "locator")))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+              if !string(origin, "note").isEmpty {
+                Text(string(origin, "note"))
+                  .font(.caption2)
+                  .foregroundStyle(.secondary)
+                  .lineLimit(3)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+            }
             HStack(spacing: 6) {
               FactoryStatusBadge(status: orderStatus)
               if !tasks.isEmpty {
@@ -1271,7 +1292,10 @@ struct FactoryStudioView: View {
         return "Enable the cloud route (best) and run read-only RLM inspection with \(draftingProvider)/\(draftingModel) to draft your Factory and bind it for execution. Nothing is written or executed until you review and save."
       }
       return "SuperQode inspects this repository read-only with Recursive Language Model (RLM) context indexing and runs up to 2 bounded sub-queries with \(draftingProvider)/\(draftingModel) to assemble the right stages, agent roles, test checks, and skills for your task. Nothing is written or executed until you review and save."
-    case "trial": return "Pin the saved definition and its inputs to a queued WorkOrder for this goal. This step makes no model calls. The application must have a clean committed baseline."
+    case "trial":
+      let link = originLocator.trimmingCharacters(in: .whitespacesAndNewlines)
+      let recorded = link.isEmpty ? FactoryOrigin.title(originKind) : "\(FactoryOrigin.title(originKind)) (\(link))"
+      return "Pin the saved definition and its inputs to a queued WorkOrder for this goal. This records the origin as \(recorded). This step makes no model calls. The application must have a clean committed baseline."
     case "worker": return "Execute ready stages using this run’s pinned harnesses and model routes. Model calls may incur cost and stages may edit isolated worktrees. Human gates pause execution."
     case "verify": return "Execute the exact candidate in the required OS sandbox against pinned protected Python probes. Passing checks supplies acceptance evidence; it does not approve delivery."
     case "enroll": return "Create a permanent Secure Enclave signing key protected by user presence, or reuse this app’s enrolled key. Add only its public key to the draft; validate and save the policy before preparing a new trial."
@@ -1449,7 +1473,12 @@ struct FactoryStudioView: View {
           workflow: "", allowCloud: library.modelSetup.allowCloud,
           executionModel: chosenExecution
         )
-      case "trial": await library.trial(engine: app.engine, goal: goal); if library.failure.isEmpty { follow(ticket, to: "Runs") }
+      case "trial":
+        await library.trial(
+          engine: app.engine, goal: goal, originKind: originKind,
+          originLocator: originLocator, originNote: originNote
+        )
+        if library.failure.isEmpty { follow(ticket, to: "Runs") }
       case "enroll":
         let identity = library.project; let version = library.version
         library.busy = true

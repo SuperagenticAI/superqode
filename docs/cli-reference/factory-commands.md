@@ -32,7 +32,7 @@ sq factory sources inspect
 sq factory sources commit --digest sha256:REVIEW --path .superqode/factory.yaml \
   --message "Version the Factory" --confirm
 sq factory check --application                # host checks plus build, start and health runs
-sq factory trial "Fix the export freeze"      # queues one WorkOrder; no agent runs
+sq factory trial "Fix the export freeze" --origin failure --origin-locator https://sentry.example/1
 sq factory worker WORK_ID --live
 sq factory verify WORK_ID --execute
 sq factory evidence trace WORK_ID
@@ -95,7 +95,7 @@ In the TUI, the same flow is:
 | `:factory describe "<process>"` | Draft a starter with no model, or pass `--model p/m` (runs the CLI) |
 | `:factory describe --rlm ["<goal>"]` | Inspect this repo via RLM and build a tailored Factory draft |
 | `:factory check [--application]` | Readiness (runs the CLI) |
-| `:factory trial "<goal>"` | Queue one WorkOrder; no agent runs |
+| `:factory trial "<goal>" [--origin KIND]` | Queue one WorkOrder. The default origin is an idea |
 | `:factory run WORK_ID` | Run it with live agents (`sq factory worker WORK_ID --live`) |
 | `:factory evidence WORK_ID` | Checks and requirements by status |
 | `:factory decide WORK_ID` | SuperGauge verdict and release blockers |

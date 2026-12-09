@@ -200,6 +200,9 @@ def _admit(root, definition, kind, raw, headers):
         raise ValueError("Webhook must be a JSON object")
     _bounded(data)
     delivery, goal, timestamp = _normalize(kind, data, headers, policy)
+    from .origin import event_origin
+
+    origin = event_origin(kind, data)
     fingerprint = hashlib.sha256(raw).hexdigest()
     identity = kind + ":" + delivery
     catalog_path = _path(root, "ledger.json")
@@ -255,11 +258,22 @@ def _admit(root, definition, kind, raw, headers):
                 "stale_event", "Webhook timestamp is outside its 60-second replay window"
             )
         return _queue_new(
-            root, definition, catalog, catalog_path, kind, identity, fingerprint, goal, now
+            root,
+            definition,
+            catalog,
+            catalog_path,
+            kind,
+            identity,
+            fingerprint,
+            goal,
+            now,
+            origin,
         )
 
 
-def _queue_new(root, definition, catalog, catalog_path, kind, identity, fingerprint, goal, now):
+def _queue_new(
+    root, definition, catalog, catalog_path, kind, identity, fingerprint, goal, now, origin
+):
     """Apply the saved limits, pin the plan and admit one WorkOrder. Caller holds the lease."""
     intake = definition.data["orchestration"]["intake"]
     events = catalog["events"]
@@ -279,7 +293,7 @@ def _queue_new(root, definition, catalog, catalog_path, kind, identity, fingerpr
         if len(pending) >= intake["max_pending"]:
             raise IntakeRejected("queue_limit", "Factory intake pending-work limit reached")
     snapshot = resolve_factory(definition)
-    plan = compile_factory(snapshot, root=root, goal=goal)
+    plan = compile_factory(snapshot, root=root, goal=goal, origin=origin)
     materialize_snapshot(plan)
     plan_name = "plans/" + hashlib.sha256(identity.encode()).hexdigest() + ".json"
     request_id = "factory-intake:" + identity
@@ -332,6 +346,8 @@ def tick(root, *, now=None):
                 if identity in catalog["events"]:
                     results.append({"schedule": schedule["id"], "status": "already_queued"})
                     continue
+                from .origin import event_origin
+
                 result = _queue_new(
                     root,
                     definition,
@@ -342,6 +358,7 @@ def tick(root, *, now=None):
                     fingerprint,
                     schedule["goal"],
                     now,
+                    event_origin("schedule", {}),
                 )
         except IntakeRejected as exc:
             _receipt(root, "schedule", identity.encode(), "rejected", exc.code)

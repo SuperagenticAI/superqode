@@ -1506,6 +1506,15 @@ def _remaining_time_budget(order: WorkOrder) -> float | None:
     return remaining
 
 
+def _is_spec_stage(task: WorkOrderTask) -> bool:
+    meta = task.metadata or {}
+    return (
+        task.task_id == "spec"
+        or meta.get("factory_stage") == "spec"
+        or meta.get("factory_role") == "spec"
+    )
+
+
 def _task_prompt(
     order: WorkOrder, task: WorkOrderTask, *, working_directory: Path | None = None
 ) -> str:
@@ -1515,6 +1524,11 @@ def _task_prompt(
         f"Assigned role: {task.role.value}",
         f"Assigned task ({task.task_id}):\n{task.goal}",
     ]
+    if _is_spec_stage(task):
+        from superqode.factory.origin import prompt_line
+
+        if line := prompt_line(order):
+            parts.append(line)
     if "factory" in order.metadata:
         parts.append(
             "The controller manages task Git metadata and captures the patch. Use git status and diff for inspection; leave staging and commits to the controller."

@@ -95,7 +95,7 @@ class CompiledFactory:
 
 
 def compile_factory(
-    snapshot: FactorySnapshot, *, root=".", goal: str, include_lessons=True
+    snapshot: FactorySnapshot, *, root=".", goal: str, include_lessons=True, origin=None
 ) -> CompiledFactory:
     """Prepare existing WorkOrder contracts and pinned stage harnesses in memory."""
     root = Path(root).resolve()
@@ -105,6 +105,15 @@ def compile_factory(
         from .lessons import pin
 
         plan = pin(plan)
+    if origin is not None:
+        from .origin import attach, normalize
+
+        if not isinstance(origin, dict):
+            raise ValueError("Factory origin must be an object")
+        plan = attach(
+            plan,
+            normalize(origin.get("kind"), origin.get("locator", ""), origin.get("note", "")),
+        )
     if repository_revision(root) != revision:
         raise ValueError("Repository starting commit changed during factory compilation")
     return plan

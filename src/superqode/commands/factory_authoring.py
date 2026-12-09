@@ -361,20 +361,37 @@ def decide(project, work_order_id, json_output):
 @click.argument("goal")
 @click.option("--request-id", default="", help="Stable intake id; reuse it when retrying")
 @click.option("--actor", default="cli", show_default=True, help="Local audit attribution")
+@click.option(
+    "--origin",
+    default="idea",
+    show_default=True,
+    type=click.Choice(["idea", "conversation", "tracker", "failure", "customer"]),
+    help="Where this work came from",
+)
+@click.option("--origin-locator", default="", help="Link or id for the origin")
+@click.option("--origin-note", default="", help="Pasted context for the origin")
 @_json
-def trial(project, goal, request_id, actor, json_output):
+def trial(project, goal, request_id, actor, origin, origin_locator, origin_note, json_output):
     """Compile the saved Factory for GOAL and queue one WorkOrder without running agents.
 
     Run it afterwards with: sq factory worker <id> --live
     """
     from superqode.factory.authoring import queue_trial
+    from superqode.factory.origin import normalize
 
     try:
-        result = queue_trial(project, goal, actor=actor, request_id=request_id)
+        result = queue_trial(
+            project,
+            goal,
+            actor=actor,
+            request_id=request_id,
+            origin=normalize(origin, origin_locator, origin_note),
+        )
     except (ValueError, OSError, KeyError) as exc:
         _fail(exc)
     if json_output:
         click.echo(json.dumps(result, indent=2))
         return
     click.echo(f"⏸️ Queued {result['work_order_id']} ({result['status']}); no agent has run.")
+    click.echo(f"   {result['origin']}")
     click.echo(f"   Next: sq factory worker {result['work_order_id']} --live")

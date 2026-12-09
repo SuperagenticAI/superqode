@@ -7,6 +7,9 @@ struct FactoryGuidedBuilderView: View {
   @ObservedObject var studio: FactoryStudioLibrary
   @Binding var step: FactoryJourneyStep
   @Binding var trialGoal: String
+  var originKind: Binding<String> = .constant("idea")
+  var originLocator: Binding<String> = .constant("")
+  var originNote: Binding<String> = .constant("")
   let setup: FactorySetupState
   let idle: Bool
   let onBuild: () -> Void
@@ -335,6 +338,7 @@ struct FactoryGuidedBuilderView: View {
         }
         TextField("What should this trial accomplish?", text: $trialGoal, axis: .vertical)
           .lineLimit(2...3).textFieldStyle(.roundedBorder)
+        FactoryOriginFields(kind: originKind, locator: originLocator, note: originNote)
         if !string(studio.gettingStarted, "demo_goal").isEmpty {
           Button("Use the sample repair task") { trialGoal = string(studio.gettingStarted, "demo_goal") }
         }
@@ -408,5 +412,101 @@ struct FactoryGuidedBuilderView: View {
       Label(detail, systemImage: "arrow.turn.down.right").font(.callout)
       Button(button) { studio.navigation.select(destination) }.buttonStyle(BrandButtonStyle()).disabled(!idle)
     }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(Brand.purple.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+  }
+}
+
+enum FactoryOrigin {
+  struct Choice: Identifiable {
+    let id: String
+    let title: String
+    let symbol: String
+  }
+
+  static let choices: [Choice] = [
+    Choice(id: "idea", title: "An idea", symbol: "lightbulb"),
+    Choice(id: "conversation", title: "A conversation", symbol: "bubble.left.and.bubble.right"),
+    Choice(id: "tracker", title: "A tracker item", symbol: "checklist"),
+    Choice(id: "failure", title: "Something broke", symbol: "exclamationmark.triangle"),
+    Choice(id: "customer", title: "A customer ask", symbol: "person"),
+  ]
+
+  static func title(_ kind: String) -> String {
+    choices.first { $0.id == kind }?.title ?? kind
+  }
+
+  static func shortTitle(_ kind: String) -> String {
+    switch kind {
+    case "idea": return "Idea"
+    case "conversation": return "Conversation"
+    case "tracker": return "Tracker"
+    case "failure": return "Failure"
+    case "customer": return "Customer"
+    default: return kind
+    }
+  }
+
+  static func line(_ kind: String, locator: String) -> String {
+    let name = shortTitle(kind)
+    let link = locator.trimmingCharacters(in: .whitespacesAndNewlines)
+    return link.isEmpty ? name : "\(name) · \(link)"
+  }
+}
+
+struct FactoryOriginFields: View {
+  @Binding var kind: String
+  @Binding var locator: String
+  @Binding var note: String
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("Where did this come from?")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 8)], spacing: 8) {
+        ForEach(FactoryOrigin.choices) { choice in
+          Button {
+            kind = choice.id
+            if choice.id == "idea" {
+              locator = ""
+              note = ""
+            }
+          } label: {
+            HStack(spacing: 6) {
+              Image(systemName: choice.symbol).font(.caption)
+              Text(choice.title)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+              Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .buttonStyle(ConnectionChoiceStyle(selected: kind == choice.id))
+          .accessibilityIdentifier("factory.trial.origin.\(choice.id)")
+          .accessibilityAddTraits(kind == choice.id ? .isSelected : AccessibilityTraits())
+        }
+      }
+      .accessibilityIdentifier("factory.trial.origin")
+      if kind != "idea" {
+        TextField(locatorPrompt, text: $locator)
+          .textFieldStyle(.roundedBorder)
+          .accessibilityIdentifier("factory.trial.origin.locator")
+        TextField("Optional note", text: $note, axis: .vertical)
+          .lineLimit(2...4)
+          .textFieldStyle(.roundedBorder)
+          .accessibilityIdentifier("factory.trial.origin.note")
+      }
+    }
+  }
+
+  private var locatorPrompt: String {
+    switch kind {
+    case "conversation": return "Link to the conversation"
+    case "tracker": return "Issue link or id"
+    case "failure": return "Link to what failed"
+    case "customer": return "Link to the customer ask"
+    default: return "Link or id"
+    }
   }
 }
