@@ -136,7 +136,9 @@ def _normalize(kind, data, headers, policy):
     goal = _string(title, "title", 1000)
     if not isinstance(body, str) or len(body.encode()) > 8000:
         raise ValueError("Webhook body exceeds its task bound")
-    goal += "\n\n" + body
+    if not (kind in {"github", "linear"} and policy.get("body") == "omit"):
+        # body: omit keeps untrusted tracker text out of the goal; the title and recorded link remain.
+        goal += "\n\n" + body
     _safe_text("incoming-task.md", goal)
     return identity, goal, timestamp
 

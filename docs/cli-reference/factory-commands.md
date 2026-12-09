@@ -32,7 +32,8 @@ sq factory sources inspect
 sq factory sources commit --digest sha256:REVIEW --path .superqode/factory.yaml \
   --message "Version the Factory" --confirm
 sq factory check --application                # host checks plus build, start and health runs
-sq factory trial "Fix the export freeze" --origin failure --origin-locator https://sentry.example/1
+sq factory trial "Fix the export freeze"      # queues one WorkOrder; no agent runs
+sq factory trial "Fix the export freeze" --origin failure --origin-locator https://errors.example/issues/1
 sq factory worker WORK_ID --live
 sq factory verify WORK_ID --execute
 sq factory evidence trace WORK_ID
@@ -95,7 +96,7 @@ In the TUI, the same flow is:
 | `:factory describe "<process>"` | Draft a starter with no model, or pass `--model p/m` (runs the CLI) |
 | `:factory describe --rlm ["<goal>"]` | Inspect this repo via RLM and build a tailored Factory draft |
 | `:factory check [--application]` | Readiness (runs the CLI) |
-| `:factory trial "<goal>" [--origin KIND]` | Queue one WorkOrder. The default origin is an idea |
+| `:factory trial "<goal>" [--origin KIND] [--origin-locator LINK] [--origin-note TEXT]` | Queue one WorkOrder. The default origin is an idea. `--locator` and `--note` also work. Quote values that contain spaces |
 | `:factory run WORK_ID` | Run it with live agents (`sq factory worker WORK_ID --live`) |
 | `:factory evidence WORK_ID` | Checks and requirements by status |
 | `:factory decide WORK_ID` | SuperGauge verdict and release blockers |
@@ -1076,6 +1077,19 @@ for aggregate reservations, cooldowns, deduplication and stopping rules.
 `sq factory intake serve` provides a loopback receiver for a customer HTTPS
 proxy. GitHub, Linear and generic monitoring adapters only queue work. See
 [signed intake](../../examples/factory/INTAKE.md) for scope/signature contracts.
+
+### Work origin
+
+Each new run records where the work came from with `--origin`: `idea` (the
+default), `conversation`, `tracker`, `failure` or `customer`. `--origin-locator`
+takes an http or https link without credentials, or a plain id such as
+`owner/repo#12` or `ABC-123`. `--origin-note` holds pasted context of up to 2000
+bytes. The note stays on the run and in the inbox, and is never sent to a model.
+The first planning stage of the run receives one labelled line with the kind and
+the locator. `sq factory compile` takes the same three options.
+
+Set `body: omit` on a GitHub or Linear intake source to start work from the issue
+title and link only. See [signed intake](../../examples/factory/INTAKE.md).
 
 Schedules are a local intake source:
 

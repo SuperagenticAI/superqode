@@ -58,7 +58,7 @@ class FactoryMixin:
             (":factory describe --apply DIGEST --confirm", "save a reviewed draft"),
             (":factory check [--application]", "readiness, with build, start and health runs"),
             (
-                ':factory trial "<goal>" [--origin KIND] [--locator URL] [--note TEXT]',
+                ':factory trial "<goal>" [--origin KIND] [--origin-locator URL] [--origin-note TEXT]',
                 "queue one WorkOrder; the default origin is an idea",
             ),
             (":factory run <work-order-id>", "run the queued WorkOrder with live agents"),
@@ -306,27 +306,29 @@ class FactoryMixin:
         from superqode.factory.authoring import queue_trial
 
         kind, locator, note, goal_tokens = "idea", "", "", []
+        flags = {
+            "--origin": "kind",
+            "--origin-locator": "locator",
+            "--locator": "locator",
+            "--origin-note": "note",
+            "--note": "note",
+        }
+        values = {"kind": kind, "locator": locator, "note": note}
         index = 0
         while index < len(tokens):
             token = tokens[index]
-            if token == "--origin" and index + 1 < len(tokens):
-                kind = tokens[index + 1]
-                index += 2
-                continue
-            if token == "--locator" and index + 1 < len(tokens):
-                locator = tokens[index + 1]
-                index += 2
-                continue
-            if token == "--note" and index + 1 < len(tokens):
-                note = tokens[index + 1]
+            if token in flags and index + 1 < len(tokens):
+                values[flags[token]] = tokens[index + 1]
                 index += 2
                 continue
             goal_tokens.append(token)
             index += 1
+        kind, locator, note = values["kind"], values["locator"], values["note"]
         goal = " ".join(goal_tokens).strip()
         if not goal:
             log.add_info(
-                'Usage: :factory trial "<goal>" [--origin idea|conversation|tracker|failure|customer]'
+                'Usage: :factory trial "<goal>" [--origin idea|conversation|tracker|failure|customer] '
+                "[--origin-locator URL] [--origin-note TEXT]"
             )
             return
         try:
@@ -343,7 +345,7 @@ class FactoryMixin:
             "Factory trial",
             [
                 f"⏸️ Queued {result['work_order_id']} ({result['status']}); no agent has run.",
-                f"   {result['origin']}",
+                *([f"   {result['origin']}"] if result["origin"] else []),
                 f"   Next: :factory run {result['work_order_id']}",
             ],
         )

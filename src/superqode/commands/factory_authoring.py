@@ -393,5 +393,6 @@ def trial(project, goal, request_id, actor, origin, origin_locator, origin_note,
         click.echo(json.dumps(result, indent=2))
         return
     click.echo(f"⏸️ Queued {result['work_order_id']} ({result['status']}); no agent has run.")
-    click.echo(f"   {result['origin']}")
+    if result["origin"]:
+        click.echo(f"   {result['origin']}")
     click.echo(f"   Next: sq factory worker {result['work_order_id']} --live")

@@ -32,6 +32,28 @@ fragment. Bind each secret through the declared environment variable; never
 put its value into the definition. Receivers require at least 32 bytes of secret
 material. Use a separate high-entropy secret for each source.
 
+GitHub and Linear sources accept an optional `body: omit`. By default the issue
+body is appended to the task text, as before. With `body: omit` only the issue
+title becomes the task, and the issue link is kept on the WorkOrder as its work
+origin. Use it when tickets can hold customer or personal data.
+
+```yaml
+      github:
+        secret_env: SUPERQODE_FACTORY_GITHUB_SECRET
+        scope: owner/repository
+        actions: [opened, reopened]
+        body: omit
+```
+
+## Work origin
+
+Every new run records where the work came from: `idea`, `conversation`,
+`tracker`, `failure` or `customer`. GitHub and Linear events record `tracker`
+with the issue link, monitor events record `failure`, and schedules record
+`idea`. A link that is not an http or https URL without credentials, or a plain id
+such as `owner/repo#12`, is dropped and the kind is kept. Intake never fails
+because of an origin link.
+
 ## Delivery contracts
 
 - GitHub accepts `issues` events in the configured repository and action set.

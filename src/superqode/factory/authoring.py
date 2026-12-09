@@ -348,7 +348,7 @@ def queue_trial(root, goal, *, actor, request_id="", origin=None):
 
     from .compiler import compile_factory, materialize_snapshot
     from .definition import load_factory
-    from .origin import normalize, prompt_line
+    from .origin import normalize, summary
     from .runtime import admit_factory
 
     root = Path(root).resolve()
@@ -369,6 +369,6 @@ def queue_trial(root, goal, *, actor, request_id="", origin=None):
         "work_order_id": order.work_order_id,
         "status": order.status.value,
         "snapshot_digest": plan.snapshot.digest,
-        "origin": prompt_line(order),
+        "origin": summary(order),
         "execution_started": False,
     }
