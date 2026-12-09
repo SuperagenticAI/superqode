@@ -95,7 +95,7 @@ import UserNotifications
           BetaGuideView()
         }
     }
-    .defaultSize(width: 1440, height: 900)
+    .defaultSize(width: 1560, height: 960)
     .windowStyle(.hiddenTitleBar)
     .commands {
       WorkspaceWindowCommands(delegate: delegate)
@@ -143,7 +143,7 @@ import UserNotifications
         // Esc, Return and Up arrow act in the conversation and message box only,
         // so they are listed here without menu key equivalents.
         Button("Stop Agent (Esc)") { workspace.cancel() }
-          .disabled(!workspace.active || workspace.busy)
+          .disabled(!workspace.showsWorking || workspace.busy)
         Button("Allow Pending Request (Return)") {
           if let request = workspace.pendingApprovalRequestID { workspace.approve(request, allow: true) }
         }.disabled(workspace.pendingApprovalRequestID == nil || workspace.busy)
@@ -164,7 +164,7 @@ import UserNotifications
         WorkspaceCommandMenuItem(app: workspace, action: .sendToThread)
       }
     }
-    Settings { SettingsView().environmentObject(workspace).frame(width: 560, height: 460) }
+    Settings { SettingsView().environmentObject(workspace).frame(width: 640, height: 560) }
   }
   private func applyAppearance() {
     NSApp.appearance =
@@ -180,12 +180,12 @@ enum Sections {
   static let names = [
     "Workspace", "Harness Hub", "Models", "Evaluations", "Optimization", "Files", "Tools",
     "Terminal", "Checkpoints", "Review", "Threads", "Agent activity", "Harness Studio", "Super Agent", "Local harnesses",
-    "Recursive agents",
+    "Recursive agents", "Factory Studio", "A2A", "MCP", "ACP", "SuperTrace",
   ]
   static let icons = [
     "chevron.left.forwardslash.chevron.right", "square.stack.3d.up", "cpu", "checkmark.seal",
     "slider.horizontal.3", "folder", "wrench.and.screwdriver", "terminal", "clock.arrow.circlepath", "text.magnifyingglass", "bubble.left.and.bubble.right", "square.stack.3d.up", "hammer",
-    "arrow.triangle.2.circlepath", "cpu.fill", "arrow.triangle.branch",
+    "arrow.triangle.2.circlepath", "cpu.fill", "arrow.triangle.branch", "building.2", "point.3.connected.trianglepath.dotted", "puzzlepiece.extension", "terminal.fill", "eye",
   ]
 }
 extension Color {
@@ -260,12 +260,13 @@ struct RootView: View {
     .animation(
       reduceMotion || !animatedInterface ? nil : .easeInOut(duration: 0.18), value: app.showWelcome
     )
-    .background { BrandBackdrop() }.tint(.qAccent).frame(minWidth: 1120, minHeight: 740)
+    .background { BrandBackdrop() }.tint(.qAccent).frame(minWidth: 1024, minHeight: 740)
     .background { CommandPaletteWindowReader(app: app).frame(width: 0, height: 0) }
     // Window-level key monitor. Zero-sized so it never takes part in the
     // workspace layout; its own guards keep it inactive outside the workspace.
     .background { WorkspaceKeyMonitor(app: app).frame(width: 0, height: 0) }
     .background { SendToThreadSheetHost() }
+    .background { HandoffSheetHost() }
     .alert(
       "SuperQode",
       isPresented: Binding(get: { app.error != nil }, set: { if !$0 { app.error = nil } })
@@ -274,8 +275,9 @@ struct RootView: View {
     } message: {
       Text(app.error ?? "")
     }
-    .centeredDialog(isPresented: $app.showConnection, title: "Connect") {
-      ConnectionView(initialPage: app.connectionStartPage).environmentObject(app)
+    .sheet(isPresented: $app.showConnection, onDismiss: { app.connectionReturnSection = "" }) {
+      ConnectionView(initialPage: app.connectionStartPage, switchingHarness: app.connectionSwitchesHarness)
+        .environmentObject(app)
     }
     .centeredDialog(isPresented: $app.showConnectionInspector, title: "Connection details") {
       ConnectionInspectorView().environmentObject(app)
@@ -295,135 +297,217 @@ struct RootView: View {
     case "Local harnesses": LocalHarnessesView().id(app.projectID)
     case "Recursive agents": RecursiveAgentsView().id(app.projectID)
     case "Super Agent": CreatorModeView().id(app.projectID)
+    case "A2A": A2AView()
+    case "MCP": MCPView()
+    case "ACP": ACPView()
+    case "SuperTrace": SuperTraceMCPView()
     case "Evaluations", "Optimization":
       ExperimentView(optimize: app.section == "Optimization").id(app.projectID)
     default: EmptyView()
     }
   }
-  private var workspaceShell: some View {
-    HStack(spacing: 0) {
-      WorkspaceNavigationRail()
-      Divider()
-      if !app.threadsSidebarCollapsed {
-        SidebarView().frame(width: CGFloat(min(max(sidebarWidth, 200), 440))).background(Color.qPanel)
-          .disabled(app.openingProject || app.restoringNavigation)
-          .transition(.move(edge: .leading).combined(with: .opacity))
-        sidebarResizeHandle
-      }
-      VStack(spacing: 0) {
-        HStack(spacing: 12) {
-          ThreadsSidebarToggle()
-          Button {
-            app.showWelcome = true
-          } label: {
-            Image(systemName: "house")
-          }
-          .help("Welcome to SuperQode").accessibilityLabel("Welcome to SuperQode")
-          Button(action: app.goBack) { Image(systemName: "chevron.left") }
-            .disabled(app.navigationHistory.isEmpty || app.openingProject || app.restoringNavigation)
-            .help("Back (⌘[)").accessibilityLabel("Back")
-          Button(action: app.goForward) { Image(systemName: "chevron.right") }
-            .disabled(app.forwardHistory.isEmpty || app.openingProject || app.restoringNavigation)
-            .help("Forward (⌘])").accessibilityLabel("Forward")
-          Text(Sections.title(for: app.section)).font(.system(size: 12, weight: .medium)).lineLimit(1)
-          Text("/").foregroundStyle(.tertiary)
-          Text(string(app.project, "name", "No project")).font(.system(size: 12)).lineLimit(1).truncationMode(.middle).foregroundStyle(
-            .secondary)
-          Spacer()
-          Button(action: app.presentCommandPalette) {
-            Image(systemName: "command")
-          }.help("Command Palette (⌘K)").accessibilityLabel("Open command palette")
-          Button {
-            app.showLearningGuide = true
-          } label: {
-            Image(systemName: "questionmark.circle")
-          }.help("Getting started & learning (⌘?)")
-          Pill(title: "ON YOUR MAC", color: .green)
-          Button {
-            if !app.project.isEmpty {
-              NSWorkspace.shared.open(URL(fileURLWithPath: string(app.project, "path")))
-            }
-          } label: {
-            Image(systemName: "folder")
-          }.help("Reveal project in Finder").disabled(app.project.isEmpty)
-        }.padding(.horizontal, 20).padding(.vertical, 12).modifier(NavigationGlass()).padding(
-          .horizontal, 12
-        ).padding(.vertical, 6)
-        ThreadTabBar()
-        ForkWorkspaceBar()
-        if app.project.isEmpty && !["Agent activity", "Models"].contains(app.section) {
-          GettingStartedView(draftStore: app.draftStore)
+  @ViewBuilder private func topToolbar(factoryMode: Bool) -> some View {
+    HStack(spacing: 12) {
+      if !factoryMode { ThreadsSidebarToggle() }
+      Button {
+        if factoryMode {
+          app.showWelcome = false
+          app.section = "Workspace"
         } else {
-          GeometryReader { geometry in
-            ZStack {
-              if !app.projectID.isEmpty {
-                CodingView().id(app.projectID)
+          app.showWelcome = true
+        }
+      } label: {
+        Label(factoryMode ? "Threads" : "Home", systemImage: factoryMode ? "bubble.left.and.bubble.right" : "house")
+      }
+      .help(factoryMode ? "Return to Threads workspace" : "Return to Welcome").accessibilityIdentifier("workspace.home")
+      Button(action: app.goBack) { Image(systemName: "chevron.left") }
+        .disabled(app.navigationHistory.isEmpty || app.openingProject || app.restoringNavigation)
+        .help("Back (⌘[)").accessibilityLabel("Back")
+      Button(action: app.goForward) { Image(systemName: "chevron.right") }
+        .disabled(app.forwardHistory.isEmpty || app.openingProject || app.restoringNavigation)
+        .help("Forward (⌘])").accessibilityLabel("Forward")
+      Text(Sections.title(for: factoryMode ? "Factory Studio" : app.section))
+        .font(.system(size: 12, weight: .medium)).lineLimit(1)
+      Text("/").foregroundStyle(.tertiary)
+      if factoryMode {
+        Menu {
+          Button("Open project…") { app.chooseProject(openFolder: app.openProjectInFactory) }
+          Divider()
+          ForEach(app.projects, id: \.projectRowID) { row in
+            Button(string(row, "name", "Project")) { app.openProjectInFactory(string(row, "path")) }
+          }
+        } label: { Text(string(app.project, "name", "Project")).font(.system(size: 12)).lineLimit(1) }
+          .menuStyle(.borderlessButton).fixedSize().disabled(app.openingProject || app.restoringNavigation)
+          .accessibilityLabel("Factory project")
+      } else {
+        Text(string(app.project, "name", "No project")).font(.system(size: 12)).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+      }
+      Spacer()
+      Button(action: app.presentCommandPalette) {
+        Image(systemName: "command")
+      }.help("Command Palette (⌘K)").accessibilityLabel("Open command palette")
+      Button {
+        app.showLearningGuide = true
+      } label: {
+        Image(systemName: "questionmark.circle")
+      }.help("Getting started & learning (⌘?)")
+      Pill(title: "ON YOUR MAC", color: .green)
+      Button {
+        if !app.project.isEmpty {
+          NSWorkspace.shared.open(URL(fileURLWithPath: string(app.project, "path")))
+        }
+      } label: {
+        Image(systemName: "folder")
+      }.help("Reveal project in Finder").disabled(app.project.isEmpty)
+    }.padding(.horizontal, 12).padding(.vertical, 6).modifier(NavigationGlass()).padding(
+      .horizontal, 8
+    ).padding(.vertical, 3)
+  }
+  @ViewBuilder private var footerBanners: some View {
+    ExecutionRecoveryView()
+    if !app.recoveryIssue.isEmpty {
+      HStack {
+        Label(app.recoveryIssue, systemImage: "exclamationmark.triangle").font(.caption)
+          .textSelection(.enabled)
+        Spacer()
+        Button("Retry recovery save") { app.saveDraft(); app.flushRecovery() }
+        if !app.recoveryStore.loadIssue.isEmpty {
+          Button("Reset recovery…", action: app.resetRecovery)
+        }
+      }.padding(12).background(Color.orange.opacity(0.12))
+    }
+    if !app.notice.isEmpty {
+      HStack {
+        Text(app.notice).font(.caption)
+        Spacer()
+        nativeButton("notice.close", action: { app.notice = "" }, title: "Dismiss notification") {
+          Image(systemName: "xmark")
+        }
+      }.padding(12).background(Color.qAccent.opacity(0.1))
+    }
+  }
+  private var workspaceShell: some View {
+    let isFactory = app.section == "Factory Studio"
+    return ZStack(alignment: .topLeading) {
+      HStack(spacing: 0) {
+        WorkspaceNavigationRail()
+        Divider()
+        if !app.threadsSidebarCollapsed {
+          SidebarView().frame(width: CGFloat(min(max(sidebarWidth, 200), 440))).background(Color.qPanel)
+            .disabled(app.openingProject || app.restoringNavigation)
+            .transition(.move(edge: .leading).combined(with: .opacity))
+          sidebarResizeHandle
+        }
+        VStack(spacing: 0) {
+          topToolbar(factoryMode: false)
+          if app.project.isEmpty && !["Agent activity", "Models", "A2A"].contains(app.section) {
+            GettingStartedView(draftStore: app.draftStore)
+          } else {
+            GeometryReader { geometry in
+              let panelWidth = max(0, geometry.size.width - 16)
+              let panelHeight = max(0, geometry.size.height - 8)
+              ZStack(alignment: .topLeading) {
+                if !app.projectID.isEmpty {
+                  let codingVisible = WorkspaceNavigationGroup.usesCodingWorkspace(app.section)
+                  VStack(spacing: 0) {
+                    ThreadTabBar()
+                    ForkWorkspaceBar()
+                    CodingView().id(app.projectID)
+                      .frame(maxWidth: .infinity, maxHeight: .infinity)
+                      .background(Color.qPanel)
+                      .clipShape(RoundedRectangle(cornerRadius: 12))
+                      .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
+                      .padding(.horizontal, 8).padding(.bottom, 8)
+                  }
                   .frame(width: geometry.size.width, height: geometry.size.height)
-                  .opacity(WorkspaceNavigationGroup.usesCodingWorkspace(app.section) ? 1 : 0)
-                  .disabled(!WorkspaceNavigationGroup.usesCodingWorkspace(app.section))
-                  .allowsHitTesting(WorkspaceNavigationGroup.usesCodingWorkspace(app.section))
-                  .accessibilityHidden(!WorkspaceNavigationGroup.usesCodingWorkspace(app.section))
-              }
-              if app.navigationState.studioMounted && !app.projectID.isEmpty {
-                HarnessStudioView(library: app.harnessStudio, active: app.section == "Harness Studio")
-                  .id(app.projectID)
-                  .frame(width: geometry.size.width, height: geometry.size.height)
-                  .opacity(app.section == "Harness Studio" ? 1 : 0)
-                  .disabled(app.section != "Harness Studio")
-                  .allowsHitTesting(app.section == "Harness Studio")
-                  .accessibilityHidden(app.section != "Harness Studio")
-              }
-              if app.navigationState.modelsMounted {
-                ModelsView(active: app.section == "Models").id(app.projectID)
-                  .frame(width: geometry.size.width, height: geometry.size.height)
-                  .opacity(app.section == "Models" ? 1 : 0)
-                  .disabled(app.section != "Models")
-                  .allowsHitTesting(app.section == "Models")
-                  .accessibilityHidden(app.section != "Models")
-              }
-              if app.navigationState.toolsMounted && !app.projectID.isEmpty {
-                ToolsView(active: app.section == "Tools").id(app.projectID)
-                  .frame(width: geometry.size.width, height: geometry.size.height)
-                  .opacity(app.section == "Tools" ? 1 : 0)
-                  .disabled(app.section != "Tools")
-                  .allowsHitTesting(app.section == "Tools")
-                  .accessibilityHidden(app.section != "Tools")
-              }
-              featureContent.frame(width: geometry.size.width, height: geometry.size.height)
-            }.disabled(app.openingProject || app.restoringNavigation).frame(
-              width: geometry.size.width, height: geometry.size.height, alignment: .topLeading
-            )
+                  .opacity(codingVisible ? 1 : 0)
+                  .disabled(!codingVisible)
+                  .allowsHitTesting(codingVisible)
+                  .accessibilityHidden(!codingVisible)
+                }
+                if app.navigationState.studioMounted && !app.projectID.isEmpty {
+                  HarnessStudioView(library: app.harnessStudio, active: app.section == "Harness Studio")
+                    .id(app.projectID)
+                    .frame(width: panelWidth, height: panelHeight)
+                    .background(Color.qPanel)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
+                    .padding(.horizontal, 8).padding(.bottom, 8)
+                    .opacity(app.section == "Harness Studio" ? 1 : 0)
+                    .disabled(app.section != "Harness Studio")
+                    .allowsHitTesting(app.section == "Harness Studio")
+                    .accessibilityHidden(app.section != "Harness Studio")
+                }
+                if app.navigationState.modelsMounted {
+                  ModelsView(active: app.section == "Models").id(app.projectID)
+                    .frame(width: panelWidth, height: panelHeight)
+                    .background(Color.qPanel)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
+                    .padding(.horizontal, 8).padding(.bottom, 8)
+                    .opacity(app.section == "Models" ? 1 : 0)
+                    .disabled(app.section != "Models")
+                    .allowsHitTesting(app.section == "Models")
+                    .accessibilityHidden(app.section != "Models")
+                }
+                if app.navigationState.toolsMounted && !app.projectID.isEmpty {
+                  ToolsView(active: app.section == "Tools").id(app.projectID)
+                    .frame(width: panelWidth, height: panelHeight)
+                    .background(Color.qPanel)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
+                    .padding(.horizontal, 8).padding(.bottom, 8)
+                    .opacity(app.section == "Tools" ? 1 : 0)
+                    .disabled(app.section != "Tools")
+                    .allowsHitTesting(app.section == "Tools")
+                    .accessibilityHidden(app.section != "Tools")
+                }
+                if !isFactory
+                  && !WorkspaceNavigationGroup.usesCodingWorkspace(app.section)
+                  && !["Harness Studio", "Models", "Tools"].contains(app.section)
+                {
+                  featureContent
+                    .frame(width: panelWidth, height: panelHeight)
+                    .background(Color.qPanel)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
+                    .padding(.horizontal, 8).padding(.bottom, 8)
+                }
+              }.disabled(app.openingProject || app.restoringNavigation).frame(
+                width: geometry.size.width, height: geometry.size.height, alignment: .topLeading
+              )
+            }
+          }
+          if !isFactory { footerBanners }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      }
+      .opacity(isFactory ? 0 : 1)
+      .disabled(isFactory)
+      .allowsHitTesting(!isFactory)
+      .accessibilityHidden(isFactory)
+
+      if app.navigationState.factoryMounted && !app.projectID.isEmpty {
+        VStack(spacing: 0) {
+          topToolbar(factoryMode: true)
+          FactoryStudioView(library: app.factoryStudio, active: isFactory)
+            .id(app.projectID)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.qPanel)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.07)))
-          }.padding(.horizontal, 20).padding(.bottom, 20)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
+            .padding(.horizontal, 10).padding(.bottom, 10)
+            .disabled(app.openingProject || app.restoringNavigation)
+          if isFactory { footerBanners }
         }
-        ExecutionRecoveryView()
-        if !app.recoveryIssue.isEmpty {
-          HStack {
-            Label(app.recoveryIssue, systemImage: "exclamationmark.triangle").font(.caption)
-              .textSelection(.enabled)
-            Spacer()
-            Button("Retry recovery save") { app.saveDraft(); app.flushRecovery() }
-            if !app.recoveryStore.loadIssue.isEmpty {
-              Button("Reset recovery…", action: app.resetRecovery)
-            }
-          }.padding(12).background(Color.orange.opacity(0.12))
-        }
-        if !app.notice.isEmpty {
-          HStack {
-            Text(app.notice).font(.caption)
-            Spacer()
-            nativeButton("notice.close", action: { app.notice = "" }, title: "Dismiss notification") {
-              Image(systemName: "xmark")
-            }
-          }.padding(12).background(Color.qAccent.opacity(0.1))
-        }
-      }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .opacity(isFactory ? 1 : 0)
+        .disabled(!isFactory)
+        .allowsHitTesting(isFactory)
+        .accessibilityHidden(!isFactory)
+      }
     }
     // Section changes replace substantial editors and inspectors. A shell-wide
     // animation retains both pages and animates all their layout work per click.
-
   }
   /// Divider between the threads column and the content. Drag to resize; double-click resets.
   private var sidebarResizeHandle: some View {
@@ -460,16 +544,13 @@ struct RouteControls: View {
     HStack(alignment: .bottom, spacing: 12) {
       VStack(alignment: .leading, spacing: 6) {
         Text("HARNESS").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-        Picker("Harness", selection: Binding(get: { app.harness }, set: { app.chooseHarness($0) }))
-        {
-          if !allowACP && app.isManaged { Text("Choose a HarnessSpec").tag(app.harness) }
-          ForEach(
-            app.harnesses.filter { allowACP || string($0, "desktop_kind").isEmpty },
-            id: \.projectRowID
-          ) { row in
-            Text(string(row, "name")).tag(string(row, "id"))
-          }
-        }.labelsHidden().frame(minWidth: 170)
+        CatalogPopup(label: "Harness", options:
+          (!allowACP && app.isManaged ? [CatalogPopupOption(id: app.harness, title: "Choose a HarnessSpec")] : [])
+          + app.harnesses.filter { allowACP || string($0, "desktop_kind").isEmpty }.map {
+            CatalogPopupOption(id: string($0, "id"), title: app.harnessPickerTitle($0))
+          }, selection: Binding(get: { app.harness }, set: { app.chooseHarness($0) }),
+          placeholder: "Choose a harness")
+          .frame(minWidth: 170)
       }
       VStack(alignment: .leading, spacing: 6) {
         Text("PROVIDER").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
@@ -506,9 +587,8 @@ struct CodingView: View {
           HStack { Label("Archived thread", systemImage: "archivebox"); Spacer(); Button("Restore thread") { app.restoreSelectedThread() } }
             .font(.caption).padding(10)
         }
-        if app.connected && string(app.detail, "status") == "needs_approval",
-          let approval = app.events.last(where: { string($0, "type") == "approval" }) {
-          EventRow(event: approval, embeddedResponse: true).padding(10)
+        if let approval = app.pendingApprovalData {
+          EventRow(event: ["type": "approval", "data": approval]).padding(10)
         }
         GeometryReader { pane in workbenchContent(size: pane.size) }
     }
@@ -550,26 +630,38 @@ struct CodingView: View {
     expanded ? max(200, height - 41) : max(150, min(220, height * 0.30))
   }
   private func workbenchContent(size: CGSize) -> some View {
-    return ZStack(alignment: .bottom) {
-      VStack(spacing: 0) {
-        let wide = size.width >= 900
-        let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(ZStackLayout())
-        layout {
-          conversation.frame(minWidth: wide ? 400 : nil, maxWidth: .infinity, maxHeight: .infinity)
-            .opacity(!wide && app.inspectorVisible ? 0 : 1)
-            .allowsHitTesting(wide || !app.inspectorVisible)
-            .accessibilityHidden(!wide && app.inspectorVisible)
-          if app.inspectorVisible {
-            if wide { Divider() }
-            inspector.frame(width: wide ? 350 : nil).background(Color.qPanel)
-          }
-        }.frame(maxHeight: .infinity)
-        CodingComposer(draftStore: app.draftStore, availableHeight: size.height)
+    let drawerHeight = app.workbenchDrawer.isEmpty ? 0
+      : drawerContentHeight(size.height, expanded: app.drawerExpanded) + 41
+    let drawerInset = app.drawerExpanded ? 0 : drawerHeight
+    let conversationHeight = max(0, size.height - drawerInset)
+    return VStack(spacing: 0) {
+      let wide = size.width >= 900
+      let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(ZStackLayout(alignment: .top))
+      layout {
+        conversation.frame(minWidth: wide ? 400 : nil, maxWidth: .infinity, maxHeight: .infinity)
+          .opacity(!wide && app.inspectorVisible ? 0 : 1)
+          .allowsHitTesting(wide || !app.inspectorVisible)
+          .accessibilityHidden(!wide && app.inspectorVisible)
+        if app.inspectorVisible {
+          if wide { Divider() }
+          inspector.frame(width: wide ? 350 : nil).background(Color.qPanel)
+        }
+      }.frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
+      if let approval = app.pendingApprovalData {
+        PendingApprovalBanner(data: approval)
+          .padding(.horizontal, 18)
+          .padding(.vertical, 6)
+          .transition(.move(edge: .bottom).combined(with: .opacity))
       }
-      .padding(.bottom, !app.workbenchDrawer.isEmpty && !app.drawerExpanded ? drawerContentHeight(size.height, expanded: false) + 41 : 0)
-      .opacity(app.drawerExpanded ? 0 : 1)
-      .disabled(app.drawerExpanded).allowsHitTesting(!app.drawerExpanded)
-      .accessibilityHidden(app.drawerExpanded)
+      if !app.showsWorking { Divider() }
+      CodingComposer(draftStore: app.draftStore, availableHeight: conversationHeight)
+    }
+    .frame(height: conversationHeight, alignment: .bottom)
+    .padding(.bottom, drawerInset)
+    .opacity(app.drawerExpanded ? 0 : 1)
+    .disabled(app.drawerExpanded).allowsHitTesting(!app.drawerExpanded)
+    .accessibilityHidden(app.drawerExpanded)
+    .overlay(alignment: .bottom) {
       ZStack(alignment: .bottom) {
         if app.navigationState.filesMounted {
           drawer(height: size.height, name: "Files")
@@ -581,7 +673,7 @@ struct CodingView: View {
           drawer(height: size.height, name: app.workbenchDrawer)
         }
       }.id(app.projectID)
-        .frame(height: app.workbenchDrawer.isEmpty ? 0 : drawerContentHeight(size.height, expanded: app.drawerExpanded) + 41)
+        .frame(height: drawerHeight, alignment: .bottom)
         .clipped()
         .accessibilityHidden(app.workbenchDrawer.isEmpty)
     }
@@ -622,17 +714,32 @@ struct CodingView: View {
         EventStream(
           suspended: !WorkspaceNavigationGroup.usesCodingWorkspace(app.section),
           covered: app.drawerExpanded
-        ).id(app.projectID + "\n" + app.selectedJob)
+        ).id(app.projectID + "\n" + app.selectedConversationID)
       }
     }
   }
   private var workbenchToolbar: some View {
     HStack(spacing: 12) {
       if !app.selectedJob.isEmpty {
-        if app.active { BrandActivityIndicator(status: app.activityStatus) }
+        if app.showsWorking {
+          BrandActivityIndicator(status: app.activityStatus)
+          AntigravityQuotaBadge()
+          RunStopButton(busy: app.busy || app.activityStatus == "cancelling", action: app.cancel)
+            .accessibilityIdentifier("toolbar.stop")
+            .help(app.acpProtocolStatus.negotiated == 2 ? "Stop the current response" : "Stop the current run")
+        }
         else {
-          ThreadStatusIndicator(status: string(app.detail, "status"))
-          Text(ThreadStatusIndicator.title(string(app.detail, "status"))).font(.caption).foregroundStyle(.secondary)
+          let shownStatus = app.turnAnswered ? "completed" : string(app.detail, "status")
+          ThreadStatusIndicator(status: shownStatus)
+          Text(ThreadStatusIndicator.title(shownStatus)).font(.caption).foregroundStyle(.secondary)
+          if HandoffMenuRules.isFinishedCodingTurn(app.detail) {
+            HandoffMenu(store: app.handoffTargets, identifier: "workbench.sendTo")
+          }
+        }
+        if string(app.detail, "kind") == "task" {
+          Button("View trace", systemImage: "waveform.path") {
+            app.openSessionTrace(app.selectedJob, source: .coding, thread: app.selectedConversationID)
+          }.accessibilityIdentifier("toolbar.supertrace")
         }
       }
       Spacer(minLength: 0)
@@ -655,7 +762,7 @@ struct CodingView: View {
         Button("Export evidence…", action: app.exportEvidence).disabled(app.selectedJob.isEmpty)
         Button("Full review…", action: openFullReview)
       } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize()
-    }.font(.system(size: 11)).buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 10)
+    }.font(.system(size: 11)).buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 6)
   }
   private func focusSection() {
     // Local focus only. Workspace pane state is applied atomically by the
@@ -693,16 +800,174 @@ struct CodingView: View {
   }
 }
 
+struct KeycapPill: View {
+  let text: String
+  var body: some View {
+    Text(text)
+      .font(.system(size: 10, weight: .semibold, design: .monospaced))
+      .foregroundStyle(.secondary)
+      .padding(.horizontal, 5)
+      .padding(.vertical, 2)
+      .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 4, style: .continuous)
+          .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+          .allowsHitTesting(false)
+      )
+  }
+}
+
+/// Sticky approval bar docked above the composer so active permission requests
+/// are never missed when scrolled up in a long transcript.
+struct PendingApprovalBanner: View {
+  @EnvironmentObject var app: Workspace
+  let data: [String: Any]
+
+  private var requestID: String { string(data, "request_id") }
+  private var tool: [String: Any] { data["tool"] as? [String: Any] ?? [:] }
+  private var arguments: [String: Any] {
+    tool["arguments"] as? [String: Any] ?? tool["rawInput"] as? [String: Any] ?? [:]
+  }
+  private var headline: String {
+    string(tool, "title", string(tool, "tool_name", string(tool, "name", "Action requires approval")))
+  }
+  private var detailPreview: String {
+    if let command = tool["command"] as? String ?? arguments["command"] as? String, !command.isEmpty {
+      return command
+    }
+    if let path = tool["path"] as? String ?? arguments["path"] as? String, !path.isEmpty {
+      return path
+    }
+    return ""
+  }
+  private var allowsAlways: Bool {
+    (data["options"] as? [[String: Any]] ?? []).contains { string($0, "kind") == "allow_always" }
+  }
+
+  var body: some View {
+    HStack(spacing: 0) {
+      RoundedRectangle(cornerRadius: 2, style: .continuous)
+        .fill(Brand.orange)
+        .frame(width: 3.5)
+        .padding(.vertical, 6)
+      HStack(spacing: 10) {
+        FactoryStatusDot(status: .waitingHuman, size: 7)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            Text("Permission needed")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(Brand.orange)
+            Text(headline)
+              .font(.caption.weight(.medium))
+              .lineLimit(1)
+          }
+          if !detailPreview.isEmpty {
+            Text(detailPreview)
+              .font(.system(size: 11, design: .monospaced))
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+        }
+        Spacer(minLength: 8)
+        HStack(spacing: 6) {
+          Button {
+            app.approve(requestID, allow: false)
+          } label: {
+            HStack(spacing: 4) {
+              Text("Deny")
+              KeycapPill(text: "⎋")
+            }
+          }
+          .disabled(app.busy)
+          if allowsAlways {
+            Button("Allow always") {
+              app.approve(requestID, allow: true, always: true)
+            }
+            .disabled(app.busy)
+          }
+          Button("Allow for this conversation") {
+            app.approve(requestID, allow: true, conversation: true)
+          }
+          .disabled(app.busy)
+          .help("Allow this action, then every later tool in this conversation, without another prompt.")
+          Button {
+            app.approve(requestID, allow: true)
+          } label: {
+            HStack(spacing: 5) {
+              Text("Allow once")
+              KeycapPill(text: "⏎")
+            }
+          }
+          .buttonStyle(BrandButtonStyle())
+          .disabled(app.busy)
+        }
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
+    }
+    .background(Brand.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 11, style: .continuous)
+        .strokeBorder(Brand.orange.opacity(0.35), lineWidth: 1)
+        .allowsHitTesting(false)
+    )
+  }
+}
+
 struct ChangeStrip: View {
   @EnvironmentObject var app: Workspace
+
+  private func statCounts(from stat: String) -> (added: Int, removed: Int) {
+    var added = 0
+    var removed = 0
+    let parts = stat.split(separator: ",")
+    for raw in parts {
+      let part = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      let digits = part.prefix { $0.isNumber }
+      guard let count = Int(digits) else { continue }
+      if part.contains("insertion") { added += count }
+      else if part.contains("deletion") { removed += count }
+    }
+    return (added, removed)
+  }
+
   var body: some View {
+    let statText = string(app.git, "stat")
     if let line = ChangeSummary.line(
-      stat: string(app.git, "stat"), status: string(app.git, "status"),
+      stat: statText, status: string(app.git, "status"),
       diff: string(app.git, "diff"), error: string(app.git, "error")) {
-      HStack(spacing: 12) {
-        Image(systemName: "arrow.triangle.branch")
-        Text(string(app.git, "branch", "Git")).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+      let counts = statCounts(from: statText)
+      HStack(spacing: 10) {
+        HStack(spacing: 5) {
+          Image(systemName: "arrow.triangle.branch")
+            .font(.system(size: 10, weight: .semibold))
+          Text(string(app.git, "branch", "Git"))
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Color.primary.opacity(0.05), in: Capsule())
+
         Text(line).font(.system(size: 11, design: .monospaced)).lineLimit(1)
+
+        if counts.added > 0 {
+          Text("+\(counts.added)")
+            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(Color(red: 0.14, green: 0.64, blue: 0.42))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color(red: 0.14, green: 0.64, blue: 0.42).opacity(0.12), in: Capsule())
+        }
+        if counts.removed > 0 {
+          Text("-\(counts.removed)")
+            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(Color(red: 0.86, green: 0.24, blue: 0.28))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color(red: 0.86, green: 0.24, blue: 0.28).opacity(0.12), in: Capsule())
+        }
+
         Spacer()
         Button("Review") { app.section = "Review" }.font(.caption)
         Button(app.inspectorVisible ? "Hide diff" : "Show diff") { app.inspectorVisible.toggle() }
@@ -719,13 +984,18 @@ struct CodingComposer: View {
   @State private var showContext = false
   @State private var showOptions = false
   @State private var showCLIControls = false
-  @State private var setupAfterCLI = false
+  @State private var setupAfterCLI: String?
   @State private var isolatePlan: [String: Any]?
   @State private var requestedFiles = false
+  @State private var showPrompt = false
+  @State private var replyFieldHovered = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   // Keyboard focus is driven through AppKit so the text view itself, not its
   // scroll container, becomes first responder.
   @State private var focusRequest = 0
   @State private var blurRequest = 0
+  @State private var dictationRequest = 0
+  @State private var editorFocused = false
   /// Height of the workbench column, used to cap the message box.
   var availableHeight: CGFloat = 800
   /// Height chosen with the drag handle. 0 means grow with the text.
@@ -733,18 +1003,21 @@ struct CodingComposer: View {
   @State private var dragStartHeight: CGFloat?
   @State private var resizeCursorPushed = false
   private static let lineHeight: CGFloat = 20
-  private static let minEditorHeight: CGFloat = 3 * lineHeight + 12
-  /// Keep the message box to about six lines. The conversation above it
-  /// stays at least 460pt, including the activity line and composer controls.
+  private static let minEditorHeight: CGFloat = lineHeight + 12
+  /// Give the transcript generous breathing room and cap the editor cleanly.
   private var maxEditorHeight: CGFloat {
-    max(Self.minEditorHeight, min(132, availableHeight * 0.22, availableHeight - 460 - 120))
+    let transcriptReserve = min(560, availableHeight * 0.68)
+    return max(Self.minEditorHeight, min(96, availableHeight * 0.18, availableHeight - transcriptReserve - 100))
   }
   private var composerHeight: CGFloat {
-    // Count at most a screenful of lines. Avoid allocating every line of a
-    // large pasted prompt on each subsequent keystroke.
-    let lines = 1 + draftStore.text.utf8.lazy.filter { $0 == 10 }.prefix(13).count
+    if draftStore.text.isEmpty { return Self.minEditorHeight }
+    if savedEditorHeight > 0 {
+      return min(maxEditorHeight, max(Self.minEditorHeight, CGFloat(savedEditorHeight)))
+    }
+    // The editor scrolls once the draft exceeds the height cap.
+    let lines = 1 + draftStore.text.utf8.lazy.filter { $0 == 10 }.prefix(5).count
     let grown = CGFloat(lines) * Self.lineHeight + 12
-    return min(maxEditorHeight, max(Self.minEditorHeight, grown, CGFloat(savedEditorHeight)))
+    return min(maxEditorHeight, grown)
   }
   private var resizeHandle: some View {
     Capsule().fill(Color.secondary.opacity(0.35)).frame(width: 36, height: 4)
@@ -798,7 +1071,9 @@ struct CodingComposer: View {
       app.scheduleDraftSave()
     }
     .onChange(of: app.selectedJob) { _, _ in
-      if WorkspaceNavigationGroup.usesCodingWorkspace(app.section) && !app.drawerExpanded { focusRequest += 1 }
+      showPrompt = false
+      if !composerCollapsed && WorkspaceNavigationGroup.usesCodingWorkspace(app.section)
+        && !app.drawerExpanded { focusRequest += 1 }
     }
     .onChange(of: WorkspaceNavigationGroup.usesCodingWorkspace(app.section)) { _, visible in
       if !visible {
@@ -827,9 +1102,80 @@ struct CodingComposer: View {
     app.connected && app.connectionDisconnected && app.selectedJob.isEmpty
       && draftStore.text.isEmpty && app.imageAttachments.isEmpty && app.contextFiles.isEmpty
   }
+  private var hasDraft: Bool {
+    !draftStore.text.isEmpty || !app.imageAttachments.isEmpty || !app.contextFiles.isEmpty
+  }
+  private var showsReplyBar: Bool {
+    !app.showsWorking && !awaitingConnection && !showPrompt
+      && (!app.selectedJob.isEmpty || (app.busy && !hasDraft))
+  }
+  private var editorHiddenWhileWorking: Bool {
+    app.showsWorking && !(app.canSteer && showPrompt)
+  }
+  private var composerCollapsed: Bool {
+    awaitingConnection || showsReplyBar || editorHiddenWhileWorking
+  }
+  private var showsComposerSurface: Bool {
+    !editorHiddenWhileWorking || app.canSteer
+  }
+  private var dictationButton: some View {
+    Button {
+      showPrompt = true
+      dictationRequest += 1
+    } label: {
+      Image(systemName: "mic").font(.system(size: 15)).frame(width: 28, height: 28)
+    }
+    .buttonStyle(.borderless)
+    .accessibilityLabel("Start macOS Dictation")
+    .help("Start macOS Dictation")
+    .disabled(app.detail["archived"] as? Bool == true)
+  }
   private var composer: some View {
-    VStack(alignment: .leading, spacing: awaitingConnection ? 0 : 10) {
-      if !awaitingConnection { resizeHandle.padding(.top, -8).padding(.bottom, -4) }
+    VStack(alignment: .leading, spacing: composerCollapsed ? 0 : 8) {
+      if !composerCollapsed { resizeHandle.padding(.top, -8).padding(.bottom, -4) }
+      if editorHiddenWhileWorking {
+        if app.canSteer {
+          Button("Steer run…") {
+            showPrompt = true
+            focusRequest += 1
+          }.buttonStyle(.borderless).font(.caption)
+        }
+      } else if showsReplyBar {
+        HStack(spacing: 10) {
+          Button {
+            showPrompt = true
+            focusRequest += 1
+          } label: {
+            HStack(spacing: 10) {
+              Text("Continue conversation…")
+                .font(.system(size: 14))
+              Spacer(minLength: 0)
+              if hasDraft { Text("Draft").font(.caption) }
+              Image(systemName: "chevron.up")
+                .font(.system(size: 11, weight: .semibold))
+                .accessibilityHidden(true)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .background(Color.primary.opacity(replyFieldHovered ? 0.08 : 0.025),
+              in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+              RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(replyFieldHovered ? Color.qAccent.opacity(0.55) : Color.secondary.opacity(0.27))
+                .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .onHover { replyFieldHovered = $0 }
+          .disabled(app.detail["archived"] as? Bool == true)
+          .accessibilityIdentifier("composer.reply")
+          dictationButton
+          AntigravityQuotaBadge()
+        }
+        .transition(.opacity)
+      } else {
       HStack(spacing: 8) {
         Menu {
           Button(app.connectionDisconnected ? "Connect an agent…" : "Change agent or model…") { app.openConnections() }
@@ -862,31 +1208,74 @@ struct CodingComposer: View {
         }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
           .help(app.connectionDisconnected ? "No agent connected. Choose a connection for this new thread." : "Connection for your next message. Compatible sessions resume; other routes receive bounded thread context.")
           .popover(isPresented: $showOptions, arrowEdge: .top) { connectionOptions }
+        if !app.connectionDisconnected {
+          Button("Switch harness…") { app.openHarnessSwitcher() }
+            .buttonStyle(.borderless).font(.system(size: 12))
+            .disabled(app.connectionPickerDisabled)
+            .help("Applies from your next message.")
+            .accessibilityIdentifier("composer.switchHarness")
+        }
+        if app.connected && !app.projectID.isEmpty {
+          HandoffMenu(store: app.handoffTargets, identifier: "composer.sendTo")
+            .font(.system(size: 12))
+        }
+        AntigravityQuotaBadge()
+        WebSearchInUse()
         Spacer(minLength: 0)
+        if showPrompt {
+          Button("Hide prompt", systemImage: "chevron.down") {
+            showPrompt = false
+          }.buttonStyle(.borderless).font(.caption)
+        }
         if awaitingConnection {
           Text("Choose a connection above to start.").font(.caption).foregroundStyle(.secondary)
         }
       }
-      VStack(alignment: .leading, spacing: 10) {
-      if app.isManaged || app.routeStatus["ready"] as? Bool == false {
+      }
+      VStack(alignment: .leading, spacing: 6) {
+      let routeState = string(app.routeStatus, "state")
+      let showRouteNotice = app.checkingConnection
+        || app.routeStatus["ready"] as? Bool == false
+        || ["connection-failed", "check-required"].contains(routeState)
+      if app.needsSavedProviderKey {
+        HStack {
+          Text("Use your saved API key to continue with this model.")
+            .font(.caption).foregroundStyle(.secondary)
+          Button("Use saved key") {
+            let provider = app.provider
+            app.perform {
+              if !(await app.restoreSavedProviderKey(provider)) {
+                app.notice = "The saved key couldn’t be loaded. Open API key setup to reconnect."
+              }
+            }
+          }.font(.caption).disabled(app.busy || app.active)
+        }
+      } else if showRouteNotice {
         HStack {
           if app.checkingConnection { ProgressView().controlSize(.small) }
           Text(string(app.routeStatus, "message", "The agent owns sign-in and model access."))
             .font(.caption).foregroundStyle(app.routeStatus["ready"] as? Bool == false ? Color.orange : Color.secondary)
             .lineLimit(2).textSelection(.enabled)
-          if string(app.routeStatus, "state") == "connection-failed" {
-            Button("Retry") { app.perform { await app.checkManagedConnection() } }.font(.caption)
+          if ["connection-failed", "check-required"].contains(routeState) {
+            Button("Check protocol") { app.perform { await app.checkManagedConnection() } }
+              .font(.caption).disabled(app.hasActiveWork(project: app.projectID))
           }
           if app.routeStatus["ready"] as? Bool == false {
             Button("Fix…") { app.openConnections("menu:root") }.font(.caption)
           }
         }
       }
-      if app.isManaged {
-        if !app.agentModels.isEmpty {
-          AgentModelPicker().frame(maxWidth: 320, alignment: .leading)
-        } else if !app.checkingConnection {
-          Button("Load agent models") { app.perform { await app.checkManagedConnection() } }
+      if app.isACP {
+        ACPProtocolFallbackNotice().id(app.selectedJob + ":" + app.harness)
+        if app.acpForegroundIdle {
+          Text(app.acpBackgroundPending
+            ? "The response is finished. Background activity is still attached; use the activity panel to stop tasks or close the session."
+            : "The response is finished. Finalizing this turn…")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        if app.acpProtocolWillSwitch {
+          Text("The next message starts a new agent session. This conversation stays visible and its recent context is handed over.")
+            .font(.caption).foregroundStyle(.secondary)
         }
       }
       PendingCommentsTray(store: app.pendingComments)
@@ -898,34 +1287,62 @@ struct CodingComposer: View {
         onImagePaste: app.pasteImage,
         onInterceptReturn: app.acceptTopMentionIfNeeded,
         onRecallPrevious: app.recallLastPrompt,
-        onFocusChange: { app.composerHasFocus = $0 },
+        onFocusChange: { focused in
+          app.composerHasFocus = focused
+          // Focus can change while AppKit is applying a SwiftUI update.
+          DispatchQueue.main.async { editorFocused = focused }
+        },
         focusRequest: focusRequest,
-        blurRequest: blurRequest
+        blurRequest: blurRequest,
+        dictationRequest: dictationRequest
       ) { app.send(continueSession: continuesConversation) }
-        .frame(height: composerHeight).padding(8)
+        .frame(height: composerHeight).padding(.horizontal, 8).padding(.vertical, 3)
         .outlinedSurface(radius: 8)
         .onDrop(of: [.fileURL], isTargeted: nil) { app.consumeFileDrop($0) }
         .overlay(alignment: .topLeading) {
-          if app.draft.isEmpty {
-            Text(app.active ? "Draft your next message…" : continuesConversation ? "Ask a follow-up or describe the next change…" : "Describe the change you want to make…")
-              .font(.system(size: 15)).foregroundStyle(.secondary).padding(13).allowsHitTesting(false)
+          if draftStore.text.isEmpty && !editorFocused {
+            Text(app.showsWorking ? "Enter a steering instruction…" : continuesConversation ? "Ask a follow-up or describe the next change…" : "Describe the change you want to make…")
+              .font(.system(size: 15)).foregroundStyle(.secondary)
+              .padding(.horizontal, 13).padding(.top, 8).allowsHitTesting(false)
           }
         }
         .accessibilityLabel("Message your coding agent")
+      slashCommandChoices
       mentionChoices
       if app.enforcesSessionControls && app.interactionMode == "plan" {
         Text("Plan mode inspects the repository. It does not edit files, run shell commands, or use the network.")
           .font(.caption).foregroundStyle(.secondary)
       }
       if app.enforcesSessionControls && app.interactionMode != "plan" && app.interactionMode != "chat" && app.permissionMode == "full" {
-        Text("Full runs writes and shell without a prompt. Network still asks. This app is not an OS sandbox.")
+        Text("Full runs tools without a prompt. Plan mode stays closed. This app is not an OS sandbox.")
           .font(.caption).foregroundStyle(.orange)
+      }
+      if app.isACP {
+        Text(ACPPermissionCopy.caption(app.permissionMode))
+          .font(.caption)
+          .foregroundStyle(app.permissionMode == "full" ? Color.orange : Color.secondary)
       }
       if app.connected && !app.connectionDisconnected && !route.isEmpty && !app.isManaged && !app.enforcesSessionControls && app.interactionMode != "chat" {
         Text("This harness runs its own tools and permissions. SuperQode Ask and Plan do not apply.")
           .font(.caption).foregroundStyle(.secondary)
       }
       HStack(spacing: 12) {
+        if app.isACP {
+          HStack(spacing: 4) {
+            Image(systemName: "lock.shield")
+              .font(.system(size: 12))
+              .foregroundStyle(.secondary)
+            Picker("Permissions", selection: $app.permissionMode) {
+              Text("Ask").tag("ask")
+              Text("Auto-edit").tag("auto-edit")
+              Text("Full").tag("full")
+            }
+            .pickerStyle(.menu).labelsHidden().fixedSize()
+            .disabled(app.busy)
+            .accessibilityLabel("Permissions")
+          }
+          .help(ACPPermissionCopy.caption(app.permissionMode))
+        }
         if !app.isManaged {
           Picker("Mode", selection: $app.interactionMode) {
             Text("Code").tag("code")
@@ -947,13 +1364,28 @@ struct CodingComposer: View {
             }.pickerStyle(.menu).labelsHidden().fixedSize()
               .accessibilityLabel("Permission mode")
           }
+          if !app.nativeReasoningOptions.isEmpty {
+            Picker("Thinking", selection: Binding(
+              get: { app.effectiveNativeReasoningEffort },
+              set: {
+                app.reasoningEffort = $0
+                app.savePreferences()
+              }
+            )) {
+              ForEach(app.nativeReasoningOptions, id: \.value) { option in
+                Text(option.label).tag(option.value)
+              }
+            }.pickerStyle(.menu).labelsHidden().fixedSize().disabled(app.active)
+              .accessibilityLabel("Thinking level")
+              .help("Lower thinking levels (Low/Medium) cut Gemini 4 Neon latency for everyday coding.")
+          }
         }
         Menu {
           Button("Project text files…", action: app.attachFiles)
           Button("Images…", action: app.attachImages)
           Button("Paste image", action: app.pasteImage)
-        } label: { Image(systemName: "paperclip") }
-          .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 24)
+        } label: { Image(systemName: "paperclip").font(.system(size: 16)) }
+          .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 28)
           .accessibilityLabel("Attach context").disabled(app.projectID.isEmpty)
         Button("Context…") { showContext = true }.font(.caption)
         Menu("Tasks") {
@@ -974,30 +1406,33 @@ struct CodingComposer: View {
             .font(.caption).disabled(app.active || app.checkingConnection)
         }
         Spacer()
+        WebSearchInUse()
         if app.canSteer {
           Button("Steer run", action: app.steerDraft).disabled(app.draft.isEmpty)
         }
-        if app.active {
-          Button("Stop", systemImage: "stop.fill", action: app.cancel)
-            .help("Stop the current run; wait for the agent to acknowledge cancellation")
-        }
+        dictationButton
         Button {
           app.send(continueSession: continuesConversation)
         } label: {
           Label(app.busy ? "Starting…" : "Send", systemImage: "arrow.up")
-        }.buttonStyle(BrandButtonStyle())
+            .font(.system(size: 13, weight: .semibold))
+        }.buttonStyle(BrandButtonStyle()).controlSize(.regular)
           .disabled(!app.canSubmitDraft)
           .keyboardShortcut(.return, modifiers: .command)
       }
       }
       // Collapse without unmounting, so the native editor keeps its identity.
-      .frame(height: awaitingConnection ? 0 : nil, alignment: .top).clipped()
-      .opacity(awaitingConnection ? 0 : 1)
-      .disabled(awaitingConnection).allowsHitTesting(!awaitingConnection)
-      .accessibilityHidden(awaitingConnection)
+      .frame(height: composerCollapsed ? 0 : nil, alignment: .top).clipped()
+      .opacity(composerCollapsed ? 0 : 1)
+      .disabled(composerCollapsed).allowsHitTesting(!composerCollapsed)
+      .accessibilityHidden(composerCollapsed)
     }
-    .onChange(of: awaitingConnection) { _, collapsed in
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: composerCollapsed)
+    .onChange(of: composerCollapsed) { _, collapsed in
       if collapsed { blurRequest += 1 }
+    }
+    .onChange(of: app.showsWorking) { _, _ in
+      showPrompt = false
     }
     .onAppear {
       if !app.enforcesSessionControls && app.interactionMode == "plan" { app.interactionMode = "code" }
@@ -1005,14 +1440,18 @@ struct CodingComposer: View {
     .onChange(of: app.enforcesSessionControls) { _, enforced in
       if !enforced && app.interactionMode == "plan" { app.interactionMode = "code" }
     }
-    .padding(12).brandSurface()
-    // Same readable column as the conversation, centred in wide windows.
-    .frame(maxWidth: 840).frame(maxWidth: .infinity)
-    .padding(.horizontal, 20).padding(.bottom, 10).padding(.top, 4)
+    .padding(.horizontal, 12).padding(.vertical, showsComposerSurface ? 5 : 0)
+    .background {
+      if !editorHiddenWhileWorking { Color.clear.brandSurface() }
+    }
+    // Same generous readable column as the conversation, centred in wide windows,
+    // with clear breathing room separating the prompt area from the output surface above.
+    .frame(maxWidth: 1440).frame(maxWidth: .infinity)
+    .padding(.horizontal, 14).padding(.vertical, showsComposerSurface ? 4 : 0)
     .sheet(isPresented: $showCLIControls, onDismiss: {
-      if setupAfterCLI { setupAfterCLI = false; app.openConnections() }
+      if let page = setupAfterCLI { setupAfterCLI = nil; app.openConnections(page) }
     }) {
-      AgentCLIControlsView(onSetup: { setupAfterCLI = true; showCLIControls = false })
+      AgentCLIControlsView(onSetup: { page in setupAfterCLI = page; showCLIControls = false })
         .environmentObject(app)
     }
   }
@@ -1027,7 +1466,22 @@ struct CodingComposer: View {
       let identity = string(app.connectionMetadata[app.harness] ?? [:], "identity")
       if !identity.isEmpty { PrivateAccountDetails(identity: identity).id(app.harness) }
       if app.isManaged {
-        AgentControlsView()
+        HStack(spacing: 10) {
+          if !app.agentModels.isEmpty {
+            AgentModelPicker().frame(maxWidth: 320, alignment: .leading)
+          } else if !app.checkingConnection {
+            Button("Load agent models") { app.perform { await app.checkManagedConnection() } }
+              .font(.caption).disabled(app.active)
+          }
+          AgentEffortPicker()
+        }
+        if app.isACP {
+          HStack(spacing: 10) {
+            ACPProtocolMenu()
+            ACPProtocolStatusView(status: app.acpProtocolStatus)
+          }
+        }
+        AgentControlsView(showModelAndEffort: false)
         Text("The selected agent owns sign-in, models and tools. Its supported settings appear after the first connection.")
           .font(.caption).foregroundStyle(.secondary)
       } else if !app.isManaged {
@@ -1048,6 +1502,45 @@ struct CodingComposer: View {
         }.disabled(app.checkingConnection || app.active)
       }
     }.padding(20).frame(minWidth: 540)
+  }
+  @ViewBuilder private var slashCommandChoices: some View {
+    if let query = app.slashCommandQuery {
+      if app.slashCommandMatches.isEmpty {
+        Text("No agent command matches /" + query)
+          .font(.caption).foregroundStyle(.secondary)
+      } else {
+        VStack(alignment: .leading, spacing: 3) {
+          ForEach(app.slashCommandMatches, id: \.projectRowID) { command in
+            let name = string(command, "name")
+            let desc = string(command, "description")
+            let category = string(command, "category")
+            let hint = string(command["input"] as? [String: Any] ?? [:], "hint")
+            Button {
+              app.acceptSlashCommand(name)
+            } label: {
+              HStack(spacing: 8) {
+                Text("/" + name + (hint.isEmpty ? "" : " " + hint))
+                  .font(.system(size: 12, design: .monospaced))
+                if !category.isEmpty {
+                  Text(category)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+                if !desc.isEmpty {
+                  Text(desc)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+              }
+            }
+            .buttonStyle(.borderless)
+          }
+        }
+        .padding(.vertical, 4)
+      }
+    }
   }
   @ViewBuilder private var mentionChoices: some View {
     if app.mentionQuery != nil && app.mentionMatches.isEmpty {
@@ -1133,26 +1626,152 @@ struct CodingComposer: View {
   }
 }
 
+/// A fenced diff for one ACP edit. Repeated updates of the same tool stay one block.
+func editDiffMarkdown(_ payload: [String: Any]) -> String {
+  let content = payload["content"] as? [[String: Any]]
+    ?? (payload["content"] as? [String: Any]).map { [$0] }
+    ?? []
+  var blocks: [String] = []
+  for item in content where string(item, "type") == "diff" {
+    let old = item["oldText"] as? String
+    let new = item["newText"] as? String
+    guard let old, let new, old != new else { continue }
+    let path = string(item, "path", "file")
+    let name = (path as NSString).lastPathComponent
+    func lines(_ text: String, _ prefix: String) -> [String] {
+      if text.isEmpty { return [] }
+      var rows = text.components(separatedBy: "\n")
+      if text.hasSuffix("\n") { rows.removeLast() }
+      return rows.map { prefix + $0 }
+    }
+    var body = (["--- " + name, "+++ " + name] + lines(old, "- ") + lines(new, "+ ")).joined(separator: "\n")
+    if body.count > 4_000 { body = String(body.prefix(4_000)).trimmingCharacters(in: .whitespacesAndNewlines) + "\n…" }
+    var fence = "```"
+    while body.contains(fence) { fence += "`" }
+    blocks.append(fence + "diff\n" + body + "\n" + fence)
+  }
+  return blocks.joined(separator: "\n\n")
+}
+
+/// Strip inline model control/tool-call tags if a reply mixes prose with protocol debris.
+func stripToolProtocolLeaks(_ text: String) -> String {
+  var value = text
+  var changed = false
+  if value.range(of: "<tool_call", options: .caseInsensitive) != nil {
+    value = value.replacingOccurrences(
+      of: #"(?is)<tool_call\b[^>]*>.*?</tool_call>"#,
+      with: "",
+      options: .regularExpression
+    )
+    changed = true
+  }
+  if value.range(of: "<ctrl", options: .caseInsensitive) != nil {
+    value = value.replacingOccurrences(
+      of: #"(?i)<ctrl\d*>"#,
+      with: "",
+      options: .regularExpression
+    )
+    changed = true
+  }
+  return changed ? value.trimmingCharacters(in: .whitespacesAndNewlines) : value
+}
+
+/// True when a model echoed tool-call arguments into the answer channel.
+/// Amazon Ergo leaves `<ctrl4>` and partial JSON there. The tool_call event
+/// already belongs in Agent Activity.
+func toolProtocolLeak(_ text: String) -> Bool {
+  let stripped = text.trimmingCharacters(in: .whitespacesAndNewlines)
+  if stripped.isEmpty { return false }
+  let lower = stripped.lowercased()
+  if lower.contains("<ctrl")
+    || lower.contains("<tool_call")
+    || lower.contains("</tool_call>")
+    || lower.contains("<|call|>")
+    || lower.contains("<|tool_call|>")
+    || lower.hasPrefix("<function=") {
+    return true
+  }
+  if stripped.hasPrefix("#") || stripped.hasPrefix("```") { return false }
+  let sample = String(stripped.prefix(4000))
+  let first = sample.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? sample
+  let trimmedFirst = first.trimmingCharacters(in: .whitespaces)
+  let protocolMarkers = [
+    "\"arguments\"",
+    "command\":",
+    "\"working_dir\"",
+    "\"file_path\":",
+    "\"path\":",
+    "\"pattern\":",
+    "\"old_string\":",
+    "\"new_string\":",
+    "\"tool_name\":",
+    "\"tool_call\":",
+    "\"directory\":",
+    "\"glob\":",
+    "\"query\":",
+  ]
+  let protocolFragment = trimmedFirst.hasPrefix("\":")
+    || protocolMarkers.contains { sample.contains($0) }
+  if !protocolFragment { return false }
+  let start = trimmedFirst.first
+  if start != "{" && start != "[" && start != "\""
+    && !trimmedFirst.hasPrefix("command\":")
+    && !trimmedFirst.hasPrefix("name\":")
+    && !trimmedFirst.hasPrefix("path\":")
+    && !trimmedFirst.hasPrefix("\":") {
+    return false
+  }
+  return true
+}
+
 /// Coalesce consecutive model deltas for readable paragraphs while retaining raw evidence.
 func displayEvents(_ events: [[String: Any]]) -> [[String: Any]] {
   var rows: [[String: Any]] = []
   var parts: [String] = []
+  var seenEdits = Set<String>()
   func flush() {
     guard !parts.isEmpty else { return }
-    rows.append(["type": "output", "data": ["text": parts.joined()], "coalesced": true])
+    let joined = parts.joined()
     parts.removeAll(keepingCapacity: true)
+    if toolProtocolLeak(joined) { return }
+    let cleaned = stripToolProtocolLeaks(joined)
+    guard !cleaned.isEmpty, !toolProtocolLeak(cleaned) else { return }
+    rows.append(["type": "output", "data": ["text": cleaned], "coalesced": true])
   }
-  for event in events {
+  let lastSnapshot = events.lastIndex { event in
+    string(event["data"] as? [String: Any] ?? [:], "event") == "acp_message"
+  }
+  // Older ACP workers recorded replay deltas before announcing the session.
+  let acpStart = events.firstIndex { event in
+    string(event["data"] as? [String: Any] ?? [:], "event") == "acp_session"
+  } ?? 0
+  let lastACP = events.lastIndex { event in
+    string(event["data"] as? [String: Any] ?? [:], "event") == "acp_update"
+  }
+  for (index, event) in events.enumerated() {
     let data = event["data"] as? [String: Any] ?? [:]
     let payload = data["payload"] as? [String: Any] ?? [:]
     let name = string(data, "event")
+    if name == "delta" && index < acpStart { continue }
+    if name == "acp_message" && index != lastSnapshot { continue }
+    if name == "acp_update" {
+      if index == lastACP {
+        flush()
+        rows.append(["type": "acp_activity", "data": [:]])
+      }
+      continue
+    }
     let delta = string(event, "type") == "harness_event"
       && ["delta", "model_delta", "message.delta"].contains(name)
     let committed = string(event, "type") == "harness_event" && name == "message"
     let answer = string(event, "type") == "answer"
-    if delta || answer || committed {
+    if name == "acp_message" {
+      parts = [string(payload, "text")]
+    } else if delta || answer || committed {
       let text = answer ? string(data, "text") : string(payload, "text", string(payload, "content"))
-      if committed {
+      if toolProtocolLeak(text) {
+        // Tool-call debris is not the reply. The structured call stays in activity.
+      } else if committed {
         let joined = parts.joined()
         if text.isEmpty {
           // An empty commit is bookkeeping, not a second answer.
@@ -1165,6 +1784,15 @@ func displayEvents(_ events: [[String: Any]]) -> [[String: Any]] {
         parts.append(text)
       }
     } else {
+      if index >= acpStart && (name == "tool_update" || name == "tool_call_update") {
+        let diff = editDiffMarkdown(payload)
+        let toolID = string(payload, "toolCallId", string(payload, "tool_call_id", diff))
+        if !diff.isEmpty, seenEdits.insert(toolID).inserted {
+          flush()
+          parts = [diff]
+          flush()
+        }
+      }
       flush()
       rows.append(event)
     }
@@ -1172,8 +1800,8 @@ func displayEvents(_ events: [[String: Any]]) -> [[String: Any]] {
   flush()
   return rows
 }
-/// Keep approvals, tool work, errors and unknown events visible. Routine engine
-/// bookkeeping stays available through Activity details and full evidence export.
+/// Show answers and errors inline. Keep permission history and other run events
+/// in Activity details and the evidence export.
 func conversationEvents(_ events: [[String: Any]], includeDetails: Bool) -> [[String: Any]] {
   let rows = displayEvents(events)
   guard !includeDetails else { return rows }
@@ -1183,7 +1811,7 @@ func conversationEvents(_ events: [[String: Any]], includeDetails: Bool) -> [[St
     let type = string(row, "type")
     let data = row["data"] as? [String: Any] ?? [:]
     let name = string(data, "event")
-    if ["approval", "error"].contains(type)
+    if type == "error"
       || (type == "output" && row["coalesced"] as? Bool == true)
       || (type == "harness_event" && ["error", "failure", "failed"].contains(name)) {
       visible.append(row)
@@ -1220,7 +1848,7 @@ struct HistoricalConversationTurn: View, Equatable {
         .hoverCopy("Copy prompt") { prompt }
       SentTimeLabel(date: stats.sent)
       if !response.isEmpty {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
           Text(harness).font(.caption).foregroundStyle(.secondary)
           ResponseDocument(text: response).equatable()
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
@@ -1299,7 +1927,7 @@ struct EventStream: View {
           }.font(.caption)
         }
         Button("Export…", action: app.exportEvidence).font(.caption)
-      }.padding(.horizontal, 20).padding(.top, 10)
+      }.padding(.horizontal, 16).padding(.vertical, 4)
       if !app.activityLoadError.isEmpty {
         HStack {
           Label("Couldn’t load run activity.", systemImage: "exclamationmark.triangle")
@@ -1366,7 +1994,8 @@ struct EventStream: View {
                 .id("prompt:" + app.selectedJob)
             }
             if isTask && !plan.isEmpty { PlanCard(items: plan) }
-            let messages = rows.filter { string($0, "type") != "activity_group" }
+            let messages = rows.filter { string($0, "type") != "activity_group"
+              && !(app.active && string($0, "type") == "acp_activity") }
             if !messages.isEmpty {
               VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 7) {
@@ -1386,7 +2015,6 @@ struct EventStream: View {
                 prompt: string(app.detail["request"] as? [String: Any] ?? [:], "prompt"),
                 context: liveChanges)
             }
-            // While the agent works, the pinned working card shows the live timer.
             if isTask && !app.active {
               RunStatsFooter(stats: stats).padding(.horizontal, 4)
             }
@@ -1396,10 +2024,10 @@ struct EventStream: View {
                 Text("Inspect agent activity or export the recorded evidence. This is not a verification result.").font(.caption).foregroundStyle(.secondary)
               }.padding(16)
             }
-            Color.clear.frame(height: 1).id("bottom")
-          }.scrollTargetLayout().padding(24)
-            // Readable line length: about 800pt of text, centred in wide windows.
-            .frame(maxWidth: 848, alignment: .leading).frame(maxWidth: .infinity)
+            Color.clear.frame(height: 16).id("bottom")
+          }.scrollTargetLayout().padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 12)
+            // Generous readable column, centred in wide windows.
+            .frame(maxWidth: 1440, alignment: .leading).frame(maxWidth: .infinity)
         }.scrollPosition(id: $visibleAnchor, anchor: follow && app.active ? .bottom : .top)
         .environmentObject(turnChanges)
         .environment(\.turnChangesWorkspace, app)
@@ -1415,6 +2043,20 @@ struct EventStream: View {
           follow = saved.follow
           pendingAnchor = saved.anchor
           initialized = true
+          restorePosition(proxy)
+        }
+        .onChange(of: app.selectedJob) { _, job in
+          // The stream stays mounted across turns in one conversation. Retarget
+          // its saved place so the new turn follows without rebuilding history.
+          guard initialized, savedJob != job else { return }
+          savePosition()
+          savedJob = job
+          savedProject = app.projectID
+          restorePages = 0
+          positionNotice = ""
+          let saved = app.transcriptPosition(for: job)
+          follow = saved.follow
+          pendingAnchor = saved.anchor
           restorePosition(proxy)
         }
         .onChange(of: availableAnchors) { _, _ in restorePosition(proxy) }
@@ -1443,19 +2085,26 @@ struct EventStream: View {
           }
         }
       }
-      if app.active || !activity.isEmpty {
+      if app.showsWorking || app.acpForegroundIdle || !activity.isEmpty {
         Divider()
-        VStack(spacing: 6) {
-          if app.active {
+        VStack(spacing: 4) {
+          if app.active && app.acpProtocolStatus.negotiated == 2 {
+            ACPActivityView()
+          } else if app.showsWorking {
             AgentWorkingCard(
               status: app.activityStatus, activity: currentAgentActivity(app.events),
               startedAt: RunStats.startDate(app.detail), waitingSince: RunStats.waitingSince(app.detail),
-              planLine: PlanSnapshot.compactLine(plan))
-          } else if !activity.isEmpty {
-            AgentActivityView(events: activity, active: false)
+              planLine: PlanSnapshot.compactLine(plan),
+              onStop: app.cancel, stopDisabled: app.busy)
+          }
+          // Folded until the person opens it, including while a run is active.
+          if !(app.active && app.acpProtocolStatus.negotiated == 2) {
+            AgentActivityView(events: activity, active: app.showsWorking)
               .id(app.selectedJob)
           }
-        }.padding(.horizontal, 24).padding(.vertical, 6)
+        }
+        .frame(maxWidth: 1440).frame(maxWidth: .infinity)
+        .padding(.horizontal, 14).padding(.vertical, 6)
       }
     }
     .background(TurnChangesSheets(store: turnChanges))
@@ -1511,9 +2160,9 @@ struct EventRow: View {
   var body: some View {
     Group {
       if type == "activity_group" {
-        AgentActivityView(events: data["events"] as? [[String: Any]] ?? [], active: app.active)
+        AgentActivityView(events: data["events"] as? [[String: Any]] ?? [], active: app.showsWorking)
       } else if type == "approval" {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
           Label("Permission requested", systemImage: "hand.raised").font(.headline).foregroundStyle(
             .orange)
           let tool = data["tool"] as? [String: Any] ?? [:]
@@ -1536,14 +2185,19 @@ struct EventRow: View {
               "This request preview is truncated. Deny it if you need complete details before allowing the action."
             ).font(.caption).foregroundStyle(.orange)
           }
-          if string(app.detail, "status") == "needs_approval",
-            let latest = app.events.last(where: { string($0, "type") == "approval" }),
-            (latest["sequence"] as? Int) == (event["sequence"] as? Int)
-          {
+          if app.pendingApprovalRequestID == string(data, "request_id") {
             HStack {
-              Button("Deny") { app.approve(string(data, "request_id"), allow: false) }
-              Button("Allow once") { app.approve(string(data, "request_id"), allow: true) }
+              Button { app.approve(string(data, "request_id"), allow: false) } label: {
+                HStack(spacing: 4) { Text("Deny"); KeycapPill(text: "⎋") }
+              }
+              Button { app.approve(string(data, "request_id"), allow: true) } label: {
+                HStack(spacing: 5) { Text("Allow once"); KeycapPill(text: "⏎") }
+              }
                 .buttonStyle(BrandButtonStyle())
+              Button("Allow for this conversation") {
+                app.approve(string(data, "request_id"), allow: true, conversation: true)
+              }
+              .help("Allow this action, then every later tool in this conversation, without another prompt.")
               if (data["options"] as? [[String: Any]] ?? []).contains(where: {
                 string($0, "kind") == "allow_always"
               }) {
@@ -1558,10 +2212,12 @@ struct EventRow: View {
                   app.approve(string(data, "request_id"), allow: false, always: true)
                 }
               }
-            }
+            }.disabled(app.busy)
           }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(
           Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+      } else if type == "acp_activity" {
+        ACPActivityView()
       } else if type == "harness_event" {
         let name = string(data, "event")
         let payload = data["payload"] as? [String: Any] ?? [:]
@@ -1570,6 +2226,68 @@ struct EventRow: View {
             .foregroundStyle(.red).textSelection(.enabled).padding(12)
         } else if ["delta", "model_delta", "message.delta"].contains(name) {
           AgentResponseView(text: string(payload, "text", string(payload, "content")), embedded: embeddedResponse)
+        } else if name == "artifact" {
+          VStack(alignment: .leading, spacing: 4) {
+            Label(string(payload, "title", "Artifact"), systemImage: "doc.richtext")
+              .font(.callout.weight(.medium))
+            let path = string(payload, "path")
+            if !path.isEmpty {
+              Text(path).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            let summary = string(payload, "summary")
+            if !summary.isEmpty {
+              Text(summary).font(.caption).foregroundStyle(.secondary)
+            }
+          }.padding(10).frame(maxWidth: .infinity, alignment: .leading).outlinedSurface(radius: 6)
+        } else if name == "subagent_update" {
+          HStack(spacing: 8) {
+            Image(systemName: "person.2.wave.2").foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+              HStack(spacing: 6) {
+                Text(string(payload, "title", string(payload, "kind", "Subagent")))
+                  .font(.callout.weight(.medium))
+                let state = string(payload, "state")
+                if !state.isEmpty {
+                  Text(state.lowercased()).font(.caption2).foregroundStyle(.secondary)
+                }
+              }
+              let detail = string(payload, "detail")
+              if !detail.isEmpty {
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+              }
+            }
+            Spacer(minLength: 0)
+          }.padding(10).outlinedSurface(radius: 6)
+        } else if name == "thinking" {
+          let thought = string(payload, "text")
+          if !thought.isEmpty {
+            DisclosureGroup("Reasoning") {
+              Text(thought).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }.font(.caption).padding(10).outlinedSurface(radius: 6)
+          }
+        } else if name == "tool_call" {
+          DisclosureGroup {
+            Text(pretty(payload["args"] ?? payload)).font(.system(size: 11, design: .monospaced))
+              .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+          } label: {
+            Label(string(payload, "tool_name", "Tool call"), systemImage: "wrench.and.screwdriver")
+              .font(.caption.monospaced())
+          }.padding(10).outlinedSurface(radius: 6)
+        } else if name == "tool_result" {
+          let ok = (payload["success"] as? Bool) ?? true
+          DisclosureGroup {
+            Text(string(payload, "error", string(payload, "output", pretty(payload))))
+              .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          } label: {
+            Label(
+              toolResultTitle(payload),
+              systemImage: ok ? "checkmark.circle" : "xmark.circle"
+            )
+            .font(.caption.monospaced())
+            .foregroundStyle(ok ? Color.secondary : Color.red)
+          }.padding(10).outlinedSurface(radius: 6)
         } else {
           DisclosureGroup(name) {
             Text(pretty(payload)).font(.system(size: 11, design: .monospaced)).textSelection(
@@ -1609,11 +2327,14 @@ struct InspectorView: View {
       if fixedTab == nil {
       Picker("Inspector", selection: $tab) {
         Text("Changes").tag("Changes")
+        Text("Artifacts").tag("Artifacts")
         Text("Checks").tag("Checks")
         Text("Evidence").tag("Evidence")
       }.pickerStyle(.segmented)
       }
-      if (fixedTab ?? tab) == "Changes" {
+      if (fixedTab ?? tab) == "Artifacts" {
+        AntigravityArtifactsInspectorView()
+      } else if (fixedTab ?? tab) == "Changes" {
         Button("Open review workspace") { app.section = "Review" }
         Text("Current project preview. Open Review to choose a turn, staged/unstaged layers or a branch comparison.")
           .font(.caption).foregroundStyle(.secondary)

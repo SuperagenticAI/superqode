@@ -51,8 +51,21 @@ def harness_observability_status(spec_path, json_output):
     help="Output directory for JSON/JSONL observability artifacts",
 )
 @click.option("--json", "json_output", is_flag=True, help="Emit JSON")
-def harness_observability_export(run_id, spec_path, store_path, output_dir, json_output):
+@click.option("--otlp-json", is_flag=True, help="Print metadata-only OTLP JSON without sending it")
+def harness_observability_export(run_id, spec_path, store_path, output_dir, json_output, otlp_json):
     """Export a harness run tree to local JSONL and optional configured sinks."""
+    if otlp_json:
+        from superqode.factory.supertrace_export import download
+        from superqode.factory.supertrace_otlp import harness_run
+
+        if output_dir is not None:
+            raise click.ClickException("--otlp-json writes to stdout. Omit --output.")
+        try:
+            click.echo(download(store_path, run_id, projector=harness_run)["json"], nl=False)
+        except (KeyError, ValueError, OSError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        return
+
     from superqode.harness import (
         FileHarnessStore,
         export_harness_observability,

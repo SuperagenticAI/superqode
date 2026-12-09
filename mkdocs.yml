@@ -212,10 +212,22 @@ nav:
       - 🔁 Recursive Dynamic Coding: local-recursive-dynamic-coding.md
       - ✈️ Airplane Mode: advanced/airplane-mode.md
     - 🔗 Protocol Connections:
+      - 🌐 Hosted Protocols (A2A, MCP, ACP): integrations/hosted-protocols.md
       - 🔁 A2A Agents: providers/a2a.md
       - 🧩 Unified Harness Protocol: providers/uhp.md
       - 🔧 MCP Configuration: configuration/mcp-config.md
       - 🔐 MCP OAuth: advanced/mcp-oauth.md
+
+  - ⚡ Native Harnesses:
+    - 🧭 Native Harnesses Overview: harnesses/index.md
+    - ⚙️ Core, Workbench & No-Tool: harnesses/core-and-workbench.md
+    - 🔁 RLM Workbench & Architect: harnesses/rlm.md
+    - π PiPy: harnesses/pipy.md
+    - 🧭 SystemOne & Jev Tool Routing: harnesses/systemone-jev.md
+    - 📋 SystemOne submission profile: harnesses/systemone-submission.md
+    - 🍎 Apple Silicon & Local (apple-local & silicon): harnesses/apple-silicon-local.md
+    - 💎 CodeGem (Gemini & Gemma): harnesses/codegem.md
+    - 🔺 Pydantic Coder & PydanticAI: harnesses/pydantic-coder.md
 
   - ⚓ Build Harness:
     - 🧭 What Is Harness Engineering: harness-engineering.md
@@ -238,10 +250,14 @@ nav:
     - 🌀 RLM Code Integration: advanced/rlm-code.md
     - 🔬 RLM Routes Compared: advanced/rlm-routes.md
     - 🔌 Serve a Harness over ACP: advanced/acp-agent-server.md
+    - ACP v2 Adoption: advanced/acp-v2-adoption.md
+    - ACP v2 Validation: advanced/acp-v2-validation.md
+    - macOS ACP Protocol Controls: advanced/acp-macos-protocols.md
     - 🔁 Omnigent Compatibility: advanced/omnigent-compat.md
 
   - 🧭 SystemOne Harness:
-    - Jev Integration: advanced/systemone.md
+    - SystemOne Integration: advanced/systemone.md
+    - Decision Providers: advanced/systemone-providers.md
     - Progressive Tool Discovery: advanced/progressive-tool-discovery.md
     - GEPA Jev Optimization: advanced/systemone-tune.md
   - 🧠 Jev Tool Routing:
@@ -261,6 +277,7 @@ nav:
     - 🧠 Skill Optimization: advanced/skill-optimization.md
     - 🚦 Harness Promotion: advanced/harness-promotion.md
     - 🧭 Agent Quality Records: advanced/agent-quality-record.md
+    - ⚖️ Quorum & Real-App Verification: advanced/quorum-verification.md
 
   - 🛠️ Operate:
     - 🧭 Terminal User Interface: advanced/tui.md
@@ -274,6 +291,7 @@ nav:
     - 🔁 Recursive Agent Harness: advanced/recursive-agent-harness.md
     - 🤖 Headless & CI: advanced/headless-ci.md
     - 📦 WorkOrders: advanced/workorders.md
+    - 🔭 SuperTrace: advanced/supertrace.md
     - 📱 Chat Channels Remote Control: advanced/channels.md
     - ⌨️ Vim-Like Navigation: advanced/vim-mode.md
 
@@ -284,6 +302,7 @@ nav:
     - 🧠 Models & Inference: integrations/models-inference.md
     - ⚙️ Runtimes & Harnesses: integrations/runtimes-harnesses.md
     - 🔌 Protocols & Tools: integrations/protocols-tools.md
+    - 🌐 Hosted Protocols (A2A, MCP, ACP): integrations/hosted-protocols.md
     - 📈 Optimization: integrations/optimization.md
     - 🧠 Memory: integrations/memory.md
     - 🏖️ Sandboxes: integrations/sandboxes.md
@@ -314,20 +333,26 @@ nav:
         - 🧩 Plugin Authoring: advanced/plugin-authoring.md
     - 💻 CLI:
       - cli-reference/index.md
+      - 🤖 Codex: cli-reference/codex-command.md
       - ⚙️ Config: cli-reference/config-commands.md
       - 🎬 Init: cli-reference/init-commands.md
       - 🔌 Providers: cli-reference/provider-commands.md
       - 📦 Models: cli-reference/models-commands.md
       - 🤖 Agents: cli-reference/agents-commands.md
+      - ACP Protocol: cli-reference/acp-commands.md
       - 🔗 Connect: cli-reference/connect-commands.md
       - 🔁 A2A Keys: cli-reference/a2a-keys-commands.md
       - 🔐 Auth: cli-reference/auth-commands.md
+      - 🔎 Web Search: cli-reference/websearch-commands.md
       - 🛡️ Trust: cli-reference/trust-commands.md
       - ⏱️ Sessions: cli-reference/sessions-commands.md
       - 📦 WorkOrders: cli-reference/work-commands.md
       - 🧭 Gauge: cli-reference/gauge-commands.md
+      - ⚖️ Quorum: cli-reference/quorum-commands.md
+      - ✅ Verify: cli-reference/verify-commands.md
       - 🔐 Policy: cli-reference/policy-commands.md
       - 🏭 Factory: cli-reference/factory-commands.md
+      - Pydantic Coder: cli-reference/pydantic-coder-commands.md
       - 📤 Share: cli-reference/share-commands.md
       - 🧠 Memory: cli-reference/memory-commands.md
       - 🧠 Skills: cli-reference/skills-commands.md
@@ -335,6 +360,7 @@ nav:
       - 🧰 Tools: cli-reference/tools-commands.md
       - 📱 Daemon: cli-reference/daemon-command.md
       - 🔧 MCP: cli-reference/mcp-command.md
+      - 👁️ Trace (SuperTrace): cli-reference/trace-commands.md
       - 🔌 Plugins: cli-reference/plugins-commands.md
       - ⚓ Harness: cli-reference/harness-commands.md
       - 🧭 Hub: cli-reference/hub-commands.md

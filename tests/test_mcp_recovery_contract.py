@@ -18,9 +18,9 @@ from superqode.harness.pipy_mcp import PiPyMCPTools
 async def test_local_mcp_banner_is_captured_without_terminal_output(tmp_path, capfd):
     server = tmp_path / "noisy_server.py"
     server.write_text("""import sys
-from fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 print("FAST_MCP_BANNER_FIXTURE", file=sys.stderr, flush=True)
-m = FastMCP("noisy-fixture")
+m = MCPServer("noisy-fixture")
 @m.tool()
 def echo(value: str) -> str:
     return value
@@ -150,12 +150,12 @@ async def test_refresh_reloads_after_lock_and_preserves_refresh_and_scope(monkey
 @pytest.mark.asyncio
 async def test_real_stdio_multiple_servers_owned_cleanup_and_pipy_images(tmp_path):
     server = tmp_path / "server.py"
-    server.write_text("""from mcp.server.fastmcp import FastMCP
+    server.write_text("""from mcp.server.mcpserver import MCPServer
 from mcp.types import ImageContent, TextContent
-m = FastMCP("fixture")
+m = MCPServer("fixture")
 @m.tool()
 def capture(value: int) -> list:
-    return [TextContent(type="text", text=f"Error rate is {value}"), ImageContent(type="image", data="aGVsbG8=", mimeType="image/png")]
+    return [TextContent(type="text", text=f"Error rate is {value}"), ImageContent(type="image", data="aGVsbG8=", mime_type="image/png")]
 if __name__ == "__main__": m.run(transport="stdio")
 """)
     config = {
@@ -166,7 +166,7 @@ if __name__ == "__main__": m.run(transport="stdio")
     }
     bridge = await PiPyMCPTools.create(config)
     try:
-        assert len(bridge.tools) == 2
+        assert {t.name for t in bridge.tools} == {"mcp_search", "mcp_call", "mcp_code_mode"}
         found = await bridge.tools[0].execute("search", {"query": "capture"})
         assert len(found.details["tools"]) == 2
         result = await bridge.tools[1].execute(

@@ -189,6 +189,34 @@ async def test_metadata_does_not_create_thread_or_require_sdk(native_runtime, mo
 
 
 @pytest.mark.asyncio
+async def test_reset_model_uses_configured_default_on_the_existing_thread(
+    native_runtime, monkeypatch
+):
+    runtime, _ = native_runtime
+    await runtime.ensure_thread()
+    request = runtime._timed_request
+    sent = []
+
+    async def capture(method, params=None):
+        if method == "config/read":
+            return {"config": {"model": "configured-default"}}
+        if method == "turn/start":
+            sent.append((params["threadId"], params["model"]))
+        return await request(method, params)
+
+    monkeypatch.setattr(runtime, "_timed_request", capture)
+    try:
+        runtime.set_model("temporary-override")
+        await runtime.run("first")
+        runtime.set_model("")
+        await runtime.run("second")
+        assert sent == [("thread-1", "temporary-override"), ("thread-1", "configured-default")]
+        assert runtime.active_model == "configured-default"
+    finally:
+        await runtime.aclose()
+
+
+@pytest.mark.asyncio
 async def test_refuses_api_account_before_thread_start(native_runtime, monkeypatch):
     runtime, _ = native_runtime
 

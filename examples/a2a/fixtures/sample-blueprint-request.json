@@ -1,0 +1,8 @@
+{
+  "archetype": "warp-issue-to-pr",
+  "model": "anthropic/claude-sonnet-4-6",
+  "reviewerModel": "openai/gpt-5.4",
+  "owner": "platform-team",
+  "testCommand": "python -m pytest -q",
+  "deliveryMode": "pull_request"
+}

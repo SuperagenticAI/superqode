@@ -42,6 +42,8 @@ Connect an established coding agent through a native integration, SDK runtime, o
 | Interactive work | Persistent sessions, harness switching, forks, and handoffs |
 | Durable repository delivery | WorkOrders, task graphs, leases, isolated workers, checks, reviews, and acceptance |
 | Routing and lineage | `sq factory` |
+| Factory definition foundation | `sq factory validate`, `resolve` and dry-run `compile` |
+| Factory execution | `sq factory submit`, `worker`, `inspect` and durable human gates |
 | Governance | Policies, approvals, budgets, credential controls, and audit events |
 | Measurement | Harness evals, benchmarks, evidence, and scorecards |
 | Improvement | Candidate generation, held-out evaluation, adoption, and rollback |
@@ -66,12 +68,12 @@ Evaluation, policy, and delivery gates
 Verified code change
   |
   v
-Guarded harness improvement
+Guarded Factory improvement
 ```
 
 ## Terminal-first operation
 
-The CLI and TUI are the primary interfaces. Builders can connect agents, switch harnesses without discarding a session, run WorkOrders, inspect evidence, approve delivery, and evaluate improvements without depending on a hosted web workspace.
+The macOS app is the primary Software Factory interface, and the CLI and TUI are fully capable on their own. Builders can connect agents, switch harnesses without discarding a session, run WorkOrders, inspect evidence, approve delivery, and evaluate improvements without depending on a hosted web workspace.
 
 Focused APIs and channels can expose a running local SuperQode instance when remote access is useful. They complement the terminal workflow rather than replace it.
 
@@ -112,9 +114,13 @@ sq harness optimize --spec harness.yaml --tasks tasks.yaml
 
 ## Product boundary
 
-SuperQode provides the terminal execution, delivery, evaluation, governance, and optimization layers of a code factory. It does not require a proprietary web, mobile, or desktop client suite. It can work with established coding agents instead of requiring an organization to replace them.
+SuperQode provides the execution, delivery, evaluation, governance, and optimization layers of a code factory. The macOS app is the primary Software Factory interface, and the CLI and TUI are fully capable on their own; no hosted web workspace is required. It can work with established coding agents instead of requiring an organization to replace them.
 
-The `sq factory` command is one module within this product model. It manages routing and lineage. WorkOrders, harness evaluation, policy, and optimization provide the remaining delivery controls.
+The `sq factory` command group operates the Software Factory: it creates and
+versions the FactorySpec, queues trials as WorkOrders, runs and verifies them,
+and reports the SuperGauge verdict and release blockers, with durable human
+gates and a signed release. WorkOrders, harness evaluation, policy, and optimization provide
+the existing delivery controls. See [Factory Commands](../cli-reference/factory-commands.md).
 
 ## Next steps
 

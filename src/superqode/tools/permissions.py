@@ -226,7 +226,11 @@ class PermissionManager:
         # patterns or dangerous-command guards.
         self._session_tool_grants: Set[str] = set()
 
-        # Dangerous command patterns
+        # Set when the user explicitly chooses "Allow for this conversation".
+        self._conversation_approved_dangerous: bool = False
+
+        # Dangerous / irreversible command patterns that still prompt in
+        # interactive Auto mode (and are blocked in Ask/Deny mode).
         self._dangerous_patterns = [
             r"rm\s+(-rf?|--recursive)",
             r"rm\s+-[^-]*r",
@@ -235,6 +239,10 @@ class PermissionManager:
             r"mkfs\.",
             r"dd\s+if=",
             r":(){ :|:& };:",  # Fork bomb
+            r"\bgit\s+push\b",
+            r"\bgit\s+reset\s+--hard\b",
+            r"\bgit\s+clean\s+-[a-zA-Z]*f",
+            r"\b(?:drop\s+(?:table|database|schema)|truncate\s+table)\b",
         ]
 
     def check_permission(self, tool_name: str, arguments: Dict[str, Any]) -> Permission:
@@ -277,11 +285,21 @@ class PermissionManager:
         if self._matches_allow_pattern(tool_name, arguments):
             return Permission.ALLOW
 
-        # Check for dangerous commands in shell
+        # Check for dangerous commands in shell.
+        # - Ask and Deny block catastrophic patterns outright.
+        # - Interactive Auto/Full mode (with a human approval handler) prompts
+        #   ONLY for dangerous commands unless the user explicitly allowed them
+        #   for this conversation. Headless/non-interactive Auto stays ALLOW.
         if tool_name == "bash":
             command = arguments.get("command", "")
             if self._is_dangerous_command(command):
-                return Permission.DENY
+                if self.config.get_permission(tool_name) != Permission.ALLOW:
+                    return Permission.DENY
+                if (
+                    self._on_permission_request is not None
+                    and not self._conversation_approved_dangerous
+                ):
+                    return Permission.ASK
 
             # Auto-allow known read-only commands (ls, cat, grep, git status…)
             # and trusted-registry network commands (pip/npm/git clone github…)
@@ -318,6 +336,18 @@ class PermissionManager:
     def grant_session_permission(self, tool_name: str) -> None:
         """Allow a tool for the rest of the session (user-approved escalation)."""
         self._session_tool_grants.add(tool_name)
+
+    def allow_asks(self) -> None:
+        """Turn remaining ASK rules into ALLOW for this process. DENY stays closed."""
+        self._conversation_approved_dangerous = True
+        if self.config.default == Permission.ASK:
+            self.config.default = Permission.ALLOW
+        for group, perm in list(self.config.groups.items()):
+            if perm == Permission.ASK:
+                self.config.groups[group] = Permission.ALLOW
+        for name, perm in list(self.config.tools.items()):
+            if perm == Permission.ASK:
+                self.config.tools[name] = Permission.ALLOW
 
     def session_grants(self) -> Set[str]:
         return set(self._session_tool_grants)
@@ -450,6 +480,7 @@ class PermissionManager:
         """Clear session approval cache (including blanket tool grants)."""
         self._session_approvals.clear()
         self._session_tool_grants.clear()
+        self._conversation_approved_dangerous = False
 
 
 # Singleton instance

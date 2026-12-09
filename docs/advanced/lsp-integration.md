@@ -48,12 +48,14 @@ import asyncio
 from pathlib import Path
 from superqode.lsp import LSPClient
 
+
 async def main():
     async with LSPClient(Path("/path/to/project")) as client:
         await client.open_file("src/main.py")
         diags = await client.get_diagnostics("src/main.py")
         for d in diags:
             print(f"{d.severity_name}: {d.message}")
+
 
 asyncio.run(main())
 ```
@@ -62,6 +64,7 @@ asyncio.run(main())
 
 ```python
 from superqode.lsp import get_file_diagnostics
+
 diags = asyncio.run(get_file_diagnostics(Path("~/myproject"), "src/lib.rs"))
 ```
 

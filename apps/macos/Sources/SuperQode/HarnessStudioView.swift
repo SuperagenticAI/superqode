@@ -11,6 +11,7 @@ import SwiftUI
   @Published var review: [String: Any] = [:]
   @Published var catalog: [[String: Any]] = []
   @Published var evidence: [[String: Any]] = []
+  @Published var inspectedCheck: String?
   @Published var busy = false
   @Published var failure = ""
   @Published var message = ""
@@ -28,7 +29,7 @@ import SwiftUI
   func enter(_ identity: String) {
     guard identity != project else { return }
     if !project.isEmpty { drafts[project] = ["text": text, "name": name, "source": source, "provider": provider, "model": model, "engine": localEngine, "file": expectedFileDigest] }
-    invalidate(); project = identity; busy = false; failure = ""; catalog = []; evidence = []
+    invalidate(); project = identity; busy = false; failure = ""; catalog = []; evidence = []; inspectedCheck = nil
     let draft = drafts[identity] ?? [:]
     text = draft["text"] ?? ""; name = draft["name"] ?? "my-harness"
     source = draft["source"] ?? "definition"; provider = draft["provider"] ?? "openai"
@@ -92,7 +93,7 @@ struct HarnessStudioView: View {
   @State private var preset = "core"
   @State private var reason = ""
   @State private var checkSheet = false
-  @State private var output: String?
+  @State private var siliconSheet = false
   @State private var availableModels: [String] = []
   @State private var serverFailure = ""
   @State private var serverGeneration = 0
@@ -115,21 +116,29 @@ struct HarnessStudioView: View {
       .onChange(of: active) { _, visible in
         if !visible {
           if checkSheet { checkSheet = false }
-          if output != nil { output = nil }
+          if siliconSheet { siliconSheet = false }
+          library.inspectedCheck = nil
         }
       }
       .task(id: app.projectID + "\n" + String(active)) {
         guard active else { return }
         library.enter(app.projectID)
         guard !app.projectID.isEmpty else { return }
+        if library.inspectedCheck != nil { tab = "Evidence" }
         if library.text.isEmpty { await library.load(engine: app.engine) }
         await library.refresh(engine: app.engine)
       }
       .centeredDialog(isPresented: $checkSheet, title: "Review harness check", onDismiss: { Task { await library.refresh(engine: app.engine) } }) {
         HarnessStudioCheckView(project: library.project, review: library.review).environmentObject(app)
       }
-      .centeredDialog(isPresented: Binding(get: { output != nil }, set: { if !$0 { output = nil } }), title: "Harness check evidence", onDismiss: { Task { await library.refresh(engine: app.engine) } }) {
-        if let output { HarnessStudioEvidenceView(job: output).environmentObject(app) }
+      .centeredDialog(isPresented: $siliconSheet, title: "Silicon options") {
+        SiliconOptionsView(project: library.project, name: library.name, yaml: library.text, onApply: { edited in
+          library.text = edited
+          library.message = "Silicon options applied to the draft. Validate and save a revision to keep them."
+        }).environmentObject(app)
+      }
+      .centeredDialog(isPresented: Binding(get: { library.inspectedCheck != nil }, set: { if !$0 { library.inspectedCheck = nil } }), title: "Harness check evidence", onDismiss: { Task { await library.refresh(engine: app.engine) } }) {
+        if let job = library.inspectedCheck { HarnessStudioEvidenceView(job: job).environmentObject(app) }
       }
   }
 
@@ -140,7 +149,7 @@ struct HarnessStudioView: View {
           TextField("Harness name", text: $library.name).textFieldStyle(.roundedBorder)
           CatalogPopup(label: "Start from", options: app.harnesses.filter {
             string($0, "desktop_kind").isEmpty
-          }.map { CatalogPopupOption(id: string($0, "id"), title: string($0, "name")) }, selection: $preset)
+          }.map { CatalogPopupOption(id: string($0, "id"), title: app.harnessPickerTitle($0)) }, selection: $preset)
             .frame(width: 210)
           Button("Load") { Task { await library.load(engine: app.engine, reference: preset) } }.disabled(library.busy)
           Button("Import…", action: importYAML).disabled(library.busy)
@@ -160,9 +169,12 @@ struct HarnessStudioView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           Text("Model source").font(.headline)
-          Picker("Source", selection: $library.source) {
-            Text("From definition").tag("definition"); Text("Local server").tag("local"); Text("Provider configuration").tag("provider"); Text("Agent-owned").tag("agent")
-          }
+          CatalogPopup(label: "Source", options: [
+            CatalogPopupOption(id: "definition", title: "From definition"),
+            CatalogPopupOption(id: "local", title: "Local server"),
+            CatalogPopupOption(id: "provider", title: "Provider configuration"),
+            CatalogPopupOption(id: "agent", title: "Agent-owned"),
+          ], selection: $library.source, placeholder: "Choose a source")
           if library.source == "local" {
             Picker("Runtime", selection: $library.localEngine) {
               Text("Ollama").tag("ollama"); Text("LM Studio").tag("lmstudio"); Text("MLX").tag("mlx"); Text("llama.cpp").tag("llama.cpp")
@@ -172,10 +184,9 @@ struct HarnessStudioView: View {
               Button("Load models") { loadModels() }
             }
             if !availableModels.isEmpty {
-              Picker("Available models", selection: $library.model) {
-                Text("Choose a model").tag("")
-                ForEach(availableModels, id: \.self) { Text($0).tag($0) }
-              }
+              CatalogPopup(label: "Available models", options: availableModels.map {
+                CatalogPopupOption(id: $0, title: $0)
+              }, selection: $library.model, placeholder: "Choose a model")
             }
             if !serverFailure.isEmpty { Text(serverFailure).font(.caption).foregroundStyle(.orange) }
             Button("Open Local AI") { app.section = "Models" }
@@ -189,6 +200,14 @@ struct HarnessStudioView: View {
             Text("Configure the agent’s model through its connection and advertised controls.").font(.callout).foregroundStyle(.secondary)
             Button("Open agent connections") { app.openConnections() }
           }
+          if isSiliconDraft(library.text) {
+            Divider(); Text("Silicon options").font(.headline)
+            Text("Turn on MCP, Monty Code Mode or Apple Container checks without editing the YAML by hand.")
+              .font(.caption).foregroundStyle(.secondary)
+            Button("Silicon options…") { siliconSheet = true }
+              .disabled(library.busy || library.text.isEmpty)
+              .help("Edit Silicon settings in this draft. You review the changes before they are applied.")
+          }
           if !library.review.isEmpty {
             Divider(); Text("Validation & routes").font(.headline)
             let capabilities = inspection["capabilities"] as? [String: Any] ?? [:]
@@ -199,6 +218,9 @@ struct HarnessStudioView: View {
             let selected = library.review["route"] as? [String: Any] ?? [:]
             if !string(selected, "endpoint").isEmpty { Text(string(selected, "endpoint")).font(.caption.monospaced()).textSelection(.enabled) }
             Text("Tools: " + (library.review["tools"] as? [String] ?? []).joined(separator: ", ")).font(.caption)
+            if let count = library.review["apple_tool_count"] as? Int {
+              Text("Apple tool budget · \(count) of 5").font(.caption).foregroundStyle(.secondary)
+            }
             DisclosureGroup("Execution policy") { CodeBlock(text: pretty(library.review["policy"] ?? [:])) }
             ForEach(library.review["warnings"] as? [String] ?? [], id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
             Text("Definition digest: " + String(string(library.review, "digest").prefix(12))).font(.caption2.monospaced())
@@ -254,7 +276,12 @@ struct HarnessStudioView: View {
                 Text("Definition " + String(string(row, "source_digest").prefix(12))).font(.caption.monospaced())
                 if let count = summary["attempts"] as? Int { Text("\(summary["passed"] as? Int ?? 0)/\(count) checks passed · includes failed attempts").font(.caption) }
               }
-              Spacer(); Pill(title: string(row, "status")); Button("Inspect") { output = string(row, "id") }
+              Spacer()
+              Pill(title: string(row, "status"))
+              Button("Inspect") { library.inspectedCheck = string(row, "id") }
+              Button("View trace", systemImage: "waveform.path") {
+                app.openSessionTrace(string(row, "id"), source: .checks)
+              }.accessibilityIdentifier("studio.supertrace." + string(row, "id"))
             }.padding(16).brandSurface()
           }
         }
@@ -289,7 +316,11 @@ struct HarnessStudioView: View {
         app.harnesses = definitions + app.harnesses.filter { !string($0, "desktop_kind").isEmpty }
         app.chooseHarness(string(result, "reference"))
         let route = result["route"] as? [String: Any] ?? [:]
-        if !string(route, "provider").isEmpty && !string(route, "model").isEmpty { app.chooseModelRoute(string(route, "provider"), string(route, "model")) }
+        let provider = string(route, "provider")
+        let model = string(route, "model")
+        if !provider.isEmpty && !model.isEmpty {
+          app.chooseModelRoute(provider, model, preserveHarness: provider == "apple-foundation")
+        }
         app.section = evaluate ? "Evaluations" : "Workspace"
         app.notice = "Saved revision selected. No prompt has been sent."
       } catch { if library.project == project, library.editVersion == editVersion { library.failure = error.localizedDescription } }

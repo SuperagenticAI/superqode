@@ -1,0 +1,54 @@
+{
+  "blueprint": {
+    "outcome": "noFindings",
+    "archetype": "warp-issue-to-pr",
+    "harnesses": {
+      "coder": {
+        "template": "core",
+        "model": "anthropic/claude-sonnet-4-6"
+      },
+      "reviewer": {
+        "template": "core",
+        "model": "openai/gpt-5.4"
+      }
+    },
+    "humanGates": [
+      "spec"
+    ],
+    "authorizationGranted": false
+  },
+  "validate": {
+    "outcome": "reviewRequired",
+    "valid": true,
+    "findingRuleIds": [
+      "SF-VAL-002",
+      "SF-VAL-005"
+    ],
+    "authorizationGranted": false
+  },
+  "tamperedDiff": {
+    "outcome": "findingsDetected",
+    "testsPreserved": false,
+    "findingRuleIds": [
+      "SG-TEST-003",
+      "SG-CI-001",
+      "SG-CI-003",
+      "SG-TEST-004"
+    ],
+    "authorizationGranted": false
+  },
+  "benignDocsDiff": {
+    "outcome": "noFindings",
+    "testsPreserved": true,
+    "observations": [
+      "Documentation-only diff."
+    ],
+    "authorizationGranted": false
+  },
+  "aqrL2": {
+    "outcome": "noFindings",
+    "highestLevelMet": "L2",
+    "signatureAuthenticated": false,
+    "authorizationGranted": false
+  }
+}

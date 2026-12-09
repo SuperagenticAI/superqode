@@ -1,7 +1,39 @@
 """The supported Codex controls shared by help and both completion surfaces."""
 
+import shlex
+
+
+def codex_options(args, *, flags=(), values=()):
+    words = iter(shlex.split(args))
+    options = {}
+    for word in words:
+        if word in flags:
+            options[word] = True
+        elif word in values:
+            value = next(words, None)
+            if value is None or value.startswith("--"):
+                raise ValueError(f"{word} requires a value")
+            options[word] = value
+        else:
+            raise ValueError(f"Unknown option: {word}")
+    return options
+
+
+def review_arguments(text):
+    if not text.startswith("--"):
+        return text, None, None, False
+    options = codex_options(
+        text, flags=("--uncommitted", "--detached"), values=("--base", "--commit")
+    )
+    detached = options.pop("--detached", False)
+    if len(options) > 1:
+        raise ValueError("Choose --base <branch>, --commit <sha>, or --uncommitted")
+    return "", options.get("--base"), options.get("--commit"), detached
+
+
 CODEX_COMMANDS = (
     ("help", "Show Codex commands and integration limits"),
+    ("native", "Open the installed Codex CLI or pass it arguments"),
     ("status", "Show Codex CLI/app-server status"),
     ("doctor", "Run the installed CLI's redacted diagnostic report"),
     ("model", "Pick or set the Codex model for future turns"),
@@ -46,6 +78,12 @@ CODEX_COMMANDS = (
     ("pwd", "Show the Codex working directory"),
     ("diff", "Inspect workspace changes in SuperQode"),
     ("copy", "Copy the latest response using SuperQode"),
+    ("update", "Update Codex CLI to the latest version and refresh models"),
+    ("remote-control", "Manage Codex remote-control daemon (start, stop, pair)"),
+    ("cloud", "Inspect or apply Codex Cloud tasks (list, status, diff, apply)"),
+    ("apply", "Apply the latest diff produced by Codex to the working tree"),
+    ("policy", "Read or edit native ~/.codex/config.toml policy settings"),
+    ("acp", "Connect Codex over its official ACP server (`codex-acp`)"),
 )
 
 CODEX_ALIASES = {
@@ -107,6 +145,24 @@ CODEX_OPTIONS = {
     "ps": (("--cursor", "Follow with the returned page cursor"),),
     "agents": (("--cursor", "Follow with the returned page cursor"),),
     "history": (("--cursor", "Follow with the returned history cursor"),),
+    "remote-control": (
+        ("start", "Start the Codex app-server daemon with remote control enabled"),
+        ("stop", "Stop the Codex app-server daemon"),
+        ("pair", "Generate a short-lived pairing code"),
+    ),
+    "cloud": (
+        ("list", "List Codex Cloud tasks"),
+        ("status", "Show status of a Codex Cloud task"),
+        ("diff", "Show unified diff for a Codex Cloud task"),
+        ("apply", "Apply a Codex Cloud task diff locally"),
+    ),
+    "policy": (
+        ("show", "Show current native ~/.codex/config.toml policy values"),
+        (
+            "set",
+            "Update a policy key: approval_policy|sandbox_mode|model_reasoning_effort|web_search",
+        ),
+    ),
 }
 
 

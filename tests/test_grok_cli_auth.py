@@ -249,8 +249,8 @@ def test_grok_cli_provider_def_targets_documented_proxy():
     assert pdef.extra_headers["X-XAI-Token-Auth"] == "xai-grok-cli"
     assert pdef.extra_headers["x-grok-model-override"] == "{model}"
     assert pdef.extra_headers["x-grok-client-version"] == "{cli_version}"
-    assert pdef.example_models[0] == "grok-4.6"
-    assert "grok-4.3" in pdef.example_models
+    assert pdef.example_models[0] == "grok-4.7"
+    assert "grok-4.7-build-fast" in pdef.example_models
 
 
 def test_detect_cli_version_from_version_json(tmp_path, monkeypatch):
@@ -654,7 +654,7 @@ def test_grok_cli_picker_falls_back_to_builtin_when_logged_out(monkeypatch):
 
     models = get_models_for_provider("grok-cli")
 
-    assert "grok-build" in models  # builtin snapshot still works offline
+    assert "grok-4.7" in models  # builtin snapshot still works offline
     assert "grok-4.5" in models
 
 
@@ -673,14 +673,18 @@ def test_grok_cmd_routes_models_and_model_subcommands():
         def _show_grok_model_picker(self, log):
             calls.append("picker")
 
+        def _grok_select_model(self, rest, log):
+            calls.append(("select", rest))
+
         def _grok_api_cmd(self, rest, log):
             calls.append(("api", rest))
 
     SuperQodeApp._grok_cmd(_Stub(), "models", _Log())
     SuperQodeApp._grok_cmd(_Stub(), "model", _Log())
-    SuperQodeApp._grok_cmd(_Stub(), "model grok-4.5", _Log())
+    SuperQodeApp._grok_cmd(_Stub(), "model grok-4.7", _Log())
+    SuperQodeApp._grok_cmd(_Stub(), "api grok-4.7", _Log())
 
-    assert calls == ["models", "picker", ("api", "grok-4.5")]
+    assert calls == ["models", "picker", ("select", "grok-4.7"), ("api", "grok-4.7")]
 
 
 class _PickerCapture:

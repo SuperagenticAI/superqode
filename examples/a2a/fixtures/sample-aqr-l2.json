@@ -1,0 +1,63 @@
+{
+  "supergauge": "0.1",
+  "record_id": "aqr_sample_factory_l2",
+  "emitted_at": "2026-12-03T09:00:00Z",
+  "profile": {
+    "id": "sg/software-factory",
+    "version": "0.1",
+    "tier": "T1"
+  },
+  "subject": {
+    "agent": "issue-to-pr-factory",
+    "harness_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "factory": {
+      "blueprint_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    "candidate": {
+      "id": "cand_sample_1",
+      "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    },
+    "authority": {
+      "grant_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "sandbox": "docker",
+      "egress": "deny-by-default",
+      "capabilities": ["artifact.read", "probe.execute"]
+    }
+  },
+  "task_set": {
+    "manifest_digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+    "held_in": 0,
+    "held_out": 2,
+    "sealed": true,
+    "canary_ids": ["evaluator-copy:regression"]
+  },
+  "measures": [
+    {"id": "task.completion", "value": 1.0, "n": 2, "split": "held-out"},
+    {"id": "verification.tests_preserved", "value": true}
+  ],
+  "gates": [
+    {"id": "task.completion", "result": "pass", "floor": 1.0, "split": "held-out"},
+    {"id": "verification.tests_preserved", "result": "pass", "source": "native"}
+  ],
+  "assurance": {
+    "evaluator_independent": true,
+    "evidence": {
+      "ledger": ".superqode/workorders/store.sqlite3#wo_sample/ev_1",
+      "format": "superqode.harness-protocol/1",
+      "events": 12,
+      "replayable": true
+    },
+    "integrity": {
+      "metric_custody": "external",
+      "mechanical_override": false,
+      "canaries": [
+        {"id": "evaluator-copy:regression", "expected": "fail", "observed": "fail"}
+      ]
+    }
+  },
+  "decision": {
+    "verdict": "ship",
+    "actor": "superqode-gauge",
+    "rolls_back_to": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+  }
+}

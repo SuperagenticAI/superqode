@@ -30,7 +30,7 @@ are documented on the linked category page.
 | Docker | Execute commands in a local container sandbox | [Sandboxes](sandboxes.md) |
 | DwarfStar | Connect a compatible local inference server | [Models and inference](models-inference.md) |
 | E2B | Execute commands in an E2B cloud sandbox | [Sandboxes](sandboxes.md) |
-| Exa | Add the optional Exa search client | [Models and inference](models-inference.md) |
+| Exa and Parallel | Web search with your own key; DuckDuckGo without one | [Web Search Commands](../cli-reference/websearch-commands.md) |
 | GEPA | Optimize text artifacts through reflective search | [Optimization](optimization.md) |
 | GEPA meta-harness | Maintain and evaluate an optimization candidate frontier | [Optimization](optimization.md) |
 | GEPA Omni | Explore with GEPA, AutoResearch, and GEPA meta-harness | [Optimization](optimization.md) |
@@ -53,7 +53,7 @@ are documented on the linked category page.
 | MetaHarness | Export and optimize a HarnessSpec through Superagentic MetaHarness | [Optimization](optimization.md) |
 | Microsoft Model Context Protocol, MCP | Connect tool servers and expose harness tools | [Protocols and tools](protocols-tools.md) |
 | MLflow | Export run artifacts and metrics | [Observability](observability.md) |
-| MLX and MLX-VLM | Run supported models locally on Apple Silicon | [Models and inference](models-inference.md) |
+| MLX and MLX-VLM | Run supported MLX text models locally on Apple Silicon, and convert multimodal Hugging Face models with `superqode[mlx-vlm]` | [Models and inference](models-inference.md) |
 | Modal | Execute commands in a Modal cloud sandbox | [Sandboxes](sandboxes.md) |
 | Monty Python REPL | Add bounded Python calculation to a harness | [Protocols and tools](protocols-tools.md) |
 | Ollama | Connect locally served models | [Models and inference](models-inference.md) |

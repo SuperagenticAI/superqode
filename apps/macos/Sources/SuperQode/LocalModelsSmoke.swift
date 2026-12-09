@@ -35,7 +35,7 @@ import Foundation
       recipe["automatic"] as? Bool == false
     else { throw EngineError(message: "Native runtime profiles, execution status, Apple availability or manual setup guidance failed.") }
     let setup = try await engine.call("local.models.quickstart.catalog", ["project": projectID]) as? [String: Any] ?? [:]
-    guard (setup["setup_presets"] as? [[String: Any]])?.count == 3 else { throw EngineError(message: "Hardware setup intentions were missing.") }
+    guard (setup["choices"] as? [[String: Any]]) != nil, setup["capacity"] is [String: Any] else { throw EngineError(message: "Local quick start catalog or capacity estimate was missing.") }
     let compareID = "native-compare-" + UUID().uuidString.lowercased()
     let fixtureEndpoint = ProcessInfo.processInfo.environment["OPENAI_API_BASE"] ?? ""
     _ = try await engine.call("local.runtimes.save", ["id": compareID, "template": "custom", "endpoint": fixtureEndpoint, "context": 4096, "tools": true])
@@ -47,7 +47,7 @@ import Foundation
     _ = try await engine.call("local.runtimes.delete", ["id": compareID])
     guard !string(reviewed, "digest").isEmpty, (reviewed["inspection"] as? [String: Any])?["task_count"] as? Int == 2,
       reviewed["suite_content"] == nil else { throw EngineError(message: "The native comparison review was not pinned to its fixed tasks.") }
-    return "passed; hardware presets, independent-grader comparison review, shared catalog, 28-runtime matrix, profile round-trip and Apple availability without transferring weights or making generation requests"
+    return "passed; independent-grader comparison review, shared catalog, 28-runtime matrix, profile round-trip and Apple availability without transferring weights or making generation requests"
   }
 
   func smokeBackgroundEngine() async throws -> String {

@@ -7,6 +7,823 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.18] - 2026-12-08
+
+### Added
+
+- **Harbor and Harness Leaderboard preview for Workbench.** `sq harness run --atif PATH` writes an ATIF-v1.8 trajectory. `SUPERQODE_OFFLINE` or `HLB_OFFLINE` removes `web_search`, `web_fetch`, `fetch`, and `download` from the tool registry so `tool_search` cannot turn them back on. The optional `bench` extra installs `atif` for that check. Harbor itself stays a separate `uv tool install "harbor==0.23.0"` because it requires a newer LiteLLM than SuperQode.
+- **ACP model selection for Harbor.** `session/new` advertises a model config option, and `session/set_config_option` applies it. Harbor 0.23 asks for that option before it sends the task.
+- **Meter-shaped limits.** `HLB_CONTEXT_WINDOW`, `HLB_MAX_OUTPUT_TOKENS`, and `HLB_REASONING_EFFORT` are read alongside the `SUPERQODE_*` names. A known context window clamps the reply. Usage objects that say `input_tokens` and `output_tokens` count toward tokens and cost.
+- **CLI help baseline.** The release contract now expects 491 help pages, including the 11 subscription-only native CLI adapters.
+
+### Fixed
+
+- **Release docs cover Quorum, Verify, and Harbor settings.** `sq quorum` and `sq verify` have CLI reference pages, and the TUI routes `:quorum` and `:verify` to those commands. The installation page lists the `bench` extra. The environment reference lists `SUPERQODE_CONTEXT_WINDOW`, `SUPERQODE_MAX_OUTPUT_TOKENS`, `SUPERQODE_ENABLE_SUMMARIZATION`, and `SUPERQODE_OFFLINE`.
+
+## [2.37.17] - 2026-12-08
+
+Tag v2.37.17 was not uploaded. The Codex release contract failed before PyPI upload. Those notes ship in 2.37.18.
+
+## [2.37.16] - 2026-12-08
+
+Tag v2.37.16 was not uploaded. The developer-workflow release contract still expected 480 help pages after eleven subscription-only native CLI adapters were added. The Harbor and Harness Leaderboard notes ship in 2.37.17.
+
+## [2.37.15] - 2026-12-07
+
+### Added
+
+- **SuperTrace: Open-Source, Local-First OpenTelemetry MCP Observability (`supertrace` / `sq trace`).** Vendor-neutral local tracing for any MCP server or client using standard OpenTelemetry MCP semantic conventions (`mcp.method.name`, `gen_ai.tool.name`, `mcp.protocol.version`, `mcp.session.id`, `mcp.resource.uri`, `error.type`), W3C `traceparent` propagation via `_meta`, and protocol-level failure detection even on HTTP 200 (`isError: true`, JSON-RPC error codes, timeouts, Monty sandbox denials).
+- **Localhost Analytics Dashboard + OTLP/HTTP Receiver (`supertrace ui`).** Serves an offline-ready local observability UI (`http://127.0.0.1:4319`) with KPI cards, call volume/error charts, P50/P75/P95 latency by tool, failure reasons, client breakdown, time-window filters (`15m`, `1h`, `24h`, `7d`), distributed trace waterfall drawer, metadata-only OTLP JSON export, and a built-in `POST /v1/traces` OTLP receiver.
+- **Zero-Code MCP Wrappers, Python SDK & Trace-Driven MCP Server.** Added `supertrace wrap -- <stdio-cmd>`, `supertrace proxy --target <url>`, `supertrace search`, `supertrace mcp-server` (exposing local traces to coding agents over MCP), and `from superqode.supertrace import wrap_mcp_server` for any Python MCP SDK v2 `MCPServer`.
+- **Native macOS SuperTrace Tab (`SuperQode for macOS 0.8.15` build 92).** Promoted SuperTrace to a top-level sidebar tab right after Optimization with a pure black UI, custom SuperTrace logo, native Swift Charts, failure/client panels, and waterfall viewer, plus `--supertrace` support in `install.sh`.
+
+## [2.37.14] - 2026-12-06
+
+### Added
+
+- **MCP `2026-07-28` (`mcp==2.3.0`) + ACP `1.1` (`agent-client-protocol[http]==1.1.0`) + A2A `1.0` (`a2a-sdk[fastapi,sqlite]==1.4.0`) protocol stack upgrade.** Migrated all local and hosted MCP servers (`factory_server`, `harness_server`, `jev_router_server`, `desktop_service/acp_mcp`, and `mcp/client.py`) from legacy `fastmcp` to `mcp.server.mcpserver.MCPServer` (SDK v2), and updated local ACP server/client and `ReplayReader` for `agent-client-protocol==1.1.0`.
+- **Hosted read-only MCP (`mcp.superqode.dev`) & ACP (`acp.superqode.dev`) on Cloud Run.** Mounted stateless, 100% read-only MCP `2026-07-28` (`/mcp/`, `/.well-known/mcp.json`, `server.json`, public `CacheHint`, MCP App UI card `ui://superqode/overview-card`, and sandboxed `pydantic-monty` `code_mode` with 8 MB RAM / 1 s timeout / zero OS/file/network access) and read-only ACP `1.1` (`/acp`, `/.well-known/acp.json`, slash commands `/shortlist`, `/blueprint`, `/validate`, `/audit`, `/help`) alongside A2A with host-based root routing and `Cache-Control: no-store` on `POST`.
+- **Sandboxed MCP Code Mode (`mcp_code_mode`) for all SuperQode harnesses.** Added shared `pydantic-monty` MCP Code Mode (`src/superqode/mcp/code_mode.py`) to `HarnessMCPRuntime` (Workbench, Core, SystemOne, etc.), `PiPyMCPTools`, and `superqode serve mcp` so harnesses can search, compose, and filter calls across connected MCP servers in one turn without bloating context.
+- **Workbench default in `auto` mode over local ACP (`superqode serve acp`).** Local stdio ACP now defaults to the Workbench harness in `auto` mode (no permission prompts for safe workspace reads, edits, or non-destructive commands; only destructive shell commands or sensitive file writes trigger ACP `request_permission`). Pass `--mode ask` to prompt on all approvals.
+
+### Security
+
+- **A2A `1.4.0` route & executor hardening.** Filtered out `a2a-sdk`'s multi-tenant `/{tenant}` catch-all mount so unknown paths return `404`, enforced max 8 message parts, and rejected `raw`/`url` parts on stateless public endpoints without echoing user input.
+- **Post-deploy smoke test.** Added `scripts/check_hosted.py` to verify `/health`, `/.well-known/*`, MCP `2026-07-28` `server/discover`, Monty `code_mode` isolation (`/etc/passwd` blocked), A2A `404` isolation, and ACP `1.1` session lifecycle across `a2a.superqode.dev`, `mcp.superqode.dev`, and `acp.superqode.dev`.
+
+## [2.37.13] - 2026-12-06
+
+### Added
+
+- **Direct persistent HTTP/2 HTTPX fast path for OpenAI-compatible and Anthropic providers.** Doubleword, Amazon Bedrock API key, OpenAI, Anthropic (`/v1/messages`), OpenRouter, DeepSeek, Z.AI, Qwen/Alibaba (`qwen-intl`, `qwen-cn`, `alibaba-token-plan`), Moonshot, Meta, Together, Fireworks, Baseten, and Modal now stream directly over a persistent HTTP/2 keep-alive `httpx.AsyncClient` without importing `litellm`, cutting ~800–1300 ms off every cold CLI command and isolated macOS turn and eliminating repeated TLS handshakes between tool calls. Set `SUPERQODE_DISABLE_FAST_HTTP=1` to force LiteLLM.
+- **Snappier macOS token streaming.** Tightened active macOS transcript polling from 100 ms to 30 ms (~33 fps) so streamed replies feel immediate.
+- **Consistent `.gitignore` enforcement across harnesses.** `list_directory` (flat and recursive) and PiPy's non-git search fallback now honor `.gitignore` via `PathFilter` so ignored build artifacts and secrets are never pulled into context.
+- **Dangerous-only guardrails in interactive Auto mode.** SuperQode runs in Auto/Full mode by default without prompting on normal edits, builds, or tests. Interactive sessions only prompt on genuinely dangerous or irreversible commands (`rm -rf`, `git push`, `git reset --hard`, `git clean -f`, `DROP TABLE/DATABASE`, `sudo`, `chmod 777`, `mkfs`, `dd`), and honor "Allow for this conversation" once approved. Added an Auto-mode safety disclaimer to `README.md`.
+
+## [2.37.12] - 2026-12-05
+
+### Added
+
+- **Amazon Ergo (`amazon` provider) full parity.** Bedrock API-key routes (`global.amazon.ergo-1.0`, `us.amazon.ergo-1.0`, `amazon.ergo-1.0`) now honor `AWS_REGION` when building the Bedrock OpenAI-compatible URL, pass `reasoning_effort` (including `none`) through `extra_body` and PiPy, apply the 4096-token Ergo reasoning floor on capped requests and `connect byok amazon`, attach prompt-cache markers, request streaming usage, and compute catalog cost when LiteLLM's cost map has no entry.
+
+### Changed
+
+- **Doubleword prefetches at startup when a key is configured.** Providers without a key are still skipped, and `SUPERQODE_MODEL_PREFETCH=on-demand` still disables startup prefetch. Opening Doubleword in Connect now returns instantly from the warmed cache instead of waiting on a forced network call.
+
+### Fixed
+
+- **Streamed Ergo tool-call JSON stays out of the macOS conversation area.** Both the macOS transcript coalescer and the desktop conversation store now filter tool-call JSON fragments (including `path`, `file_path`, `pattern`, `query`, `old_string`, `new_string`, and `<tool_call>`/`<ctrl>` tags) after coalescing token-by-token deltas instead of only on individual tokens.
+- **Tighter token & cost defaults for 1M-context models and Doubleword.**
+  - Doubleword explicit prompt caching now defaults to `5m` TTL (1.25× write instead of `1h`'s 2.0× write) on the stable system prefix only, so changing user/tool turns don't pay a cache-write tax every turn. Set `SUPERQODE_DOUBLEWORD_CACHE=implicit` (1.0× write, 0.30× read) or `1h` to override.
+  - Default auto-compaction on 1M-context models now triggers at 200,000 tokens instead of ~984,000 tokens (`SUPERQODE_COMPACT_AT_TOKENS` overrides or disables with `full`/`0`).
+  - Default per-tool terminal output ceiling lowered from 100 KB to 32 KB.
+  - Added optional session spend/token guardrails via `SUPERQODE_MAX_SESSION_TOKENS` and `SUPERQODE_MAX_SESSION_COST_USD`.
+
+## [2.37.11] - 2026-12-05
+
+### Fixed
+
+- **Crowded status bars keep the selected runtime readable.** The header now shortens the optional harness/session label before it truncates the runtime name, so `codex-sdk` is not shown as `codex-sd…`.
+- **Root options work after the headless prompt.** `superqode -p "task" --provider X --model Y --approval-mode auto` used to treat the prompt as a command name and fold every later option into the prompt text, so the options were ignored. SuperQode's own root options are now read in any position, in the options-first, `-p` then options, and prompt-then-options forms. Subcommands, `--help`, bare `superqode`, and anything after `--` are untouched.
+- **`superqode connect byok doubleword Amazon-FMR/Ergo` no longer reports an empty response.** The connection check asked for five tokens and Ergo spent them reasoning. Doubleword requests from that check now use the same output floor as chat.
+
+### Changed
+
+- **`superqode providers models doubleword` matches the Mac app.** Amazon Ergo is first with its published title, the key's live models are merged in, and realtime and flex prices are shown. Without a key it prints the saved catalog with Ergo first. `--json` adds `labels`, `live`, and `prices_usd_per_million_tokens`.
+
+## [2.37.10] - 2026-12-05
+
+### Fixed
+
+- **Release checks follow the auto approval default.** The TUI status bar now shows AUTO when a session has not chosen Ask or Deny. The theme and developer-journey release tests expect that label. Tag v2.37.9 was not uploaded because those tests still required ASK.
+
+## [2.37.9] - 2026-12-05
+
+### Fixed
+
+- **Amazon Ergo stays visible in the Mac model picker.** models.dev’s Doubleword catalog does not list Ergo, and build 87 only added it after a Doubleword key reached the engine. The picker now titles that row Amazon Ergo (`Amazon-FMR/Ergo`) and keeps it first, including before a key is pasted. The Amazon provider titles its rows Amazon Ergo 1.0 (Global), Amazon Ergo 1.0 (US), and Amazon Ergo 1.0 instead of the raw Bedrock ids.
+- **SuperQode harnesses run tools without a permission prompt.** New conversations start on Full. A one-time migration moves saved Ask and Auto-edit choices to Full; choosing Ask or Auto-edit afterward still sticks. Full covers writes, shell, and other tools, including commands that used to ask again after “Allow for this conversation.” Plan mode and a harness that turns a tool off stay closed. The TUI approval default is auto. The phone companion and reviewed handoffs use the same default.
+- **Tool-call text stays in Agent Activity.** When a model echoes tool arguments, including Amazon Ergo’s `<ctrl4>` fragments, that text is not shown as the reply. The structured tool call remains in Agent Activity, and thinking notes are counted instead of listed as raw JSON.
+
+## [2.37.8] - 2026-12-05
+
+### Added
+
+- **Doubleword tariffs, Ergo context, and factory async tier.** A Doubleword key loads `GET /v1/models?include=pricing` and those prices replace the handwritten catalog for cost. Amazon Ergo (`Amazon-FMR/Ergo`) keeps its published 1M context. Long prompts on a cache-enabled model get an explicit one-hour cache marker. Factory WorkOrders send `service_tier: flex` and wait at least five minutes so the one-minute start target is not cut off. Interactive chat stays on realtime. OCR and other models with no realtime tariff stay out of the chat picker. `SUPERQODE_DOUBLEWORD_TIER` overrides the tier. `superqode providers models doubleword` prints that live list.
+- **Model lists load at startup, never on the hot path.** The TUI and the Mac app list every provider with a key, except Doubleword, on background threads as they open. Opening one of those providers returns the saved list immediately; the provider's own list fills in behind it. Expired lists keep answering instantly while they refresh in the background, and a failed refresh keeps the last good list. `SUPERQODE_MODEL_PREFETCH=on-demand` skips that startup fetch. Doubleword is not fetched until someone opens it. The Mac app then shows the same warmup animation used for a local model, with “Painting the latest Doubleword models,” and waits for `GET /v1/models?include=pricing` (including a custom `DOUBLEWORD_BASE_URL`) before the model list appears. A Doubleword chat request still does not wait for prices.
+
+### Fixed
+
+- **Doubleword reasoning effort reaches the API.** LiteLLM's `drop_params` removed `reasoning_effort` for Doubleword model ids, so `none` never turned Ergo's thinking off. It is now sent in the request body.
+
+## [2.37.7] - 2026-12-05
+
+### Added
+
+- **Connect model lists follow the provider API.** The macOS model picker still starts from models.dev. When an API key is saved or typed, it also reads that provider's own `/v1/models` list and shows chat models the public catalog has not caught up with. Amazon Ergo on Doubleword appears as `Amazon-FMR/Ergo` once the Doubleword key can list it. Amazon, OpenRouter, and Hugging Face already list Ergo from models.dev. Embedding and other non-chat ids are left out, and a failed host list leaves the saved catalog in place.
+
+## [2.37.6] - 2026-12-05
+
+### Added
+
+- **SuperTrace Findings and reviewed lessons.** Inspect recurring failures and stalled runs with links to their evidence. Approve guidance for compatible future WorkOrders or withdraw it from future admissions.
+- **Factory milestones and team reviews.** Review linked GitHub or Linear issues, queue pinned WorkOrders, inspect verification and delivery receipts, and attribute gate decisions to assigned reviewers. Preview and publish GitHub Checks for the verified PR head and structural issue updates.
+- **Matched rollout scorecards.** Compare verified deliveries, lead time, review effort, reported cost, targeted failures, and evidence coverage across baseline and candidate cohorts.
+- **OTLP export for recorded harness runs.** Use `sq harness observability export RUN_ID --otlp-json` to write trace metadata to stdout.
+
+### Fixed
+
+- Preserve the original vendor CLI error when macOS process cleanup races with the process exiting.
+
+## [2.37.5] - 2026-12-03
+
+### Added
+
+- **SuperTrace in Factory Studio and the CLI.** Inspect WorkOrder attempts and verification receipts, export OTLP traces, and draft reviewed learning cases for evaluating Factory improvements.
+- **Public A2A Factory trial.** Draft seven-layer Factory blueprints for local review, validate specs, and request static SuperGauge audits of submitted evidence.
+- **SuperTrace observability guide (`docs/advanced/supertrace.md`).** Documents what SuperTrace records, what an export contains, the opt-in preview, queue and send steps, the supported destinations and how to pass credentials through environment variables.
+- **`--task` option on `sq factory traces rollout queue` (`src/superqode/commands/factory_supertrace.py`).** Names the task for the queued WorkOrder. `--goal` remains as a hidden alias.
+- **Destination mark notice (`apps/macos/resources/SUPERTRACE-LOGOS-NOTICE.txt`).** States that destination names and logos belong to their owners, implies no affiliation, and is bundled into the macOS app.
+
+### Changed
+
+- **SuperTrace OTLP spans use OpenTelemetry GenAI and OpenInference attributes.** Spans use fixed operation names and report usage, cost, timing and controlled failure types. Provider, model, runtime, harness and tool labels stay in the local trace. Cancelled WorkOrders report an error even when their last attempted stage succeeded.
+- **Langfuse observation types are chosen from the span kind (`src/superqode/factory/supertrace_export.py`).** Verification spans now map to the evaluator type.
+- **SuperTrace text uses "task" in place of "goal" (`apps/macos/Sources/SuperQode/FactorySuperTraceView.swift`, `apps/macos/Sources/SuperQode/SuperTraceRolloutView.swift`, `docs/cli-reference/factory-commands.md`).**
+
+### Fixed
+
+- **SuperTrace command discovery.** Added the trace commands to terminal completion and updated the CLI command count and help digests.
+
+## [2.37.4] - 2026-12-02
+
+### Fixed
+
+- **Published Factory deliveries always roll back via revert commit (`src/superqode/factory/delivery.py`).** Checked the delivery receipt's `pushed` flag before selecting `fast-rewind`, ensuring published deliveries always create a safe `git revert` commit instead of rewriting shared branch history.
+- **Full Draft 2020-12 SuperGauge JSON Schema validation and static-audit scope disclosure (`src/superqode/gauge/levels.py`, `src/superqode/gauge/schema/agent-quality-record.schema.json`, `src/superqode/a2a/factory_skills.py`).** Bundled the official `checker-v0.2.0` Agent Quality Record JSON Schema, validated incoming AQR payloads against it at `L1`, hardened downstream conformance checks against non-object/non-list malformed fields (`record_id: null`, string `assurance`), and surfaced explicit static-audit scope metadata (`signatureAuthenticated: false`, `auditScope`) on A2A `supergauge-audit` responses.
+- **Relative `--tasks` path resolution in `sq factory bench --project` (`src/superqode/commands/factory_workflow.py`).** Resolved relative `--tasks` file paths against the `--project` root instead of the caller's working directory.
+- **Release Publish CI contract fixes.** Updated stale test expectations in `tests/test_session_switchboard.py` (which blocked `v2.37.3` PyPI publication), `tests/test_kimi_k3_routes.py`, `tests/test_progressive_discovery.py`, and `apps/ios/SuperQode/FeatureParity.json` / `apps/ios/PARITY.md`, and wired `tests/test_factory_delivery_and_inbox.py` and `tests/test_a2a_factory_skills.py` into `.github/workflows/publish.yml`.
+
+## [2.37.3] - 2026-12-02
+
+### Fixed
+
+- **Safe Factory rollback and branch-targeted reverts (`src/superqode/factory/delivery.py`).** Refuses to overwrite uncommitted local changes on the checked-out branch during both direct-to-main shipping and fast-rewind rollback (using `git read-tree -m -u` instead of `git reset --hard`), and reverts advanced delivery branches inside a temporary detached worktree so the currently checked-out branch and working tree remain untouched.
+- **Enforced cryptographic release authorization on signed delivery (`src/superqode/factory/delivery.py`, `src/superqode/factory/verification.py`).** Preserved `READY_TO_MERGE` signed decisions in `prepare_verified_candidate` and revalidated release signatures via `require_authorization(order)` before delivery so expired or tampered approvals are always rejected.
+- **Aligned A2A SuperGauge conformance audits with official `checker-v0.2.0` (`src/superqode/a2a/factory_skills.py`, `src/superqode/gauge/levels.py`).** Delegated `supergauge-audit` directly to `superqode.gauge.levels` (`supergauge`, object `profile`, `gates`, `measures`, `task_set`, `decision.signature` algorithm prefix pattern, and RFC 0005 integrity checks) so SuperQode's own emitted L2 Factory records pass at `L2` and malformed records are rejected at `L0`.
+- **Repaired `sq factory bench --execute` (`src/superqode/commands/factory_workflow.py`).** Constructed a `HarnessBenchManifest`, materialized resolved Factory harness specs, and invoked `asyncio.run(run_harness_bench(...))` cleanly.
+- **Release CI & lockfile parity.** Documented all 21 new Factory CLI commands in `docs/cli-reference/factory-commands.md`, added `amazon` and `doubleword` to `docs/concepts/modes.md`, registered all 21 `:factory ...` commands in `src/superqode/command_registry.py`, rebaselined `tests/test_cli_contract.py` (454 commands), and refreshed `uv.lock`.
+
+## [2.37.2] - 2026-12-02
+
+### Fixed
+
+- **macOS public beta 0.8.2 (build 79)** bundling Python engine 2.37.2.
+- **Doubleword logo & Model hosts placement.** Replaced the opaque PNG with Doubleword's vector cutout SVG (`Provider-doubleword.imageset/icon.svg`) so Light and Dark Mode render crisp DW cutouts, moved **Doubleword** to the top of **Model hosts** (`ProviderCategory.MODEL_HOSTS`), and prevented `"Doubleword"` from wrapping next to the British UK flag badge.
+- **Amazon Ergo Bedrock API Key guidance.** Clarified that Amazon Ergo 1.0 uses an **Amazon Bedrock API key** (`AWS_BEARER_TOKEN_BEDROCK` from AWS Console -> Amazon Bedrock -> API keys) against `https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1` with cross-region profile IDs (`global.amazon.ergo-1.0` / `us.amazon.ergo-1.0`).
+
+## [2.37.1] - 2026-12-02
+
+### Added
+
+- **macOS public beta 0.8.1 (build 78)** bundling Python engine 2.37.1.
+- **Software Factory & SuperGauge A2A Service (`Agent Card v1.1`).** Upgraded the public A2A server (`src/superqode/a2a/factory_skills.py`, `src/superqode/a2a/server.py`, `examples/a2a/agent-card.json`) with three stateless, zero-model-spend skills alongside `harness-shortlist`: `factory-blueprint` (designs schema-validated `.superqode/factory.yaml` workflows across all 4 archetypes), `factory-validate` (static FactorySpec schema, stage-graph, and governance audit), and `supergauge-audit` (SuperGauge `checker-v0.2.0` Agent Quality Record conformance + RFC 0005 integrity checks and unified git diff test-preservation/secret/merge-risk auditing), plus friendly capability overview replies for exploratory probes.
+- **Doubleword UK provider ("His Majesty's Token Service").** Added `doubleword` (`DOUBLEWORD_API_KEY`, `https://api.doubleword.ai/v1`, OpenAI-compatible with live `/v1/models` discovery) preloaded with all 19 official models (`moonshotai/Kimi-K3.1-Pro`, `zai-org/GLM-5.3`, `zai-org/GLM-5.3-Flash`, `deepseek-ai/DeepSeek-V4.1-Flash`, `meta/muse-spark-open`, `Qwen/Qwen3.8-27B-FP8`, and more), bundled Doubleword logo, and British UK Union Jack badge in macOS Connect.
+- **Amazon US Lab & Amazon Ergo 1.0.** Added first-class `amazon` under **US Labs** (`AWS_BEARER_TOKEN_BEDROCK` against `https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1`) featuring Amazon Ergo 1.0 (1M context, 128K output, 400+ tok/s on Trainium3), and added Amazon Ergo support across `amazon-bedrock`, `openrouter` (`amazon/ergo-1.0`), and `huggingface` (`Amazon-FMR/Ergo`).
+
+## [2.37.0] - 2026-12-02
+
+### Added
+
+- **macOS public beta 0.8.0 (build 77)** bundling Python engine 2.37.0.
+- **Interactive Visual Software Factory Builder & Repo-Baked Custom Workflows.** Teams can now build and customize their own software factories directly in macOS **Factory Studio** or via `sq factory workflow` (`show`, `archetype`, `add-stage`, `remove-stage`, `connect`, `set-gate`). Lifted the fixed 4-role stage limit to arbitrary custom roles with explicit execution modes (`read_only`, `write`, `review`, `test`), parallel branching, and one-click industry archetypes (`amp-ship-fast`, `warp-issue-to-pr`, `parallel-review-qa`, `kiro-full-loop`) saved directly to `.superqode/factory.yaml`.
+- **Owner-Accountable Ship / Show / Ask Delivery & 1-Click Rollback.** Added `governance.delivery` supporting Amp-style direct-to-main (`direct_main` / **Ship**) and **Show** delivery gated by deterministic SuperGauge verification alongside credential-split GitHub PRs (`pull_request` / **Ask**) and `local_apply`, with 1-click rollback via `sq factory ship`, `sq factory pr open`, `sq factory revert`, and macOS Factory Studio.
+- **SuperGauge `checker-v0.2.0` Conformance & Verification 2.0 Probes.** Upgraded Factory verification to emit schema-valid `sg/software-factory` Agent Quality Records with RFC 0005 mechanical integrity enforcement, `sha256:`-prefixed digests, `subject.factory.blueprint_digest`, `subject.authority.grant_digest`, real event-log replay counts, automatic baseline test-preservation checks (`verification.tests_preserved`), property checks (`verification.property_checks`), formal invariants (`verification.formal_invariants`), and workflow path telemetry (`workflow.path_adherence`, `workflow.rework_loops`).
+- **Unified Attention Inbox across macOS, TUI & CLI.** Added a 4-bucket triage queue (`Needs Answer`, `Needs Gate`, `Needs Release`, `Learn Proposals`) with live sidebar counts in macOS Factory Studio, a full-screen Textual Factory Studio (`sq factory studio` / `:factory studio`) with live stage flowchart and keyboard triage, and `sq factory inbox`.
+- **Multi-Harness & Multi-Agent Stage Adapters + Clean-Context Stage Stash.** Factory stages can now bind built-in harnesses, ACP agents (`uhp`), Claude Agent SDK, Codex CLI/SDK, Copilot SDK, OpenAI Agents, ADK, Strands, PydanticAI, DeepAgents, PiPy, or read-only RLM stages, paired with clean-context per-stage handoff artifacts (`.superqode/workorders/<id>/stash/`) and tolerant structured-output extraction.
+- **Economics Control Room, Post-Ship Monitor, Guarded Learn & Multi-Repo Discovery.** Added native Swift Charts Economics dashboards (`FactoryEconomicsView`, `sq factory metrics`, `sq factory graph`, `sq factory bench`), post-ship regression checks (`sq factory monitor`) surfaced directly in the Attention Inbox with 1-click revert, proposal-only steering updates (`sq factory learn propose`), and read-only multi-repo impact discovery (`sq factory discover`).
+
+### Changed
+
+- **Frontier-first Factory defaults.** New Factory templates and archetypes now default to frontier models (`default_route: best`) so teams start with high-reliability planning, coding, and review out of the box.
+
+### Fixed
+
+- **macOS `SuperGaugeView` AQR parsing.** Fixed `SuperGaugeView` to read canonical SuperGauge `id` and `result` fields, render `decision.advisory_judges`, and recognize the `sg/software-factory` profile.
+- **Structured stage handoff extraction.** Stage and review parsers now strip `<think>` blocks, handle multiline or fenced JSON, pick the final valid payload, and auto-wrap flat single-object JSON responses cleanly.
+
+## [2.36.6] - 2026-12-01
+
+### Added
+
+- **macOS public beta 0.7.8 (build 76)** bundling Python engine 2.36.6.
+- **End-to-end prompt cache telemetry in the macOS turn footer.** `LiteLLMGateway`, `AgentLoop`, PiPy, `HarnessKernel`, `run_stats`, and macOS `RunStats` now track reported cached input tokens (`prompt_tokens_details.cached_tokens` / `cache_read_input_tokens`) and surface cache hit percentages directly in the turn footer (e.g. `12.4k in (78% cached) / 840 out`) with exact token counts on hover.
+- **One-click live Z.AI connection check in Connect -> Z.AI.** Added a zero-token `GET /models` check (`providers.check` with `live: true`) verifying the selected Z.AI region (`api.z.ai` vs `open.bigmodel.cn`), API key, and GLM-5.3 availability with actionable diagnostics, and preselected `glm-5.3` by default on Z.AI.
+- **Dual-model Z.AI utility routing.** When `SUPERQODE_UTILITY_PROVIDER` is unset, `zai/glm-5.3` (and GLM-5 flagship) sessions automatically route small utility calls (grading, memory extraction, summaries) to `zai/glm-5.3-flash` on the same key and region, with transparent fallback to the primary model.
+- **Z.AI Web Search controls in macOS Settings.** Added inline **Recency** (`Any time`, `Past day`, `Past week`, `Past month`, `Past year`) and **Depth** (`Detailed` / `Compact`) pickers plus the active Z.AI region indicator on the Z.AI card in **Settings -> Web Search**, backed by `SUPERQODE_ZAI_SEARCH_RECENCY` and `SUPERQODE_ZAI_SEARCH_CONTENT_SIZE`.
+
+### Changed
+
+- **Removed tuned model-family harness presets and Local AI setup presets.** Removed the 13 model-pinned starter templates (`gemma4-coding`, `ds4-coding`, `qwen-coding`, `qwen4-coding`, `alibaba-token-plan-coding`, `glm-coding`, `glm53-coding`, `glm52-coding`, `minimax-coding`, `kimi-coding`, `kimi-k3-coding`, and variants), the **Tuned presets** (`harness-presets`) Connect row, and the Local AI `Fast` / `Balanced` / `Capable` setup preset cards while retaining automatic per-model runtime tuning in `model_policy`.
+
+### Fixed
+
+- `connect.websearch.test` now forwards the selected Z.AI regional endpoint (`ZAI_API_BASE`) and Z.AI search options when testing Z.AI Web Search from macOS Settings, and excludes `SUPERQODE_ZAI_SEARCH_RECENCY` / `SUPERQODE_ZAI_SEARCH_CONTENT_SIZE` from desktop job secret redaction.
+
+## [2.36.5] - 2026-12-01
+
+### Added
+
+- **macOS public beta 0.7.7 (build 75)** bundling Python engine 2.36.5. Reorganized macOS Settings into native grouped tabs (**General**, **Web Search**, **Remote & Pro**), cleaned up Web Search with a segmented default-provider picker, clear Exa / Parallel / DuckDuckGo descriptions and inline per-provider Keychain key controls (removing the unnecessary **Install Exa package** button), and a test-provider selector next to **Test search**.
+- **Deepened first-party Z.AI General API support (`glm-5.3`, `glm-5.3-flash`, Web Search & Web Reader, and macOS region selector).** Added `glm-5.3-flash` / `glm-5.3-flashx` catalog entries, `glm53-coding` starter harness template and `glm53` model route, `superqode auth login zai --region intl|cn` (`api.z.ai` vs `open.bigmodel.cn`) plus a matching macOS Connect region selector with explicit protection against restricted Coding Plan endpoints, Z.AI General API Web Search (`/api/paas/v4/web_search`) and Web Reader (`/api/paas/v4/reader`) inside `web_search` / `web_fetch` and macOS Settings, GLM-5.3 forced-thinking + preserved thinking (`clear_thinking: false`), PiPy reasoning support for `zai`, and actionable Z.AI authentication/balance error diagnostics.
+
+### Fixed
+
+- Fixed desktop job secret redaction in `desktop_service.service` so non-secret config environment variables (`SUPERQODE_WEB_SEARCH_PROVIDER`, `SUPERQODE_UTILITY_PROVIDER`, `OLLAMA_HOST`, `SUPERQODE_LOCAL_ENDPOINT`, `SUPERQODE_LOCAL_RUNTIME`) are excluded from `SUPERQODE_DESKTOP_KEY_VARS`. Agent runs now preserve `web_search · via Parallel` / `Exa` and URLs/text instead of replacing the provider name with `[REDACTED]`, while `PARALLEL_API_KEY`, `EXA_API_KEY`, and model keys remain redacted.
+- Enforced Parallel's 1,000-character API minimum for `excerpt_settings.max_chars_per_result` and `max_chars_total` in `/v1/search` and `/v1/extract` while continuing to truncate returned excerpts locally to the model's budget (e.g. 450 characters for local models).
+
+## [2.36.4] - 2026-12-01
+
+### Added
+
+- **Richer Exa and Parallel web search and page extraction.** `web_search` preserves multi-passage Exa highlights and Parallel markdown excerpts (up to 1,600 chars per result for cloud models; 450 chars for local models), surfaces publication dates (`Published: YYYY-MM-DD`), and supports `queries` (multi-query for Parallel), `include_domains`, `exclude_domains`, `after_date`, `max_age_hours`, and `lite` search type (`lite` on Exa 3.0, `turbo` on Parallel).
+- **`web_fetch` cloud extraction fallback.** Public URLs that return HTTP 401/403/406/429/451/503 or an empty JS-rendered HTML shell can automatically fall back to Exa `/contents` or Parallel `/v1/extract` when a key is configured, while never sending localhost, private IPs, or authenticated requests to cloud APIs.
+- **Alibaba Cloud Model Studio and Token Plan support.** `superqode auth login` adds `--region` / `--endpoint` and `sk-sp-` key prefix validation, persisting regional endpoints in `~/.superqode/auth.json` for `resolve_base_url()`. Added `qwen4-coding` and `alibaba-token-plan-coding` starter templates, enabled the subscription picker for Token Plan, and added PiPy reasoning resolution for `alibaba-token-plan`, `qwen-intl`, and `qwen-cn`.
+- **macOS public beta 0.7.6 (build 74)** bundling Python engine 2.36.4. Settings > Web search adds clickable **Get key** dashboard links, custom test queries with date and excerpt previews, accurate **Remove key** state, custom-harness `web_search` detection, and `web_fetch · via Exa/Parallel` tool titles, alongside updated Alibaba Model Studio / Token Plan Connect routing and guidance.
+
+### Changed
+
+- Exa maps `fast`/`lite` to Exa 3.0's `lite` type, forwards `objective` to `highlights.query`, keeps the optional `exa-py` SDK path with full HTTP/SDK error parity and 1.x `search_and_contents` fallback, and uses a 60s timeout for `deep`.
+- Parallel clamps every `search_queries` entry to <=200 chars at word boundaries to avoid `HTTP 422` validation errors, clamps `fetch_policy.max_age_seconds >= 600`, and adds readable `HTTP 402` (credits exhausted) and `HTTP 422` diagnostics.
+- Factory Studio blocks `alibaba-token-plan` with clear guidance to use metered Model Studio keys (`qwen-intl` or `qwen-cn`) for autonomous trials, while compaction remains allowed on Token Plan.
+
+### Fixed
+
+- DuckDuckGo HTML parsing now uses `HTMLParser` so nested `<b>` tags never drop or misalign snippets across URLs, and falls back to the Instant Answer API on HTTP 202 bot-challenge pages.
+- Desktop `job_environment()` always exports `SUPERQODE_WEB_SEARCH_PROVIDER` (including `auto`) so `~/.superqode/config.json` never overrides macOS Settings; `tool_call_event_data()` honors explicit `provider` tool arguments and readiness; `superqode websearch test` reports offline errors cleanly without tracebacks.
+- Fixed dated `deepseek-v4-pro-*` reasoning effort, multipart system prompt explicit cache breakpoints, Token Plan regional error guidance, and `ALIBABA_TOKEN_PLAN_API_BASE` preservation in desktop jobs.
+
+## [2.36.3] - 2026-11-30
+
+### Added
+
+- **Workbench is the recommended start.** `:connect` lists Workbench first. `superqode harness list` and the TUI harness catalog mark it as the recommended start. Workbench includes web search and the full native tool set, and can use MCP tools from servers you configure. A launch that does not name a harness still starts on Core. Core and PiPy keep their current tools.
+- The connect root row is named **Connect models to SuperQode harnesses**.
+- **macOS public beta 0.7.5 (build 73)** bundling Python engine 2.36.3. Workbench is marked Recommended in Connect, the composer, Harness Studio, and local-model start. Stop sits beside the activity bars. The composer names a saved Exa or Parallel key when that harness will use it, without showing the key. New conversations start in Auto-edit, and a one-time update moves a stored Ask choice to Auto-edit. Agent activity shows a web search with the provider that answered.
+
+### Changed
+
+- In the Mac app, native `web_search` and `web_fetch` run without an extra approval prompt outside Plan mode. Plan still omits them. Shell commands still ask on Auto-edit.
+- Web search tool calls stream into agent activity with the provider name.
+
+### Fixed
+
+- A sandbox without network access (Docker, Podman, local OS sandbox, or read-only) now keeps `web_search`, `web_fetch`, and other network tools denied. A session allow rule no longer overrides a tool the sandbox denies.
+
+## [2.36.2] - 2026-11-30
+
+### Added
+
+- **Web search providers.** `web_search` now picks Exa, Parallel, or DuckDuckGo through one provider registry. Auto tries Exa, then Parallel, then DuckDuckGo, and every result says which provider answered, with a note when it fell back. Keys are your own (BYOK): environment variables, `superqode websearch key`, or macOS Keychain in the app.
+  - New `superqode websearch` commands (status, use, key, test), the `:websearch` TUI command, and a web search line in `superqode doctor`.
+  - macOS Settings has a Web search section with provider choice, readiness, Keychain key storage, an optional Exa package install, and a test search. Tool results show "via provider".
+  - Workbench now includes `web_search` and `web_fetch`, and the harness catalog lists the same tools the runtime loads. Custom harnesses opt in by listing the tools under `agents[].tools`.
+- **macOS public beta 0.7.4 (build 72)** bundling Python engine 2.36.2. Adds Web search in Settings and shows which provider answered on tool results.
+- **macOS public beta 0.7.3 (build 71)** bundling Python engine 2.36.1. Same app as 0.7.2, with the Swift MLX helper and its Metal library included.
+- **macOS public beta 0.7.2 (build 70)** bundling Python engine 2.36.1.
+  - ACP prompt-box permissions: Ask, Auto-edit, and Full for the conversation. Full allows project edits, commands, and other agent permission requests. Destructive commands still ask. Allow for this conversation approves the current action and selects Full.
+  - macOS Dictation in the prompt box, a hideable thread sidebar, and Grok usage that reads plan limits or falls back to the latest session usage.
+  - ACP connect requires a successful connection check before Use this connection. The app searches the usual Grok CLI and Antigravity CLI install directories, and the Grok CLI uses the Grok mark.
+
+### Fixed
+
+- A follow-up in the open conversation keeps the transcript on screen.
+- ACP replies keep a paragraph break around tool calls and show each file edit once as a diff.
+- An ACP terminal command sent as one packed string runs as an executable plus arguments.
+- The approval bar stays hidden unless the engine is connected and the latest events are loaded.
+
+## [2.36.1] - 2026-11-29
+
+### Added
+
+- **macOS public beta 0.7.1 (build 69)** bundling Python engine 2.36.1.
+
+### Fixed
+
+- Vendor CLI managers now reject `--always-approve`, `--dangerously-skip-permissions`, and `--dangerously-bypass-approvals-and-sandbox`, including `--flag=value` forms and abbreviations of those flag names. Codex manager arguments also reject `-c` and `--config` before `--`. Arguments after `--` still belong to the wrapped command.
+- `SUPERQODE_GROK_BIN` and `SUPERQODE_AGY_BIN` now resolve the Grok and Antigravity CLIs the same way `SUPERQODE_CODEX_BIN` does, including absolute paths that are not on `PATH`. An invalid explicit path no longer falls back to another binary on `PATH`.
+- Background action pool messages no longer say sign-in when the busy or missing action was a vendor CLI job.
+- Grok session list parsing now splits columns on two or more spaces, so timestamps that contain spaces no longer shift later fields.
+- Replaced remaining user-facing em dashes in the Antigravity permissions editor, artifact summaries, and attached-image notices.
+
+## [2.36.0] - 2026-11-29
+
+### Added
+
+- **Google Antigravity CLI (`agy 1.5.x`) and Antigravity ACP (`agy acp`) daily-driver parity:**
+  - Separated Path A (`antigravity-cli` subscription loop via `--input-format stream-json --output-format stream-json`, `--mode`, `--add-dir`, `--sandbox`, `--remote-agent`, `--remote-control`, `--project`, `--continue`, `--conversation`, `--settings`, `--json-schema`, `--disable-slash-commands`, `--print-timeout`, mid-turn `/btw` steering, and automatic one-shot routing for CLI-local slash commands like `/help`, `/usage`, `/config`, `/permissions`, `/skills`, `/hooks`, `/credits`) from Path B (`antigravity-acp` / `gemini-cli` official ACP servers with idle-aware prompt timeouts, `additionalDirectories`, live `available_commands_update`, live v1 `session/list` fallback, and interactive `session/request_permission` cards).
+  - Full `:agy` and `:gemini` TUI command trees, universal `/` forwarding & live autocomplete (keeping `:` SuperQode-local), native Antigravity permissions editor (`~/.gemini/antigravity-cli/settings.json` and `<workspace>/.agents/settings.json`), live zero-token quota pill, Antigravity Artifacts viewer (macOS Inspector tab and `:agy artifacts view`), Antigravity brain session discovery/preview in external sessions, and interactive macOS management card (Update & refresh models, Remote Control, MCP, Plugins, Conversations).
+- **Codex CLI (`codex 0.172.0`) and Grok CLI (`grok 1.0.92`) daily-driver parity:**
+  - Direct `superqode codex [args…]` / `sq codex [args…]` passthrough alongside `:codex native` and macOS embedded terminal auto-focus; live ChatGPT/Codex quota pill, native `~/.codex/config.toml` / `.codex/config.toml` policy editor, managed `/plan` and `/review` routing, and interactive Codex ecosystem manager (Update & refresh models, Remote Control, MCP, Plugins using `codex plugin add`, Features, Cloud, Doctor, Apply diff).
+  - Full Grok 1.0.92 runtime controls (`--reasoning-effort`, all 6 `--permission-mode` values including `bypassPermissions` and `plan`, `--sandbox`, `--add-dir`, `--agent`, `--worktree`, `--disable-web-search`, `--no-memory`, `--max-turns`), native `~/.grok/config.toml` / `.grok/config.toml` permissions editor (`[ui] permission_mode`, `[models] default_reasoning_effort`, `[permission] allow/deny/ask`), live Grok status/skills pill, native Grok slash commands (`/mcps`, `/plugins`, `/always-approve`, `/auto-review`, `/dashboard`, `/settings`, bundled skills), `:grok model` routing to the active native Grok runtime, updated `grok-4.7` fallback catalog, and interactive macOS Grok manager (MCP, Plugins, Sessions, Worktrees, Memory, Inspect, Doctor, Disk usage).
+  - Multimodal image attachments and model-switching session continuity across `codex-cli`, `antigravity-cli`, and `grok-cli`.
+- **macOS public beta 0.7.0 (build 68)** bundling Python engine 2.36.0: wider conversation canvas (`1260` pt), smoothly collapsing prompt composer into a compact working bar while an agent is running (with one-click **Reply / /btw** expansion and **Stop**), unified live quota/status pill for Antigravity, Codex, and Grok, native **Artifacts** inspector tab, and dual-path subscription cards with native permissions editors and ecosystem managers for Antigravity, Codex, and Grok.
+
+### Fixed
+
+- Fixed async `get_current_model()` coroutine handling in `acp/slash.py`, `StoredSession` field construction for v1 `session/list` fallback, and ACP probe capture of asynchronous `available_commands_update`.
+- Fixed macOS model switching and restoring default model to preserve the same native thread/session across Codex, Antigravity, and Grok.
+
+## [2.35.0] - 2026-11-28
+
+### Added
+
+- ACP terminal controls: saved project/agent protocol policies, explicit CLI policy flags, negotiated-version and fallback status, foreground/background and child-session activity, typed configuration, session paging/resume/close, and capability-gated cancellation in both the TUI and interactive CLI.
+- Terminal clients advertise `auth.terminal` and offer `:acp auth` or `/auth`, which lists sign-in methods and prints the exact terminal command for terminal methods. Session lists are readable with a next-page hint, and activity and status show when v2 replay is in progress or complete. Terminal and macOS protocol policies are stored separately and this is documented.
+- Scoped HTTP MCP host tools and coordinated permission prompts for terminal clients; ACP terminal contracts now also gate publication.
+
+### Fixed
+
+- The saved terminal protocol policy store closes its SQLite connections.
+- Never resubmit an accepted ACP v2 task after an empty OpenCode answer. Local busy guards preserve the existing connection and background work; explicit session close stops owned background work.
+- Terminal v1 connections and v1 fallback retain scoped file access and explicit approval for file writes and terminal execution.
+
+## [2.34.1] - 2026-11-28
+
+### Added
+
+- **ACP agent editor MCP server passthrough (`session.mcp`):** `superqode serve acp` now advertises `capabilities.session.mcp` (`stdio` and `http`) in ACP v2, validates and passes client-supplied `mcpServers` into the harness session on both `session/new` and `session/resume` without expanding `${VAR}` in literal editor credentials or persisting them to the session ledger, and clears omitted `mcpServers` on resume per the ACP v2 specification. Also passes `mcp_servers` into the harness spec on ACP v1 `session/new`.
+- **ACP v2 `session/list` cursor pagination:** Added deterministic keyset cursor pagination (`updatedAt DESC, sessionId ASC`) with `nextCursor` continuation tokens, `cwd` filter binding, child-session exclusion, and `-32602` validation on invalid or mismatched cursors.
+
+### Fixed
+
+- Guarded ACP v2 `initialize` fallback checks in `ACPv2ClientMixin._initialize_v2` against non-object JSON-RPC responses so malformed results raise a clean `-32602` `ProtocolError` instead of an `AttributeError`.
+
+## [2.34.0] - 2026-11-28
+
+### Added
+
+- **ACP v2 Preview client and dual-stack agent server (`schema-v2.0.0-beta.4`):**
+  - Opt-in ACP v2 client negotiation in `ACPClient` (`SUPERQODE_ACP_PROTOCOL_VERSION=2` or per-connection `protocol_policy`), with bounded single-reconnect v1 fallback during `initialize` and strict v2 mode (`protocol_policy="v2"`).
+  - Separated prompt acceptance (`submit_prompt` / `idempotencyKey`) from foreground `state_update` completion, per-session entity state reduction (whole-message replacement, chunks, explicit `null` patch clears, plans, base64 display terminals, child-session attribution), `session/resume` + `replay_complete`, typed `configOptions` (including booleans), and private SQLite submission outbox.
+  - Dual-stack `superqode serve acp` (`--protocol-version auto|1|2`) serving both ACP v1 and ACP v2 over one stdio entry point, with atomic SQLite session/history/idempotency ledger, ordered held prompts, all seven baseline session methods, semantic error states, and subagent/background task handles.
+  - Added `superqode acp doctor [AGENT] --live --protocol-version 2` protocol diagnostics and Desktop authenticated loopback HTTP MCP host-tool bridge (`HostMcpBridge`).
+  - Added macOS protocol controls (per-agent/project **Auto · Prefer v2**, **ACP v1 · Compatibility**, and **ACP v2 · Preview (required)** picker, actual-negotiation status badge with fallback explanation, safe cross-version session handoff, and foreground/background activity controls).
+- Prepared macOS source for public beta 0.6.0 (build 67), bundling Python engine 2.34.0. Signed macOS installers are distributed separately.
+
+### Fixed
+
+- Automatic v1 fallback now handles legacy v1 ACP agents (such as `openhands acp`) that echo `protocolVersion: 2` while returning a v1-shaped `InitializeResponse`, while strict v2 mode still rejects them.
+- `superqode acp doctor --live` now reports `not negotiated` (`None`) instead of an optimistic version number when startup fails before handshake completion.
+- Eliminated Factory Studio / coding tab-bar relayout churn, repeated `UserDefaults` reads in `acpPolicy`, and the root `minWidth` `AttributeGraph` cycle during macOS workspace navigation.
+- Cleaned up repository root community docs (moved into `.github/` with updated relative links) and removed unused `dev-notes/` and unreferenced image assets.
+
+## [2.33.3] - 2026-11-26
+
+### Added
+
+- Add Pydantic Coder as an experimental ACP agent in the CLI, TUI and macOS
+  catalog. Its pinned Pydantic AI v2 SDKs install in a separate environment,
+  with model selection, explicit tool approvals, MCP and resumable sessions.
+  The Mac app can use its configured OpenAI, Anthropic and Google API keys.
+
+- Disposable first-run Factory sample in CLI, TUI and macOS Welcome/Describe,
+  with protected diagnostic probes and explicit model execution through trials.
+- Private local draft checkpoints and shared trial summaries covering changes,
+  protected verification, reported usage and remaining human release steps.
+
+- Shared Factory getting-started checklist in `sq factory start`, `:factory start`
+  and macOS Factory Studio, with explicit next actions for model setup, host
+  prerequisites, protected acceptance checks and a verified first trial.
+- Local and frontier model setup guidance that separates drafting from execution
+  bindings and explains private-route restrictions without inference calls.
+- Reviewable benchmark datasets from past runs, with pinned starting revisions,
+  isolated replay, and cost or latency optimization objectives under held-out gates.
+- Protected acceptance probe files for the Factory demo.
+- Prepared macOS source for public beta 0.5.2 (build 59), bundling engine
+  2.33.3. Signed macOS installers are distributed separately.
+
+### Fixed
+
+- Benchmark history withholds task text containing common credential formats or
+  configured secret values, and dataset export rejects those tasks before saving.
+
+- RLM Factory drafts preserve existing execution models, budgets, permissions,
+  workflow contracts and release policy, and report ignored workflow overrides.
+- Terminal Factory model setup reaches the shared model checker instead of the
+  route list. Factory initialization directs users to the first-run checklist.
+- First-run progress requires matching protected verification evidence and a
+  current application baseline; unsaved drafts stay at review and save.
+- Factory worker commands require OS isolation, with actionable sandbox setup
+  guidance when the host cannot provide it.
+- Equal-quality, lower-cost candidates can qualify for manual promotion when the
+  configured objective is cost and the required held-out evidence is complete.
+
+## [2.33.1] - 2026-11-25
+
+- Fixed TUI startup crash (`ImportError: cannot import name '_cube' from 'superqode.app'`)
+  by re-exporting `_cube` from `superqode.app` and importing colour helpers directly from
+  `superqode.launch_splash` in `superqode.app.colormode`.
+
+## [2.33.0] - 2026-11-25
+
+- Added **On-Demand Software Factory with Recursive Language Models (RLM)**
+  (`sq factory describe --rlm`, `:factory describe --rlm`, and **Build On-Demand
+  Software Factory** in macOS Factory Studio): lazily mounts any repository as
+  read-only `RLMContext` inside the sandboxed Monty REPL (with optional bounded
+  recursive sub-queries), detects real stacks, regression test commands, and
+  high-risk paths, and proposes a validated 7-layer `FactorySpec` plus tailored
+  skills while preserving `release_authority`.
+- Added the smart conditional **`triage-spec-build`** starter blueprint
+  (`triage -> conditional spec human gate -> implement -> verify human gate`),
+  so clear bugs take the fast path while ambiguous features pause for human
+  specification approval before implementation.
+- Added deterministic **5-Dimension Merge Risk Assessment** (Alignment, Impact,
+  Verification, Rollback cost, Error detection) inside SuperGauge verification
+  and trial inspection, reusable built-in **`merge-risk`** and
+  **`ui-verification`** (Web/Playwright, macOS, CLI presets) Factory skills,
+  **Visual Proof** artifact collection, and one-click PR handoff Markdown.
+- Added a standalone 5-slide **Interactive Software Factory Tour** (available
+  from the Welcome screen and Factory Studio header) and a collapsible
+  **Next-Step Progress Strip** in the macOS app.
+- Accelerated TUI startup by 14x (64x faster checkpoint loading moved off the
+  UI thread) and added a zero-dependency animated spinning SuperQode launch
+  splash before Textual mounts.
+
+## [2.32.5] - 2026-11-25
+
+- Added first-class **Google Antigravity (ACP)** subscription connection
+  (`:connect antigravity-acp`) over `agy acp`, with live model discovery
+  including Gemini 4 Neon and per-model reasoning effort levels.
+- Added full **Alibaba Cloud Model Studio Token Plan** support across CLI, TUI
+  and desktop: graduated `:connect plan-alibaba-models`, added Singapore
+  (International) and Beijing (China) region selection via
+  `ALIBABA_TOKEN_PLAN_API_BASE`, and enabled live `/v1/models` discovery for
+  Token Plan accounts using `sk-sp-` keys.
+- Polished the macOS workspace for more reading and editing space, promoted
+  Alibaba Token Plan to a standalone provider and New Thread shortcut, and
+  unified live status indicators, sticky permission approvals, and diff badges
+  across the macOS app.
+
+## [2.32.4] - 2026-11-24
+
+- Antigravity CLI (`antigravity-cli`) now streams live thinking, tool and text
+  deltas via `--output-format stream-json`, keeps a warm persistent multi-turn
+  worker alive for fast follow-ups with prompt-cache reuse, parses modern `agy`
+  model listings, and infers per-model effort tiers without spawning dozens of
+  probe processes.
+- CodeGem is now the default harness for Google Gemini and Gemma models across
+  CLI, TUI and the macOS app (explicit harness choices remain respected).
+- Optimized CodeGem and native Gemini 4 / Gemma 4 execution: enabled live
+  thought streaming (`includeThoughts`), pooled HTTP/2 keep-alive clients
+  (`h2>=4.1.0`), live streamed tool output, pure-Python `search` fallback when
+  `rg` is absent, parallel read-only tool batches (`read`/`search`), Gemini
+  4-aware compaction budgets with fast low-effort summaries, and `gemini-4-carbon`
+  profile support.
+- Added persisted reasoning effort controls across all interfaces: `--effort`
+  and `SUPERQODE_REASONING_EFFORT` in the CLI, `:effort` in the TUI, and a
+  Thinking level picker in the macOS composer.
+- Disabled remote LiteLLM cost-map fetches by default to eliminate first-turn
+  network stalls on Core/BYOK routes.
+
+## [2.32.3] - 2026-11-23
+
+- Factory workflow detection from natural-language descriptions now strips
+  punctuation so prompts like `"Use Kanban, please."`, `"We do scrum."` and
+  `"Build, test."` resolve cleanly to the right starter workflow.
+- Protected Factory probes now support `stdout_contains` substring expectations
+  alongside exact `stdout` matches, matching the Factory Studio Acceptance UI
+  while rejecting empty or missing output assertions.
+- Updated Factory CLI reference (`sq factory describe --apply`), macOS README
+  and developer walkthrough docs to match the seven-starter and revision-cost
+  behavior.
+
+## [2.32.2] - 2026-11-23
+
+- Factory starters now include Build test deploy, Kanban, Scrum, XP and Lean,
+  alongside Fix and verify and Continuous outcomes. `sq factory workflows` and
+  `:factory workflows` list each starter and its stages.
+- `sq factory describe` and `:factory describe` draft starter settings from a
+  description with no model. Words in the description pick the workflow, and
+  `--workflow NAME` is used when they do not. A private route that rejects a
+  cloud drafting model falls back to that starter. Nothing is written to
+  `factory.yaml` until `describe --apply DIGEST --confirm`.
+- The CLI help contract includes `sq factory workflows`. Tag v2.32.1 was not
+  uploaded.
+
+## [2.32.1] - 2026-11-23
+
+- Factory starters now include Build test deploy, Kanban, Scrum, XP and Lean,
+  alongside Fix and verify and Continuous outcomes. `sq factory workflows` and
+  `:factory workflows` list each starter and its stages.
+- `sq factory describe` and `:factory describe` draft starter settings from a
+  description with no model. Words in the description pick the workflow, and
+  `--workflow NAME` is used when they do not. A private route that rejects a
+  cloud drafting model falls back to that starter. Nothing is written to
+  `factory.yaml` until `describe --apply DIGEST --confirm`.
+
+## [2.32.0] - 2026-11-22
+
+- New Software Factory: describe how your team works and SuperQode builds a
+  versioned, customer-operated factory around Warp's seven Factory Stack
+  layers (factories-as-code, data and context, compute, inference,
+  improvement, orchestration, access), with governance across all of them.
+  It starts with the Fix and verify and Continuous outcomes templates.
+- SuperGauge is the release check. Each verification produces a SuperGauge
+  record bound to the factory revision and the exact candidate, with a ship,
+  hold or reject verdict. Model judges can hold or reject, never approve. A
+  release still needs a signed human decision.
+- Acceptance checks are hidden from coding agents. Evaluator files are removed
+  from worker copies, reads and edits are blocked and recorded, and the OS
+  sandbox masks them when `SUPERQODE_SANDBOX` is on.
+- Requirement to evidence tracing shows checks as passed, failed, blocked or
+  never ran, and requirements as covered, failed, blocked or uncovered.
+- Readiness runs your project's own build, start and health checks and labels
+  each finding configured, execution-tested or quality-evaluated, without a
+  score.
+- AI-drafted verifier setups are saved only after review, explainable intake
+  receipts cover GitHub, Linear, monitors and schedules, and outcome reports
+  compare revisions including failed attempts and optimization cost.
+- Portable export packages the factory files, snapshot and checksums so the
+  factory can be taken elsewhere. Running it on another platform still needs
+  an adapter.
+- New CLI commands: `sq factory init --template`, `show`, `describe`,
+  `sources`, `check`, `trial`, `decide` and `intake tick`. The TUI gains
+  `:factory status`, `init`, `describe`, `check`, `trial`, `run`, `evidence`
+  and `decide`; the previous session view is now `:factory session`.
+- The Mac app adds Factory Studio with Build, Test, Improve, Export and Manage.
+
+## [2.31.24] - 2026-11-20
+
+- Approving a tool call now continues the turn. Before, after you allowed a
+  paused tool call in Ask mode (the Mac app, `/approve` in the terminal, ACP
+  editors and channels), SuperQode showed the tool's raw output as the answer
+  and stopped without the model seeing it. The output now goes back to the
+  model, which answers your question. This affected every model.
+- The Mac app stops the working bar as soon as the answer arrives, instead of
+  waiting for the engine to save the checkpoint and close its worker. A
+  message sent in that moment waits for the workspace instead of being
+  ignored.
+- Thinking levels now reach Gemini 3 and Gemini 4 models on the Google API key
+  route, so `model_policy.reasoning` in a harness file applies there. Gemini 4
+  models on this route also get the 1.0 default temperature Google recommends
+  and a thought signature on earlier tool calls that lack one.
+- macOS 0.4.22 (build 48) bundles Python engine 2.31.24.
+
+## [2.31.23] - 2026-11-19
+
+- Add Gemini 4 Neon (`gemini-4-neon`) to the Google provider, CodeGem and the
+  terminal model pickers. It lists after Gemini 4 Hydrogen and before Gemini 4
+  Argon, with a 1,048,576 token context window, a 65,536 token output limit,
+  thinking levels `low`, `medium`, `high` (default) and `xhigh`, and paid tier
+  prices of $3.00 input, $0.15 cached input and $15.00 output per 1M tokens.
+- The Google model list in the Mac Catalog examples menu and the terminal
+  pickers now adds new Gemini chat models from the cached models.dev catalog
+  after the reviewed list, so a Gemini launch shows up without a release. Up
+  to four are added, newest first, when they support tool calling and were
+  released no more than 60 days before the newest reviewed model or later.
+  Gemini 1.x and 2.x, `-latest` aliases, retired ids and embedding, image,
+  speech, live, video and research models are left out. The reviewed ids stay
+  first, so the default is unchanged. With no cache the list is as before.
+- `qwen4-max` and `qwen4-max-preview` use Alibaba's published 1,000,000-token
+  context when the model catalog has no usable row. Compaction no longer
+  starts at about 8K. Prices stay in the Model Studio console.
+- The shell and the Mac Model Studio screen say that a workspace URL from the
+  region you chose receives new features. The shared host remains the default.
+- The macOS welcome screen asks for a project before any connection. Alibaba
+  Cloud Model Studio is a short note there, under Your agent, and on
+  Subscription models.
+- macOS 0.4.20 (build 46) bundles Python engine 2.31.23.
+
+## [2.31.22] - 2026-11-18
+
+- First PyPI release with the Alibaba Model Studio and Qwen4-Max path.
+  2.31.21 was tagged but not published, so its changes listed below ship in
+  this release.
+- Model Studio pay-as-you-go uses the OpenAI-compatible URL from the region
+  the user chose. The macOS app does not select a region. `QWEN_INTL_API_BASE`
+  sets that URL for the `qwen-intl` provider in the terminal.
+- Document `SUPERQODE_NONINTERACTIVE` in the environment variable reference.
+- Qwen Code docs name the **Use this connection** button correctly and no
+  longer say the macOS picker shows context, tool and thinking metadata.
+- macOS 0.4.19 (build 45) bundles Python engine 2.31.22.
+
+## [2.31.21] - 2026-11-17
+
+Tagged but not published to PyPI. Its changes ship in 2.31.22.
+
+- The macOS welcome Start building card opens a project from anywhere on the
+  card. Local model and API key stay separate actions. With no project open,
+  the sidebar project row is the same full-width control.
+- Connect Qwen4-Max on Alibaba Model Studio. International and China catalogs
+  lead with `qwen4-max`, unset thinking stays at low, and a short output cap
+  is raised so thinking does not erase the answer. `qwen4-max-preview` stays
+  on Token Plan until 25 November 2026 and is refused on pay-as-you-go.
+- Add an interactive Alibaba Token Plan connection (`alibaba-token-plan`,
+  `sk-sp-` keys). Headless runs and batch jobs refuse that key. Pasting a plan
+  key on International switches to Token Plan. Coding Plan remains Qwen Code
+  `/auth`.
+- macOS 0.4.18 (build 44) bundles Python engine 2.31.21.
+
+## [2.31.20] - 2026-11-16
+
+- Fall back to indentation-tolerant matching when an edit's search text differs
+  from the file only in leading whitespace, so small local models can apply
+  one-line fixes.
+- Raise the local runtime tool check budget to 512 completion tokens, so models
+  that think before calling a tool (for example Qwen3.6-35B-A3B on exo) pass.
+- Fix exo model discovery and add reviewed handoffs (macOS 0.4.16). For exo
+  profiles, `local.runtimes.probe` returns `exo_models` with `running`,
+  `downloaded` or `downloading` status, nodes, progress, size and context read
+  from exo's `GET /state` (falling back to `GET /v1/models?status=downloaded`),
+  and the cluster includes per-node name, chip and memory. `models` stays
+  limited to running models, and a failed `/state` no longer falls back to the
+  whole exo catalogue. New `local.runtimes.exo.start` starts a downloaded model
+  as a cancellable job through exo's `GET /instance/previews`,
+  `POST /place_instance` and `GET /instance/await` (timeout up to 300 seconds).
+  New `handoff.targets`, `handoff.preview` and `handoff.start` routes hand a
+  finished coding turn from any harness to a target id such as `exo:<profile>`,
+  keeping the turn's harness when it can run on a local model and using Core
+  otherwise. They replace `local.runtimes.handoff.preview` and
+  `local.runtimes.handoff.start`, which accepted only Apple turns. The Mac app
+  adds a **Send to…** menu next to **Switch harness…** and in the run header.
+- macOS 0.4.17 (build 43) bundles Python engine 2.31.20.
+- Make project harnesses easy to find and switch in the Mac app (macOS 0.4.15).
+  `harnesses.list` and `local.models.harnesses` rows now include `profile`,
+  `source` (`project`, `user`, `built-in`, or `studio` for a saved Harness
+  Studio revision), `based_on`, `based_on_name`, `apple_compatible` and `path`.
+  The composer gains **Switch harness…**, the harness chooser lists **This
+  project** first, the Apple card on Local AI Start offers project harnesses
+  based on Silicon, and the composer chip names the active harness.
+- Add Silicon options to Harness Studio (macOS 0.4.14). New `studio.silicon.options`
+  and `studio.silicon.apply` desktop service routes read and edit Silicon MCP,
+  Monty Code Mode, Apple Container check and `fail_on_error` settings in the draft
+  YAML and return a diff for review. Saving still goes through Studio validation.
+- Open ACP agent setup directly from Harness Hub and display the agent's actual
+  setup status and installation errors.
+- On Apple Silicon, install a verified Goose CLI release from ACP setup.
+  Configure Goose and Fast Agent in the project terminal, then recheck the
+  connection when setup completes.
+
+## [2.31.19] - 2026-11-15
+
+- Surface exo and Swift MLX on the macOS Local AI Start screen, show Silicon
+  Harness by name, and show installation and download progress in the dialog.
+- Align the Python MLX installer and text extra on `mlx-lm==0.32.2`. Vision
+  support is available in the separate `mlx-vlm` extra.
+- Bundle Monty 1.x in the Mac app for opt-in Silicon Code Mode. Standalone
+  installations use the optional `monty` extra.
+- Identify Astral's python-build-standalone as the source of macOS managed ACP
+  Python installations.
+- Label the source of the Apple model's context limit, and show exo's
+  advertised models if cluster status is temporarily unavailable.
+- macOS 0.4.12 (build 38) bundles Python engine 2.31.19.
+
+## [2.31.18] - 2026-11-15
+
+### Added
+
+- Swift MLX streams cached Qwen3 text models on Apple Silicon with macOS 27 or later. Use it for chat, Silicon Harness coding, or local model comparisons.
+- Silicon Harness uses Apple Foundation Models for scoped repository edits and configured checks. Local AI can start a managed MLX server and hand off completed Apple turns to a configured exo runtime.
+- Silicon verification can run selected Linux checks in Apple Container on Apple Silicon with macOS 26 or later. Each check uses a cached image pinned by digest and a disposable copy of the files listed in its HarnessSpec. The optional Monty runtime supports scoped Python and permission-checked tool calls.
+- The macOS app installs its own Node.js or Python for supported bundled ACP agents. Agent packages are isolated per project, and users can select a supported runtime version in agent setup. A failed reinstall keeps the previous working installation.
+
+### Fixed
+
+- Cline setup installs the official `cline` npm package and checks its ACP entry point.
+- Silicon reports a failed run when a configured check fails and `fail_on_error` is enabled.
+- macOS 0.4.11 (build 37) bundles Python engine 2.31.18.
+
+## [2.31.17] - 2026-11-14
+
+### Added
+
+- SystemOne supports Google Gemini Decision and OpenAI Decisions alongside TypeSafe Jev. Choose the decision provider separately from the coding model in the CLI, TUI, and Mac app.
+
+### Fixed
+
+- Mac Agent activity shows SystemOne tool decisions as they stream. The setup screen shows provider logos and available models, and saving decision keys to Keychain is opt-in.
+- The TUI command list and dispatcher expose SystemOne decision evaluation, provider listing, and the decision routing server.
+- SystemOne provider links and environment variables are covered in the reference, and the connection menu fits narrow terminals.
+- macOS 0.4.10 (build 36) bundles Python engine 2.31.17.
+
+## [2.31.16] - 2026-11-14
+
+### Added
+
+- SystemOne decision engines for Google Gemini Decision 1 and OpenAI Decisions with GPT-6 Luna, alongside existing TypeSafe Jev support. CLI, terminal UI and macOS offer separate decision-provider/model selection and retain independent coding-model settings.
+- Provider-aware tool routing, discovery, context pruning, rubric grading and GEPA Tune. Native setup includes provider documentation, explicit connectivity checks, session-only or Keychain keys, and project-scoped harness profiles. Routing launchers retain decision settings without credentials.
+- Shadow defaults for new Google/OpenAI policies, explicit reviewed enforcement, strict native response translation, bounded evaluation deadlines and conservative handling of refusals, safety blocks and invalid responses. Existing Jev commands and custom SystemOne-compatible endpoints remain available.
+
+- Opt-in private decision API records across CLI, TUI and macOS, including outcomes, retries, timeouts, cancellations and safe usage telemetry. Checked-in cloud validation includes per-case results and simulated API-call metadata.
+
+### Changed
+
+- macOS 0.4.9 (build 35) bundles Python engine 2.31.16. SystemOne setup uses provider and model buttons, Keychain saving is opt-in, and connection cards wrap their text.
+- Unavailable subscription model options are labeled Coming soon.
+
+### Fixed
+
+- SystemOne tool decisions reach streaming clients. Mac Agent activity shows the tool, provider, model, HTTP result, and recommendation for each recorded check.
+- Decision API setup now checks all three question types with synthetic input. Official documentation examples have independent contract tests. All providers bound response reads and reject malformed JSON; retry waits honor server instructions, and key, quota and model-access errors include setup guidance. macOS decision setup shows provider marks.
+- Decision recording preserves typed answer identifiers and token counters for replay while redacting credentials. Failed records cannot replay as successful decisions. App-managed decision credentials are removed from model-spawned shell environments.
+
+## [2.31.15] - 2026-11-13
+
+### Changed
+
+- macOS 0.4.8 (build 34) bundles Python engine 2.31.15.
+- The Mac conversation leaves more room for messages with a compact composer and collapsible agent activity.
+- The Mac API-key picker labels its shortlist Selected providers and lists Ollama Cloud under All providers and in search.
+- Connection setup across the CLI, TUI and Mac explains which integrations reuse existing CLI credentials, require sign-in or terminal setup, or use an API key.
+- This Python release also ships the local model quick-start improvements listed under 2.31.14.
+
+### Fixed
+
+- Amp's ACP check distinguishes adapter readiness from verified account and model access. Headless CLI requests that need interactive ACP setup point to the corresponding TUI command.
+
+## [2.31.14] - 2026-11-13
+
+### Changed
+
+- macOS 0.4.7 (build 33) bundles Python engine 2.31.14.
+- The Mac Local AI screen has a simple Start tab: Apple's on-device model first, then Ollama and LM Studio with one-tap Install, Get Ollama or Start, your Mac's chip, memory and a comfortable model size, and one model list with Fits, Tight and Too large ratings. A compact harness menu (Core is recommended) sits next to Start coding, and returning users get a one-tap Continue.
+- Runtimes and performance, the model library, comparisons, model routes, harness compatibility and Apple model settings moved to a separate Advanced tab.
+- The welcome screen, the Local model tile, the Connect sheet and the harness-first path open the same Start view and keep the existing warm-up animation.
+- `local.models.quickstart.catalog` reports a `capacity` summary and one `starter` model; `local.models.harnesses` marks Core as `recommended` and lists it first.
+
+## [2.31.13] - 2026-11-13
+
+### Changed
+
+- macOS 0.4.6 (build 32) bundles Python engine 2.31.13.
+- The Mac API-key screen searches providers and models, shows provider logos, and keeps the model and key on one page.
+
+### Fixed
+
+- Opening a provider or closing Connect finishes the click before the sheet changes, so the spinning wait cursor does not stay up.
+
+## [2.31.12] - 2026-11-13
+
+### Added
+
+- macOS Bring your own key lists Google, Anthropic, OpenAI, xAI (Grok), and Meta beside the Chinese providers and aggregators.
+- Harness Hub has a Protocols button for ACP, A2A, and Unified Harness Protocol connections.
+
+### Changed
+
+- macOS 0.4.5 (build 31) bundles Python engine 2.31.12.
+- The agent activity log stays open while an agent is working.
+
+### Fixed
+
+- Apple on-device Check availability reports a result. Use for chat and Use for development stay available while Ollama or LM Studio is running, and choosing the Apple on-device harness selects the system model.
+- fast-agent setup can install the current release from the app with the included uv and Python. A connection check no longer resolves that package while the network is disabled.
+
+## [2.31.10] - 2026-11-13
+
+### Added
+
+- macOS API-key setup can open Alibaba Model Studio Token Plan and Coding Plan configuration. Qwen Code `/auth` selects the plan, region, and key. Core and other SuperQode harnesses continue to use regional metered API keys.
+
+### Changed
+
+- macOS 0.4.4 (build 30) bundles Python engine 2.31.10. Model Studio setup displays advertised context and output limits, tool support, unknown pricing, and models that require thinking.
+- Antigravity Managed Agent appears in the API-key harness catalog and Harness Hub, separate from subscription sign-in.
+
+### Fixed
+
+- Local AI keeps unsaved Quick Start, installed-model and runtime-profile settings in memory when navigating away, without keeping hidden forms in the layout or saving unsaved keys to disk.
+- macOS reuses catalog menus instead of rebuilding large menus during navigation. The native smoke check verifies unsaved runtime endpoints across navigation while retaining the existing responsiveness limits.
+- Model Studio thinking controls recognize DeepSeek V4 Pro and V4.1 Flash 1017 aliases. DeepSeek V4 Pro sends high effort for low or medium and max for xhigh. Workspace model discovery reports available capabilities and limits without inventing missing metadata.
+- A Local AI profile save keeps the profile id and Keychain account it started with if navigation replaces the page before the save finishes.
+- Harness Hub lists `superqode -p --connect antigravity-managed` for Google's hosted agent. That route is a runtime connection, not a HarnessSpec.
+
+## [2.31.9] - 2026-11-12
+
+### Added
+
+- Alibaba Cloud Model Studio workspace discovery in the CLI and terminal UI. SuperQode labels example models as unverified when it cannot load the workspace catalog.
+- macOS 0.4.3 (build 29) adds a Model Studio workspace URL field and a model picker that can load the catalog before you save a key.
+- Browse installed Codex, Grok, and Antigravity commands in the macOS app, or access their native commands and help from the terminal UI.
+- Configure Google's hosted Antigravity Managed Agent with a Gemini API key.
+
+### Changed
+
+- macOS Local AI Quick Start shows Apple Foundation Models, runtime choices, and performance information together.
+
+### Fixed
+
+- Metered Model Studio routes translate thinking settings for the supported Qwen, GLM, and DeepSeek models and capture token usage from streamed responses.
+
+## [2.31.8] - 2026-11-12
+
+### Fixed
+
+- macOS 0.4.2 (build 28) closes Apple Foundation Models helpers before the desktop worker exits and uses the current generation options initializer on newer Apple SDKs.
+- Antigravity model pickers on macOS and in the terminal accept model IDs with display names from current CLI releases.
+- macOS Codex controls load local plugin marketplaces and give slower Apps catalog pages time to return, including when advancing to the next page.
+
 ## [2.31.7] - 2026-11-12
 
 ### Added

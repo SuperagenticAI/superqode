@@ -322,7 +322,8 @@ def test_typing_a_number_picks_a_preset(tmp_path, monkeypatch):
     stub = _PickerStub()
     stub._show_harness_preset_picker(stub._log)
 
-    assert _number_selector(stub)(9) is True
+    assert len(stub._harness_preset_list) >= 1
+    assert _number_selector(stub)(len(stub._harness_preset_list)) is True
     assert stub.milestones == ["built_harness"]
     written = list((tmp_path / HARNESS_OUTPUT_DIR).glob("*.yaml"))
     assert written

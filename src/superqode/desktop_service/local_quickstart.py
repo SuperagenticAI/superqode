@@ -36,7 +36,7 @@ def catalog(service, project):
     def add(
         engine, model, name, detail, installed, *, preset="running", context=None, metadata=None
     ):
-        if engine not in {e["id"] for e in engines} or engine not in {"ollama", "lmstudio"}:
+        if engine not in {e["id"] for e in engines} or engine not in {"ollama", "lmstudio", "mlx"}:
             return
         if any(word in model.lower() for word in ("embed", "rerank", "cloud")):
             return
@@ -89,7 +89,7 @@ def catalog(service, project):
         from superqode.local.inventory import installed_chat_models
 
         for row in installed_chat_models():
-            label = "Ollama" if row["engine"] == "ollama" else "LM Studio"
+            label = {"ollama": "Ollama", "lmstudio": "LM Studio", "mlx": "MLX"}[row["engine"]]
             add(
                 row["engine"],
                 row["model"],
@@ -123,13 +123,9 @@ def catalog(service, project):
         identity = hashlib.sha256((engine + "\n" + model).encode()).hexdigest()[:24]
         if identity in choices:
             choices[identity]["evaluation_status"] = row["status"]
-    from superqode.local.presets import setup_presets
-
-    presets = setup_presets(list(choices.values()), hardware)
-    preset_ids = {p["choice"]["id"] for p in presets if p["choice"]}
     saved = _read(service, project) if project else {}
     previous = saved.get("selection")
-    if previous and previous["id"] not in choices and previous["id"] not in preset_ids:
+    if previous and previous["id"] not in choices:
         choices[previous["id"]] = {
             **{key: value for key, value in previous.items() if key != "evaluation_status"},
             "installed": False,
@@ -138,15 +134,51 @@ def catalog(service, project):
         }
     return {
         "choices": sorted(choices.values(), key=lambda row: not row["installed"]),
-        "setup_presets": presets,
+        "capacity": _capacity(hardware),
+        "starter": _starter(choices.values()),
         "selected": saved.get("choice", ""),
         "memory_gb": memory,
         "hardware": asdict(hardware),
-        "engines": [e for e in engines if e["id"] in {"ollama", "lmstudio"}],
-        "other_engines": [e for e in engines if e["id"] not in {"ollama", "lmstudio"}],
+        "engines": [e for e in engines if e["id"] in {"ollama", "lmstudio", "mlx"}],
+        "other_engines": [e for e in engines if e["id"] not in {"ollama", "lmstudio", "mlx"}],
         "guardrails": build_guardrails(hardware).to_dict(),
         "note": "Starting suggestions, not measured coding-quality guarantees. Context and other apps also need memory.",
     }
+
+
+def _capacity(hardware):
+    """A plain estimate of the model size this Mac runs comfortably.
+
+    It mirrors the fit budget in ``context_contract``: about 70% of unified
+    memory on Apple silicon (85% elsewhere), keeping 10% spare plus headroom,
+    buffers and a modest context. It is guidance, not a measurement.
+    """
+    memory = hardware.available_memory_gb
+    if not memory:
+        return {
+            "memory_gb": None,
+            "comfortable_gb": None,
+            "summary": "Memory was not reported. Start with a small model marked Fits.",
+        }
+    budget = float(memory) * (0.70 if hardware.is_apple_silicon else 0.85)
+    headroom = max(1.0, float(memory) * 0.03)
+    comfortable = max(0, int(budget * 0.90 - headroom - 1.5))
+    summary = (
+        f"Comfortable with models up to about {comfortable} GB."
+        if comfortable >= 2
+        else "Memory is limited. Small models work best on this Mac."
+    )
+    return {"memory_gb": memory, "comfortable_gb": comfortable, "summary": summary}
+
+
+def _starter(choices):
+    """One suggested starter for this memory tier."""
+    fitting = [
+        row
+        for row in choices
+        if row.get("preset") == "suggested" and (row.get("fit") or {}).get("rating") == "Fits"
+    ]
+    return fitting[0] if fitting else None
 
 
 def prepare(service, params):
@@ -195,28 +227,9 @@ def prepare(service, params):
         return result
 
     available = catalog(service, project)
-    options = available["choices"] + [
-        p["choice"] for p in available["setup_presets"] if p["choice"]
-    ]
-    choice = next((row for row in options if row["id"] == choice_id), None)
+    choice = next((row for row in available["choices"] if row["id"] == choice_id), None)
     if not choice:
         raise ValueError("Refresh model choices; this model is no longer available here")
-    if choice.get("setup_preset"):
-        from superqode.local.context_contract import choose_contract
-        from superqode.local.hardware import detect_hardware
-
-        current = choose_contract(
-            choice["model"],
-            detect_hardware(),
-            provider=choice["engine"],
-            context=choice["suggested_context"],
-            metadata=choice.get("metadata"),
-            weights_gb=(choice.get("fit") or {}).get("weights_gb"),
-        )
-        if current.fit["rating"] != "Fits" or current.context != choice["suggested_context"]:
-            raise ValueError(
-                "This preset no longer fits its reviewed context. Refresh and choose a fitting setup preset."
-            )
     engine, model = choice["engine"], choice["model"]
     status = next(row for row in local_models.servers(service) if row["id"] == engine)
     options = {"engine": engine, "model": model, "context": choice.get("suggested_context") or 8192}
@@ -242,8 +255,6 @@ def prepare(service, params):
         step = "install"
     elif not status["running"]:
         # Reuse existing model-specific configuration for single-model engines.
-        if engine not in {"ollama", "lmstudio"}:
-            raise ValueError("Start this model from Advanced setup, then check again")
         step = "serve"
         options["context"] = choice.get("suggested_context") or 8192
         if engine == "lmstudio":

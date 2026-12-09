@@ -14,8 +14,8 @@ TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "interrupted"
 
 _IN = ("tokens_in", "input_tokens", "prompt_tokens", "inputTokens", "promptTokens")
 # Cumulative usage events: ACP usage_update / prompt usage (the ACP worker
-# forwards the client's merged running totals) and run end summaries.
-_CUMULATIVE = {"usage", "usage_update", "run_end", "run.completed"}
+# forwards the client's merged running totals) and run or turn summaries.
+_CUMULATIVE = {"usage", "usage_update", "run_end", "run.completed", "turn_complete"}
 # One model call each; these add up.
 _PER_CALL = {"model_result", "model.completed"}
 _OUT = (
@@ -26,6 +26,13 @@ _OUT = (
     "completionTokens",
 )
 _TOTAL = ("total_tokens", "totalTokens")
+_CACHED = (
+    "tokens_cached",
+    "cached_tokens",
+    "cache_read",
+    "cache_read_input_tokens",
+    "cacheRead",
+)
 _COST = ("cost_usd", "total_cost", "totalCost", "cost")
 
 
@@ -52,6 +59,14 @@ def normalize_usage(raw: Any) -> dict | None:
     tokens_in = _first(raw, _IN)
     tokens_out = _first(raw, _OUT)
     total = _first(raw, _TOTAL)
+    cached = _first(raw, _CACHED)
+    if cached is None:
+        for details_key in ("prompt_tokens_details", "input_tokens_details"):
+            details = raw.get(details_key)
+            if isinstance(details, dict):
+                cached = _number(details.get("cached_tokens"))
+                if cached is not None:
+                    break
     cost = _first(raw, _COST)
     currency = raw.get("cost_currency") or raw.get("currency")
     nested = raw.get("cost")
@@ -66,6 +81,7 @@ def normalize_usage(raw: Any) -> dict | None:
         "tokens_in": int(tokens_in) if tokens_in is not None else None,
         "tokens_out": int(tokens_out) if tokens_out is not None else None,
         "total_tokens": int(total) if total is not None else None,
+        "tokens_cached": int(cached) if cached is not None and cached > 0 else None,
         "cost": float(cost) if cost is not None else None,
         "cost_currency": str(currency) if isinstance(currency, str) and currency else None,
     }
@@ -157,7 +173,7 @@ def _add(left: dict | None, right: dict) -> dict:
     if not left:
         return dict(right)
     merged = dict(left)
-    for key in ("tokens_in", "tokens_out", "total_tokens", "cost"):
+    for key in ("tokens_in", "tokens_out", "total_tokens", "tokens_cached", "cost"):
         if key in right:
             merged[key] = merged.get(key, 0) + right[key]
     if right.get("cost_currency"):

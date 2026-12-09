@@ -1,7 +1,7 @@
 {
   "schema_version": "1.7",
-  "generated_at": "2026-11-12T06:16:31.843732+00:00",
-  "count": 106,
+  "generated_at": "2026-12-01T17:28:34.128609+00:00",
+  "count": 100,
   "categories": [
     "SuperQode harnesses",
     "Coding agents",
@@ -231,7 +231,7 @@
     {
       "id": "workbench",
       "name": "Workbench",
-      "description": "Feature-rich native coding harness with the full workbench toolset.",
+      "description": "Best place to start. Web search and MCP are enabled, with the full native tool set.",
       "category": "SuperQode harnesses",
       "kind": "harness",
       "runtime": "builtin",
@@ -286,7 +286,9 @@
         "code_search",
         "bash",
         "todo_write",
-        "todo_read"
+        "todo_read",
+        "web_search",
+        "web_fetch"
       ],
       "policies": [
         "Sandbox: local",
@@ -971,6 +973,133 @@
       "language": "Go",
       "language_confidence": "inferred",
       "language_evidence": "Closed source. Ships as one self-contained agy binary with no separate runtime; Google\u2019s CLI docs and launch coverage describe it as a Go build sharing the Antigravity IDE agent harness."
+    },
+    {
+      "id": "antigravity-acp",
+      "name": "Antigravity (ACP)",
+      "description": "Use Google's Antigravity agent over its official ACP server (agy acp) with your Google Sign-In, live model and thinking controls",
+      "category": "Coding agents",
+      "kind": "connection",
+      "runtime": "antigravity",
+      "source": "connection:acp",
+      "readiness": "setup-required",
+      "integration_level": "managed",
+      "continuity": "fresh-session",
+      "provider": "",
+      "model": "",
+      "setup": "install or update agy from https://antigravity.google/docs/cli-install (Antigravity ACP requires agy 1.5.1+), then sign in with `agy`",
+      "warning": "",
+      "project_path": "",
+      "homepage": "",
+      "repository": "",
+      "interface": "",
+      "support_note": "",
+      "last_verified": "",
+      "aliases": [],
+      "docs_url": "https://docs.superqode.dev/concepts/modes/",
+      "install_command": "install or update agy from https://antigravity.google/docs/cli-install (Antigravity ACP requires agy 1.5.1+), then sign in with `agy`",
+      "tui_commands": [
+        ":connect antigravity-acp",
+        ":harness switch antigravity-acp",
+        ":harness status"
+      ],
+      "cli_commands": [
+        "superqode harness run antigravity-acp \"Describe your task\""
+      ],
+      "eval_commands": [],
+      "optimize_commands": [],
+      "tools": [],
+      "policies": [
+        "The connected coding agent owns its tool loop",
+        "Authentication remains with the vendor CLI or account",
+        "SuperQode provides discovery, launch, and session continuity",
+        "Evaluation and optimization apply to SuperQode HarnessSpecs, not to this agent's internal loop"
+      ],
+      "capabilities": [
+        "closed harness",
+        "multi-model",
+        "via ACP",
+        "Managed connection from SuperQode"
+      ],
+      "based_on": "Antigravity (ACP)",
+      "popularity_rank": 500,
+      "setup_steps": [
+        {
+          "title": "Complete the required setup",
+          "command": "",
+          "description": "install or update agy from https://antigravity.google/docs/cli-install (Antigravity ACP requires agy 1.5.1+), then sign in with `agy`"
+        }
+      ],
+      "openness": "closed",
+      "license": "",
+      "language": "Unknown",
+      "language_confidence": "inferred",
+      "language_evidence": "No public source or distribution signal yet."
+    },
+    {
+      "id": "antigravity-managed",
+      "name": "Antigravity Managed Agent",
+      "description": "Run Google's agent in a Google-hosted sandbox with a Gemini API key.",
+      "category": "Coding agents",
+      "kind": "connection",
+      "runtime": "antigravity-managed",
+      "source": "connection:vendor-key",
+      "readiness": "setup-required",
+      "integration_level": "managed",
+      "continuity": "fresh-session",
+      "provider": "",
+      "model": "",
+      "setup": "",
+      "warning": "",
+      "project_path": "",
+      "homepage": "",
+      "repository": "",
+      "interface": "",
+      "support_note": "",
+      "last_verified": "",
+      "aliases": [],
+      "docs_url": "https://docs.superqode.dev/providers/antigravity/#google-hosted-managed-agent-route",
+      "install_command": "",
+      "tui_commands": [
+        ":connect antigravity-managed",
+        ":runtime antigravity-managed"
+      ],
+      "cli_commands": [
+        "superqode -p --connect antigravity-managed \"Describe your task\""
+      ],
+      "eval_commands": [],
+      "optimize_commands": [],
+      "tools": [],
+      "policies": [
+        "The connected coding agent owns its tool loop",
+        "Authentication remains with the vendor CLI or account",
+        "SuperQode provides discovery, launch, and session continuity",
+        "Evaluation and optimization apply to SuperQode HarnessSpecs, not to this agent's internal loop"
+      ],
+      "capabilities": [
+        "closed harness",
+        "via API",
+        "Managed connection from SuperQode"
+      ],
+      "based_on": "Antigravity Managed Agent",
+      "popularity_rank": 500,
+      "setup_steps": [
+        {
+          "title": "Configure a Gemini API key",
+          "command": "",
+          "description": "Use GEMINI_API_KEY or GOOGLE_API_KEY. API usage is billed by Google; this route does not use subscription sign-in."
+        },
+        {
+          "title": "Connect Google's hosted agent",
+          "command": ":connect antigravity-managed",
+          "description": "Execution runs in Google's hosted sandbox, not on this Mac."
+        }
+      ],
+      "openness": "closed",
+      "license": "",
+      "language": "Unknown",
+      "language_confidence": "inferred",
+      "language_evidence": "No public source or distribution signal yet."
     },
     {
       "id": "gemini-cli",
@@ -1913,6 +2042,238 @@
       "language_evidence": "vercel-labs/fx carries build.zig (Zig 81%)."
     },
     {
+      "id": "acp:fast-agent",
+      "name": "fast-agent",
+      "description": "Create and interact with sophisticated Agents and Workflows in minutes. MCP native.",
+      "category": "ACP agents",
+      "kind": "acp",
+      "runtime": "ACP",
+      "source": "acp:all",
+      "readiness": "setup-required",
+      "integration_level": "protocol",
+      "continuity": "context-replay",
+      "provider": "",
+      "model": "",
+      "setup": "uv tool install -U fast-agent-mcp",
+      "warning": "",
+      "project_path": "",
+      "homepage": "https://github.com/evalstate/fast-agent",
+      "repository": "https://github.com/evalstate/fast-agent",
+      "interface": "",
+      "support_note": "",
+      "last_verified": "",
+      "aliases": [],
+      "docs_url": "https://github.com/evalstate/fast-agent",
+      "install_command": "uv tool install -U fast-agent-mcp",
+      "tui_commands": [
+        ":connect acp fast-agent",
+        ":harness switch acp:fast-agent",
+        ":harness status"
+      ],
+      "cli_commands": [
+        "superqode harness run acp:fast-agent \"Describe your task\""
+      ],
+      "eval_commands": [],
+      "optimize_commands": [],
+      "tools": [],
+      "policies": [
+        "External agent owns its tool loop and tool inventory",
+        "SuperQode provides ACP connection, session handoff, and context replay"
+      ],
+      "capabilities": [
+        "Agent Client Protocol",
+        "Context replay"
+      ],
+      "based_on": "fast-agent agent",
+      "popularity_rank": 500,
+      "setup_steps": [
+        {
+          "title": "Install fast-agent",
+          "command": "uv tool install -U fast-agent-mcp",
+          "description": ""
+        }
+      ],
+      "openness": "open",
+      "license": "Apache-2.0",
+      "language": "Python",
+      "language_confidence": "confirmed",
+      "language_evidence": "evalstate/fast-agent carries pyproject.toml (Python 99%)."
+    },
+    {
+      "id": "acp:hermes",
+      "name": "Hermes Agent",
+      "description": "Open-source coding agent by Nous Research with ACP support.",
+      "category": "ACP agents",
+      "kind": "acp",
+      "runtime": "ACP",
+      "source": "acp:all",
+      "readiness": "setup-required",
+      "integration_level": "protocol",
+      "continuity": "context-replay",
+      "provider": "",
+      "model": "",
+      "setup": "uv tool install 'hermes-agent[acp]'",
+      "warning": "",
+      "project_path": "",
+      "homepage": "https://hermes-agent.nousresearch.com/docs/user-guide/features/acp",
+      "repository": "https://github.com/nousresearch/hermes-agent",
+      "interface": "",
+      "support_note": "",
+      "last_verified": "",
+      "aliases": [],
+      "docs_url": "https://hermes-agent.nousresearch.com/docs/user-guide/features/acp",
+      "install_command": "uv tool install 'hermes-agent[acp]'",
+      "tui_commands": [
+        ":connect acp hermes",
+        ":harness switch acp:hermes",
+        ":harness status"
+      ],
+      "cli_commands": [
+        "superqode harness run acp:hermes \"Describe your task\""
+      ],
+      "eval_commands": [],
+      "optimize_commands": [],
+      "tools": [],
+      "policies": [
+        "External agent owns its tool loop and tool inventory",
+        "SuperQode provides ACP connection, session handoff, and context replay"
+      ],
+      "capabilities": [
+        "Agent Client Protocol",
+        "Context replay"
+      ],
+      "based_on": "Hermes Agent agent",
+      "popularity_rank": 500,
+      "setup_steps": [
+        {
+          "title": "Install Hermes Agent",
+          "command": "uv tool install 'hermes-agent[acp]'",
+          "description": ""
+        }
+      ],
+      "openness": "open",
+      "license": "MIT",
+      "language": "Python",
+      "language_confidence": "confirmed",
+      "language_evidence": "nousresearch/hermes-agent carries pyproject.toml; the TypeScript in the repo is its web UI."
+    },
+    {
+      "id": "acp:letta",
+      "name": "Letta Code",
+      "description": "Memory-first open harness. First-party ACP adapter; tools run locally with cloud-oauth or fully local.",
+      "category": "ACP agents",
+      "kind": "acp",
+      "runtime": "ACP",
+      "source": "acp:all",
+      "readiness": "setup-required",
+      "integration_level": "protocol",
+      "continuity": "context-replay",
+      "provider": "",
+      "model": "",
+      "setup": "npm install -g @letta-ai/letta-code",
+      "warning": "",
+      "project_path": "",
+      "homepage": "https://github.com/letta-ai/letta-code",
+      "repository": "https://github.com/letta-ai/letta-code",
+      "interface": "",
+      "support_note": "",
+      "last_verified": "",
+      "aliases": [],
+      "docs_url": "https://github.com/letta-ai/letta-code",
+      "install_command": "npm install -g @letta-ai/letta-code",
+      "tui_commands": [
+        ":connect acp letta",
+        ":harness switch acp:letta",
+        ":harness status"
+      ],
+      "cli_commands": [
+        "superqode harness run acp:letta \"Describe your task\""
+      ],
+      "eval_commands": [],
+      "optimize_commands": [],
+      "tools": [],
+      "policies": [
+        "External agent owns its tool loop and tool inventory",
+        "SuperQode provides ACP connection, session handoff, and context replay"
+      ],
+      "capabilities": [
+        "Agent Client Protocol",
+        "Context replay"
+      ],
+      "based_on": "Letta Code agent",
+      "popularity_rank": 500,
+      "setup_steps": [
+        {
+          "title": "Install Letta Code",
+          "command": "npm install -g @letta-ai/letta-code",
+          "description": ""
+        }
+      ],
+      "openness": "",
+      "license": "",
+      "language": "JavaScript/TypeScript",
+      "language_confidence": "inferred",
+      "language_evidence": "Not yet researched; read from the npm install command."
+    },
+    {
+      "id": "acp:openhands",
+      "name": "OpenHands",
+      "description": "AI coding agent platform by All-Hands-AI with ACP support.",
+      "category": "ACP agents",
+      "kind": "acp",
+      "runtime": "ACP",
+      "source": "acp:all",
+      "readiness": "setup-required",
+      "integration_level": "protocol",
+      "continuity": "context-replay",
+      "provider": "",
+      "model": "",
+      "setup": "pip install openhands",
+      "warning": "",
+      "project_path": "",
+      "homepage": "https://docs.openhands.dev/openhands/usage/run-openhands/acp",
+      "repository": "https://github.com/OpenHands/OpenHands",
+      "interface": "",
+      "support_note": "",
+      "last_verified": "",
+      "aliases": [],
+      "docs_url": "https://docs.openhands.dev/openhands/usage/run-openhands/acp",
+      "install_command": "pip install openhands",
+      "tui_commands": [
+        ":connect acp openhands",
+        ":harness switch acp:openhands",
+        ":harness status"
+      ],
+      "cli_commands": [
+        "superqode harness run acp:openhands \"Describe your task\""
+      ],
+      "eval_commands": [],
+      "optimize_commands": [],
+      "tools": [],
+      "policies": [
+        "External agent owns its tool loop and tool inventory",
+        "SuperQode provides ACP connection, session handoff, and context replay"
+      ],
+      "capabilities": [
+        "Agent Client Protocol",
+        "Context replay"
+      ],
+      "based_on": "OpenHands agent",
+      "popularity_rank": 150,
+      "setup_steps": [
+        {
+          "title": "Install OpenHands",
+          "command": "pip install openhands",
+          "description": ""
+        }
+      ],
+      "openness": "open",
+      "license": "MIT",
+      "language": "Python",
+      "language_confidence": "confirmed",
+      "language_evidence": "Shipped as the openhands PyPI package; the repo's TypeScript majority is the web frontend."
+    },
+    {
       "id": "acp:cline",
       "name": "Cline",
       "description": "AI coding assistant for the terminal with ACP support.",
@@ -1925,7 +2286,7 @@
       "continuity": "context-replay",
       "provider": "",
       "model": "",
-      "setup": "npm install -g @cline/cli",
+      "setup": "npm install -g cline",
       "warning": "",
       "project_path": "",
       "homepage": "https://cline.bot/",
@@ -1935,7 +2296,7 @@
       "last_verified": "",
       "aliases": [],
       "docs_url": "https://cline.bot/",
-      "install_command": "npm install -g @cline/cli",
+      "install_command": "npm install -g cline",
       "tui_commands": [
         ":connect acp cline",
         ":harness switch acp:cline",
@@ -1960,7 +2321,7 @@
       "setup_steps": [
         {
           "title": "Install Cline",
-          "command": "npm install -g @cline/cli",
+          "command": "npm install -g cline",
           "description": ""
         }
       ],
@@ -2317,6 +2678,64 @@
       "language": "TypeScript",
       "language_confidence": "confirmed",
       "language_evidence": "The Pi coding agent and its pi-acp adapter both carry tsconfig.json."
+    },
+    {
+      "id": "acp:pydantic-coder",
+      "name": "Pydantic Coder \u2014 Experimental",
+      "description": "Pydantic's Coder harness over SuperQode's experimental ACP connector, with model selection, file and shell tools, approvals and persistent sessions.",
+      "category": "ACP agents",
+      "kind": "acp",
+      "runtime": "ACP",
+      "source": "acp:featured",
+      "readiness": "setup-required",
+      "integration_level": "protocol",
+      "continuity": "context-replay",
+      "provider": "",
+      "model": "",
+      "setup": "superqode pydantic-coder setup",
+      "warning": "",
+      "project_path": "",
+      "homepage": "https://pydantic.dev/docs/ai/harness/coder/",
+      "repository": "",
+      "interface": "",
+      "support_note": "",
+      "last_verified": "",
+      "aliases": [],
+      "docs_url": "https://pydantic.dev/docs/ai/harness/coder/",
+      "install_command": "superqode pydantic-coder setup",
+      "tui_commands": [
+        ":connect acp pydantic-coder",
+        ":harness switch acp:pydantic-coder",
+        ":harness status"
+      ],
+      "cli_commands": [
+        "superqode harness run acp:pydantic-coder \"Describe your task\""
+      ],
+      "eval_commands": [],
+      "optimize_commands": [],
+      "tools": [],
+      "policies": [
+        "External agent owns its tool loop and tool inventory",
+        "SuperQode provides ACP connection, session handoff, and context replay"
+      ],
+      "capabilities": [
+        "Agent Client Protocol",
+        "Context replay"
+      ],
+      "based_on": "Pydantic Coder \u2014 Experimental agent",
+      "popularity_rank": 500,
+      "setup_steps": [
+        {
+          "title": "Install Pydantic Coder \u2014 Experimental",
+          "command": "superqode pydantic-coder setup",
+          "description": ""
+        }
+      ],
+      "openness": "open",
+      "license": "",
+      "language": "Unknown",
+      "language_confidence": "inferred",
+      "language_evidence": "No public source or distribution signal yet."
     },
     {
       "id": "acp:agentpool",
@@ -3131,64 +3550,6 @@
       "language_evidence": "dirac-run/dirac carries tsconfig.json."
     },
     {
-      "id": "acp:fast-agent",
-      "name": "fast-agent",
-      "description": "Create and interact with sophisticated Agents and Workflows in minutes. MCP native.",
-      "category": "ACP agents",
-      "kind": "acp",
-      "runtime": "ACP",
-      "source": "acp:all",
-      "readiness": "setup-required",
-      "integration_level": "protocol",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "",
-      "setup": "uv tool install -U fast-agent-mcp",
-      "warning": "",
-      "project_path": "",
-      "homepage": "https://github.com/evalstate/fast-agent",
-      "repository": "https://github.com/evalstate/fast-agent",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "https://github.com/evalstate/fast-agent",
-      "install_command": "uv tool install -U fast-agent-mcp",
-      "tui_commands": [
-        ":connect acp fast-agent",
-        ":harness switch acp:fast-agent",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run acp:fast-agent \"Describe your task\""
-      ],
-      "eval_commands": [],
-      "optimize_commands": [],
-      "tools": [],
-      "policies": [
-        "External agent owns its tool loop and tool inventory",
-        "SuperQode provides ACP connection, session handoff, and context replay"
-      ],
-      "capabilities": [
-        "Agent Client Protocol",
-        "Context replay"
-      ],
-      "based_on": "fast-agent agent",
-      "popularity_rank": 500,
-      "setup_steps": [
-        {
-          "title": "Install fast-agent",
-          "command": "uv tool install -U fast-agent-mcp",
-          "description": ""
-        }
-      ],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "evalstate/fast-agent carries pyproject.toml (Python 99%)."
-    },
-    {
       "id": "acp:fount",
       "name": "fount",
       "description": "AI coding agent with ACP support.",
@@ -3245,64 +3606,6 @@
       "language": "JavaScript",
       "language_confidence": "confirmed",
       "language_evidence": "steve02081504/fount is JavaScript (88%)."
-    },
-    {
-      "id": "acp:hermes",
-      "name": "Hermes Agent",
-      "description": "Open-source coding agent by Nous Research with ACP support.",
-      "category": "ACP agents",
-      "kind": "acp",
-      "runtime": "ACP",
-      "source": "acp:all",
-      "readiness": "setup-required",
-      "integration_level": "protocol",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "",
-      "setup": "uv tool install 'hermes-agent[acp]'",
-      "warning": "",
-      "project_path": "",
-      "homepage": "https://hermes-agent.nousresearch.com/docs/user-guide/features/acp",
-      "repository": "https://github.com/nousresearch/hermes-agent",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "https://hermes-agent.nousresearch.com/docs/user-guide/features/acp",
-      "install_command": "uv tool install 'hermes-agent[acp]'",
-      "tui_commands": [
-        ":connect acp hermes",
-        ":harness switch acp:hermes",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run acp:hermes \"Describe your task\""
-      ],
-      "eval_commands": [],
-      "optimize_commands": [],
-      "tools": [],
-      "policies": [
-        "External agent owns its tool loop and tool inventory",
-        "SuperQode provides ACP connection, session handoff, and context replay"
-      ],
-      "capabilities": [
-        "Agent Client Protocol",
-        "Context replay"
-      ],
-      "based_on": "Hermes Agent agent",
-      "popularity_rank": 500,
-      "setup_steps": [
-        {
-          "title": "Install Hermes Agent",
-          "command": "uv tool install 'hermes-agent[acp]'",
-          "description": ""
-        }
-      ],
-      "openness": "open",
-      "license": "MIT",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "nousresearch/hermes-agent carries pyproject.toml; the TypeScript in the repo is its web UI."
     },
     {
       "id": "acp:jcode",
@@ -3419,64 +3722,6 @@
       "language": "Unknown",
       "language_confidence": "inferred",
       "language_evidence": "No public source or distribution signal yet."
-    },
-    {
-      "id": "acp:letta",
-      "name": "Letta Code",
-      "description": "Memory-first open harness. First-party ACP adapter; tools run locally with cloud-oauth or fully local.",
-      "category": "ACP agents",
-      "kind": "acp",
-      "runtime": "ACP",
-      "source": "acp:all",
-      "readiness": "setup-required",
-      "integration_level": "protocol",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "",
-      "setup": "npm install -g @letta-ai/letta-code",
-      "warning": "",
-      "project_path": "",
-      "homepage": "https://github.com/letta-ai/letta-code",
-      "repository": "https://github.com/letta-ai/letta-code",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "https://github.com/letta-ai/letta-code",
-      "install_command": "npm install -g @letta-ai/letta-code",
-      "tui_commands": [
-        ":connect acp letta",
-        ":harness switch acp:letta",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run acp:letta \"Describe your task\""
-      ],
-      "eval_commands": [],
-      "optimize_commands": [],
-      "tools": [],
-      "policies": [
-        "External agent owns its tool loop and tool inventory",
-        "SuperQode provides ACP connection, session handoff, and context replay"
-      ],
-      "capabilities": [
-        "Agent Client Protocol",
-        "Context replay"
-      ],
-      "based_on": "Letta Code agent",
-      "popularity_rank": 500,
-      "setup_steps": [
-        {
-          "title": "Install Letta Code",
-          "command": "npm install -g @letta-ai/letta-code",
-          "description": ""
-        }
-      ],
-      "openness": "",
-      "license": "",
-      "language": "JavaScript/TypeScript",
-      "language_confidence": "inferred",
-      "language_evidence": "Not yet researched; read from the npm install command."
     },
     {
       "id": "acp:llmlingagent",
@@ -3825,64 +4070,6 @@
       "language": "TypeScript",
       "language_confidence": "confirmed",
       "language_evidence": "The openclaw npm package is a real Node application (ws, zod, acorn, yaml)."
-    },
-    {
-      "id": "acp:openhands",
-      "name": "OpenHands",
-      "description": "AI coding agent platform by All-Hands-AI with ACP support.",
-      "category": "ACP agents",
-      "kind": "acp",
-      "runtime": "ACP",
-      "source": "acp:all",
-      "readiness": "setup-required",
-      "integration_level": "protocol",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "",
-      "setup": "pip install openhands",
-      "warning": "",
-      "project_path": "",
-      "homepage": "https://docs.openhands.dev/openhands/usage/run-openhands/acp",
-      "repository": "https://github.com/OpenHands/OpenHands",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "https://docs.openhands.dev/openhands/usage/run-openhands/acp",
-      "install_command": "pip install openhands",
-      "tui_commands": [
-        ":connect acp openhands",
-        ":harness switch acp:openhands",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run acp:openhands \"Describe your task\""
-      ],
-      "eval_commands": [],
-      "optimize_commands": [],
-      "tools": [],
-      "policies": [
-        "External agent owns its tool loop and tool inventory",
-        "SuperQode provides ACP connection, session handoff, and context replay"
-      ],
-      "capabilities": [
-        "Agent Client Protocol",
-        "Context replay"
-      ],
-      "based_on": "OpenHands agent",
-      "popularity_rank": 150,
-      "setup_steps": [
-        {
-          "title": "Install OpenHands",
-          "command": "pip install openhands",
-          "description": ""
-        }
-      ],
-      "openness": "open",
-      "license": "MIT",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Shipped as the openhands PyPI package; the repo's TypeScript majority is the web frontend."
     },
     {
       "id": "acp:poolside",
@@ -4678,6 +4865,75 @@
       "language_evidence": "The integrated Strands Python harness ships a pyproject.toml and Python SDK."
     },
     {
+      "id": "silicon",
+      "name": "Silicon Harness",
+      "description": "Focused local coding with bounded repository search and verification.",
+      "category": "Model and task presets",
+      "kind": "harness",
+      "runtime": "builtin",
+      "source": "built-in-template",
+      "readiness": "ready",
+      "integration_level": "preset",
+      "continuity": "context-replay",
+      "provider": "apple-foundation",
+      "model": "system-on-device",
+      "setup": "",
+      "warning": "",
+      "project_path": "",
+      "homepage": "",
+      "repository": "https://github.com/SuperagenticAI/superqode",
+      "interface": "",
+      "support_note": "",
+      "last_verified": "",
+      "aliases": [],
+      "docs_url": "",
+      "install_command": "",
+      "tui_commands": [
+        ":harness switch silicon",
+        ":harness show silicon",
+        ":harness status"
+      ],
+      "cli_commands": [
+        "superqode harness run silicon \"Describe your task\"",
+        "superqode harness show silicon"
+      ],
+      "eval_commands": [
+        "superqode harness test --spec harness.yaml",
+        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
+        "superqode harness bench --manifest harnessbench.yaml"
+      ],
+      "optimize_commands": [
+        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
+        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
+        "superqode harness promote stage"
+      ],
+      "tools": [
+        "read",
+        "search",
+        "edit",
+        "write"
+      ],
+      "policies": [
+        "Sandbox: local",
+        "Approvals: balanced",
+        "Shell: blocked",
+        "Network: blocked",
+        "Checks: not required"
+      ],
+      "capabilities": [
+        "single workflow",
+        "Structured run events"
+      ],
+      "based_on": "silicon",
+      "popularity_rank": 500,
+      "setup_steps": [],
+      "openness": "open",
+      "license": "Apache-2.0",
+      "language": "Python",
+      "language_confidence": "confirmed",
+      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
+    },
+    {
       "id": "benchmark-coding",
       "name": "benchmark-coding",
       "description": "Autonomous coding harness for headless benchmark runs: never asks the user, investigates exhaustively, always attempts and verifies a fix.",
@@ -5205,793 +5461,6 @@
         "Structured run events"
       ],
       "based_on": "prime-agent-python",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
-    },
-    {
-      "id": "gemma4-coding",
-      "name": "gemma4-coding",
-      "description": "Gemma4 local coding harness tuned for strict JSON tool calls.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "builtin",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "gemma4-local",
-      "setup": "",
-      "warning": "",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch gemma4-coding",
-        ":harness show gemma4-coding",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run gemma4-coding \"Describe your task\"",
-        "superqode harness show gemma4-coding"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "read_file",
-        "write_file",
-        "list_directory",
-        "edit_file",
-        "insert_text",
-        "patch",
-        "multi_edit",
-        "grep",
-        "glob",
-        "local_code_search",
-        "repo_search",
-        "code_search",
-        "bash",
-        "todo_write",
-        "todo_read"
-      ],
-      "policies": [
-        "Sandbox: local",
-        "Approvals: balanced",
-        "Shell: allowed",
-        "Network: blocked",
-        "Checks: enabled"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Structured run events"
-      ],
-      "based_on": "gemma4-coding",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
-    },
-    {
-      "id": "gemma4-no-tool",
-      "name": "gemma4-no-tool",
-      "description": "Gemma4 local reasoning harness with no repository tools.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "builtin",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "gemma4-local",
-      "setup": "",
-      "warning": "",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch gemma4-no-tool",
-        ":harness show gemma4-no-tool",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run gemma4-no-tool \"Describe your task\"",
-        "superqode harness show gemma4-no-tool"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [],
-      "policies": [
-        "Sandbox: none",
-        "Approvals: deny",
-        "Shell: blocked",
-        "Network: blocked",
-        "Checks: not required"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Structured run events"
-      ],
-      "based_on": "gemma4-no-tool",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
-    },
-    {
-      "id": "ds4-coding",
-      "name": "ds4-coding",
-      "description": "DS4 local coding harness tuned for compact JSON tool calls.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "builtin",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "ds4-local",
-      "setup": "",
-      "warning": "",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch ds4-coding",
-        ":harness show ds4-coding",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run ds4-coding \"Describe your task\"",
-        "superqode harness show ds4-coding"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "read_file",
-        "write_file",
-        "list_directory",
-        "edit_file",
-        "insert_text",
-        "patch",
-        "multi_edit",
-        "grep",
-        "glob",
-        "local_code_search",
-        "repo_search",
-        "code_search",
-        "bash",
-        "todo_write",
-        "todo_read"
-      ],
-      "policies": [
-        "Sandbox: local",
-        "Approvals: balanced",
-        "Shell: allowed",
-        "Network: blocked",
-        "Checks: enabled"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Structured run events"
-      ],
-      "based_on": "ds4-coding",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
-    },
-    {
-      "id": "ds4-fast-local",
-      "name": "ds4-fast-local",
-      "description": "Compact DS4 coding harness for fast local iteration.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "builtin",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "ds4-local",
-      "setup": "",
-      "warning": "",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch ds4-fast-local",
-        ":harness show ds4-fast-local",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run ds4-fast-local \"Describe your task\"",
-        "superqode harness show ds4-fast-local"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "read_file",
-        "write_file",
-        "list_directory",
-        "edit_file",
-        "insert_text",
-        "patch",
-        "multi_edit",
-        "grep",
-        "glob",
-        "local_code_search",
-        "repo_search",
-        "code_search",
-        "bash",
-        "todo_write",
-        "todo_read"
-      ],
-      "policies": [
-        "Sandbox: local",
-        "Approvals: balanced",
-        "Shell: allowed",
-        "Network: blocked",
-        "Checks: enabled"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Structured run events"
-      ],
-      "based_on": "ds4-fast-local",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
-    },
-    {
-      "id": "qwen-coding",
-      "name": "qwen-coding",
-      "description": "Qwen-Coder local coding harness: low temperature, native tools.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "builtin",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "ollama",
-      "model": "qwen3-coder",
-      "setup": "",
-      "warning": "",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch qwen-coding",
-        ":harness show qwen-coding",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run qwen-coding \"Describe your task\"",
-        "superqode harness show qwen-coding"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "read_file",
-        "write_file",
-        "list_directory",
-        "edit_file",
-        "insert_text",
-        "patch",
-        "multi_edit",
-        "grep",
-        "glob",
-        "local_code_search",
-        "repo_search",
-        "code_search",
-        "bash",
-        "todo_write",
-        "todo_read"
-      ],
-      "policies": [
-        "Sandbox: local",
-        "Approvals: balanced",
-        "Shell: allowed",
-        "Network: blocked",
-        "Checks: enabled"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Structured run events"
-      ],
-      "based_on": "qwen-coding",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
-    },
-    {
-      "id": "glm-coding",
-      "name": "glm-coding",
-      "description": "GLM local/endpoint coding harness: strong agentic coder, native tools.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "builtin",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "glm-4.6",
-      "setup": "",
-      "warning": "",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch glm-coding",
-        ":harness show glm-coding",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run glm-coding \"Describe your task\"",
-        "superqode harness show glm-coding"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "read_file",
-        "write_file",
-        "list_directory",
-        "edit_file",
-        "insert_text",
-        "patch",
-        "multi_edit",
-        "grep",
-        "glob",
-        "local_code_search",
-        "repo_search",
-        "code_search",
-        "bash",
-        "todo_write",
-        "todo_read"
-      ],
-      "policies": [
-        "Sandbox: local",
-        "Approvals: balanced",
-        "Shell: allowed",
-        "Network: blocked",
-        "Checks: enabled"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Structured run events"
-      ],
-      "based_on": "glm-coding",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
-    },
-    {
-      "id": "glm52-coding",
-      "name": "glm52-coding",
-      "description": "GLM-5.2 long-horizon coding harness via the first-party Z.AI general API.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "builtin",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "zai",
-      "model": "glm-5.3",
-      "setup": "",
-      "warning": "",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch glm52-coding",
-        ":harness show glm52-coding",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run glm52-coding \"Describe your task\"",
-        "superqode harness show glm52-coding"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "read_file",
-        "write_file",
-        "list_directory",
-        "edit_file",
-        "insert_text",
-        "patch",
-        "multi_edit",
-        "grep",
-        "glob",
-        "local_code_search",
-        "repo_search",
-        "code_search",
-        "bash",
-        "todo_write",
-        "todo_read"
-      ],
-      "policies": [
-        "Sandbox: local",
-        "Approvals: balanced",
-        "Shell: allowed",
-        "Network: blocked",
-        "Checks: enabled"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Parallel tool calls",
-        "Structured run events"
-      ],
-      "based_on": "glm52-coding",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
-    },
-    {
-      "id": "minimax-coding",
-      "name": "minimax-coding",
-      "description": "MiniMax local/endpoint coding harness: long-context reasoning with measured tool behavior.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "builtin",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "minimax",
-      "model": "minimax-m1",
-      "setup": "",
-      "warning": "",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch minimax-coding",
-        ":harness show minimax-coding",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run minimax-coding \"Describe your task\"",
-        "superqode harness show minimax-coding"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "read_file",
-        "write_file",
-        "list_directory",
-        "edit_file",
-        "insert_text",
-        "patch",
-        "multi_edit",
-        "grep",
-        "glob",
-        "local_code_search",
-        "repo_search",
-        "code_search",
-        "bash",
-        "todo_write",
-        "todo_read"
-      ],
-      "policies": [
-        "Sandbox: local",
-        "Approvals: balanced",
-        "Shell: allowed",
-        "Network: blocked",
-        "Checks: enabled"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Structured run events"
-      ],
-      "based_on": "minimax-coding",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
-    },
-    {
-      "id": "kimi-coding",
-      "name": "kimi-coding",
-      "description": "Stable Kimi-family coding harness with long context, max reasoning, native tools, and cache-friendly extended history.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "builtin",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "moonshot",
-      "model": "kimi-k3",
-      "setup": "",
-      "warning": "",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch kimi-coding",
-        ":harness show kimi-coding",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run kimi-coding \"Describe your task\"",
-        "superqode harness show kimi-coding"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "read_file",
-        "write_file",
-        "list_directory",
-        "edit_file",
-        "insert_text",
-        "patch",
-        "multi_edit",
-        "grep",
-        "glob",
-        "local_code_search",
-        "repo_search",
-        "code_search",
-        "bash",
-        "todo_write",
-        "todo_read"
-      ],
-      "policies": [
-        "Sandbox: local",
-        "Approvals: balanced",
-        "Shell: allowed",
-        "Network: blocked",
-        "Checks: enabled"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Parallel tool calls",
-        "Structured run events"
-      ],
-      "based_on": "kimi-coding",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
-    },
-    {
-      "id": "kimi-k3-coding",
-      "name": "kimi-k3-coding",
-      "description": "Kimi K3 long-horizon coding harness with 1M context, max reasoning, native tools, and cache-friendly extended history.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "builtin",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "moonshot",
-      "model": "kimi-k3",
-      "setup": "",
-      "warning": "",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch kimi-k3-coding",
-        ":harness show kimi-k3-coding",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run kimi-k3-coding \"Describe your task\"",
-        "superqode harness show kimi-k3-coding"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "read_file",
-        "write_file",
-        "list_directory",
-        "edit_file",
-        "insert_text",
-        "patch",
-        "multi_edit",
-        "grep",
-        "glob",
-        "local_code_search",
-        "repo_search",
-        "code_search",
-        "bash",
-        "todo_write",
-        "todo_read"
-      ],
-      "policies": [
-        "Sandbox: local",
-        "Approvals: balanced",
-        "Shell: allowed",
-        "Network: blocked",
-        "Checks: enabled"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Parallel tool calls",
-        "Structured run events"
-      ],
-      "based_on": "kimi-k3-coding",
       "popularity_rank": 500,
       "setup_steps": [],
       "openness": "open",

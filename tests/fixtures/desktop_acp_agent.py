@@ -91,10 +91,38 @@ for line in sys.stdin:
                 if os.environ.get("OPENAI_API_KEY") == "existing-agent-fixture-key"
                 else "Unexpected agent credential"
             )
-        elif prompt == "terminal":
+        elif prompt == "twice":
+            texts = []
+            for label in ("one", "two"):
+                response = host(
+                    "terminal/create",
+                    {
+                        "command": sys.executable,
+                        "args": ["-c", f"print('{label}')"],
+                    },
+                )
+                if "error" in response:
+                    texts.append("denied")
+                    break
+                terminal = response["result"]["terminalId"]
+                host("terminal/wait_for_exit", {"terminalId": terminal})
+                output = host("terminal/output", {"terminalId": terminal})
+                texts.append(output["result"]["output"].strip())
+                host("terminal/release", {"terminalId": terminal})
+            text = " ".join(texts)
+        elif prompt == "destructive":
+            response = host("terminal/create", {"command": "rm", "args": ["-rf", "build"]})
+            text = "Denied" if "error" in response else "Ran destructive"
+        elif prompt in {"terminal", "wrapped terminal"}:
+            command = {
+                "command": sys.executable,
+                "args": ["-c", "print('ACP terminal with spaces')"],
+            }
+            if prompt == "wrapped terminal":
+                command = {"command": "/bin/bash -lc 'printf \"ACP terminal with spaces\\n\"'"}
             response = host(
                 "terminal/create",
-                {"command": sys.executable, "args": ["-c", "print('ACP terminal with spaces')"]},
+                command,
             )
             terminal = response["result"]["terminalId"]
             host("terminal/wait_for_exit", {"terminalId": terminal})

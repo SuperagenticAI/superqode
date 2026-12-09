@@ -72,11 +72,15 @@ jobs:
           PY
       - name: Create or repair the GitHub release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SUPERAGENTIC_RELEASE_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::SUPERAGENTIC_RELEASE_TOKEN secret is missing or empty."
+            exit 1
+          fi
           exec > >(tee "$RUNNER_TEMP/github-release.log") 2>&1
           python scripts/changelog_notes.py "$RELEASE_TAG" > "$RUNNER_TEMP/notes.md"
           for attempt in 1 2 3; do

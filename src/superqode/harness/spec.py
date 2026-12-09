@@ -159,6 +159,14 @@ class ContextSpec:
 
 
 @dataclass(frozen=True)
+class AppleContainerCheckSpec:
+    """Image and project files approved for an isolated Linux check."""
+
+    image: str
+    files: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class CheckStepSpec:
     """Project checks step."""
 
@@ -166,6 +174,7 @@ class CheckStepSpec:
     command: str
     enabled: bool = True
     timeout: int = 300
+    apple_container: AppleContainerCheckSpec | None = None
 
 
 @dataclass(frozen=True)
@@ -250,6 +259,8 @@ class SystemOneSpec:
     trace_dir: str = ""
     tool_search_mode: str = "off"  # off | shadow | rerank
     client: str = "stub"  # stub | replay | live
+    provider: str = "typesafe"
+    policy_reviewed: bool = False
     pack: str = "tool_gate"
     endpoint: str = "https://api.typesafe.ai/v1/systemone"
     api_key_env: str = "TYPESAFE_API_KEY"

@@ -1,0 +1,21 @@
+SuperTrace destination marks
+============================
+
+The marks in Assets.xcassets/SuperTrace-*.imageset identify export destinations
+in SuperTrace, the Destinations page and the Export trace sheet.
+
+LangSmith, Langfuse, Arize Phoenix, Logfire, Pydantic and MLflow, and their
+names and logos, are trademarks or brand assets of their respective owners.
+They are used here only to identify each destination. SuperQode is not
+affiliated with, endorsed by or sponsored by any of these owners, and no
+partnership is implied.
+
+The Logfire tile currently shows the Pydantic wordmark, because Pydantic owns
+Logfire and no separate Logfire mark is distributed in its public media kit.
+Replace it with the Logfire mark if the owner publishes one for this use.
+
+Sources and checksums for every file are recorded in
+supertrace-logos-provenance.json. The LangSmith mark comes from the MIT licensed
+LobeHub Icons package described in PROVIDER-ICONS-LICENSE.txt. The other marks
+come from the owners' public repositories or brand asset folders listed in the
+provenance file. Remove or replace any mark if its owner asks.

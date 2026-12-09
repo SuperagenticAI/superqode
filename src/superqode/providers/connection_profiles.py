@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from .env_introspect import missing_extra_hint
+from superqode.runtime.cli_binaries import grok_binary
 
 
 #: The ``:connect`` screens. ``root`` is what opens by default.
@@ -206,6 +207,33 @@ class ConnectionProfile:
     verify_on_connect: bool = False
 
     @property
+    def setup_guidance(self) -> str:
+        """Describe the credential the user needs, independent of the transport."""
+        if self.connector == "byok" and self.auth_mode == "subscription":
+            return (
+                "Use your subscription plan key (for example an sk-sp- key for Alibaba Token Plan)."
+            )
+        if self.connector in {"byok", "vendor-key"}:
+            return "Use a provider API key."
+        if self.menu != CONNECT_MENU_VENDORS:
+            return ""
+        if self.id in {"codex", "codex-sdk"}:
+            return "Use your Codex CLI’s ChatGPT login. Sign in with Codex if needed."
+        if self.id in {"copilot", "grok"}:
+            return "Use your existing CLI sign-in, or sign in if needed."
+        if self.id in {"muse", "prime-agent", "fx"}:
+            return "Use your existing CLI setup, or sign in through the vendor’s terminal."
+        if self.id == "qwen-code":
+            return "Configure your provider or plan in Qwen Code with /auth."
+        if self.id == "glm-cli":
+            return "Configure your Z.AI Coding Plan key in the agent."
+        if self.id == "deepagents-code":
+            return "Configure model credentials in Deep Agents Code with /auth."
+        if self.id == "amp":
+            return "Uses your Amp CLI sign-in. Run amp login in Terminal if needed."
+        return "Uses your CLI sign-in. Sign in in the vendor CLI if needed."
+
+    @property
     def available(self) -> bool:
         if self.detect is None:
             return True
@@ -316,6 +344,13 @@ def _antigravity_cli_ready() -> bool:
     from superqode.runtime.antigravity_status import probe_antigravity_cli
 
     return probe_antigravity_cli().compatible
+
+
+def _antigravity_acp_ready() -> bool:
+    """The CLI exists and meets the minimum version required for `agy acp`."""
+    from superqode.runtime.antigravity_status import antigravity_acp_issue
+
+    return not antigravity_acp_issue()
 
 
 def _glm_cli_ready() -> bool:
@@ -436,7 +471,7 @@ def _kiro_cli_ready() -> bool:
 
 def _grok_cli_ready() -> bool:
     """Official Grok CLI installed with a locally managed subscription login."""
-    return shutil.which("grok") is not None and (Path.home() / ".grok" / "auth.json").exists()
+    return grok_binary() is not None and (Path.home() / ".grok" / "auth.json").exists()
 
 
 def _fx_cli_ready() -> bool:
@@ -474,11 +509,21 @@ _BYOK_KEY_ENVS = (
     "OPENROUTER_API_KEY",
     "XAI_API_KEY",
     "ZAI_API_KEY",
+    "QWEN_INTL_API_KEY",
+    "QWEN_CN_API_KEY",
+    "DASHSCOPE_API_KEY",
+    "QWEN_API_KEY",
+    "ALIBABA_TOKEN_PLAN_API_KEY",
 )
 
 
 def _byok_ready() -> bool:
-    return any(os.environ.get(env) for env in _BYOK_KEY_ENVS)
+    if any(os.environ.get(env) for env in _BYOK_KEY_ENVS):
+        return True
+    return any(
+        _provider_ready(pid)
+        for pid in ("openai", "anthropic", "google", "qwen-intl", "qwen-cn", "alibaba-token-plan")
+    )
 
 
 # --- registry -----------------------------------------------------------------
@@ -496,8 +541,8 @@ _ROOT_PROFILES: List[ConnectionProfile] = [
     ),
     ConnectionProfile(
         id="models",
-        label="Connect a harness with your model (Recommended)",
-        description="Core, RLM, PiPy, CodeGem for Gemini and Gemma, Workbench or Build Your own",
+        label="Connect models to SuperQode harnesses",
+        description="Workbench, Core, RLM, PiPy, CodeGem for Gemini and Gemma, or build your own",
         connector="harness-picker-menu",
         detect=lambda: True,
     ),
@@ -514,7 +559,7 @@ _ROOT_PROFILES.append(
     ConnectionProfile(
         id="systemone-models",
         label="Connect with SystemOne models",
-        description="Typed decisions with Jev from TypeSafe AI",
+        description="Decisions with TypeSafe, Google, and OpenAI",
         connector="systemone-picker",
         detect=lambda: True,
     )
@@ -529,16 +574,45 @@ _SYSTEMONE_PROFILES = [
         menu=CONNECT_MENU_SYSTEMONE,
         detect=lambda: bool(os.environ.get("TYPESAFE_API_KEY", "").strip()),
         unavailable_hint="Get a key at https://console.typesafe.ai, set TYPESAFE_API_KEY, then restart SuperQode",
-    )
+    ),
+    ConnectionProfile(
+        id="systemone-google",
+        label="Google Gemini Decision",
+        description="Typed decisions with gemini-decision-1; separate Gemini API billing",
+        connector="systemone",
+        menu=CONNECT_MENU_SYSTEMONE,
+        detect=lambda: bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+        unavailable_hint="Set GEMINI_API_KEY. Setup: https://aistudio.google.com/docs/decisions-api",
+    ),
+    ConnectionProfile(
+        id="systemone-openai",
+        label="OpenAI Decisions",
+        description="Typed decisions with gpt-6-luna; separate OpenAI API billing",
+        connector="systemone",
+        menu=CONNECT_MENU_SYSTEMONE,
+        detect=lambda: bool(os.environ.get("OPENAI_API_KEY", "").strip()),
+        unavailable_hint="Set OPENAI_API_KEY. Setup: https://developers.openai.com/api/docs/guides/decisions",
+    ),
 ]
 
 # Step one of the harness route: which harness runs. The model is chosen
 # afterwards, on the models menu.
 _HARNESS_PROFILES: List[ConnectionProfile] = [
     ConnectionProfile(
+        id="harness-workbench",
+        label="Workbench (recommended)",
+        description=(
+            "Best place to start. Web search and MCP are enabled, with the full native tool set."
+        ),
+        connector="harness-use",
+        runtime="workbench",
+        menu=CONNECT_MENU_HARNESS,
+        detect=lambda: True,
+    ),
+    ConnectionProfile(
         id="harness-core",
-        label="Core (recommended)",
-        description="Default harness. Small tool set, quick to start",
+        label="Core",
+        description="Small tool set, quick to start",
         connector="harness-use",
         runtime="core",
         menu=CONNECT_MENU_HARNESS,
@@ -572,28 +646,11 @@ _HARNESS_PROFILES: List[ConnectionProfile] = [
         detect=lambda: True,
     ),
     ConnectionProfile(
-        id="harness-workbench",
-        label="Workbench",
-        description="All native tools. For refactors and multi-file work",
-        connector="harness-use",
-        runtime="workbench",
-        menu=CONNECT_MENU_HARNESS,
-        detect=lambda: True,
-    ),
-    ConnectionProfile(
         id="harness-systemone",
         label="SystemOne",
-        description="Coding models write code; Jev checks decisions and discovers tools",
+        description="Coding models write code; your decision provider checks decisions and discovers tools",
         connector="harness-use",
         runtime="systemone",
-        menu=CONNECT_MENU_HARNESS,
-        detect=lambda: True,
-    ),
-    ConnectionProfile(
-        id="harness-presets",
-        label="Tuned presets",
-        description="Presets for Qwen, GLM, Kimi, MiniMax, DS4 and Gemma",
-        connector="harness-catalog",
         menu=CONNECT_MENU_HARNESS,
         detect=lambda: True,
     ),
@@ -706,8 +763,8 @@ _MODEL_PROFILES: List[ConnectionProfile] = [
     ),
     ConnectionProfile(
         id="plan",
-        label="Use your subscription (Experimental)",
-        description="Model access for your selected harness; integration status shown per provider",
+        label="Use your subscription (Alibaba Token Plan & more)",
+        description="Use subscription models (including Alibaba Token Plan) with your selected harness",
         connector="plan-picker",
         runtime="builtin",
         menu=CONNECT_MENU_MODELS,
@@ -715,7 +772,7 @@ _MODEL_PROFILES: List[ConnectionProfile] = [
     ),
 ]
 
-# Experimental model subscriptions. Pending integrations only show guidance;
+# Unavailable model subscriptions show guidance;
 # they never switch to a vendor agent or fall back to API-credit billing.
 _PLAN_PROFILES: List[ConnectionProfile] = [
     ConnectionProfile(
@@ -741,41 +798,32 @@ _PLAN_PROFILES: List[ConnectionProfile] = [
     ),
     ConnectionProfile(
         id="plan-chatgpt",
-        label="OpenAI / ChatGPT — Partner integration in progress",
-        description="Experimental subscription model access; not available in SuperQode yet",
+        label="OpenAI / ChatGPT",
+        description="Model access through a ChatGPT subscription",
         connector="plan-guidance",
         auth_mode="subscription",
         menu=CONNECT_MENU_PLAN,
-        unavailable_hint=(
-            "OpenAI / ChatGPT: Partner integration in progress. "
-            "SuperQode access and integration are not confirmed. "
-            "ChatGPT sign-in is not available here yet; no credentials are requested."
-        ),
     ),
     ConnectionProfile(
         id="plan-kimi-models",
-        label="Kimi Code models — Integration in progress",
-        description="Experimental model access for your selected harness; not a Kimi agent switch",
+        label="Kimi Code models",
+        description="Kimi Code models for your selected harness",
         connector="plan-guidance",
         auth_mode="subscription",
         menu=CONNECT_MENU_PLAN,
-        unavailable_hint=(
-            "Kimi Code models: Integration in progress. "
-            "A dedicated membership-key model adapter needs implementation and live testing. "
-            "This option does not connect Kimi's agent or use Moonshot API credits."
-        ),
     ),
     ConnectionProfile(
         id="plan-alibaba-models",
-        label="Alibaba Token Plan — Integration in progress",
-        description="Experimental interactive coding model access; eligibility and adapter pending",
-        connector="plan-guidance",
+        label="Alibaba Token Plan",
+        description="Alibaba Cloud Model Studio Token Plan (sk-sp- key) for interactive coding",
+        connector="byok",
+        byok_provider="alibaba-token-plan",
         auth_mode="subscription",
         menu=CONNECT_MENU_PLAN,
+        detect=lambda: _provider_ready("alibaba-token-plan"),
         unavailable_hint=(
-            "Alibaba Token Plan: Integration in progress. "
-            "SuperQode workflow eligibility and the dedicated plan adapter need verification. "
-            "No subscription connection or API-credit fallback is enabled here yet."
+            "set ALIBABA_TOKEN_PLAN_API_KEY to your sk-sp- key, or run "
+            "`superqode auth login alibaba-token-plan`"
         ),
     ),
 ]
@@ -783,19 +831,18 @@ _PLAN_PROFILES: List[ConnectionProfile] = [
 # Keep the existing native shortcuts separate from the experimental cards.
 _NATIVE_PLAN_SHORTCUTS = _PLAN_PROFILES[:2]
 _PLAN_PROFILES = [
-    replace(
+    profile
+    if profile.id == "plan-alibaba-models"
+    else replace(
         profile,
         id=f"{profile.id}-experimental"
         if profile.id in {"plan-minimax", "plan-grok"}
         else profile.id,
-        label=f"{profile.label.split(' (')[0].split(' —')[0]} — Partner integration in progress",
-        description="Experimental model subscription; partner integration in progress",
+        label=f"{profile.label.split(' (')[0]} — Coming soon",
+        description="Subscription models for your selected harness",
         connector="plan-guidance",
         detect=lambda: False,
-        unavailable_hint=(
-            f"{profile.label.split(' (')[0].split(' —')[0]}: Partner integration in progress. "
-            "Subscription connection is not available yet."
-        ),
+        unavailable_hint="Subscription model access is coming soon.",
     )
     for profile in _PLAN_PROFILES
 ]
@@ -872,8 +919,8 @@ _BUILD_PROFILES: List[ConnectionProfile] = [
     ),
     ConnectionProfile(
         id="build-preset",
-        label="Start from a SuperQode preset",
-        description="Clone a tuned built-in harness (core, workbench, or a model-family preset)",
+        label="Start from a built-in harness",
+        description="Clone a built-in harness (core, workbench, or another starter)",
         connector="harness-preset",
         menu=CONNECT_MENU_BUILD,
         detect=lambda: True,
@@ -1001,6 +1048,26 @@ _AGENT_PROFILES: List[ConnectionProfile] = [
         unavailable_hint=(
             "install or update agy from https://antigravity.google/docs/cli-install "
             "(SuperQode requires 1.1.1+)"
+        ),
+    ),
+    ConnectionProfile(
+        id="antigravity-acp",
+        harness_openness="closed",
+        model_openness="multi-model",
+        transport="ACP",
+        label="Antigravity (ACP)",
+        description=(
+            "Use Google's Antigravity agent over its official ACP server (agy acp) "
+            "with your Google Sign-In, live model and thinking controls"
+        ),
+        connector="acp",
+        menu=CONNECT_MENU_VENDORS,
+        acp_agent="antigravity",
+        self_contained=True,
+        detect=_antigravity_acp_ready,
+        unavailable_hint=(
+            "install or update agy from https://antigravity.google/docs/cli-install "
+            "(Antigravity ACP requires agy 1.5.1+), then sign in with `agy`"
         ),
     ),
     ConnectionProfile(
@@ -1264,7 +1331,7 @@ _LEGACY_PLAN_PROFILES.extend(
 _AGENT_SUBSCRIPTIONS = ConnectionProfile(
     id="agent-subscriptions",
     label="Subscriptions",
-    description="Vendor plans you sign in to: Codex, Claude Code, Copilot, Grok and more",
+    description="Use a vendor account or configure credentials in the agent’s CLI.",
     connector="vendor-picker",
     menu=CONNECT_MENU_AGENTS,
     detect=lambda: True,
@@ -1322,7 +1389,7 @@ _AGENT_BY_LANGUAGE = ConnectionProfile(
 _AGENT_SUBSCRIPTIONS_V2 = ConnectionProfile(
     id="agent-subscriptions",
     label="Subscriptions",
-    description="Vendor plans you sign in to. Uses the plan, never a leftover API key.",
+    description="Use a vendor account or configure credentials in the agent’s CLI.",
     connector="vendor-picker",
     menu=CONNECT_MENU_AGENTS,
     detect=lambda: True,
@@ -1491,7 +1558,12 @@ def _catalog_harness_profiles(menu: str) -> List[ConnectionProfile]:
                 acp_agent=entry.acp_agent,
                 harness_openness=entry.openness if entry.openness in {"open", "closed"} else "",
                 license=entry.license,
-                transport="ACP" if entry.acp_agent else "",
+                transport="ACP"
+                if entry.acp_agent
+                else "API"
+                if key_spec and key_spec.after_auth == "vendor-key-runtime"
+                else "",
+                auth_mode=key_spec.mode if key_spec is not None else "",
                 detect=detect,
                 unavailable_hint=hint,
             )
@@ -1662,7 +1734,7 @@ _LEGACY_PROFILES: List[ConnectionProfile] = [
     ConnectionProfile(
         id="subscriptions",
         label="Subscriptions",
-        description="Vendor coding agents you sign in to with an existing plan",
+        description="Use a vendor account or configure credentials in the agent’s CLI.",
         connector="vendor-picker",
         detect=lambda: True,
     ),
@@ -1716,7 +1788,7 @@ CONNECT_MENU_TITLES = {
     ),
     CONNECT_MENU_VENDORS: (
         "Subscriptions",
-        "Vendor plans you sign in to with your own account.",
+        "Choose an agent to see which sign-in or key it uses.",
     ),
     CONNECT_MENU_ACP: (
         "ACP agents",
@@ -1751,8 +1823,8 @@ CONNECT_MENU_TITLES = {
         "Local, your API key, or the agent’s own authenticated account.",
     ),
     CONNECT_MENU_PLAN: (
-        "Use your subscription (Experimental)",
-        "Partner integration in progress. Subscription connections are not available yet.",
+        "Subscription models",
+        "Coming soon",
     ),
     CONNECT_MENU_BUILD: (
         "Build your own harness (Advanced)",

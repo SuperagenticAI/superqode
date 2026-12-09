@@ -38,10 +38,115 @@ final class LiveActivityTests: XCTestCase {
     XCTAssertEqual(currentAgentActivity(events), "Finished · read · README.md")
   }
 
+  func testWebSearchNamesExaWhileTheCallIsStillRunning() {
+    let call = event("tool_call", [
+      "tool_name": "web_search",
+      "arguments": ["query": "superqode docs"],
+      "metadata": ["provider": "exa"],
+    ])
+    XCTAssertEqual(agentActivityTitle("tool_call", call["data"] as? [String: Any] ?? [:]), "Tool call")
+    let payload = (call["data"] as? [String: Any])?["payload"] as? [String: Any] ?? [:]
+    XCTAssertEqual(agentActivityTitle("tool_call", payload), "web_search · via Exa")
+    XCTAssertEqual(currentAgentActivity([call]), "web_search · superqode docs · via Exa")
+    XCTAssertEqual(latestWebSearchActivity([call]), "web_search · via Exa · superqode docs")
+    let result = event("tool_result", [
+      "tool_name": "web_search",
+      "success": true,
+      "metadata": ["provider": "exa", "query": "superqode docs"],
+    ])
+    XCTAssertEqual(
+      currentAgentActivity([call, result]),
+      "Finished · web_search · superqode docs · via Exa")
+    XCTAssertEqual(latestWebSearchActivity([call, result]), "web_search · via Exa · superqode docs")
+  }
+
+  func testWebSearchAndExtractNameParallelAndShowInUseLine() {
+    let call = event("tool_call", [
+      "tool_name": "web_search",
+      "arguments": ["query": "latest Python release notes"],
+      "metadata": ["provider": "parallel"],
+    ])
+    let callPayload = (call["data"] as? [String: Any])?["payload"] as? [String: Any] ?? [:]
+    XCTAssertEqual(agentActivityTitle("tool_call", callPayload), "web_search · via Parallel")
+    XCTAssertEqual(
+      currentAgentActivity([call]),
+      "web_search · latest Python release notes · via Parallel")
+    XCTAssertEqual(
+      latestWebSearchActivity([call]),
+      "web_search · via Parallel · latest Python release notes")
+
+    let fetchPayload: [String: Any] = [
+      "tool_name": "web_fetch",
+      "metadata": ["extract_provider": "parallel"],
+    ]
+    XCTAssertEqual(toolResultTitle(fetchPayload), "web_fetch · via Parallel")
+
+    let status: [String: Any] = [
+      "effective": "parallel",
+      "providers": [["id": "parallel", "key_set": true]],
+    ]
+    XCTAssertEqual(
+      webSearchInUseLine(status, harnessID: "workbench"),
+      "Web search uses your Parallel API key")
+    XCTAssertTrue(webSearchProviderTagline("parallel").contains("multi-query"))
+    XCTAssertTrue(webSearchProviderTagline("exa").contains("Semantic"))
+    XCTAssertTrue(webSearchChoiceSummary("parallel").contains("Parallel"))
+    XCTAssertEqual(
+      webSearchKeyStatusLine(["needs_key": true, "key_set": true, "key_source": "app"]),
+      "API key saved in macOS Keychain")
+    XCTAssertEqual(
+      webSearchKeyStatusLine(["needs_key": true, "key_set": true, "key_source": "PARALLEL_API_KEY"]),
+      "Using PARALLEL_API_KEY from environment")
+    XCTAssertEqual(
+      webSearchKeyStatusLine(["needs_key": false, "key_set": false]),
+      "Always ready · No API key needed")
+    XCTAssertEqual(webSearchProviderLabel("zai"), "Z.AI")
+    XCTAssertTrue(webSearchProviderTagline("zai").contains("General API"))
+    XCTAssertEqual(
+      toolResultTitle(["tool_name": "web_fetch", "metadata": ["extract_provider": "zai"]]),
+      "web_fetch · via Z.AI")
+    XCTAssertEqual(
+      webSearchInUseLine(
+        ["effective": "zai", "providers": [["id": "zai", "key_set": true]]],
+        harnessID: "workbench"),
+      "Web search uses your Z.AI API key")
+  }
+
   func testLongCommandsArePreservedAndThinkingDoesNotHidePendingWork() {
     let command = "python -m tests " + String(repeating: "--include src/long/path ", count: 30)
     let events = [event("tool_call", ["tool_call_id": "one", "args": ["command": command]]), event("model.thinking", ["text": "Working"])]
     XCTAssertEqual(currentAgentActivity(events), command)
     XCTAssertEqual(currentAgentActivity([event("model.thinking", [:])]), "Thinking…")
+  }
+
+  func testSystemOneReadsTheRecordedHTTPResultForTheTool() throws {
+    let decision = try XCTUnwrap(SystemOneActivity(event: event("systemone.decision", [
+      "tool": "read_file", "provider": "google", "mode": "shadow", "action": "allow",
+      "evaluation": [
+        "status": "success", "requested_model": "gemini-decision-1", "http_status": 200,
+        "latency_ms": 241, "question_count": 6, "usage": ["input_tokens": 128],
+        "request_id": "fixture-request",
+      ],
+    ])))
+    XCTAssertEqual(decision.tool, "read_file")
+    XCTAssertEqual(decision.provider, "Google")
+    XCTAssertEqual(decision.model, "gemini-decision-1")
+    XCTAssertEqual(decision.outcome, "HTTP 200")
+    XCTAssertEqual(decision.recommendation, "Would allow")
+    XCTAssertEqual(decision.telemetry, "241 ms · 6 questions · 128 input tokens")
+    XCTAssertEqual(decision.requestID, "fixture-request")
+  }
+
+  func testSystemOneDistinguishesSkippedAndReplayedEvaluationsFromLiveResults() throws {
+    let skipped = try XCTUnwrap(SystemOneActivity(event: event("systemone.decision", [
+      "tool": "read_file", "skipped_client": true, "action": "ask", "message": "live_unavailable",
+    ])))
+    XCTAssertEqual(skipped.outcome, "Skipped")
+    XCTAssertTrue(skipped.recommendation.isEmpty)
+    let replay = try XCTUnwrap(SystemOneActivity(event: event("systemone.decision", [
+      "evaluation": ["status": "success", "http_status": 200, "replayed": true],
+    ])))
+    XCTAssertEqual(replay.outcome, "Replay")
+    XCTAssertNil(SystemOneActivity(event: event("tool.requested", [:])))
   }
 }

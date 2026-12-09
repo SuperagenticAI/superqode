@@ -104,7 +104,16 @@ private final class TerminalDelegate: LocalProcessTerminalViewDelegate {
 }
 struct ProjectTerminalHost: NSViewRepresentable {
   let terminal: LocalProcessTerminalView
-  func makeNSView(context: Context) -> LocalProcessTerminalView { terminal }
+  var focusOnMount = false
+  func makeNSView(context: Context) -> LocalProcessTerminalView {
+    if focusOnMount {
+      DispatchQueue.main.async { [weak terminal] in
+        guard let terminal else { return }
+        terminal.window?.makeFirstResponder(terminal)
+      }
+    }
+    return terminal
+  }
   func updateNSView(_ view: LocalProcessTerminalView, context: Context) {}
 }
 struct ProjectTerminalView: View {

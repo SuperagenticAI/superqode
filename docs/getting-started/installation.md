@@ -247,7 +247,7 @@ For direct package installs such as MLX, SuperQode targets the running interpret
 explicitly:
 
 ```bash
-uv pip install --python /path/to/superqode/python "mlx-lm>=0.31.0,<0.32.0"
+uv pip install --python /path/to/superqode/python "mlx-lm==0.32.2"
 ```
 
 ---
@@ -337,10 +337,11 @@ uv tool install --python 3.13 "superqode[<extra>]"
 | Extra | Capability |
 | --- | --- |
 | `hf` | Hugging Face Hub search, downloads, and accelerated transfers |
-| `mlx` | MLX and MLX-VLM local inference |
+| `mlx` | MLX text inference with mlx-lm |
+| `mlx-vlm` | Optional MLX vision-language tooling |
 | `monty` | Sandboxed Monty Python REPL |
 | `semantic` | CocoIndex semantic code search |
-| `extras` | Optional Exa Python client for external search integrations |
+| `extras` | Optional Exa Python client for web search (Exa also works without it; see [Web Search Commands](../cli-reference/websearch-commands.md)) |
 | `channels` | Slack and Discord transports for the channel daemon |
 | `sandbox-e2b` | E2B cloud sandbox |
 | `sandbox-modal` | Modal cloud sandbox |
@@ -367,6 +368,7 @@ uv tool install --python 3.13 "superqode[<extra>]"
 | `memory-providers` | Mem0 and Supermemory together |
 | `optimization` | GEPA optimization engine |
 | `observability` | OpenTelemetry, MLflow, LangSmith, Logfire, and Arize Phoenix exporters |
+| `bench` | ATIF trajectory check for `sq harness run --atif`. Harbor itself stays a separate install, `uv tool install "harbor==0.23.0"`, because Harbor needs a newer LiteLLM than SuperQode |
 
 The default install remains intentionally small. Install only the integrations
 used by the current repository or runtime.

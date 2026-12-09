@@ -96,9 +96,9 @@ def test_native_start_requires_live_consent_and_completed_labels(desktop):
     with pytest.raises(ValueError, match="Label"):
         service.dispatch("tuning.start", {**params, "live": True})
     captured = []
-    service.start = lambda owner, kind, request: captured.append((owner, kind, request)) or {
-        "id": "job"
-    }
+    service.start = lambda owner, kind, request: (
+        captured.append((owner, kind, request)) or {"id": "job"}
+    )
     service.dispatch("tuning.start", {**params, "live": True, "stage": "acquire"})
     assert captured[0][1] == "tuning"
     assert captured[0][2]["reflection_model"] == "fake/model"

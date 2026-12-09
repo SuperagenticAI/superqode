@@ -206,11 +206,19 @@ def harnesses(service, project):
     from superqode.harness.catalog import list_harnesses
     from superqode.harness.backends.registry import backend_capabilities
 
+    from .harness_rows import display_names, picker_fields
+
     rows = []
-    for definition in list_harnesses(root=service.project(project)):
-        if definition.id == "no-tool" or definition.source == "built-in-template":
-            continue
-        if definition.category == "model-preset":
+    root = service.project(project)
+    definitions = list_harnesses(root=root)
+    names = display_names(definitions)
+    for definition in definitions:
+        # Silicon defaults to Apple Foundation but supports explicit local model bindings.
+        if definition.id != "silicon" and (
+            definition.id == "no-tool"
+            or definition.source == "built-in-template"
+            or definition.category == "model-preset"
+        ):
             continue
         backend = definition.spec.runtime.backend
         if backend not in _LOCAL_MODEL_BACKENDS:
@@ -225,10 +233,13 @@ def harnesses(service, project):
             {
                 "id": definition.id,
                 "name": definition.display_name,
+                "description": definition.description,
                 "backend": backend,
                 "group": "superqode",
                 "selectable": supported,
+                "recommended": bool(definition.spec.metadata.get("recommended_start")),
                 "install_extra": extra,
+                **picker_fields(definition, root, names),
                 "note": (
                     "Runs this model on your Mac."
                     if supported
@@ -236,6 +247,10 @@ def harnesses(service, project):
                 ),
             }
         )
+    # The recommended start first, then ready harnesses, then installable ones.
+    rows.sort(
+        key=lambda row: (not row["recommended"], not row["selectable"], (row["name"] or "").lower())
+    )
     return rows
 
 
@@ -431,9 +446,31 @@ def installed(service):
                 "server_installed": bool(engine.get("installed") or engine.get("running")),
             }
         )
+    if status.get("mlx", {}).get("running"):
+        try:
+            advertised = available("mlx")["models"]
+        except (OSError, ValueError):
+            advertised = []
+        for model in advertised:
+            if existing := next(
+                (row for row in models if row["engine"] == "mlx" and row["model"] == model), None
+            ):
+                existing["advertised"] = True
+                continue
+            models.append(
+                {
+                    "id": workbench.fingerprint(["mlx", model])[:24],
+                    "engine": "mlx",
+                    "model": model,
+                    "name": model,
+                    "advertised": True,
+                    "server_running": True,
+                    "server_installed": True,
+                }
+            )
     return {
         "models": models,
-        "engines": [status[name] for name in ("ollama", "lmstudio") if name in status],
+        "engines": [status[name] for name in ("mlx", "ollama", "lmstudio") if name in status],
     }
 
 

@@ -75,12 +75,14 @@ struct ConversationSurface: ViewModifier {
   @Environment(\.colorSchemeContrast) private var contrast
   func body(content: Content) -> some View {
     content.background {
-      RoundedRectangle(cornerRadius: 14).fill(
-        LinearGradient(colors: reduceTransparency || contrast == .increased ? [Color.qPanel, Color.qPanel]
-          : scheme == .dark ? [.black, Color(red: 0.065, green: 0.038, blue: 0.022), .black]
-          : [.white, Color(red: 1, green: 0.98, blue: 0.95), .white],
-          startPoint: .topLeading, endPoint: .bottomTrailing))
-    }.overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.18), lineWidth: 1).allowsHitTesting(false))
+      RoundedRectangle(cornerRadius: 12).fill(
+        reduceTransparency || contrast == .increased
+          ? Color.qPanel
+          : Color.primary.opacity(scheme == .dark ? 0.03 : 0.022))
+    }.overlay(
+      RoundedRectangle(cornerRadius: 12)
+        .stroke(Color.primary.opacity(contrast == .increased ? 0.35 : 0.08), lineWidth: 1)
+        .allowsHitTesting(false))
   }
 }
 struct OutlinedSurface: ViewModifier {
@@ -210,6 +212,7 @@ struct ThinkingBar: View {
 struct ModelWarmupCard: View {
   var message: String
   var subject: String = ""
+  var note: String = ""
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
   @AppStorage("animatedInterface") private var animated = true
@@ -224,7 +227,8 @@ struct ModelWarmupCard: View {
     return trimmed.isEmpty ? "Getting ready" : trimmed
   }
   private var detail: String {
-    warming ? "Loading it into memory so your first question is ready." : ""
+    if !note.isEmpty { return note }
+    return warming ? "Loading it into memory so your first question is ready." : ""
   }
 
   var body: some View {
@@ -356,6 +360,31 @@ struct BrandActivityIndicator: View {
   }
 }
 
+/// Small stop control. The square icon is the thing to look for. The word stays short.
+struct RunStopButton: View {
+  var busy = false
+  var action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 4) {
+        Image(systemName: "stop.fill")
+          .font(.system(size: 8, weight: .black))
+          .accessibilityHidden(true)
+        Text(busy ? "Stopping" : "Stop")
+          .font(.system(size: 11, weight: .semibold))
+      }
+      .foregroundStyle(.white)
+      .padding(.horizontal, 7)
+      .padding(.vertical, 3)
+      .background(Color.red.opacity(busy ? 0.45 : 0.92), in: RoundedRectangle(cornerRadius: 5))
+    }
+    .buttonStyle(.plain)
+    .disabled(busy)
+    .help("Stop the current run")
+    .accessibilityLabel("Stop")
+  }
+}
+
 struct AgentWorkingCard: View {
   let status: String
   var activity = ""
@@ -365,6 +394,9 @@ struct AgentWorkingCard: View {
   var waitingSince: Date?
   /// Compact plan progress, e.g. "Plan 2 of 5 done · Run tests".
   var planLine = ""
+  /// Stops the running turn. Shown beside the activity bar while a run is active.
+  var onStop: (() -> Void)? = nil
+  var stopDisabled = false
   var body: some View {
     HStack(spacing: 10) {
       BrandMark().frame(width: 18, height: 18)
@@ -388,6 +420,10 @@ struct AgentWorkingCard: View {
           }
           if status != "needs_approval" { ThinkingBar().frame(width: 72, height: 4) }
           Spacer(minLength: 0)
+          if let onStop {
+            RunStopButton(busy: stopDisabled || status == "cancelling", action: onStop)
+              .accessibilityIdentifier("agent.stop")
+          }
         }
         if !planLine.isEmpty {
           Label(planLine, systemImage: "checklist").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -400,9 +436,9 @@ struct AgentWorkingCard: View {
             .accessibilityLabel("Current agent activity")
         }
       }
-    }.padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
-      .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 12))
-      .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.qAccent.opacity(0.12), lineWidth: 1))
+    }.padding(.horizontal, 10).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
+      .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 9))
+      .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.qAccent.opacity(0.12), lineWidth: 1))
   }
 }
 

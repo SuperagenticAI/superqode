@@ -35,6 +35,7 @@ from superqode.app.widgets import (
 from superqode.app.recipes import PromptCompletionCandidate
 from superqode.app.session_state import get_session
 from superqode.providers.harness_catalog import HarnessAuthSpec
+from superqode.runtime.cli_binaries import agy_binary
 
 _CONNECT_LOG = logging.getLogger("superqode.connect")
 
@@ -2081,18 +2082,21 @@ class ConnectMixin:
             self._show_connect_type_picker(log, menu=CONNECT_MENU_SYSTEMONE)
         elif conn == "systemone":
             import os
+            from superqode.systemone.providers import get_provider
 
-            if not os.environ.get("TYPESAFE_API_KEY", "").strip():
+            decision_provider = {"systemone-google": "google", "systemone-openai": "openai"}.get(
+                profile.id, "typesafe"
+            )
+            definition = get_provider(decision_provider)
+            if not os.environ.get(definition.api_key_env, "").strip():
                 log.add_info(
-                    "Jev needs a TypeSafe AI API key. Get one at https://console.typesafe.ai "
-                    "(request access at https://typesafe.ai if needed). In your terminal, run "
-                    "export TYPESAFE_API_KEY='your-key', restart SuperQode, then choose "
-                    ":connect → Connect with SystemOne models → Jev."
+                    f"{definition.label} needs {definition.api_key_env}. Setup: {definition.docs}. "
+                    "Set the key in your launching terminal and restart SuperQode. API usage is billed separately."
                 )
                 return
             pure = self._ensure_pure_mode()
             try:
-                pure.connect_decision("factory_route")
+                pure.connect_decision("factory_route", decision_provider=decision_provider)
             except (ValueError, OSError) as exc:
                 log.add_error(str(exc))
                 return
@@ -2172,7 +2176,10 @@ class ConnectMixin:
         elif conn == "key-harness":
             self._begin_key_harness(profile, log)
         elif conn == "vendor-key":
-            self._begin_vendor_key(profile, log)
+            if profile.id == "antigravity-managed":
+                self._runtime_cmd("antigravity-managed", log)
+            else:
+                self._begin_vendor_key(profile, log)
         elif conn in {"agent-picker", "subscription-picker"}:
             from superqode.providers.connection_profiles import CONNECT_MENU_AGENTS
 
@@ -3136,7 +3143,7 @@ class ConnectMixin:
             self.run_worker(self._resolve_codex_active_model(log), exclusive=False)
 
     def _show_antigravity_connect(self, log) -> None:
-        agy_path = shutil.which("agy")
+        agy_path = agy_binary()
         command = self._antigravity_command_line()
         status_style = THEME["success"] if agy_path else THEME["warning"]
         t = Text()
@@ -3469,7 +3476,17 @@ class ConnectMixin:
         if getattr(getattr(spec, "runtime", None), "backend", "") == "codegem":
             from superqode.codegem.profiles import resolve_profile
 
-            resolve_profile(model, provider)
+            if getattr(self, "_codegem_auto_selected", False):
+                try:
+                    resolve_profile(model, provider)
+                except ValueError:
+                    if hasattr(pure, "select_harness"):
+                        pure.select_harness("core")
+                    self._codegem_auto_selected = False
+                    if hasattr(self, "_refresh_harness_panel"):
+                        self._refresh_harness_panel()
+            else:
+                resolve_profile(model, provider)
         cancel = getattr(self, "_cancel_harness_wizard", None)
         if callable(cancel):
             try:
@@ -3694,6 +3711,33 @@ class ConnectMixin:
                     base_job_description, role_config=resolved_role
                 )
 
+        # Make CodeGem the de facto native harness for Google Gemini and Gemma
+        # models unless the user explicitly selected another harness.
+        auto_switched_codegem = False
+        explicit_env_harness = os.environ.get("SUPERQODE_HARNESS", "").strip().lower()
+        current_harness_id = str(
+            getattr(getattr(self._pure_mode, "_harness_definition", None), "id", "core") or "core"
+        ).lower()
+        if (
+            key_session is None
+            and getattr(self._pure_mode, "_harness_spec", None) is None
+            and current_harness_id == "core"
+            and explicit_env_harness in {"", "core", "codegem"}
+            and getattr(self._pure_mode, "runtime_name", "builtin") == "builtin"
+            and hasattr(self._pure_mode, "select_harness")
+        ):
+            from superqode.codegem.profiles import is_codegem_preferred
+
+            if is_codegem_preferred(model, provider):
+                try:
+                    self._pure_mode.select_harness("codegem")
+                    self._codegem_auto_selected = True
+                    auto_switched_codegem = True
+                    if hasattr(self, "_refresh_harness_panel"):
+                        self._refresh_harness_panel()
+                except Exception:
+                    pass
+
         # Connect with job description and working directory for role-based connections
         self._pure_mode.connect(
             provider,
@@ -3704,6 +3748,11 @@ class ConnectMixin:
             role_config=resolved_role,
             session_id=session_id,
         )
+        if auto_switched_codegem:
+            log.add_info(
+                "CodeGem harness selected for Gemini/Gemma. "
+                "Use :effort low|medium|high|xhigh to tune thinking speed."
+            )
 
         # Clear any existing ACP connection when switching to BYOK
         self._clear_acp_extra_env()
@@ -4371,10 +4420,8 @@ class ConnectMixin:
                 badges = profile.badges
                 if is_highlighted and badges:
                     append_wrapped(" · ".join(badges), THEME["dim"])
-                if is_highlighted and profile.available and profile.verify_on_connect:
-                    append_wrapped(
-                        "Installed · account sign-in is verified on first use", THEME["muted"]
-                    )
+                if is_highlighted and profile.setup_guidance:
+                    append_wrapped(profile.setup_guidance, THEME["muted"])
                 if is_highlighted and not profile.available and profile.unavailable_hint:
                     append_wrapped(profile.unavailable_hint, THEME["warning"])
 
@@ -4535,22 +4582,25 @@ class ConnectMixin:
             return result
 
         def _build_provider_info(pid, pdef):
+            from superqode.providers.credentials import provider_api_key
+
             configured = False
             missing_keys = []
             if not pdef.env_vars:
                 configured = True
             else:
-                for env_var in pdef.env_vars:
-                    if os.environ.get(env_var):
-                        configured = True
-                        break
-                    else:
-                        missing_keys.append(env_var)
+                configured = bool(provider_api_key(pdef))
+                if not configured:
+                    missing_keys = [
+                        env_var for env_var in pdef.env_vars if not os.environ.get(env_var)
+                    ]
 
             try:
                 # Never spawn a vendor CLI for a row count; it costs seconds.
                 models = get_models_for_provider(pid, probe_cli=False)
-                model_count = len(models)
+                model_count = len(models) or (
+                    len(pdef.example_models) if pdef.example_models else 0
+                )
             except Exception:
                 model_count = len(pdef.example_models) if pdef.example_models else 0
 
@@ -4626,7 +4676,7 @@ class ConnectMixin:
                 row_link = self._picker_link_style(marker_style, idx)
                 t.append("✓ ", style=THEME["success"])
                 t.append(pid, style=self._picker_link_style(marker_style, idx, handle=True))
-                t.append(" " * max(0, 15 - len(pid)), style=row_link)
+                t.append(" " * max(2, 20 - len(pid)), style=row_link)
                 t.append(
                     f"{pdef.name}",
                     style=row_link
@@ -4678,7 +4728,7 @@ class ConnectMixin:
                         pid,
                         style=self._picker_link_style(f"bold {THEME['success']}", idx, handle=True),
                     )
-                    t.append(" " * max(0, 15 - len(pid)), style=row_link)
+                    t.append(" " * max(2, 20 - len(pid)), style=row_link)
                     t.append(f"{pdef.name}", style=row_link)
                     t.append("  ← SELECTED\n", style=row_link)
                     t.append("        free", style=THEME["success"])
@@ -4695,7 +4745,7 @@ class ConnectMixin:
                     t.append(f"{status} ", style=status_style)
                     t.append(pid, style=self._picker_link_style(THEME["link"], idx, handle=True))
                     t.append(
-                        " " * max(0, 15 - len(pid)),
+                        " " * max(2, 20 - len(pid)),
                         style=self._picker_link_style(THEME["link"], idx),
                     )
                     t.append(f"{pdef.name}", style=self._picker_link_style(THEME["muted"], idx))
@@ -4759,7 +4809,7 @@ class ConnectMixin:
                         pid,
                         style=self._picker_link_style(f"bold {THEME['success']}", idx, handle=True),
                     )
-                    t.append(" " * max(0, 15 - len(pid)), style=row_link)
+                    t.append(" " * max(2, 20 - len(pid)), style=row_link)
                     t.append(f"{pdef.name}", style=row_link)
                     t.append("  ← SELECTED\n", style=row_link)
                     details = []
@@ -4774,7 +4824,7 @@ class ConnectMixin:
                     t.append(f"{status} ", style=status_style)
                     t.append(pid, style=self._picker_link_style(THEME["link"], idx, handle=True))
                     t.append(
-                        " " * max(0, 15 - len(pid)),
+                        " " * max(2, 20 - len(pid)),
                         style=self._picker_link_style(THEME["link"], idx),
                     )
                     t.append(f"{pdef.name}", style=self._picker_link_style(THEME["muted"], idx))
@@ -5270,6 +5320,11 @@ class ConnectMixin:
             agent = await get_agent_by_short_name_async(agent_id)
 
             if agent:
+                if (agent.get("run_command") or {}).get("*") == "agy acp":
+                    from superqode.runtime.antigravity_status import antigravity_acp_issue
+
+                    if issue := await asyncio.to_thread(antigravity_acp_issue):
+                        raise RuntimeError(issue)
                 self._connection_attempt_state = "Selected · account checked on first use"
                 session = get_session()
                 session.connect_to_agent(agent)
@@ -5283,6 +5338,7 @@ class ConnectMixin:
                 # Reset session for new agent connection
                 self._is_first_message = True
                 self._opencode_session_id = ""
+                self._live_acp_commands = []
 
                 # Picker agents manage their own log clearing (picker box or
                 # auto-select both clear). Doing a workspace clear here would flash

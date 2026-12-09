@@ -10,14 +10,47 @@ Opening an existing thread restores its recorded connection where supported.
 Live agent activity shows the current command or file target across supported
 runtime event shapes.
 
+For supported bundled ACP agents, choose **Install agent** in connection setup.
+SuperQode downloads Node.js from nodejs.org or uses uv to download Astral's
+python-build-standalone. The app reuses the runtime across projects
+and keeps agent packages private to each project. Open **Manage installation**
+to change the runtime version. After switching, run **Check connection** again.
+SuperQode pins the direct agent packages. npm and uv resolve their dependencies
+during installation, and package installers can execute vendor code.
+Follow the agent's setup instructions for any model, API key or account it requires.
+
+Open an ACP card in **Harness Hub**, then choose **Open agent setup**.
+On Apple Silicon, SuperQode can install the official Goose CLI and verify its
+archive before using it. Use **Configure Goose** or **Configure Fast Agent** to
+open the agent's setup command in the project terminal. SuperQode checks the
+ACP session after setup exits successfully.
+
 [**Download the latest public beta**](https://superqode.dev/downloads/macos/latest/SuperQode-arm64.dmg)
 
 **Apple Silicon · macOS 14 or later · Signed and notarized · Python engine included**
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="../../assets/superqode-macos-welcome-light.png">
-  <img src="../../assets/superqode-macos-welcome.png" alt="SuperQode native Mac app welcome screen" width="960">
-</picture>
+<img src="../../assets/SuperQode_landing.jpg" alt="SuperQode for macOS with Factory Studio in the sidebar and Build your factory on the connect screen" width="960">
+
+On the welcome guide, **Build your factory** opens Factory Studio for the project you already have open. With no project open, it asks you to choose a folder first.
+
+## Guided Factory setup and presentation demo
+
+Factory Studio's Describe page shows one step at a time: Describe, Connect,
+Review, Run and Verify. Use the map to revisit a step. Model selection, source
+review, protected acceptance, worker execution and release decisions keep their
+existing engine contracts. Advanced setup contains the detailed model controls,
+local draft recovery and all workflow starters.
+
+Choose **Play demo** from Welcome, or **Demo** in Factory Studio, to present the
+checkout-total Factory without opening a repository or connecting a model.
+Use Play/Pause, Next, Back and Restart; Left/Right arrows step through the story
+and Escape closes it. Playback stops at Human review until you choose **Approve
+demo repair**. Motion respects the macOS Reduce Motion setting, and playback
+pauses when the window loses focus.
+
+This is a scripted illustration with zero model calls and zero file changes.
+Its results do not create SuperGauge evidence or authorize a release. At the end,
+you can explicitly create a disposable real sample and run a normal agent trial.
 
 ## Start coding
 
@@ -34,12 +67,11 @@ The welcome page and **Help → Getting Started & Learning** guide you through c
 
 For a harness that enforces SuperQode controls, choose **Code**, **Plan** or
 **Chat** beside the composer. Plan inspects without writes, shell or network;
-Chat answers without tools. In Code, **Ask** prompts for changes, **Auto-edit**
-permits edits while keeping shell approval, and **Full** permits writes and shell
-within the harness's existing limits. Network still asks when the harness allows
-it. These are tool policies, not an OS sandbox. Unsupported agent/backend controls
-are hidden and rejected by the engine. The next new conversation returns to Ask
-after a Full task starts.
+Chat answers without tools. In Code, new conversations start on **Full**, which
+runs tools without a prompt. **Ask** prompts for changes, and **Auto-edit**
+permits edits while keeping shell approval. A harness that turns a tool off stays
+off. These are tool policies, not an OS sandbox. Unsupported agent/backend controls
+are hidden and rejected by the engine. The next new conversation returns to Full.
 
 Use `@` to attach an available project file, paste an image, or drop supported
 files into the composer. **Tasks → Isolate draft in a worktree** creates a branch
@@ -51,7 +83,7 @@ missing from the worktree stay with its source draft. Review before pressing Sen
 layout. Review the proposal, save a revision with a reason, then explicitly enable
 it if a provider and model are bound. Generated harnesses use builtin tools with
 recursion off. The optional Monty check only prints a next-prompt template; it does
-not launch agents or install a plugin. Monty is not bundled in this macOS release.
+not launch agents or install a plugin. The Mac app bundles Monty 1.x.
 
 ## Start with a local model
 
@@ -159,9 +191,12 @@ the model. Refreshing these catalogs does not send a coding prompt.
 
 The panel also reads Codex inventories (sessions, usage, skills, plugins, apps,
 hooks, features, permissions, MCP and redacted configuration) and Antigravity
-agents, plugins, release notes and help. Detailed structured results are collapsed
-by default. For interactive or terminal-only subcommands, **Open full CLI** starts
-the installed vendor CLI in an embedded terminal after confirmation. This is a
+agents, plugins, release notes and help. **Vendor CLI** lists commands from the
+installed Codex, Grok or Antigravity binary. Browse into a command for its usage
+and flags, supply arguments, and choose **Run in terminal**. **Open interactive
+CLI** starts the vendor's terminal interface for slash commands and sessions.
+**Managed Agent** opens setup for Google's hosted Antigravity route with a Gemini
+API key. The interactive CLI is a
 separate vendor conversation with its own tools and permissions; it does not
 change the model override or transcript of the current SuperQode thread.
 Unknown/custom ACP launchers are never guessed into interactive commands.
@@ -193,6 +228,15 @@ advertised agent/terminal sign-in and startup verification. Add, edit or remove
 project-scoped custom ACP launch commands from the same flow. Engine and writer
 leases protect restart recovery, and interrupted tasks are available for review
 without automatic replay.
+
+**Pydantic Coder — Experimental** is available in the shared ACP agent catalog.
+Choose **Install agent**, **Check connection**, then **Use this connection**.
+Its Pydantic AI Harness 0.75.0 runtime installs separately from the bundled
+engine. OpenAI, Anthropic and Google keys configured in SuperQode are passed to
+the connector; choose the model in Agent controls. Writes, shell commands and
+MCP tool calls request approval, and sessions can resume after a process
+restart. This uses the coding engine behind Pax; Pax's own terminal UI and
+plugins are separate. Approved shell commands run on your Mac as your user.
 
 You can change agents within the same conversation. SuperQode keeps the local transcript and sends bounded conversation context to the selected agent. Returning to an agent resumes its compatible session when available. Agent permissions and authentication remain separate; historical images may need reattaching, and long handoffs may omit messages from agent context while retaining them in your local history.
 
@@ -279,6 +323,11 @@ without changing the selected thread. Expand a panel to focus on editing, then
 restore the conversation. Shells and queued work still require explicit start.
 The composer's route chip controls the next message; its menu contains connection
 management. An offline engine disables Send and keeps the unsent draft.
+**Switch harness…** beside the chip opens the harness chooser for the current
+conversation. Harness files from the repository appear first under **This
+project**. A harness that fits the current model returns you to the same
+conversation and applies from your next message. Other harnesses continue to
+model setup.
 
 The sidebar is dedicated to project threads. Search by title or harness, or filter
 **All**, **Working**, **Needs you** and **Pinned**. Threads show recorded harness
@@ -364,4 +413,150 @@ SIGNING_IDENTITY="Developer ID Application: Name (TEAMID)" apps/macos/scripts/re
 
 It needs a Developer ID Application certificate in Keychain and a notary profile created once with `xcrun notarytool store-credentials superqode-notary --apple-id YOU --team-id TEAMID`. Set `UPLOAD=1` to also publish to superqode.dev, or `SKIP_ENGINE=1` to reuse the existing engine payload.
 
+The release build includes the [Swift MLX helper](SwiftMLX/README.md). Building it needs the macOS 27 SDK and the Xcode Metal Toolchain component. Set `SUPERQODE_INCLUDE_SWIFT_MLX=1` to include it in a development app build. On Apple Silicon with macOS 27 or later, open **Local AI → Advanced → Swift MLX** to use a cached Qwen3 model or review a starter download.
+
 For development, `swift build --package-path apps/macos` builds the executable. The packaging script selects full Xcode when available and places compiler caches inside `.build`. `CONFIGURATION=debug apps/macos/scripts/build-app.sh` packages a debug build. Open `Package.swift` in Xcode to work on the native sources.
+
+
+### Factory Studio
+
+**Factory Studio** in the Harnesses navigation group edits the same seven-layer
+FactorySpec used by `sq factory`. It provides seven workflow starters, description-based
+local drafting, explicit AI-assisted
+proposals, workflow preview, validation, definition diffs, revision history,
+pinned trials, stage gates and protected verification evidence. Model execution
+uses the existing desktop job engine; generation and execution require explicit
+actions. Draft edits never change an existing trial.
+
+Factory Studio has a dedicated sidebar for **Build, Test, Improve, Export and
+Manage**. Description, configuration, workflow, acceptance and source editing
+occupy separate pages. Advanced tools remain directly accessible. Saving asks
+for a revision reason only when needed. Factory mode replaces the broader
+application navigation rail; Home returns to other features. Unapplied settings
+and source drafts survive page changes. See [the developer flow](../../examples/factory/DEVELOPER-FLOW.md).
+
+**Export → Portable package** creates a plain ZIP of editable declared sources,
+the resolved snapshot, checksums and headless operating instructions. The app
+need not remain open on the target host. An appropriate reviewed SuperQode CLI
+runtime is still required; another vendor's platform needs an explicitly tested
+adapter. See [portability](../../examples/factory/PORTABILITY.md).
+
+Before preparing a deliverable trial, add protected evaluator probes and a pinned
+release authority. The app can explicitly enroll a Secure Enclave P-256 key,
+protected by user presence, and add its public key to the draft. Review and save
+that policy. After verification, inspect the exact candidate diff, authenticate a
+short-lived signature and explicitly apply the approved patch to the working tree.
+Commit, push and deployment remain separate actions. The Python engine verifies
+the signature; the signing UI follows Apple's
+[Secure Enclave key protection](https://developer.apple.com/documentation/security/protecting-keys-with-the-secure-enclave).
+No key is enrolled or accessed just by opening Studio.
+
+See [Factory commands](../../docs/cli-reference/factory-commands.md) for policy,
+probe format, release protocol and current execution limits. For source development,
+`SUPERQODE_SOURCE_ROOT` explicitly selects that checkout's `.venv` and `src` rather
+than a bundled runtime; packaged apps continue to use their bundled engine.
+
+
+Factory Studio's **Manage → Source control** page reviews and commits the saved definition
+and declared components, including supported ignored `.superqode` source files.
+It runs a local commit as an existing engine job, with a separate Git index so
+unrelated staged work is preserved. Runtime stores, session history, generated
+snapshots and credentials remain excluded. Review and commit sources before
+preparing a trial; existing trials keep their original HEAD baseline. Commit
+signing and hooks use the user's Git configuration. Nothing is pushed or deployed.
+See the [Factory source-control contract](../../examples/factory/README.md#version-sources-from-the-native-app).
+
+
+### Factory Trial Suites
+
+**Factory Studio → Test → Trial suites** now provides reusable paired workflow replay
+and a comparison scorecard. Prepare isolated projects from committed application
+inputs, run the existing workers and protected verifier, review each gate's patch
+and evidence, and continue explicitly. Known failures have bounded operator
+retries; uncertain outcomes still require reconciliation. History preserves
+verified outcomes, usage, failures and operator decisions. No suite action signs
+or applies a candidate. See [Trial Suites](../../examples/factory/README.md#reusable-trial-suites)
+for the schema, pinned inputs, aggregate budgets and current fixture limits.
+
+Inside **Trial suites → Failures & proposals**, scan recorded failures, review
+their tentative classification and create a bounded stage-goal or model-binding
+experiment. Repeated scans deduplicate evidence and identify reused outcomes.
+Load the proposal into the suite editor, run explicitly, then link only matching
+paired results. Scanning and proposal creation make no model calls. Links retain
+ties, regressions and holds and grant no adoption or release authority. See
+[failure triage](../../examples/factory/README.md#failure-inbox-and-reviewed-experiments).
+
+### SuperTrace
+
+In **Factory Studio → Observe → SuperTrace**, filter runs by task, status, recent activity or pinned revision. You can also search for **Open SuperTrace** in ⌘K. Select a stage to compare attempts and see model and tool timing on a shared scale. The event timeline and evidence remain linked to the same WorkOrder. **Inspect trace** in the Attention Inbox opens the associated stage or verification or monitor receipt. The Learn Inbox links completed comparisons back to their source trace. Older runs show their recorded lifecycle and receipts. Harness detail depends on the events emitted by the runtime.
+
+- **Destinations** shows OpenTelemetry, LangSmith, Langfuse, Arize Phoenix, Logfire and MLflow before the first run. Choose a tile to inspect its endpoint requirements and the project delivery queue. From a selected WorkOrder, **Export trace** previews the span count and payload size. Use **Save JSON** for a local file, or queue the reviewed payload and send it with the destination's credentials. Credentials are used for the send. The queue shows receiver failures and retry state.
+- **Coding sessions** and **Harness checks** let you opt in per project to viewing activity already recorded by the desktop engine. Use **View trace** beside a coding turn or a Harness Studio check to open it directly. Connected ACP agents show the tool, approval and lifecycle events they report. Finished sessions use the same metadata-only export queue as Factory runs. **Turn off session traces** hides session activity and pauses pending session exports.
+- **Create regression case** or **Save as benchmark task** saves an evidence reference and your expected outcome. Start from a specific failed attempt to retain its exact event. Classify regressions so auth, infrastructure, policy and evaluator failures stay out of optimizer inputs. In **Set up experiment**, map it to a held-in task in a graded suite and select a disposable fixture. Preview the metric allocation for native evaluator–optimizer, GEPA, MetaHarness or Omni. A regression replay must fail on the baseline and pass on the candidate before the sealed comparison opens. Later experiments in that case family need fresh held-out examples. Withdraw a reviewed case from its trace to pause future experiments and admissions that depend on it.
+- **Scoped rollout** under comparison evidence pins the passed proposal and its baseline to a capped set of new WorkOrders. It pauses candidate intake after the chosen stage-failure threshold, a verification hold or a failed monitor check. Use the same view to inspect the cohort or pause it manually.
+
+In **Optimize → Campaigns**, prepare a campaign from the saved opt-in policy, review and admit evidence, run one experiment or start the bounded worker, and drain it from the same page. Campaigns show measured spend and link back to comparison evidence. The existing reviewed-failure trigger uses reviewed Trial Suite evidence.
+
+The equivalent headless commands are under `sq factory traces`. The base CLI supports OTLP/HTTP JSON for OpenTelemetry and MLflow. Install the `observability` extra to send protobuf to managed trace endpoints. The macOS app bundles the protobuf runtime.
+
+### Guarded Factory improvement
+
+**Factory Studio → Build → Workflow** previews explicit input/output contracts,
+conditional stages and bounded implementation/review loops. **Improve → Workflow experiment** exports a goal-only
+experiment for an entry, dependent or reviewer stage into Trial Suites, then
+prepare and run it explicitly. The scorecard exposes validated handoffs,
+candidate bindings and durable skipped-stage receipts. See
+[workflow composition](../../examples/factory/WORKFLOW-COMPOSITION.md) for the
+supported schema and limits.
+
+**Factory Studio → Improve** pins a saved Factory, selected harness, graded suite
+and disposable fixture. Choose harness instructions, an explicitly bound skill,
+a primary model route, or an ungated workflow entry-stage goal.
+Create a project skill and binding from **Create skill & bind to draft**, then
+review and save the draft before using it. Bound Markdown bodies are appended
+to harness system instructions; they grant no tools or scripts.
+Edit or import a proposal, or explicitly run native evaluator–optimizer, GEPA,
+MetaHarness or Omni portfolio search on held-in examples. Choose the engine before preparation and inspect
+shared request accounting from **Improve → Comparison evidence → Refresh usage**.
+The adapters permit harness instruction/role/description edits, skill body
+edits with frontmatter fixed, a model from explicitly pinned choices, or one
+entry-stage goal. Tools, context paths, permissions, graph, gates, criteria and
+release policy stay fixed. Evidence-only stages must preserve the copied fixture.
+Route receipts bind each variant's actual model; stage receipts bind its native
+WorkOrder prompt. A separate held-out comparison must show a
+strictly better pass rate with no regressions and complete required budget evidence.
+
+Comparison history survives reopening. An exact completed engine job and matching
+receipt are required before adopting a proposal into the draft. Save, commit and
+new-trial preparation remain explicit. A process-group watchdog enforces the
+selected wall-time ceiling. Unknown usage holds required-budget decisions.
+No optional optimizer is installed automatically. Reflection, search scoring and
+the final comparison now share token/USD/tool accounting and one wall deadline.
+Uncertain usage stops admission and adoption; in-flight overruns remain visible.
+See [shared optimiser metering](../../examples/factory/OPTIMIZER-METERING.md).
+See [Factory improvement contracts](../../examples/factory/README.md#export-and-optimizer-contracts)
+for scope and evidence limits. This is selected-harness output evaluation, not
+whole-Factory certification; copied fixtures are not an OS sandbox.
+
+### Factory operations
+
+**Factory Studio → Manage → Operations** checks the current host, runs protected synthetic
+isolation probes, prepares disabled launchd/systemd worker packages, and creates
+verified Factory source recovery/evidence archives. Restore writes into a new
+folder and keeps historical evidence inert. Retention previews and explicitly
+deletes only generated archives, with an unchanged inventory required.
+
+Starting a generated worker requires an operator action, passing actual-host
+probes and the pinned engine, Factory and application commit. It prepares fresh
+target-local work from the selected goal, preserves gates and never imports a
+source-machine queue. No service is installed or activated by Studio. Actual
+Linux workers require actual Linux validation. The separate encrypted runtime
+checkpoint restores supported instances to their absent original path, with
+execution disarmed until host checks and reconciliation. **Runtime recovery &
+retirement** also reviews cancellation of pending work while retaining evidence. See
+[the operations runbook](../../examples/factory/CUSTOMER-OPERATIONS.md).
+
+Factory tabs retain unsaved forms and the source editor when switching pages.
+Completed background actions leave a newer tab choice in place; their recorded
+results remain available to open explicitly. Hidden editors cannot take keyboard
+focus.

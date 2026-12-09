@@ -36,6 +36,102 @@ from superqode.app.inputs import SelectionAwareInput
 from superqode.app.session_state import get_session, get_mode
 from superqode.app.welcome import _harness_display_name
 
+# Fallback Gemini CLI slash commands before `gemini --acp` pushes live `available_commands_update`.
+_GEMINI_CLI_FALLBACK_SLASH_COMMANDS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "chat",
+        "description": "Save, resume, list, delete, or share checkpoints",
+        "category": "Session",
+    },
+    {
+        "name": "compress",
+        "description": "Compress conversation context to save tokens",
+        "category": "Session",
+    },
+    {"name": "clear", "description": "Clear conversation context", "category": "Session"},
+    {
+        "name": "rewind",
+        "description": "Step back through conversation turns",
+        "category": "Session",
+    },
+    {
+        "name": "restore",
+        "description": "Restore a previous checkpoint or session",
+        "category": "Session",
+    },
+    {
+        "name": "plan",
+        "description": "Engage planning mode for multi-step coding tasks",
+        "category": "Planning",
+    },
+    {
+        "name": "init",
+        "description": "Initialize GEMINI.md project context",
+        "category": "Workspace",
+    },
+    {
+        "name": "memory",
+        "description": "Inspect or reload persistent memory files",
+        "category": "Workspace",
+    },
+    {
+        "name": "directory",
+        "description": "Add or show extra workspace directories",
+        "category": "Workspace",
+    },
+    {"name": "mcp", "description": "Manage Gemini CLI MCP servers", "category": "Customizations"},
+    {
+        "name": "extensions",
+        "description": "Manage Gemini CLI extensions",
+        "category": "Customizations",
+    },
+    {
+        "name": "skills",
+        "description": "Inspect or reload discovered workspace skills",
+        "category": "Customizations",
+    },
+    {
+        "name": "hooks",
+        "description": "Manage Gemini CLI lifecycle hooks",
+        "category": "Customizations",
+    },
+    {
+        "name": "tools",
+        "description": "Inspect active Gemini CLI tool declarations",
+        "category": "Customizations",
+    },
+    {
+        "name": "agents",
+        "description": "Manage local and remote Gemini subagents",
+        "category": "Customizations",
+    },
+    {
+        "name": "permissions",
+        "description": "Manage tool execution permissions",
+        "category": "Customizations",
+    },
+    {
+        "name": "policies",
+        "description": "Inspect active policy engines",
+        "category": "Customizations",
+    },
+    {
+        "name": "model",
+        "description": "Switch or inspect the active Gemini model",
+        "category": "Controls",
+    },
+    {
+        "name": "stats",
+        "description": "View session token usage and latency metrics",
+        "category": "Controls",
+    },
+    {
+        "name": "about",
+        "description": "Show Gemini CLI version and environment info",
+        "category": "Controls",
+    },
+)
+
 
 class SlashCommandMixin:
     """_handle_* slash-command dispatch."""
@@ -57,7 +153,7 @@ class SlashCommandMixin:
 
     def _systemone_cmd(self, args: str, log: ConversationLog) -> None:
         """Show or enable the System One tool gate in this TUI process."""
-        from superqode.systemone.config import LIVE_API_KEY_ENV, SYSTEMONE_ENV, resolve_systemone
+        from superqode.systemone.config import SYSTEMONE_ENV, resolve_systemone
 
         try:
             words = shlex.split(args)
@@ -65,6 +161,54 @@ class SlashCommandMixin:
             log.add_error("Invalid quoting. Use :systemone connect <pack>.")
             return
         action = words[0].lower() if words else ""
+        if action in {"providers", "provider"}:
+            from superqode.systemone.providers import get_provider, provider_rows
+
+            if len(words) == 1:
+                for row in provider_rows():
+                    log.add_system(
+                        f"{row['id']}: {row['label']} · {row['model']} · {row['api_key_env']} · {row['docs']}"
+                    )
+                log.add_system(
+                    "Select: :systemone provider google (or openai/typesafe). API usage is billed separately; cloud decisions send bounded evidence to that provider."
+                )
+                return
+            try:
+                from dataclasses import replace
+                from superqode.harness.templates import systemone_template
+
+                if len(words) not in {2, 3}:
+                    raise ValueError("Use :systemone provider <typesafe|google|openai> [model]")
+                definition = get_provider(words[1])
+                model = words[2] if len(words) == 3 else definition.model
+                if model not in definition.models:
+                    raise ValueError(
+                        "Choose a supported decision model: " + ", ".join(definition.models)
+                    )
+                pure = self._ensure_pure_mode()
+                spec = getattr(pure, "_harness_spec", None) or systemone_template()
+                spec = replace(
+                    spec,
+                    metadata={**spec.metadata, "decision_provider_pinned": True},
+                    systemone=replace(
+                        spec.systemone,
+                        enabled=True,
+                        client="live",
+                        provider=definition.id,
+                        model=model,
+                        endpoint=definition.endpoint,
+                        api_key_env=definition.api_key_env,
+                        mode="shadow",
+                        policy_reviewed=False,
+                    ),
+                )
+                pure.set_harness(spec)
+                log.add_system(
+                    f"{definition.label} selected in shadow mode. Set {definition.api_key_env}; saving this choice makes no model call. Use :systemone connect <pack> for standalone decisions."
+                )
+            except (ValueError, OSError) as exc:
+                log.add_error(str(exc))
+            return
         if action == "tune":
             from superqode.widgets.systemone_tune import SystemOneTuneScreen
 
@@ -107,7 +251,13 @@ class SlashCommandMixin:
 
                     pure.connect_decision(spec=load_harness_spec(words[2]))
                 elif len(words) <= 2:
-                    pure.connect_decision(words[1] if len(words) == 2 else "factory_route")
+                    selected = getattr(getattr(pure, "_harness_spec", None), "systemone", None)
+                    pure.connect_decision(
+                        words[1] if len(words) == 2 else "factory_route",
+                        decision_provider=getattr(selected, "provider", None),
+                    )
+                elif len(words) == 4 and words[2] == "--provider":
+                    pure.connect_decision(words[1], decision_provider=words[3])
                 else:
                     raise ValueError(
                         "Use :systemone connect <pack> or :systemone connect --spec <harness.yaml>"
@@ -119,7 +269,7 @@ class SlashCommandMixin:
             return
         if action not in {"", "status", "live", "shadow", "on", "off", "0"}:
             log.add_error(
-                "Use :systemone [status|discovery|live|shadow|off|packs|tune|connect <pack>]"
+                "Use :systemone [providers|provider <id>|status|discovery|live|shadow|off|packs|tune|connect <pack> [--provider <id>]]"
             )
             return
         spec = None
@@ -128,7 +278,7 @@ class SlashCommandMixin:
         )
         if pure is not None:
             spec = getattr(pure, "_harness_spec", None)
-        key_env = getattr(getattr(spec, "systemone", None), "api_key_env", LIVE_API_KEY_ENV)
+        key_env = resolve_systemone(spec=spec).api_key_env
         key_set = bool(os.environ.get(key_env, "").strip()) if key_env else True
         if action in {"live", "shadow", "on"}:
             if not key_set:
@@ -138,8 +288,21 @@ class SlashCommandMixin:
                 return
             os.environ[SYSTEMONE_ENV] = "live"
             os.environ["SUPERQODE_SYSTEMONE_MODE"] = "shadow" if action == "shadow" else "enforce"
+            if spec is not None and (spec.metadata or {}).get("decision_provider_pinned"):
+                from dataclasses import replace
+
+                spec = replace(
+                    spec,
+                    systemone=replace(
+                        spec.systemone,
+                        client="live",
+                        enabled=True,
+                        mode="shadow" if action == "shadow" else "enforce",
+                    ),
+                )
+                pure.set_harness(spec)
             log.add_system(
-                f"System One {os.environ['SUPERQODE_SYSTEMONE_MODE']} enabled for the native runtime."
+                f"System One {resolve_systemone(spec=spec).mode} enabled for the native runtime. New providers require a reviewed policy before enforcement."
             )
         elif action in {"off", "0"}:
             os.environ[SYSTEMONE_ENV] = "0"
@@ -155,7 +318,8 @@ class SlashCommandMixin:
             and getattr(pure, "runtime_name", "builtin") != "builtin"
         ):
             t.append(
-                "Jev tool checks require the native Core/BYOK runtime.\n", style=THEME["warning"]
+                "SystemOne tool checks require the native Core/BYOK runtime.\n",
+                style=THEME["warning"],
             )
         if last:
             from superqode.systemone.runtime import format_decision
@@ -170,13 +334,17 @@ class SlashCommandMixin:
                 style=THEME["muted"],
             )
             t.append(
-                "  Use your coding provider's key; Jev uses TYPESAFE_API_KEY separately.\n",
+                "  Your coding model and decision engine use independently selected API keys.\n",
                 style=THEME["muted"],
             )
-            t.append("  Simple chat without tools does not call Jev.\n\n", style=THEME["muted"])
+            t.append(
+                "  Simple chat without tools does not call the decision engine.\n\n",
+                style=THEME["muted"],
+            )
         t.append(f"    enabled     {settings.enabled}\n", style=THEME["muted"])
         t.append(f"    mode        {settings.mode}\n", style=THEME["muted"])
         t.append(f"    client      {settings.client}\n", style=THEME["muted"])
+        t.append(f"    provider    {settings.provider}\n", style=THEME["muted"])
         t.append(f"    model       {settings.model}\n", style=THEME["muted"])
         t.append(f"    pack        {settings.pack}\n", style=THEME["muted"])
         t.append(f"    skip        {settings.skip_reason or 'no'}\n", style=THEME["muted"])
@@ -190,7 +358,7 @@ class SlashCommandMixin:
         t.append("\n  Tool discovery\n", style=f"bold {THEME['purple']}")
         t.append(
             f"    {discovery.mode} · {discovery.search_backend} → "
-            f"{discovery.rank_backend} · Jev {discovery.judge_mode} · MCP {discovery.mcp_mode}\n",
+            f"{discovery.rank_backend} · Decision {discovery.judge_mode} · MCP {discovery.mcp_mode}\n",
             style=THEME["muted"],
         )
         if latest_discovery:
@@ -208,7 +376,14 @@ class SlashCommandMixin:
             "\n  :systemone live   turn the sidecar on (needs the API key)\n", style=THEME["dim"]
         )
         t.append("  :systemone off    force the sidecar off\n", style=THEME["dim"])
-        t.append("  :systemone connect <pack>   evaluate directly with Jev\n", style=THEME["dim"])
+        t.append(
+            "  :systemone connect <pack>   evaluate with the selected decision engine\n",
+            style=THEME["dim"],
+        )
+        t.append("  :systemone providers       list decision engines\n", style=THEME["dim"])
+        t.append(
+            "  :systemone provider google select Google (or openai/typesafe)\n", style=THEME["dim"]
+        )
         t.append("  :systemone packs           list decision packs\n", style=THEME["dim"])
         t.append(
             "  :systemone tune            improve decisions from reviewed examples\n",
@@ -375,6 +550,134 @@ class SlashCommandMixin:
                 "Enter text or JSON state. The pack defines the questions and answer choices."
             )
 
+    def _connected_agent_slash_commands(self) -> tuple[str, list[dict[str, Any]]]:
+        """Return ``(source_tag, commands)`` for the currently connected agent path.
+
+        Path A (``antigravity-cli`` subscription loop) and Path B (ACP agents such as
+        ``agy acp`` and ``gemini --acp``) stay strictly separated: each advertises its
+        own slash commands and loops without conflating transports.
+        """
+        # Path A: Antigravity / Codex / Grok CLI subscription loops.
+        pure = getattr(self, "_pure_mode", None)
+        runtime = getattr(pure, "_runtime", None) if pure is not None else None
+        runtime_name = getattr(runtime, "name", "") if runtime is not None else ""
+        if runtime is not None and runtime_name == "antigravity-cli":
+            cmds = getattr(runtime, "available_commands", None)
+            if isinstance(cmds, list):
+                return "agy-loop", cmds
+        if runtime is not None and runtime_name == "codex-cli":
+            from superqode.runtime.vendor_hub import discover_codex_slash_commands
+
+            return "codex-loop", discover_codex_slash_commands(Path.cwd())
+        if runtime is not None and runtime_name == "grok-cli":
+            cmds = getattr(runtime, "available_commands", None)
+            if isinstance(cmds, list):
+                return "grok-loop", cmds
+
+        # Path B: Official ACP server (`agy acp`, `gemini --acp`, `grok agent stdio`, `codex-acp`, etc.).
+        client = getattr(self, "_acp_client", None)
+        current_agent = str(getattr(self, "current_agent", "") or "").lower()
+        current_mode = str(getattr(self, "current_mode", "") or "").lower()
+        live_acp = list(getattr(self, "_live_acp_commands", None) or [])
+        if client is not None and hasattr(client, "get_available_commands_cached"):
+            cached = client.get_available_commands_cached()
+            if cached:
+                live_acp = list(cached)
+        if live_acp and (client is not None or current_mode == "agent"):
+            tag = (
+                "gemini-acp"
+                if current_agent == "gemini"
+                else "grok-acp"
+                if current_agent == "grok"
+                else "codex-acp"
+                if current_agent == "codex"
+                else "acp"
+            )
+            return tag, live_acp
+        if current_mode == "agent" and current_agent == "antigravity":
+            from superqode.runtime.antigravity_cli import discover_antigravity_slash_commands
+
+            return "acp", discover_antigravity_slash_commands(Path.cwd())
+        if current_mode == "agent" and current_agent == "gemini":
+            return "gemini-acp", list(_GEMINI_CLI_FALLBACK_SLASH_COMMANDS)
+        if current_mode == "agent" and current_agent == "grok":
+            from superqode.runtime.vendor_hub import discover_grok_slash_commands
+
+            return "grok-acp", discover_grok_slash_commands(Path.cwd())
+        if current_mode == "agent" and current_agent == "codex":
+            from superqode.runtime.vendor_hub import discover_codex_slash_commands
+
+            return "codex-acp", discover_codex_slash_commands(Path.cwd())
+        return "", []
+
+    def _try_forward_agent_slash_command(
+        self, raw_cmd: str, name: str, log: ConversationLog
+    ) -> bool:
+        """Forward ``/command ...`` directly to the active Antigravity CLI loop or ACP agent.
+
+        Leading ``:`` commands are never forwarded here so SuperQode's own command surface
+        (``:status``, ``:model``, ``:clear``, ``:agy``, ``:gemini``, ``:disconnect``) remains
+        unambiguously reachable.
+        """
+        if not raw_cmd.startswith("/"):
+            return False
+        source_tag, commands = self._connected_agent_slash_commands()
+        if not source_tag:
+            return False
+
+        from superqode.command_registry import COMMAND_ROUTES
+
+        advertised = {
+            str(item.get("name") or "").lstrip("/").lower()
+            for item in commands
+            if isinstance(item, dict) and item.get("name")
+        }
+        # Never swallow SuperQode-only navigation/exit commands unless the agent explicitly
+        # advertises them AND they aren't SuperQode lifecycle exits.
+        if name in {"exit", "quit", "q", "disconnect", "home"}:
+            return False
+
+        matches_agent = name in advertised or (":" in name) or (name not in COMMAND_ROUTES)
+        if not matches_agent:
+            return False
+        if source_tag == "codex-loop":
+            parts = raw_cmd.split(maxsplit=1)
+            rest = parts[1].strip() if len(parts) == 2 else ""
+            command = next((item for item in commands if item.get("name") == name), {})
+            if command.get("category") == "Codex Skill":
+                self._handle_message(f"${name} {rest}".rstrip(), log)
+            elif name == "plan" and rest not in {"on", "off"}:
+                self._codex_plan_slash(rest, log)
+            elif name == "model" and rest:
+                self._codex_model_slash(rest, log)
+            elif name in advertised:
+                self._codex_cmd(f"{name} {rest}".rstrip(), log)
+            else:
+                log.add_info(f"Use :codex native to run /{name} in Codex.")
+            return True
+
+        # Mid-turn `/btw` delivery onto an active persistent Antigravity CLI stream-json session.
+        if getattr(self, "is_busy", False) and source_tag == "agy-loop":
+            pure = getattr(self, "_pure_mode", None)
+            runtime = getattr(pure, "_runtime", None) if pure is not None else None
+            send_mid = getattr(runtime, "send_mid_turn", None)
+            if callable(send_mid):
+
+                async def _deliver() -> None:
+                    delivered = await send_mid(raw_cmd)
+                    if delivered:
+                        log.add_info(f"Sent mid-turn to Antigravity loop: {raw_cmd}")
+                    else:
+                        log.add_info(
+                            "Antigravity loop is busy; wait for the current step or use :queue add."
+                        )
+
+                self.run_worker(_deliver(), exclusive=False)
+                return True
+
+        self._handle_message(raw_cmd, log)
+        return True
+
     def _handle_command(self, cmd: str, log: ConversationLog):
         # Command aliases for Vim-friendly shortcuts. The single-letter
         # :h/:s/:i shortcuts were retired in favour of the full commands.
@@ -382,10 +685,18 @@ class SlashCommandMixin:
             "m": "mode",
         }
 
+        raw_cmd = cmd
         parts = cmd[1:].split(maxsplit=1)
         if not parts or not parts[0]:
             return
         c = parts[0].lower()
+
+        # When connected to Antigravity (CLI loop or ACP) or Gemini CLI ACP, leading "/"
+        # prioritizes the connected agent's own slash commands and loops (/goal, /swarm,
+        # /schedule, /plan, /btw, /compact, /rewind, /usage, plugin commands, etc.).
+        if raw_cmd.startswith("/") and self._try_forward_agent_slash_command(raw_cmd, c, log):
+            self.set_timer(0.1, self._ensure_input_focus)
+            return
 
         # Expand alias if it's a single character
         if len(c) == 1 and c in alias_map:
@@ -562,6 +873,25 @@ class SlashCommandMixin:
     def _dispatch_codex(self, args, log, cmd, c):
         self._codex_cmd(args, log)
 
+    def _dispatch_pydantic_coder(self, args, log, cmd, c):
+        try:
+            tokens = shlex.split(args or "")
+        except ValueError:
+            log.add_error("Could not parse :pydantic-coder arguments")
+            return
+        if tokens == ["chat"]:
+            self._dispatch_connect(
+                "acp pydantic-coder", log, ":connect acp pydantic-coder", "connect"
+            )
+        elif tokens and tokens[0] in {"chat", "serve"}:
+            log.add_info(
+                "Use `sq pydantic-coder "
+                + tokens[0]
+                + "` in a terminal for interactive or stdio options. In the TUI use :connect acp pydantic-coder and Agent controls."
+            )
+        else:
+            self._run_cli_group("pydantic-coder", args, log, "Pydantic Coder")
+
     def _dispatch_copilot(self, args, log, cmd, c):
         self._copilot_cmd(args, log)
 
@@ -594,6 +924,9 @@ class SlashCommandMixin:
 
     def _dispatch_agy(self, args, log, cmd, c):
         self._agy_cmd(args, log)
+
+    def _dispatch_gemini(self, args, log, cmd, c):
+        self._gemini_cmd(args, log)
 
     def _dispatch_approve(self, args, log, cmd, c):
         self.run_worker(self._approval_cmd("approve", args, log))
@@ -926,11 +1259,33 @@ class SlashCommandMixin:
     def _dispatch_log(self, args, log, cmd, c):
         self._handle_log_verbosity(args, log)
 
+    def _dispatch_effort(self, args, log, cmd, c):
+        pure = getattr(self, "_pure_mode", None)
+        if pure is None:
+            log.add_info(
+                "Connect a model or agent first, then set :effort auto|low|medium|high|xhigh."
+            )
+            return
+        value = str(args or "").strip()
+        if not value:
+            current = getattr(pure, "reasoning_effort", None) or "auto"
+            log.add_info(f"Reasoning effort: {current} (use :effort auto|low|medium|high|xhigh)")
+            return
+        try:
+            updated = pure.set_reasoning_effort(value)
+        except (ValueError, RuntimeError) as exc:
+            log.add_error(str(exc))
+            return
+        log.add_success(f"Reasoning effort set to {updated or 'auto'}")
+
     def _dispatch_thinking(self, args, log, cmd, c):
         self._handle_thinking_verbosity(args, log)
 
     def _dispatch_workspace(self, args, log, cmd, c):
         self._handle_workspace(args, log)
+
+    def _dispatch_websearch(self, args, log, cmd, c):
+        self._handle_websearch(args, log)
 
     def _dispatch_redo(self, args, log, cmd, c):
         self._handle_redo(log)
@@ -949,6 +1304,15 @@ class SlashCommandMixin:
 
     def _dispatch_gauge(self, args, log, cmd, c):
         self._run_cli_group("gauge", args, log, "Gauge command")
+
+    def _dispatch_quorum(self, args, log, cmd, c):
+        self._run_cli_group("quorum", args, log, "Quorum command")
+
+    def _dispatch_verify(self, args, log, cmd, c):
+        self._run_cli_group("verify", args, log, "Verify command")
+
+    def _dispatch_trace(self, args, log, cmd, c):
+        self._run_cli_group("trace", args, log, "SuperTrace command")
 
     async def _invoke_project_command(self, name, args, log):
         from superqode.command_registry import COMMAND_ROUTES
@@ -1497,14 +1861,32 @@ class SlashCommandMixin:
         subcommand = tokens[0].lower() if tokens else "status"
         rest = tokens[1:]
         if subcommand in {"", "status"}:
+            self._factory_overview(rest, log)
+        elif subcommand == "session":
             self._factory_status(rest, log)
         elif subcommand in {"help", "?"}:
             self._factory_help(log)
         elif subcommand in {"policy"}:
             self._factory_policy(log)
-        elif subcommand in {"init-policy", "init"}:
+        elif subcommand == "init":
+            self._factory_init_spec(rest, log)
+        elif subcommand == "workflows":
+            self._factory_workflows(log)
+        elif subcommand == "studio":
+            self._factory_studio_screen(log)
+        elif subcommand == "inbox":
+            self._factory_inbox(log)
+        elif subcommand == "init-policy":
             self._factory_init_policy(rest, log)
-        elif subcommand in {"routes", "route", "models"}:
+        elif subcommand in {"start", "models", "describe", "check", "run"}:
+            self._factory_cli(subcommand, rest, log)
+        elif subcommand == "trial":
+            self._factory_trial(rest, log)
+        elif subcommand in {"evidence", "trace"}:
+            self._factory_evidence(rest, log)
+        elif subcommand in {"decide", "decision"}:
+            self._factory_decide(rest, log)
+        elif subcommand in {"routes", "route"}:
             self._factory_routes(log)
         elif subcommand in {"mode", "policy"}:
             self._factory_mode(rest, log)
@@ -1606,7 +1988,7 @@ class SlashCommandMixin:
                 starter = self._harness_wizard_choice(
                     raw,
                     [key for key, _ in self._wizard_starters()],
-                    default=str(answers.get("starter") or "qwen-coding"),
+                    default=str(answers.get("starter") or "coding"),
                 )
                 if starter is None:
                     log.add_error("Choose a starter by number or name.")
@@ -2255,6 +2637,107 @@ class SlashCommandMixin:
 
         log.add_error(f"Unknown :workspace action: {sub}")
         log.add_system("Valid: add <path>, remove <path>, list")
+
+    def _handle_websearch(self, args: str, log: ConversationLog):
+        """Web search provider: :websearch [status|use <id>|test [query]|key <id>]."""
+        from superqode.tools.web_search import providers as web
+
+        parts = args.strip().split(maxsplit=1)
+        sub = (parts[0].lower() if parts else "status") or "status"
+        rest = parts[1].strip() if len(parts) > 1 else ""
+
+        if sub in ("use", "set"):
+            try:
+                choice = web.save_choice(rest)
+            except ValueError as exc:
+                log.add_error(str(exc))
+                return
+            log.add_success(f"Web search provider set to {choice}.")
+            sub = "status"
+
+        if sub in ("key", "keys"):
+            target = rest.lower() or "exa"
+            try:
+                provider = web.get_provider(target)
+            except ValueError as exc:
+                log.add_error(str(exc))
+                return
+            if not provider.needs_key:
+                log.add_info(f"{provider.label} does not use an API key.")
+                return
+            t = Text()
+            t.append(f"Add your {provider.label} API key\n\n", style=f"bold {THEME['purple']}")
+            t.append("  In a terminal (hidden prompt, saved to ~/.superqode/auth.json):\n  ")
+            t.append(f"superqode websearch key {provider.id}\n\n", style=f"bold {THEME['cyan']}")
+            t.append("  Or set the environment variable before starting SuperQode:\n  ")
+            t.append(f"{provider.key_envs[0]}\n\n", style=f"bold {THEME['cyan']}")
+            t.append(f"  Get a key: {provider.key_url}\n", style=THEME["muted"])
+            self._show_command_output(log, t)
+            return
+
+        if sub == "test":
+            query = rest or "latest Python release notes"
+            log.add_info(f"Running one web search: {query}")
+
+            async def _run_test():
+                try:
+                    outcome = await web.run_search(query, 3)
+                except Exception as exc:
+                    log.add_error(f"Web search failed: {type(exc).__name__}: {exc}")
+                    return
+                t = Text()
+                t.append(
+                    f"Search results for: {query} (via {outcome.provider})\n",
+                    style=f"bold {THEME['purple']}",
+                )
+                for note in outcome.notes:
+                    t.append(f"  Note: {note}\n", style=THEME["muted"])
+                for index, result in enumerate(outcome.results, 1):
+                    t.append(f"  {index}. {result.title}\n", style=THEME["text"])
+                    t.append(f"     {result.url}\n", style=THEME["cyan"])
+                self._show_command_output(log, t)
+
+            self.run_worker(_run_test(), exclusive=False)
+            return
+
+        if sub not in ("status", "list", "ls", ""):
+            log.add_error(f"Unknown :websearch action: {sub}")
+            log.add_system(
+                "Valid: status, use <auto|exa|parallel|duckduckgo>, test [query], key <exa|parallel>"
+            )
+            return
+
+        report = web.status()
+        t = Text()
+        t.append("Web search\n\n", style=f"bold {THEME['purple']}")
+        t.append("  Active: ", style=THEME["muted"])
+        t.append(report["effective_label"], style=f"bold {THEME['cyan']}")
+        t.append(
+            "  (auto)\n\n"
+            if report["selected"] == "auto"
+            else f"  (selected: {report['selected']})\n\n",
+            style=THEME["muted"],
+        )
+        for row in report["providers"]:
+            t.append(
+                "  ● " if row["ready"] else "  ○ ",
+                style=THEME["cyan"] if row["ready"] else THEME["muted"],
+            )
+            t.append(f"{row['label']:<11}", style=THEME["text"])
+            t.append(f"{row['detail']}\n", style=THEME["muted"])
+        if report.get("warning"):
+            t.append(f"\n  {report['warning']}\n", style=THEME["muted"])
+        t.append("\n  Change: ", style=THEME["muted"])
+        t.append(":websearch use exa", style=f"bold {THEME['cyan']}")
+        t.append("   Key: ", style=THEME["muted"])
+        t.append(":websearch key exa", style=f"bold {THEME['cyan']}")
+        t.append("   Try: ", style=THEME["muted"])
+        t.append(":websearch test", style=f"bold {THEME['cyan']}")
+        t.append(
+            "\n  Harnesses with web search: Workbench, SystemOne, or a custom harness that lists web_search.\n",
+            style=THEME["muted"],
+        )
+        self._show_command_output(log, t)
 
     def _handle_thinking_verbosity(self, args: str, log: ConversationLog):
         """Handle :thinking command to control thinking-log detail.

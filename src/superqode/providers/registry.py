@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, List, Optional
 
+from .model_studio import TOKEN_PLAN_BASE, WORKSPACE_URL_HINT
 from .models import (
     LATEST_GOOGLE_FLASH_MODEL,
     LATEST_GOOGLE_MODEL_IDS,
@@ -159,6 +160,32 @@ PROVIDERS: Dict[str, ProviderDef] = {
         example_models=list(LATEST_GOOGLE_MODEL_IDS),
         notes="Current Gemini coding/chat models via Google AI Studio, newest first. Free key at aistudio.google.com.",
     ),
+    "amazon": ProviderDef(
+        id="amazon",
+        name="Amazon",
+        tier=ProviderTier.TIER1,
+        category=ProviderCategory.US_LABS,
+        env_vars=["AWS_BEARER_TOKEN_BEDROCK"],
+        optional_env=["AWS_REGION"],
+        litellm_prefix="openai/",
+        base_url_env="AMAZON_BASE_URL",
+        default_base_url="https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+        docs_url="https://www.aboutamazon.com/amazon-ergo",
+        example_models=[
+            "global.amazon.ergo-1.0",
+            "us.amazon.ergo-1.0",
+            "amazon.ergo-1.0",
+            "amazon.nova-premier-v1:0",
+            "amazon.nova-pro-v1:0",
+            "amazon.nova-2-lite-v1:0",
+        ],
+        notes=(
+            "Amazon Frontier Model Research via Amazon Bedrock's OpenAI-compatible API key "
+            "(generate a Bedrock API key in AWS Console -> Amazon Bedrock -> API keys; env AWS_BEARER_TOKEN_BEDROCK). "
+            "Use global.amazon.ergo-1.0 or us.amazon.ergo-1.0 (1M context, 400+ tok/s on Trainium3, zero data retention)."
+        ),
+        dynamic=True,
+    ),
     "meta": ProviderDef(
         # Curated so Meta lists under US Labs instead of the synthesized
         # models.dev tail (which defaults to Model Hosts / Tier 2). Routing is
@@ -269,11 +296,10 @@ PROVIDERS: Dict[str, ProviderDef] = {
         default_base_url="https://cli-chat-proxy.grok.com/v1",
         docs_url="https://x.ai/cli",
         example_models=[
+            "grok-4.7",
+            "grok-4.7-build-fast",
             "grok-4.6",
             "grok-4.5",
-            "grok-4.3",
-            "grok-build",
-            "grok-build-0.1",
         ],
         notes=(
             "SuperQode harness on a `grok login` session via :grok api "
@@ -287,6 +313,43 @@ PROVIDERS: Dict[str, ProviderDef] = {
             # Proxy returns HTTP 426 when this is missing (version shown as "none").
             "x-grok-client-version": "{cli_version}",
         },
+    ),
+    "doubleword": ProviderDef(
+        id="doubleword",
+        name="Doubleword",
+        tier=ProviderTier.TIER1,
+        category=ProviderCategory.MODEL_HOSTS,
+        env_vars=["DOUBLEWORD_API_KEY"],
+        litellm_prefix="openai/",
+        base_url_env="DOUBLEWORD_BASE_URL",
+        default_base_url="https://api.doubleword.ai/v1",
+        docs_url="https://docs.doubleword.ai/inference-api/models",
+        example_models=[
+            "moonshotai/Kimi-K3.1-Pro",
+            "zai-org/GLM-5.3",
+            "zai-org/GLM-5.3-Flash",
+            "deepseek-ai/DeepSeek-V4.1-Flash",
+            "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            "deepseek-ai/DeepSeek-V4-Pro-0813",
+            "deepseek-ai/DeepSeek-V4-Flash-0731",
+            "meta/muse-spark-open",
+            "meta-models/Muse-Glimmer-30B",
+            "Qwen/Qwen3.8-27B-FP8",
+            "Qwen/Qwen3.6-35B-A3B-FP8",
+            "Qwen/Qwen3.5-35B-A3B-FP8-dottxt",
+            "Qwen/Qwen3-VL-235B-A22B-Instruct-FP8",
+            "moonshotai/kimi-k3",
+            "zai-org/GLM-5.2-FP8",
+            "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4",
+            "google/gemma-4-31B-it",
+            "lightonai/LightOnOCR-2-1B-bbox-soup",
+            "Qwen/Qwen3-Embedding-8B",
+        ],
+        notes=(
+            "UK Sovereign AI inference provider ('His Majesty's Token Service') built for high-throughput "
+            "agentic workloads on British infrastructure. OpenAI-compatible at api.doubleword.ai/v1."
+        ),
+        dynamic=True,
     ),
     "mistral": ProviderDef(
         id="mistral",
@@ -334,6 +397,7 @@ PROVIDERS: Dict[str, ProviderDef] = {
         docs_url="https://docs.z.ai/guides/overview/quick-start",
         example_models=[
             "glm-5.3",
+            "glm-5.3-flash",
             "glm-5.2",
             "glm-5.1",
             "glm-5-turbo",
@@ -343,8 +407,9 @@ PROVIDERS: Dict[str, ProviderDef] = {
             "glm-4.7-flash",
         ],
         notes=(
-            "First-party Z.AI general API (OpenAI-compatible). This route intentionally "
-            "does not use the restricted GLM Coding Plan endpoint."
+            "First-party Z.AI general API (OpenAI-compatible, api.z.ai or open.bigmodel.cn) with "
+            "GLM-5.3 preserved thinking and tool streaming. Intentionally does not route to "
+            "restricted GLM Coding Plan endpoints without Z.AI approval."
         ),
         dynamic=True,
     ),
@@ -375,13 +440,14 @@ PROVIDERS: Dict[str, ProviderDef] = {
         base_url_env="QWEN_CN_API_BASE",
         default_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
         docs_url="https://www.alibabacloud.com/help/en/model-studio/get-api-key",
-        example_models=["qwen3-coder-plus", "qwen-plus"],
+        example_models=["qwen4-max", "qwen3-coder-plus", "qwen-plus"],
         dynamic=True,
-        notes="Metered Model Studio API for the China region. Use a key issued for this region. Coding Plan and Token Plan keys use separate endpoints; configure those through Qwen Code /auth instead. No model request is sent when saving a key.",
+        notes="Metered Model Studio API for the China region, including qwen4-max. Use a key issued for this region. Coding Plan and Token Plan keys use separate endpoints. No model request is sent when saving a key. "
+        + WORKSPACE_URL_HINT,
     ),
     "qwen-intl": ProviderDef(
         id="qwen-intl",
-        name="Qwen · International API",
+        name="Qwen · Model Studio",
         tier=ProviderTier.TIER1,
         category=ProviderCategory.CHINA_LABS,
         env_vars=["QWEN_INTL_API_KEY"],
@@ -389,9 +455,41 @@ PROVIDERS: Dict[str, ProviderDef] = {
         base_url_env="QWEN_INTL_API_BASE",
         default_base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         docs_url="https://www.alibabacloud.com/help/en/model-studio/get-api-key",
-        example_models=["qwen3-coder-plus", "qwen-plus"],
+        example_models=[
+            "qwen4-max",
+            "qwen3.8-flash",
+            "qwen3.7-plus",
+            "glm-5.3",
+            "deepseek-v4.1-flash",
+            "qwen3-coder-plus",
+            "qwen-plus",
+        ],
         dynamic=True,
-        notes="Metered Model Studio API for the international region. Use an international-region key. A China-region or coding-plan key is not interchangeable. For Coding Plan or Token Plan, choose Qwen Code and enter /auth.",
+        notes="Metered Model Studio API, including qwen4-max. Paste the OpenAI-compatible URL for the region you chose in the console. Coding Plan and Token Plan keys use separate endpoints. "
+        + WORKSPACE_URL_HINT,
+    ),
+    "alibaba-token-plan": ProviderDef(
+        id="alibaba-token-plan",
+        name="Alibaba Token Plan",
+        tier=ProviderTier.TIER1,
+        category=ProviderCategory.CHINA_LABS,
+        env_vars=["ALIBABA_TOKEN_PLAN_API_KEY"],
+        litellm_prefix="openai/",
+        base_url_env="ALIBABA_TOKEN_PLAN_API_BASE",
+        docs_url="https://modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/token-plan/personal",
+        default_base_url=TOKEN_PLAN_BASE,
+        example_models=[
+            "qwen4-max",
+            "qwen3.8-flash",
+            "qwen3.8-max",
+            "qwen3.7-plus",
+            "glm-5.3",
+            "deepseek-v4.1-flash",
+        ],
+        dynamic=True,
+        auth_mode="subscription",
+        credential_prefix="sk-sp-",
+        notes="Interactive Token Plan only. Not pay-as-you-go. Coding Plan is a different host and does not include qwen4-max.",
     ),
     "alibaba": ProviderDef(
         id="alibaba",
@@ -408,7 +506,7 @@ PROVIDERS: Dict[str, ProviderDef] = {
             "qwen2.5-coder-32b-instruct",
             "qwen2.5-72b-instruct",
         ],
-        notes="DashScope API route. For explicit regional setup, choose Qwen China API or Qwen International API. Coding Plan and Token Plan keys belong to their dedicated endpoints; configure those through Qwen Code /auth.",
+        notes="Older DashScope API for earlier Qwen ids. Qwen4-Max uses the Model Studio URL you paste. Coding Plan and Token Plan keys belong on their own endpoints.",
     ),
     "minimax": ProviderDef(
         id="minimax",
@@ -538,8 +636,11 @@ PROVIDERS: Dict[str, ProviderDef] = {
         category=ProviderCategory.MODEL_HOSTS,
         env_vars=["OPENROUTER_API_KEY"],
         litellm_prefix="openrouter/",
+        base_url_env="OPENROUTER_API_BASE",
+        default_base_url="https://openrouter.ai/api/v1",
         docs_url="https://openrouter.ai/",
         example_models=[
+            "amazon/ergo-1.0",
             "moonshotai/kimi-k3",
             "anthropic/claude-sonnet-4",
             "openai/gpt-4o",
@@ -611,6 +712,7 @@ PROVIDERS: Dict[str, ProviderDef] = {
         litellm_prefix="huggingface/",
         docs_url="https://huggingface.co/inference-api",
         example_models=[
+            "Amazon-FMR/Ergo",
             "zai-org/GLM-5.2:fireworks-ai",
             "zai-org/GLM-5.2:together",
             "zai-org/GLM-5.2:novita",
@@ -712,12 +814,15 @@ PROVIDERS: Dict[str, ProviderDef] = {
         litellm_prefix="bedrock/",
         docs_url="https://aws.amazon.com/bedrock/",
         example_models=[
+            "global.amazon.ergo-1.0",
+            "us.amazon.ergo-1.0",
+            "amazon.ergo-1.0",
             "anthropic.claude-3-5-sonnet-20241022-v2:0",
             "anthropic.claude-3-haiku-20240307-v1:0",
             "amazon.nova-pro-v1:0",
             "meta.llama3-1-70b-instruct-v1:0",
         ],
-        notes="AWS managed. Supports Claude, Llama, Nova.",
+        notes="AWS managed. Supports Amazon Ergo 1.0, Claude, Llama, Nova.",
     ),
     "azure": ProviderDef(
         id="azure",
@@ -797,6 +902,18 @@ PROVIDERS: Dict[str, ProviderDef] = {
         example_models=["system-on-device"],
         deployment_mode="local",
         notes="Apple Intelligence on-device text, guided output and permission-controlled tools. No API key or cloud fallback.",
+    ),
+    "swift-mlx": ProviderDef(
+        id="swift-mlx",
+        name="Swift MLX",
+        tier=ProviderTier.LOCAL,
+        category=ProviderCategory.LOCAL,
+        env_vars=[],
+        litellm_prefix="",
+        docs_url="https://github.com/ml-explore/mlx-swift-lm",
+        example_models=["mlx-community/Qwen3-0.6B-4bit"],
+        deployment_mode="local",
+        notes="Native cached Qwen3 text inference on Apple Silicon with macOS 27 or later.",
     ),
     "ollama": ProviderDef(
         id="ollama",

@@ -1,7 +1,8 @@
 """MCP type definitions for SuperQode.
 
 This module defines the data types used for MCP tool, resource, and prompt
-representations within SuperQode. Aligned with MCP protocol version 2025-03-26.
+representations within SuperQode. Protocol versions come from the installed
+MCP Python SDK.
 """
 
 from dataclasses import dataclass, field

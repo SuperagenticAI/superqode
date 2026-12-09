@@ -7,6 +7,7 @@ import difflib
 import json
 import os
 from pathlib import Path
+import shlex
 import signal
 import sqlite3
 import subprocess
@@ -41,6 +42,48 @@ def git(root: Path, *args: str) -> str:
     return result.stdout[:MAX_TEXT]
 
 
+def _fit_stored_harness_event(event: dict) -> dict | None:
+    """Keep a large tool event identifiable. A plain output blob hides the provider."""
+    if event.get("type") != "harness_event" or not isinstance(event.get("data"), dict):
+        return None
+    data = dict(event["data"])
+    payload = data.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    payload = dict(payload)
+    limit = 12_000
+
+    def shrink(value):
+        if isinstance(value, str) and len(value) > limit:
+            return value[:limit] + "\n… truncated for the activity log"
+        return value
+
+    for key in ("output", "error", "text", "content"):
+        if key in payload:
+            payload[key] = shrink(payload[key])
+    arguments = payload.get("arguments")
+    if isinstance(arguments, str):
+        payload["arguments"] = shrink(arguments)
+    elif isinstance(arguments, dict):
+        encoded = json.dumps(arguments, default=str, ensure_ascii=False)
+        if len(encoded) > limit:
+            payload["arguments"] = {"truncated": True, "preview": encoded[:limit]}
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    payload["metadata"] = {**metadata, "activity_truncated": True}
+    data["payload"] = payload
+    fitted = {**event, "data": data}
+    if len(json.dumps(fitted, default=str, ensure_ascii=False)) <= 64_000:
+        return fitted
+    payload["output"] = "Output truncated for the activity log."
+    payload.pop("text", None)
+    payload.pop("content", None)
+    data["payload"] = payload
+    fitted = {**event, "data": data}
+    if len(json.dumps(fitted, default=str, ensure_ascii=False)) <= 64_000:
+        return fitted
+    return None
+
+
 def record_stderr(stream, path, secrets):
     try:
         with stream, path.open("w") as log:
@@ -68,6 +111,8 @@ class DesktopService:
         self._engine_lease.record(pid=os.getpid())
         self._project_leases = {}
         self._reapers = {}
+        # Runs whose worker has sent its final result but has not exited yet.
+        self._answered: set[str] = set()
         self.lock = threading.RLock()
         # Projects with a Git commit, push or branch switch in progress.
         self._ship_projects: set[str] = set()
@@ -83,6 +128,7 @@ class DesktopService:
             CREATE INDEX IF NOT EXISTS jobs_project_kind ON jobs(project,kind,updated);
             CREATE TABLE IF NOT EXISTS events(
               seq INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT, payload TEXT);
+            CREATE INDEX IF NOT EXISTS events_job_sequence ON events(job,seq);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE IF NOT EXISTS remote_routes(id TEXT PRIMARY KEY, project TEXT, route TEXT);
             CREATE TABLE IF NOT EXISTS custom_acp_agents(id TEXT PRIMARY KEY, project TEXT, definition TEXT);
@@ -106,6 +152,8 @@ class DesktopService:
               id TEXT,source TEXT,relative TEXT,metadata TEXT,stamp TEXT,updated REAL,PRIMARY KEY(id,source));
             CREATE INDEX IF NOT EXISTS external_sessions_source ON external_sessions(source);
             CREATE TABLE IF NOT EXISTS local_model_plans(id TEXT PRIMARY KEY,plan TEXT,created REAL);
+            CREATE TABLE IF NOT EXISTS factory_improvement_plans(id TEXT PRIMARY KEY,project TEXT,payload TEXT,created REAL);
+            CREATE TABLE IF NOT EXISTS factory_source_reviews(id TEXT PRIMARY KEY,project TEXT,payload TEXT,created REAL);
             CREATE TABLE IF NOT EXISTS studio_reviews(id TEXT PRIMARY KEY,project TEXT,payload TEXT,created REAL);
             CREATE TABLE IF NOT EXISTS studio_check_plans(id TEXT PRIMARY KEY,project TEXT,payload TEXT,created REAL);
             CREATE TABLE IF NOT EXISTS local_runtime_bindings(project TEXT,harness TEXT,model TEXT,runtime TEXT,digest TEXT,PRIMARY KEY(project,harness,model));
@@ -338,7 +386,11 @@ class DesktopService:
                     },
                 }
             else:
-                event = {"type": "output", "data": {"text": raw[:63_000], "truncated": True}}
+                fitted = _fit_stored_harness_event(event)
+                if fitted is None:
+                    event = {"type": "output", "data": {"text": raw[:63_000], "truncated": True}}
+                else:
+                    event = fitted
             event["at"] = at
             raw = json.dumps(event, ensure_ascii=False)
         self._write("INSERT INTO events(job,payload) VALUES(?,?)", (job_id, raw))
@@ -421,8 +473,15 @@ class DesktopService:
                     with self.lock:
                         self.pending[job_id] = event["data"]["request_id"]
                     self._status(job_id, "needs_approval")
+                elif event.get("type") == "approval_cancelled":
+                    with self.lock:
+                        if self.pending.get(job_id) == event.get("data", {}).get("request_id"):
+                            self.pending.pop(job_id, None)
+                            self._status(job_id, "running")
                 elif event.get("type") == "result":
                     result = event.get("data")
+                    with self.lock:
+                        self._answered.add(job_id)
                 elif event.get("type") == "error":
                     error = event.get("data", {}).get("message", "Execution failed")
             code = process.wait()
@@ -493,6 +552,7 @@ class DesktopService:
             with self.lock:
                 self.processes.pop(job_id, None)
                 self.pending.pop(job_id, None)
+                self._answered.discard(job_id)
             if process.stdin:
                 process.stdin.close()
             if process.stdout:
@@ -518,6 +578,7 @@ class DesktopService:
             "local-runtime",
             "local-comparison",
             "studio",
+            "factory",
         }:
             raise ValueError("Unknown job type")
         with self.lock:
@@ -561,6 +622,10 @@ class DesktopService:
                 raise ValueError("Finish or stop the active project run before starting another")
             if len(self.processes) >= 4:
                 raise ValueError("Four runs are already active")
+            if kind == "factory":
+                from .factory_studio import validate_request
+
+                params = validate_request(root, params, service=self)
             params = {
                 **params,
                 "command_id": key,
@@ -586,6 +651,7 @@ class DesktopService:
             params.pop("_chat_history", None)
             params.pop("_handoff_context", None)
             params.pop("_continuity", None)
+            params.pop("_acp_resume_protocol_version", None)
             params.pop("expected_digest", None)
             params.pop("_thread_harness", None)
             params.pop("_fork_origin", None)
@@ -637,9 +703,9 @@ class DesktopService:
                 and params.get("provider") == "apple-foundation"
                 and params.get("interaction_mode") != "chat"
             ):
-                from superqode.local.apple import status
+                from superqode.local.apple import capabilities_for_generation
 
-                available = status()
+                available = capabilities_for_generation()
                 if available.get("available") is not True:
                     raise ValueError(
                         available.get("guidance")
@@ -759,12 +825,17 @@ class DesktopService:
                 if params.get("image_ids"):
                     from .images import resolve_images
 
-                    if params.get("_desktop_connection"):
+                    connection = params.get("_desktop_connection") or {}
+                    if connection and connection.get("runtime") not in {
+                        "codex-cli",
+                        "antigravity-cli",
+                        "grok-cli",
+                    }:
                         raise ValueError(
                             "This connection does not accept image attachments; choose a vision-capable ACP agent or a supported native harness"
                         )
                     if (
-                        not params.get("_desktop_route")
+                        not (params.get("_desktop_route") or connection)
                         and params.get("interaction_mode") != "chat"
                     ):
                         from superqode.harness.catalog import resolve_harness
@@ -800,10 +871,13 @@ class DesktopService:
                     "local": params.get("local_plan", {}).get("title", "Local model setup"),
                     "local-runtime": "Install local runtime"
                     if params.get("runtime_setup")
+                    else "Start exo model"
+                    if params.get("runtime_action") == "exo-start"
                     else "Warm local model"
                     if params.get("runtime_action") == "warm"
                     else "Local runtime tool check",
                     "studio": params.get("studio_plan", {}).get("title", "Harness check"),
+                    "factory": "Factory · " + str(params.get("factory_action", "operation")),
                 }[kind]
             from .ownership import Lease, project_lease_path
 
@@ -856,6 +930,13 @@ class DesktopService:
                     or (params.get("_desktop_route") or params.get("_desktop_connection"))
                     else self.credential_environment(None if kind == "tool" else providers)
                 )
+                if (
+                    kind != "check"
+                    and (params.get("_desktop_route") or {}).get("agent_id") == "pydantic-coder"
+                ):
+                    # This bundled adapter explicitly supports these providers;
+                    # switching its ACP model must also work with app-managed keys.
+                    credential_env = self.credential_environment({"openai", "anthropic", "google"})
                 if str(params.get("harness", "")).startswith("attach:"):
                     from .connect_workflow import attachment_environment
 
@@ -863,6 +944,7 @@ class DesktopService:
                         params.get("_desktop_route") or params["_desktop_connection"],
                         params["provider"],
                         self.credentials,
+                        endpoints=self._model_studio_endpoints(),
                     )
                     secrets = tuple(
                         sorted(set(secrets) | set(credential_env.values()), key=len, reverse=True)
@@ -874,13 +956,63 @@ class DesktopService:
                     )
                     credential_env = {name: key for name in route["env_vars"]}
                     secrets = tuple(sorted(set(secrets) | {key}, key=len, reverse=True))
+                decision_key_env = ""
+                decision_environment = {}
                 if (
-                    "systemone" in str(params.get("harness") or "")
-                    and "systemone" in self.vendor_keys
-                    and not (params.get("_desktop_route") or params.get("_desktop_connection"))
+                    kind != "check"
+                    and params.get("harness")
+                    and not (
+                        params.get("_desktop_route")
+                        or params.get("_desktop_connection")
+                        or params.get("_local_harness")
+                    )
                 ):
-                    credential_env["TYPESAFE_API_KEY"] = self.vendor_keys["systemone"]
-                    secrets = tuple(set(secrets) | {self.vendor_keys["systemone"]})
+                    from superqode.systemone.config import resolve_systemone
+                    from superqode.harness.catalog import resolve_harness
+
+                    decision_spec = resolve_harness(params["harness"], root=root).spec
+                    if kind == "tuning":
+                        from .tuning import directory as tuning_directory
+                        from superqode.systemone.tune import load_run
+                        from superqode.harness.loader import harness_spec_from_dict
+
+                        manifest = load_run(
+                            tuning_directory(self.root, project_id, str(params["id"]))
+                        )
+                        if manifest.get("harness"):
+                            decision_spec = harness_spec_from_dict(manifest["harness"])
+                    decision = resolve_systemone(
+                        spec=decision_spec,
+                        environ={
+                            name: value
+                            for name, value in os.environ.items()
+                            if not name.startswith("SUPERQODE_SYSTEMONE_")
+                            and name != "SUPERQODE_SYSTEMONE"
+                        },
+                    )
+                    if decision.enabled and decision.client == "live":
+                        decision_key_env = decision.api_key_env
+                        decision_environment.update(
+                            {
+                                "SUPERQODE_SYSTEMONE_PROVIDER": decision.provider,
+                                "SUPERQODE_SYSTEMONE_MODEL": decision.model,
+                                "SUPERQODE_SYSTEMONE_ENDPOINT": decision.endpoint,
+                                "SUPERQODE_SYSTEMONE_API_KEY_ENV": decision.api_key_env,
+                                "SUPERQODE_SYSTEMONE_MODE": decision.mode,
+                                "SUPERQODE_SYSTEMONE_POLICY_REVIEWED": "true"
+                                if decision.policy_reviewed
+                                else "false",
+                            }
+                        )
+                        key = self.vendor_keys.get("systemone:" + decision.provider) or (
+                            self.vendor_keys.get("systemone")
+                            if decision.provider == "typesafe"
+                            else ""
+                        )
+                        if key:
+                            # Separate from the coding provider key, even for the same vendor.
+                            credential_env["SUPERQODE_SYSTEMONE_API_KEY"] = key
+                            secrets = tuple(set(secrets) | {key})
                 if tool_plan:
                     secrets = tuple(set(secrets) | set(tool_plan["secrets"]))
                 if kind == "local-comparison":
@@ -939,17 +1071,68 @@ class DesktopService:
                         credential_env["SUPERQODE_UTILITY_PROVIDER"] = (
                             "apple-foundation/system-on-device"
                         )
+                if kind not in {"check", "local"}:
+                    # Web search provider and app-held Exa/Parallel keys.
+                    from .web_search import job_environment as web_search_environment
+
+                    search_env = web_search_environment(self)
+                    credential_env.update(search_env)
+                    secrets = tuple(
+                        sorted(
+                            set(secrets)
+                            | {
+                                value
+                                for name, value in search_env.items()
+                                if value
+                                and name
+                                not in {
+                                    "SUPERQODE_WEB_SEARCH_PROVIDER",
+                                    "ZAI_API_BASE",
+                                    "SUPERQODE_ZAI_SEARCH_RECENCY",
+                                    "SUPERQODE_ZAI_SEARCH_CONTENT_SIZE",
+                                }
+                            },
+                            key=len,
+                            reverse=True,
+                        )
+                    )
                 if kind == "check":
                     credential_env = {}
                     remote_config = {}
+                from superqode.providers.dynamic import resolve_provider_def
+
                 allowed = {
                     name
                     for provider in providers
-                    if provider in PROVIDERS
-                    for name in (PROVIDERS[provider].env_vars or [])
+                    if (definition := resolve_provider_def(provider)) is not None
+                    for name in (
+                        *definition.env_vars,
+                        *definition.optional_env,
+                        *((definition.base_url_env,) if definition.base_url_env else ()),
+                    )
                 }
-                if kind == "tuning":
-                    allowed.add("TYPESAFE_API_KEY")
+                non_secret_vars = {
+                    definition.base_url_env
+                    for provider in providers
+                    if (definition := resolve_provider_def(provider)) is not None
+                    and definition.base_url_env
+                } | {
+                    "OLLAMA_HOST",
+                    "SUPERQODE_LOCAL_ENDPOINT",
+                    "SUPERQODE_LOCAL_RUNTIME",
+                    "SUPERQODE_UTILITY_PROVIDER",
+                    "SUPERQODE_WEB_SEARCH_PROVIDER",
+                    "SUPERQODE_ZAI_SEARCH_RECENCY",
+                    "SUPERQODE_ZAI_SEARCH_CONTENT_SIZE",
+                    "ZAI_API_BASE",
+                }
+                if kind != "check":
+                    from .web_search import key_env_names
+
+                    allowed.update(key_env_names())
+                if decision_key_env:
+                    allowed.add(decision_key_env)
+                    allowed.add("SUPERQODE_SYSTEMONE_API_KEY")
                 if (
                     kind == "local"
                     and params.get("local_plan", {}).get("action") == "download"
@@ -975,8 +1158,12 @@ class DesktopService:
                 from superqode.tools.env_policy import is_secret_name
                 from .app_setup import engine_pythonpath
 
-                key_vars = set(credential_env) | {
-                    name for name in inherited if is_secret_name(name) and name != "SSH_AUTH_SOCK"
+                key_vars = (set(credential_env) - non_secret_vars) | {
+                    name
+                    for name in inherited
+                    if is_secret_name(name)
+                    and name != "SSH_AUTH_SOCK"
+                    and name not in non_secret_vars
                 }
                 secrets = tuple(
                     sorted(
@@ -991,6 +1178,7 @@ class DesktopService:
                     cwd=root,
                     env={
                         **inherited,
+                        **decision_environment,
                         **credential_env,
                         "SUPERQODE_DESKTOP_KEY_VARS": json.dumps(sorted(key_vars)),
                         "SUPERQODE_DESKTOP_REMOTE": json.dumps(remote_config),
@@ -1002,6 +1190,7 @@ class DesktopService:
                         ),
                         "PYTHONUNBUFFERED": "1",
                         "PYTHONPATH": engine_pythonpath(self.root),
+                        "SUPERQODE_STATE_DIR": str(self.root),
                         "SUPERQODE_DESKTOP_PARENT_PID": str(os.getpid()),
                         "SUPERQODE_DESKTOP_LEASE_FD": str(lease.fd),
                     },
@@ -1023,6 +1212,10 @@ class DesktopService:
                 process.stdin.write(json.dumps(params) + "\n")
                 process.stdin.flush()
                 self._background(self._watch, job_id, process, secrets, logger)
+                if kind == "factory" and params.get("factory_deadline_seconds"):
+                    self._background(
+                        self._factory_deadline, job_id, process, params["factory_deadline_seconds"]
+                    )
             except Exception:
                 if process is not None:
                     try:
@@ -1041,17 +1234,64 @@ class DesktopService:
                 raise
             return {"id": job_id}
 
+    def _factory_deadline(self, job_id, process, seconds):
+        try:
+            process.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            with self.lock:
+                if self.processes.get(job_id) is not process:
+                    return
+                rows = self._all("SELECT status FROM jobs WHERE id=?", (job_id,))
+                if not rows or rows[0]["status"] not in {"running", "queued", "needs_approval"}:
+                    return
+                self.append(
+                    job_id,
+                    {
+                        "type": "error",
+                        "data": {
+                            "message": "Factory improvement wall-time budget exhausted; execution stopped"
+                        },
+                    },
+                )
+                try:
+                    self.dispatch("jobs.cancel", {"id": job_id})
+                except ValueError:
+                    pass
+
+    def _model_studio_endpoints(self):
+        return {
+            row["key"].removeprefix("model_studio_endpoint:"): json.loads(row["value"])
+            for row in self._all(
+                "SELECT key, value FROM settings WHERE key IN (?, ?, ?, ?)",
+                (
+                    "model_studio_endpoint:qwen-intl",
+                    "model_studio_endpoint:qwen-cn",
+                    "model_studio_endpoint:alibaba-token-plan",
+                    "model_studio_endpoint:zai",
+                ),
+            )
+        }
+
     def credential_environment(self, providers=None):
         from .connections import environment
+        from superqode.providers.registry import PROVIDERS
 
         with self.lock:
-            return environment(
+            values = environment(
                 {
                     key: value
                     for key, value in self.credentials.items()
                     if providers is None or key in providers
                 }
             )
+            values.update(
+                {
+                    PROVIDERS[provider].base_url_env: endpoint
+                    for provider, endpoint in self._model_studio_endpoints().items()
+                    if providers is None or provider in providers
+                }
+            )
+            return values
 
     def dispatch(self, method: str, params: dict):
         if method.startswith("remote."):
@@ -1079,6 +1319,14 @@ class DesktopService:
         return self._dispatch(method, params)
 
     def _dispatch(self, method: str, params: dict):
+        if method.startswith("supertrace.mcp."):
+            from .supertrace_mcp import handle as handle_supertrace_mcp
+
+            return handle_supertrace_mcp(method, params)
+        if method.startswith("factory."):
+            from .factory_studio import handle
+
+            return handle(self, method, params)
         if method.startswith("ship."):
             from .ship import MUTATIONS, action as ship_action, assert_idle
 
@@ -1243,14 +1491,119 @@ class DesktopService:
                     else "Local configuration changed. Return to Advanced."
                 ),
             }
-        if method in {"providers.list", "providers.credentials.set", "providers.check"}:
-            from .connections import install, inspect_route, list_connections
+        if method == "providers.catalog.refresh":
+            from superqode.providers.live_models import clear_provider_catalog_cache
+            from superqode.providers.models import refresh_model_catalog
+
+            # Stay off the service lock so a models.dev download does not stall
+            # jobs, transcripts, or the rest of the provider list.
+            clear_provider_catalog_cache()
+            # The Mac app calls this once at launch. List every keyed provider
+            # except Doubleword in the background. Doubleword waits until the
+            # person opens it.
+            from superqode.providers.prefetch import prefetch_provider_catalogs
 
             with self.lock:
+                saved = dict(self.credentials)
+            prefetch_provider_catalogs(saved)
+            return refresh_model_catalog(force=bool(params.get("force")))
+        if method == "providers.catalog.models":
+            from .connections import connection_catalog
+
+            provider = str(params.get("provider") or "")
+            supplied = params.get("key")
+            key = supplied.strip() if isinstance(supplied, str) else ""
+            if not key:
+                with self.lock:
+                    key = str(self.credentials.get(provider) or "")
+            # Doubleword's own list is fetched here, on the click, and the
+            # caller waits. Other providers still answer from cache.
+            return connection_catalog(provider, key or None, refresh=provider == "doubleword")
+        if method in {
+            "providers.list",
+            "providers.credentials.set",
+            "providers.check",
+            "providers.models",
+            "providers.endpoint.set",
+        }:
+            from .connections import install, inspect_route, list_connections, list_workspace_models
+            from superqode.providers.model_studio import (
+                STUDIO_PROVIDERS,
+                TOKEN_PLAN_PROVIDER,
+                validate_token_plan_endpoint,
+                validate_workspace_endpoint,
+            )
+            from superqode.providers.zai import ZAI_PROVIDER, validate_general_endpoint
+
+            with self.lock:
+                provider = str(params.get("provider") or "")
+                endpoints = self._model_studio_endpoints()
+                if method == "providers.endpoint.set":
+                    value = params.get("endpoint")
+                    if provider not in (STUDIO_PROVIDERS | {ZAI_PROVIDER}) or not isinstance(
+                        value, str
+                    ):
+                        raise ValueError(
+                            "Choose a Model Studio or Z.AI provider and enter its API endpoint."
+                        )
+                    setting = f"model_studio_endpoint:{provider}"
+                    if value.strip():
+                        if provider == ZAI_PROVIDER:
+                            value = validate_general_endpoint(value)
+                        elif provider == TOKEN_PLAN_PROVIDER:
+                            value = validate_token_plan_endpoint(value)
+                        else:
+                            value = validate_workspace_endpoint(value)
+                    else:
+                        value = ""
+                    if "key" in params:
+                        install({}, params, base_url=value)
+                    if value:
+                        self._write(
+                            "INSERT OR REPLACE INTO settings VALUES(?,?)",
+                            (setting, json.dumps(value)),
+                        )
+                    else:
+                        self._write("DELETE FROM settings WHERE key=?", (setting,))
+                    return {"ok": True}
                 if method == "providers.credentials.set":
-                    return install(self.credentials, params)
+                    installed = install(self.credentials, params, base_url=endpoints.get(provider))
+                    from superqode.providers.prefetch import prefetch_provider
+
+                    prefetch_provider(provider, self.credentials.get(provider))
+                    return installed
                 credentials = dict(self.credentials)
+            if method == "providers.models":
+                return list_workspace_models(credentials, params, base_url=endpoints.get(provider))
             if method == "providers.check":
+                if provider == ZAI_PROVIDER and params.get("live") is True:
+                    from superqode.providers.dynamic import provider_api_key, resolve_provider_def
+                    from superqode.providers.zai import ZAI_INTL_BASE, check_zai_connection
+
+                    supplied = str(params.get("key") or "").strip()
+                    if not supplied:
+                        supplied = credentials.get(ZAI_PROVIDER, "")
+                    if not supplied:
+                        zai_def = resolve_provider_def(ZAI_PROVIDER)
+                        supplied = provider_api_key(zai_def) or "" if zai_def else ""
+                    endpoint = (
+                        str(params.get("endpoint") or "").strip()
+                        or endpoints.get(ZAI_PROVIDER)
+                        or ZAI_INTL_BASE
+                    )
+                    return check_zai_connection(supplied, endpoint)
+                if provider == "swift-mlx":
+                    from superqode.local.swift_mlx import status
+
+                    current = status()
+                    ready = any(row["id"] == params.get("model") for row in current["models"])
+                    return {
+                        "ready": ready,
+                        "state": "swift-mlx",
+                        "message": "Cached Swift MLX checkpoint is available."
+                        if ready
+                        else "Check Swift MLX setup and cached weights in Local AI.",
+                    }
                 if params.get("provider") == "apple-foundation":
                     from superqode.local.apple import status
 
@@ -1322,7 +1675,9 @@ class DesktopService:
                                 else "The selected local model/server changed. Refresh Local AI.",
                             }
                 return inspect_route(credentials, params)
-            return list_connections(credentials)
+            return list_connections(
+                credentials, endpoints, include_models=not params.get("compact")
+            )
         if method == "hello":
             from superqode import __version__
 
@@ -1369,10 +1724,18 @@ class DesktopService:
                 "provider",
                 "model",
                 "harness",
+                "reasoning_effort",
                 "drafts",
                 "credential_providers",
             }:
                 raise ValueError("Unknown preference")
+            if params["key"] == "reasoning_effort":
+                from .session_controls import REASONING_EFFORTS
+
+                val = str(params["value"] or "").strip().lower()
+                if val not in {"", "auto", "default", *REASONING_EFFORTS}:
+                    raise ValueError("Unsupported reasoning effort preference")
+                params["value"] = "" if val in {"", "auto", "default"} else val
             if params["key"] == "credential_providers":
                 from .connections import key_provider
 
@@ -1419,6 +1782,10 @@ class DesktopService:
                     (params["project"],),
                 )
             raise ValueError("Unknown local comparison action")
+        if method.startswith("handoff."):
+            from .handoffs import dispatch as handoff
+
+            return handoff(self, method.removeprefix("handoff."), params)
         if method.startswith("local.runtimes."):
             from .local_runtimes import dispatch
 
@@ -1427,6 +1794,10 @@ class DesktopService:
             from superqode.local.execution import snapshot, configure
 
             return snapshot() if method.endswith("status") else configure(params.get("concurrency"))
+        if method == "local.swift-mlx.status":
+            from superqode.local.swift_mlx import status
+
+            return status()
         if method in {"local.apple.status", "local.apple.utility"}:
             from superqode.local.apple import status
 
@@ -1665,6 +2036,9 @@ class DesktopService:
                     (params["id"], after),
                 )
                 row["event_stream_open"] = params["id"] in self.processes
+                # The answer is complete while the worker seals its checkpoint
+                # and exits. Apps stop showing work here, before the status changes.
+                row["answered"] = row["status"] == "running" and params["id"] in self._answered
             row["has_more_events"] = len(event_rows) > 500
             page_rows = event_rows[:500]
             row["events"] = [{"sequence": r["seq"], **json.loads(r["payload"])} for r in page_rows]
@@ -1736,6 +2110,34 @@ class DesktopService:
 
                 self._background(reap)
                 return {"ok": True}
+        if method == "jobs.acp.control":
+            with self.lock:
+                job = self.dispatch("jobs.get", {"id": params["id"]})
+                if not job["request"].get("_desktop_route") or job["status"] not in {
+                    "running",
+                    "needs_approval",
+                }:
+                    raise ValueError("An active ACP task is required")
+                if params.get("action") not in {"close", "cancel", "tool", "terminal"}:
+                    raise ValueError("Choose an ACP session or item control")
+                process = self.processes.get(params["id"])
+                if not process or not process.stdin:
+                    raise ValueError("The run has stopped")
+                identity = uuid.uuid4().hex
+                process.stdin.write(
+                    json.dumps(
+                        {
+                            "operation": "acp_control",
+                            "request_id": identity,
+                            "action": params["action"],
+                            "session_id": str(params.get("session_id") or ""),
+                            "item_id": str(params.get("item_id") or ""),
+                        }
+                    )
+                    + "\n"
+                )
+                process.stdin.flush()
+                return {"request_id": identity, "state": "sent"}
         if method == "jobs.steer":
             with self.lock:
                 job = self.dispatch("jobs.get", {"id": params["id"]})
@@ -1773,12 +2175,15 @@ class DesktopService:
                 process = self.processes.get(job_id)
                 if not process or not process.stdin:
                     raise ValueError("Run is no longer active")
+                scope = str(params.get("scope") or "once")
+                if scope not in {"once", "always", "conversation"}:
+                    scope = "once"
                 process.stdin.write(
                     json.dumps(
                         {
                             "request_id": params["request_id"],
                             "allow": params.get("allow") is True,
-                            "scope": "always" if params.get("scope") == "always" else "once",
+                            "scope": scope,
                         }
                     )
                     + "\n"
@@ -1787,6 +2192,23 @@ class DesktopService:
                 self.pending.pop(job_id, None)
                 self._status(job_id, "running")
                 return {"ok": True}
+        if method == "jobs.session_permission":
+            with self.lock:
+                mode = str(params.get("mode") or "")
+                if mode not in {"ask", "auto-edit", "full"}:
+                    raise ValueError("Choose Ask, Auto-edit, or Full")
+                job_id = params.get("id")
+                row = self._all("SELECT status FROM jobs WHERE id=?", (job_id,))
+                if not row or row[0]["status"] not in {"running", "needs_approval"}:
+                    raise ValueError("This conversation is not waiting on a running agent")
+                process = self.processes.get(job_id)
+                if not process or not process.stdin:
+                    raise ValueError("The run has already stopped")
+                process.stdin.write(
+                    json.dumps({"operation": "session_permission", "mode": mode}) + "\n"
+                )
+                process.stdin.flush()
+                return {"ok": True, "mode": mode}
         if method == "tools.catalog":
             from .tools import command_catalog
 
@@ -1848,7 +2270,30 @@ class DesktopService:
             from .configuration import configured_spec
 
             return configured_spec(self.project(params["project"]), params)
+        if method == "connect.systemone.providers":
+            from superqode.systemone.providers import provider_rows
+
+            return provider_rows()
+        if method == "connect.systemone.configure":
+            from .systemone import configure
+
+            with self.lock:
+                from .ownership import assert_project_idle
+
+                assert_project_idle(self, params["project"])
+                return configure(self, params)
+        if method == "connect.systemone.test":
+            from .systemone import test_decision
+
+            return test_decision(self, params)
+        if method.startswith("connect.websearch."):
+            from .web_search import handle as web_search_handle
+
+            return web_search_handle(self, method, params)
         if method == "connect.systemone.key":
+            from superqode.systemone.providers import get_provider
+
+            provider = get_provider(str(params.get("provider") or "typesafe"))
             key = params.get("key")
             if key is not None and (
                 not isinstance(key, str)
@@ -1856,12 +2301,13 @@ class DesktopService:
                 or len(key) > 16000
                 or any(ord(c) < 32 for c in key)
             ):
-                raise ValueError("Enter a valid TypeSafe API key")
+                raise ValueError(f"Enter a valid {provider.label} API key")
+            identity = "systemone" if provider.id == "typesafe" else "systemone:" + provider.id
             if key is None:
-                self.vendor_keys.pop("systemone", None)
+                self.vendor_keys.pop(identity, None)
             else:
-                self.vendor_keys["systemone"] = key.strip()
-            return {"harness": "systemone"}
+                self.vendor_keys[identity] = key.strip()
+            return {"harness": "systemone", "provider": provider.id}
         if method == "connect.vendor.key":
             from .configuration import vendor_key_route
 
@@ -1940,8 +2386,11 @@ class DesktopService:
         if method == "connect.acp.install.plan":
             from .acp_catalog import install_plan
 
-            return install_plan(self, params["project"], params["reference"])
+            return install_plan(
+                self, params["project"], params["reference"], str(params.get("version") or "")
+            )
         if method == "connect.acp.login.plan":
+            from .connection_controls import agent_setup_plan
             from .connect_workflow import profile_route
             from superqode.providers.subscription_env import resolve_vendor, subscription_child_env
             from superqode.providers.subscription_login import get_login_spec, login_command
@@ -1952,10 +2401,17 @@ class DesktopService:
                 if params["reference"].startswith("acp:")
                 else profile_route(root, params["reference"].removeprefix("connection:"))
             )
-            if params["reference"] == "acp:qwen":
+            agent_setup = agent_setup_plan(route)
+            if agent_setup is not None:
+                return agent_setup
+            if route.get("id") in {"qwen-code", "acp:qwen"} and route.get("agent_id") == "qwen":
                 import shutil
 
-                binary = shutil.which("qwen")
+                binary = (
+                    shlex.split(route["command"])[0]
+                    if route.get("toolchain")
+                    else shutil.which("qwen")
+                )
                 if not binary:
                     raise ValueError(
                         "Install Qwen Code with npm install -g @qwen-code/qwen-code, then check installation again. https://qwenlm.github.io/qwen-code-docs/"
@@ -1967,7 +2423,7 @@ class DesktopService:
                     "argv": [binary],
                     "env": {},
                     "unset_env": [],
-                    "instructions": "In Qwen Code, enter /auth and choose your provider, region and plan. Coding Plan, Token Plan and metered API keys use different endpoints. Exit Qwen when setup is complete, then check the connection here. Closing the CLI alone does not verify model access.",
+                    "instructions": "In Qwen Code, open /auth and choose Alibaba Model Studio, your region, and Token Plan, Coding Plan, or Standard API Key. Enter the key for that plan. Exit Qwen Code when setup is complete, then check the connection here. Run a small coding task to verify access to the selected model.",
                 }
             vendor = route.get("subscription_vendor") or resolve_vendor(
                 params["reference"].removeprefix("acp:")
@@ -1995,9 +2451,102 @@ class DesktopService:
                 ("recovery-ack:" + params["project"], json.dumps(time.time())),
             )
             return {"ok": True}
-        if method in {"connect.controls", "connect.command.start"}:
+        if method in {
+            "vendor.quota",
+            "vendor.action.start",
+            "vendor.permissions.get",
+            "vendor.permissions.update",
+        }:
+            vendor = str(params.get("vendor") or "").strip().lower()
+            project_id = str(params.get("project") or "")
+            root = self.project(project_id) if project_id else Path.cwd()
+            if method == "vendor.quota":
+                from superqode.runtime.vendor_hub import fetch_vendor_quota
+
+                return self.authentication.start(lambda _status: fetch_vendor_quota(vendor, root))
+            if method == "vendor.action.start":
+                from superqode.runtime.vendor_hub import run_vendor_action
+
+                category = str(params.get("category") or "")
+                action = str(params.get("action") or "")
+                raw_args = params.get("arguments") or []
+                if not isinstance(raw_args, list):
+                    raise ValueError("arguments must be a list of strings")
+                return self.authentication.start(
+                    lambda _status: run_vendor_action(vendor, root, category, action, raw_args)
+                )
+            from superqode.runtime.vendor_permissions import (
+                read_vendor_permissions,
+                update_vendor_permissions,
+            )
+
+            scope = str(params.get("scope") or "global")
+            if method == "vendor.permissions.get":
+                return read_vendor_permissions(
+                    vendor, workspace=root if project_id else None, scope=scope
+                )
+            changes = params.get("changes")
+            if not isinstance(changes, dict):
+                raise ValueError("changes must be an object")
+            return update_vendor_permissions(
+                vendor, changes, workspace=root if project_id else None, scope=scope
+            )
+        if method in {
+            "antigravity.quota",
+            "antigravity.artifacts.list",
+            "antigravity.artifacts.read",
+            "antigravity.conversations.list",
+            "antigravity.action.start",
+        }:
+            from superqode.runtime.antigravity_hub import (
+                fetch_antigravity_quota,
+                list_antigravity_artifacts,
+                list_antigravity_conversations,
+                read_antigravity_artifact,
+                run_antigravity_action,
+            )
+
+            project_id = str(params.get("project") or "")
+            root = self.project(project_id) if project_id else Path.cwd()
+            if method == "antigravity.artifacts.list":
+                return list_antigravity_artifacts(
+                    conversation_id=str(params.get("conversation_id") or "") or None,
+                    limit=int(params.get("limit") or 50),
+                )
+            if method == "antigravity.artifacts.read":
+                return read_antigravity_artifact(str(params.get("relative_path") or ""))
+            if method == "antigravity.quota":
+                return self.authentication.start(lambda _status: fetch_antigravity_quota(root))
+            if method == "antigravity.conversations.list":
+                return self.authentication.start(
+                    lambda _status: list_antigravity_conversations(root)
+                )
+            category = str(params.get("category") or "")
+            action = str(params.get("action") or "")
+            raw_args = params.get("arguments") or []
+            if not isinstance(raw_args, list):
+                raise ValueError("arguments must be a list of strings")
+            return self.authentication.start(
+                lambda _status: run_antigravity_action(root, category, action, raw_args)
+            )
+        if method in {"antigravity.permissions.get", "antigravity.permissions.update"}:
+            from superqode.runtime.antigravity_permissions import (
+                read_antigravity_permissions,
+                update_antigravity_permissions,
+            )
+
+            project_id = str(params.get("project") or "")
+            root = self.project(project_id) if project_id else None
+            scope = str(params.get("scope") or "global")
+            if method == "antigravity.permissions.get":
+                return read_antigravity_permissions(workspace=root, scope=scope)
+            changes = params.get("changes")
+            if not isinstance(changes, dict):
+                raise ValueError("changes must be an object")
+            return update_antigravity_permissions(changes, workspace=root, scope=scope)
+        if method in {"connect.controls", "connect.command.start", "connect.cli.arguments"}:
             from .connect_workflow import profile_route
-            from .connection_controls import cli_plan, command_catalog, run_command
+            from .connection_controls import cli_plan, command_catalog, run_command, vendor_help
 
             root = self.project(params["project"])
             reference = str(params.get("reference") or "")
@@ -2013,6 +2562,7 @@ class DesktopService:
                     "digest": route["digest"],
                     "available": route["available"],
                     "issue": route.get("issue", ""),
+                    "runtime": route.get("runtime", ""),
                 }
             if params.get("expected_digest") != route["digest"]:
                 raise ValueError("The agent launch configuration changed. Reopen agent controls.")
@@ -2024,7 +2574,30 @@ class DesktopService:
                     "Finish or stop this project's active run before using CLI controls"
                 )
 
+            if method == "connect.cli.arguments":
+                from superqode.vendor_command_help import (
+                    cli_arguments,
+                    command_path,
+                    startup_arguments,
+                )
+
+                plan = cli_plan(route)
+                if not plan or not plan["family"]:
+                    raise ValueError("Install the vendor CLI before running commands.")
+                path = command_path(params.get("path", []))
+                arguments = cli_arguments(params.get("arguments", ""))
+                if not path and not arguments:
+                    arguments = startup_arguments(
+                        plan["family"], params.get("model", ""), params.get("effort", "")
+                    )
+                return {
+                    **plan,
+                    "argv": [*plan["argv"], *path, *arguments],
+                }
+
             async def command(status):
+                if params.get("command") == "vendor-help":
+                    return await vendor_help(root, route, params.get("path", []))
                 return await run_command(
                     root, route, str(params.get("command") or ""), status, params.get("cursor")
                 )
@@ -2046,6 +2619,7 @@ class DesktopService:
                         params["reference"],
                         params["expected_digest"],
                         status,
+                        str(params.get("version") or ""),
                     )
                 )
             if action in {"probe", "acp-auth", "acp-terminal"}:
@@ -2065,13 +2639,16 @@ class DesktopService:
                     )
 
                 async def probe(status):
-                    return await probe_route(
+                    result = await probe_route(
                         root,
                         route,
                         status,
                         method_id=params.get("method") if action == "acp-auth" else None,
                         terminal_method=params.get("method") if action == "acp-terminal" else None,
+                        protocol_policy=params.get("protocol_policy"),
+                        protocol_version=params.get("protocol_version"),
                     )
+                    return {**result, "project_id": params["project"]}
 
                 return self.authentication.start(probe)
             if action == "install":
@@ -2080,7 +2657,12 @@ class DesktopService:
                 root = self.project(params["project"])
 
                 async def install(status):
-                    return await install_agent(root, str(params["reference"]), status)
+                    return await install_agent(
+                        root,
+                        str(params["reference"]),
+                        status,
+                        expected_digest=params.get("expected_digest"),
+                    )
 
                 return self.authentication.start(install)
             if action == "subscription":
@@ -2228,7 +2810,11 @@ class DesktopService:
             from .session_controls import enforces_session_controls
             from .studio import selection
             from .local_harnesses import selections as local_selections
+            from .harness_rows import display_names, picker_fields
 
+            root = self.project(params["project"])
+            definitions = list_harnesses(root)
+            names = display_names(definitions)
             return (
                 [
                     {
@@ -2241,8 +2827,10 @@ class DesktopService:
                         "digest": h.digest,
                         "path": str(h.path) if h.path else None,
                         "enforces_session_controls": enforces_session_controls(h.runtime),
+                        "recommended_start": bool(h.spec.metadata.get("recommended_start")),
+                        **picker_fields(h, root, names),
                     }
-                    for h in list_harnesses(self.project(params["project"]))
+                    for h in definitions
                 ]
                 + selection(self, params["project"])
                 + local_selections(self, params["project"])

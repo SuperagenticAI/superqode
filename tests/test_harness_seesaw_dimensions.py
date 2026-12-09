@@ -56,8 +56,17 @@ def test_harness_eval_regressions_helper():
     assert harness_eval_regressions(baseline, baseline) == []
 
 
-def test_run_harness_eval_marks_regressed(monkeypatch):
+def test_run_harness_eval_marks_regressed(monkeypatch, tmp_path):
     import superqode.harness.eval as ev
+    import yaml
+    from superqode.harness.loader import harness_spec_to_dict
+    from superqode.harness.templates import coding_template
+
+    monkeypatch.chdir(tmp_path)
+    for name in ("baseline", "candidate"):
+        (tmp_path / f"{name}.yaml").write_text(
+            yaml.safe_dump(harness_spec_to_dict(coding_template(name=name)))
+        )
 
     monkeypatch.setattr(
         ev, "load_eval_tasks", lambda p: {"tasks": [{"id": "t1"}, {"id": "t2"}], "variants": []}

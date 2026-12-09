@@ -235,15 +235,18 @@ tool, event and WorkOrder recovery paths:
 from pydantic import BaseModel, ConfigDict, Field
 from superqode.pipy import AgentToolResult, ToolContext, create_typed_tool
 
+
 class Lookup(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: str = Field(min_length=1)
     limit: int = Field(default=3, ge=1, le=10)
 
+
 async def lookup(args: Lookup, context: ToolContext) -> AgentToolResult:
     context.check_cancelled()
     context.emit(AgentToolResult(content="Looking up records"))
     return AgentToolResult(content=f"Found {args.key}", details=args.model_dump())
+
 
 tool = create_typed_tool("lookup", "Read records", Lookup, lookup, replay_safe=True)
 ```

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.superqode/superqode",
+  "title": "SuperQode",
+  "description": "Hosted read-only MCP 2026-07-28 server for SuperQode: Harness Hub shortlist, Software Factory blueprints & validation, SuperGauge audits, and sandboxed Monty code_mode.",
+  "repository": {
+    "url": "https://github.com/SuperagenticAI/superqode",
+    "source": "github"
+  },
+  "version": "2.37.15",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.superqode.dev/mcp"
+    }
+  ]
+}

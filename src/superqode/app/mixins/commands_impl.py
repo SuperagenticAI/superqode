@@ -24,6 +24,7 @@ from superqode.app.widgets import (
 # --- helpers extracted from app_main (A1) ---
 from superqode.app.welcome import _harness_display_name
 from superqode.app.recipes import PromptCompletionCandidate, LocalRecipe
+from superqode.runtime.cli_binaries import agy_binary
 
 
 class InstallCancelled(Exception):
@@ -3321,22 +3322,28 @@ class CommandImplMixin:
 
     async def _copilot_acp_client_on_loop(self):
         """Return a warm authenticated Copilot ACP client on its owning loop."""
-        from superqode.acp.client import ACPClient
+        from superqode.acp.terminal_client import TerminalACPClient as ACPClient
+        from superqode.acp.terminal import effective_policy, require_idle
 
         binary = shutil.which("copilot")
         if not binary:
             raise RuntimeError("GitHub Copilot CLI was not found on PATH")
         command = "copilot --acp --stdio"
         model = str(getattr(self, "current_model", "") or "").strip()
-        key = (str(Path.cwd()), command, model)
+        policy = effective_policy(Path.cwd(), "copilot")
+        legacy_key = (str(Path.cwd()), command, model)
+        key = (*legacy_key, (), policy)
         client = getattr(self, "_acp_client", None)
         if (
             client is not None
-            and getattr(self, "_acp_client_key", None) == key
+            and getattr(self, "_acp_client_key", None) in (key, legacy_key)
+            and getattr(client, "protocol_policy", "v1") == policy
             and client.is_running()
         ):
             return client
         if client is not None:
+            if client.is_running():
+                require_idle(client)
             try:
                 await client.stop()
             except Exception:
@@ -3352,6 +3359,7 @@ class CommandImplMixin:
             project_root=Path.cwd(),
             command=command,
             model=model or None,
+            protocol_policy=policy,
             startup_timeout=float(os.getenv("SUPERQODE_ACP_STARTUP_TIMEOUT", "15")),
             request_timeout=float(os.getenv("SUPERQODE_ACP_REQUEST_TIMEOUT", "12")),
             prompt_timeout=float(os.getenv("SUPERQODE_ACP_PROMPT_TIMEOUT", "180")),
@@ -3477,27 +3485,46 @@ class CommandImplMixin:
     # ---- Google Antigravity CLI :agy command surface --------------------------
     @staticmethod
     def _agy_subcommand_completion_candidates(value: str) -> list[PromptCompletionCandidate]:
-        """Complete the installed agy CLI's major command tree."""
+        """Complete the installed agy 1.5.x CLI command tree."""
 
         prefix = ":agy "
         partial = value[len(prefix) :].lower()
         subcommands = (
             ("help", "Show all agy commands available through SuperQode"),
-            ("connect", "Connect the signed-in agy harness"),
+            ("connect", "Connect the signed-in agy subscription CLI loop"),
+            ("acp", "Connect Antigravity over its separate ACP server (`agy acp`)"),
+            ("login", "Authenticate with Google via `agy acp --login`"),
             ("status", "Show local agy diagnostics without authenticating"),
-            ("run", "Send a prompt through the connected agy runtime"),
+            ("doctor", "Diagnose agy version, ACP readiness, and loop settings"),
+            ("run", "Send a prompt or /slash loop through the connected agy runtime"),
+            ("slash", "List Antigravity CLI slash commands and agentic loops"),
             ("agents", "List agents reported by agy"),
             ("agent", "Show agents or select one for future turns"),
             ("models", "List models reported by agy"),
             ("model", "Show or select the model for future turns"),
-            ("effort", "Show or set reasoning effort"),
-            ("changelog", "Show Antigravity CLI release notes"),
+            ("effort", "Show or set reasoning effort (auto|low|medium|high|xhigh|max)"),
+            ("mode", "Show or set execution mode (default|auto|accept-edits|plan)"),
+            ("sandbox", "Toggle terminal sandbox (on|off) for the CLI loop"),
+            ("add-dir", "Add an extra directory (--add-dir) to the CLI workspace"),
+            ("project", "Pin or reset the Antigravity project ID/name"),
+            ("remote-agent", "Toggle remote-agent execution (on|off)"),
+            ("remote-control", "Manage the remote-control daemon (start|status|stop)"),
+            ("mic-serve", "Serve this machine's microphone to an agy CLI on another host"),
+            ("settings", "Set or clear ephemeral --settings JSON for this session"),
+            ("permissions", "Inspect & edit native Antigravity permissions and policies"),
+            ("timeout", "Set --print-timeout duration (0s for unlimited loops)"),
+            ("conversations", "Manage saved conversations (list|clean)"),
+            ("continue", "Continue the latest workspace conversation inside SuperQode"),
+            ("resume", "Resume a conversation ID inside SuperQode"),
+            ("mcp", "Manage Antigravity MCP servers (list|add|remove|enable|disable)"),
             ("plugin", "Manage Antigravity plugins"),
+            ("usage", "Query Antigravity token usage and model quota"),
+            ("artifacts", "List generated Antigravity artifacts for this session"),
+            ("changelog", "Show Antigravity CLI release notes"),
             ("update", "Run the agy updater"),
             ("install", "Configure agy PATH and shell integration"),
             ("launch", "Show an external agy TUI launch command"),
-            ("continue", "Show the workspace-scoped quick-resume command"),
-            ("resume", "Show the command to resume a conversation ID"),
+            ("native", "Open agy or pass any arguments to the installed CLI"),
             ("version", "Show the installed agy version"),
             ("migrate", "Show Gemini CLI migration commands"),
             ("sdk", "Use Antigravity's API-key SDK runtime"),
@@ -3510,6 +3537,38 @@ class CommandImplMixin:
                 label=subcommand,
                 description=description,
                 kind="agy",
+            )
+            for subcommand, description in subcommands
+            if subcommand.startswith(partial) and f"{prefix}{subcommand}" != value
+        ]
+
+    @staticmethod
+    def _gemini_subcommand_completion_candidates(value: str) -> list[PromptCompletionCandidate]:
+        """Complete the Gemini CLI command tree."""
+
+        prefix = ":gemini "
+        partial = value[len(prefix) :].lower()
+        subcommands = (
+            ("connect", "Connect Gemini CLI over its official ACP server (`gemini --acp`)"),
+            ("status", "Show Gemini CLI installation and ACP session status"),
+            ("doctor", "Diagnose Gemini CLI version, binary, and ACP readiness"),
+            ("model", "Select or inspect the Gemini CLI model"),
+            ("mcp", "Manage Gemini CLI MCP servers via `gemini mcp`"),
+            ("extensions", "Manage Gemini CLI extensions via `gemini extensions`"),
+            ("skills", "Manage Gemini CLI skills via `gemini skills`"),
+            ("hooks", "Manage Gemini CLI hooks via `gemini hooks`"),
+            ("slash", "List Gemini CLI slash commands"),
+            ("version", "Show the installed Gemini CLI version"),
+            ("update", "Update Gemini CLI (`npm install -g @google/gemini-cli`)"),
+            ("native", "Open Gemini CLI directly or browse its `--help` tree"),
+            ("help", "Show all Gemini CLI commands available through SuperQode"),
+        )
+        return [
+            PromptCompletionCandidate(
+                value=f"{prefix}{subcommand}",
+                label=subcommand,
+                description=description,
+                kind="gemini",
             )
             for subcommand, description in subcommands
             if subcommand.startswith(partial) and f"{prefix}{subcommand}" != value
@@ -3560,16 +3619,31 @@ class CommandImplMixin:
         ]
 
     def _agy_cmd(self, args: str, log) -> None:
-        """Expose agy's useful non-interactive CLI commands inside SuperQode."""
+        """Expose agy's full 1.5.x CLI commands and subscription loop inside SuperQode."""
 
         parts = (args or "").split(maxsplit=1)
         sub = parts[0].strip().lower() if parts and parts[0].strip() else "help"
         rest = parts[1].strip() if len(parts) > 1 else ""
 
+        if sub.startswith("/"):
+            # Allow explicit `:agy /goal ...` forwarding straight into the CLI loop.
+            runtime = self._active_antigravity_runtime()
+            if runtime is None or getattr(runtime, "name", "") != "antigravity-cli":
+                log.add_error("Connect the Antigravity CLI loop first with :agy connect")
+                return
+            self._handle_message(args.strip(), log)
+            return
+
         if sub in {"help", "?"}:
             self._show_agy_help(log)
         elif sub in {"connect", "start", "cli"}:
             self._runtime_cmd("antigravity-cli", log)
+        elif sub == "acp":
+            self._connect_acp_cmd(("antigravity " + rest).strip(), log)
+        elif sub == "login":
+            self._vendor_native_cli("antigravity", "acp --login", log)
+        elif sub == "native":
+            self._vendor_native_cli("antigravity", rest, log)
         elif sub in {"status", "doctor"}:
             self._show_antigravity_status(log)
         elif sub == "run":
@@ -3582,6 +3656,17 @@ class CommandImplMixin:
                 log.add_info(":agy connect")
                 return
             self._handle_message(rest, log)
+        elif sub in {"slash", "commands"}:
+            self._agy_slash_cmd(log)
+        elif sub == "usage":
+            self._run_agy_native(
+                ["--print", "/usage", "--output-format", "text"],
+                log,
+                "Antigravity usage & quota",
+                timeout=30,
+            )
+        elif sub == "artifacts":
+            self._agy_artifacts_cmd(rest, log)
         elif sub in {"agents", "ls-agents"}:
             self._run_agy_native(["agents"], log, "Antigravity agents")
         elif sub == "agent":
@@ -3598,6 +3683,30 @@ class CommandImplMixin:
                 self.run_worker(self._show_agy_models(log), exclusive=False)
         elif sub in {"effort", "thinking"}:
             self._antigravity_effort_cmd(rest, log)
+        elif sub == "mode":
+            self._agy_mode_cmd(rest, log)
+        elif sub == "sandbox":
+            self._agy_sandbox_cmd(rest, log)
+        elif sub in {"add-dir", "dir"}:
+            self._agy_add_dir_cmd(rest, log)
+        elif sub == "project":
+            self._agy_project_cmd(rest, log)
+        elif sub == "remote-agent":
+            self._agy_remote_agent_cmd(rest, log)
+        elif sub == "remote-control":
+            self._agy_remote_control_cmd(rest, log)
+        elif sub == "mic-serve":
+            self._agy_mic_serve_cmd(rest, log)
+        elif sub == "settings":
+            self._agy_settings_cmd(rest, log)
+        elif sub in {"permissions", "permission", "perms"}:
+            self._agy_permissions_cmd(rest, log)
+        elif sub == "timeout":
+            self._agy_timeout_cmd(rest, log)
+        elif sub in {"conversations", "conversation", "sessions"}:
+            self._agy_conversations_cmd(rest, log)
+        elif sub == "mcp":
+            self._agy_mcp_cmd(rest, log)
         elif sub == "changelog":
             self._run_agy_native(["changelog"], log, "Antigravity changelog")
         elif sub in {"plugin", "plugins"}:
@@ -3606,19 +3715,36 @@ class CommandImplMixin:
             if rest:
                 log.add_error("Usage: :agy update")
             else:
-                self._run_agy_native(["update"], log, "Antigravity update", timeout=600)
+                self.run_worker(self._agy_update_and_refresh(log), exclusive=False)
         elif sub == "install":
             self._agy_install_cmd(rest, log)
         elif sub == "version":
             self._run_agy_native(["--version"], log, "Antigravity version")
         elif sub in {"launch", "open"}:
             self._show_agy_launch(log, rest)
-        elif sub in {"continue", "resume"}:
-            if sub == "resume" and not rest:
-                log.add_info("Usage: :agy resume <conversation-id>")
+        elif sub == "continue":
+            runtime = self._active_antigravity_runtime()
+            if runtime is not None and getattr(runtime, "name", "") == "antigravity-cli":
+                runtime.continue_conversation(True)
+                log.add_success(
+                    "Antigravity CLI loop will continue the latest workspace conversation on the next turn."
+                )
+            else:
+                self._show_agy_launch(log, "--continue")
+        elif sub == "resume":
+            if not rest:
+                self._run_agy_native(["conversations", "list"], log, "Antigravity conversations")
+                log.add_info("Resume inside SuperQode: :agy resume <conversation-id>")
                 return
-            launch_args = "--continue" if sub == "continue" else f"--conversation {rest}"
-            self._show_agy_launch(log, launch_args)
+            runtime = self._active_antigravity_runtime()
+            if runtime is not None and getattr(runtime, "name", "") == "antigravity-cli":
+                try:
+                    runtime.resume_thread(rest)
+                    log.add_success(f"Antigravity CLI loop pinned to conversation {rest}.")
+                except ValueError as exc:
+                    log.add_error(str(exc))
+            else:
+                self._show_agy_launch(log, f"--conversation {rest}")
         elif sub in {"sdk", "api-key-sdk"}:
             self._runtime_cmd("antigravity-sdk", log)
         elif sub in {"managed", "cloud", "remote", "agent-api"}:
@@ -3629,7 +3755,9 @@ class CommandImplMixin:
             self._show_antigravity_migration(log)
         else:
             log.add_error(f"Unknown agy command: {sub}")
-            log.add_info("Use :agy help to see the complete command catalog.")
+            log.add_info(
+                "Use :agy help for the full catalog, or :agy native <args> to pass any new agy subcommand directly."
+            )
 
     def _run_agy_native(
         self,
@@ -3646,14 +3774,78 @@ class CommandImplMixin:
             exclusive=False,
         )
 
-    async def _show_agy_models(self, log) -> None:
-        """List Antigravity models in a picker rather than as plain output.
+    def _vendor_native_cli(self, family: str, raw: str, log) -> None:
+        """Hand the terminal to the vendor without interpreting shell syntax."""
+        from superqode.desktop_service.connection_controls import cli_plan
+        from superqode.herdr import child_env
+        from superqode.vendor_command_help import (
+            FAMILIES,
+            cli_arguments,
+            command_path,
+            startup_arguments,
+        )
 
-        ``agy models`` prints one model per line. Falling back to that raw
-        output keeps the command useful when the format changes or the list
-        cannot be read.
-        """
-        agy = shutil.which("agy")
+        binary = FAMILIES[family]
+        route = {"runtime": family + "-cli", "subscription_vendor": family}
+        try:
+            args = cli_arguments(raw)
+        except ValueError as exc:
+            log.add_error(str(exc))
+            return
+        if not (plan := cli_plan(route)):
+            log.add_error(f"Install the {binary} CLI first.")
+            return
+        path = None
+        if family != "codex" and args and (args[0] == "help" or args[-1] == "--help"):
+            try:
+                path = command_path(args[1:] if args[0] == "help" else args[:-1])
+            except ValueError:
+                pass
+        if path is not None:
+
+            async def show_help():
+                from superqode.desktop_service.connection_controls import vendor_help
+
+                try:
+                    page = await vendor_help(Path.cwd(), route, path)
+                    log.write(Text(page["text"] + "\n", style=THEME["text"], overflow="fold"))
+                except (OSError, ValueError) as exc:
+                    log.add_error(f"Could not load {binary} help: {exc}")
+
+            self.run_worker(show_help(), exclusive=False)
+            return
+        if self.is_busy:
+            log.add_error("Finish the current run before opening the vendor CLI.")
+            return
+        env = child_env()
+        for key in plan["unset_env"]:
+            env.pop(key, None)
+        try:
+            if not args and family in {"codex", "antigravity", "grok"}:
+                runtime = getattr(getattr(self, "_pure_mode", None), "_runtime", None)
+                expected_runtime = f"{family}-cli"
+                if getattr(runtime, "name", None) == expected_runtime:
+                    model = getattr(runtime, "model", None) or getattr(
+                        getattr(runtime, "config", None), "model", ""
+                    )
+                    effort = (
+                        getattr(runtime, "reasoning_effort", None)
+                        or getattr(runtime, "_reasoning_effort", None)
+                        or ""
+                    )
+                    args = startup_arguments(family, str(model or ""), str(effort or ""))
+            with self.app.suspend():
+                result = subprocess.run([*plan["argv"], *args], env=env, check=False)
+            if result.returncode:
+                log.add_error(f"{binary} exited with status {result.returncode}.")
+        except Exception as exc:
+            log.add_error(f"Could not open {binary}: {exc}")
+
+    async def _show_agy_models(self, log) -> None:
+        """List selectable Antigravity models, with raw output as a fallback."""
+        from superqode.runtime.antigravity_status import parse_agy_models
+
+        agy = agy_binary()
         if not agy:
             log.add_error(
                 "Antigravity CLI was not found. Install it from "
@@ -3689,12 +3881,7 @@ class CommandImplMixin:
                 log.write(Text(output + "\n", style=THEME["text"], overflow="fold"))
             return
 
-        models = [
-            line.strip()
-            for line in (completed.stdout or "").splitlines()
-            # Skip headings and decoration so only real model ids are offered.
-            if line.strip() and not line.strip().startswith(("#", "-", "="))
-        ]
+        models = parse_agy_models(completed.stdout or "")
         if not self._show_antigravity_model_picker(models, log):
             log.add_info("No Antigravity models were listed.")
             if completed.stdout:
@@ -3710,7 +3897,7 @@ class CommandImplMixin:
     ) -> None:
         """Run an explicitly selected agy subcommand without blocking the TUI."""
 
-        agy = shutil.which("agy")
+        agy = agy_binary()
         if not agy:
             log.add_error(
                 "Antigravity CLI was not found. Install it from "
@@ -3839,20 +4026,527 @@ class CommandImplMixin:
         )
         log.write(text)
 
+    def _agy_conversations_cmd(self, args: str, log) -> None:
+        try:
+            tokens = shlex.split(args or "")
+        except ValueError as exc:
+            log.add_error(f"Could not parse :agy conversations arguments: {exc}")
+            return
+        if not tokens:
+            tokens = ["list"]
+        action = tokens[0].lower()
+        if action not in {"list", "clean"}:
+            log.add_error("Usage: :agy conversations [list|clean ...]")
+            return
+        self._run_agy_native(["conversations", *tokens], log, f"Antigravity conversations {action}")
+
+    def _agy_mcp_cmd(self, args: str, log) -> None:
+        try:
+            tokens = shlex.split(args or "")
+        except ValueError as exc:
+            log.add_error(f"Could not parse :agy mcp arguments: {exc}")
+            return
+        if not tokens:
+            tokens = ["list"]
+        action = tokens[0].lower()
+        if action not in {"list", "add", "remove", "enable", "disable"}:
+            log.add_error("Usage: :agy mcp [list|add|remove|enable|disable ...]")
+            return
+        self._run_agy_native(["mcp", *tokens], log, f"Antigravity MCP {action}")
+
+    def _agy_remote_control_cmd(self, args: str, log) -> None:
+        try:
+            tokens = shlex.split(args or "")
+        except ValueError as exc:
+            log.add_error(f"Could not parse :agy remote-control arguments: {exc}")
+            return
+        if not tokens:
+            tokens = ["status"]
+        action = tokens[0].lower()
+        if action not in {"start", "status", "stop"}:
+            log.add_error("Usage: :agy remote-control [start|status|stop]")
+            return
+        self._run_agy_native(
+            ["remote-control", *tokens], log, f"Antigravity remote-control {action}"
+        )
+
+    def _agy_mic_serve_cmd(self, args: str, log) -> None:
+        try:
+            tokens = shlex.split(args or "")
+        except ValueError as exc:
+            log.add_error(f"Could not parse :agy mic-serve arguments: {exc}")
+            return
+        self._vendor_native_cli(
+            "antigravity", " ".join(["mic-serve", *(shlex.quote(t) for t in tokens)]), log
+        )
+
+    def _require_agy_cli_runtime(self, log, action: str):
+        runtime = self._active_antigravity_runtime()
+        if runtime is None or getattr(runtime, "name", "") != "antigravity-cli":
+            log.add_error(f"Connect the Antigravity CLI loop before changing {action}.")
+            log.add_info(":agy connect")
+            return None
+        return runtime
+
+    def _agy_mode_cmd(self, mode: str, log) -> None:
+        runtime = self._require_agy_cli_runtime(log, "execution mode")
+        if runtime is None:
+            return
+        if not mode:
+            log.add_info(f"Antigravity CLI mode: {runtime.mode or 'default'}")
+            return
+        try:
+            runtime.set_mode(mode)
+            log.add_success(f"Antigravity CLI mode set to {runtime.mode or 'default'}")
+        except ValueError as exc:
+            log.add_error(str(exc))
+
+    def _agy_sandbox_cmd(self, value: str, log) -> None:
+        runtime = self._require_agy_cli_runtime(log, "sandbox")
+        if runtime is None:
+            return
+        if not value:
+            log.add_info(f"Antigravity CLI sandbox: {'on' if runtime.sandbox else 'off'}")
+            return
+        try:
+            runtime.set_sandbox(value)
+            log.add_success(
+                f"Antigravity CLI sandbox {'enabled' if runtime.sandbox else 'disabled'}"
+            )
+        except ValueError as exc:
+            log.add_error(str(exc))
+
+    def _agy_add_dir_cmd(self, value: str, log) -> None:
+        runtime = self._require_agy_cli_runtime(log, "workspace directories")
+        if runtime is None:
+            return
+        if not value:
+            dirs = runtime.add_dirs
+            log.add_info("Antigravity CLI extra dirs: " + (", ".join(dirs) if dirs else "none"))
+            return
+        if value.strip().lower() in {"clear", "none"}:
+            runtime.set_add_dirs([])
+            log.add_success("Cleared Antigravity CLI extra workspace directories.")
+            return
+        try:
+            resolved = runtime.add_workspace_dir(value)
+            log.add_success(f"Added workspace directory for Antigravity CLI: {resolved}")
+        except ValueError as exc:
+            log.add_error(str(exc))
+
+    def _agy_project_cmd(self, value: str, log) -> None:
+        runtime = self._require_agy_cli_runtime(log, "project")
+        if runtime is None:
+            return
+        if not value:
+            log.add_info(f"Antigravity CLI project: {runtime.project_id or 'new-project'}")
+            return
+        try:
+            runtime.set_project(value)
+            log.add_success(f"Antigravity CLI project set to {runtime.project_id or 'new-project'}")
+        except ValueError as exc:
+            log.add_error(str(exc))
+
+    def _agy_remote_agent_cmd(self, value: str, log) -> None:
+        runtime = self._require_agy_cli_runtime(log, "remote-agent")
+        if runtime is None:
+            return
+        if not value:
+            log.add_info(f"Antigravity CLI remote-agent: {'on' if runtime.remote_agent else 'off'}")
+            return
+        parts = value.split(maxsplit=1)
+        try:
+            runtime.set_remote_agent(parts[0])
+            if len(parts) > 1 and parts[1].strip():
+                runtime.set_project(parts[1].strip())
+            log.add_success(
+                f"Antigravity CLI remote-agent {'enabled' if runtime.remote_agent else 'disabled'}"
+                + (f" (project: {runtime.project_id})" if runtime.project_id else "")
+            )
+        except ValueError as exc:
+            log.add_error(str(exc))
+
+    def _agy_settings_cmd(self, value: str, log) -> None:
+        runtime = self._require_agy_cli_runtime(log, "session settings")
+        if runtime is None:
+            return
+        if not value or value.strip().lower() == "show":
+            log.add_info(
+                f"Antigravity CLI --settings override: {runtime.settings_override or 'none'}"
+            )
+            return
+        try:
+            runtime.set_settings(value)
+            log.add_success(
+                f"Antigravity CLI --settings set to {runtime.settings_override or 'none'}"
+            )
+        except ValueError as exc:
+            log.add_error(str(exc))
+
+    def _agy_permissions_cmd(self, args: str, log) -> None:
+        """Native TUI editor for Antigravity's settings.json permissions & policies."""
+        from superqode.runtime.antigravity_permissions import (
+            format_permissions_summary,
+            read_antigravity_permissions,
+            update_antigravity_permissions,
+        )
+
+        try:
+            tokens = shlex.split(args or "")
+        except ValueError as exc:
+            log.add_error(f"Could not parse :agy permissions arguments: {exc}")
+            return
+
+        scope = "global"
+        filtered: list[str] = []
+        for token in tokens:
+            if token in {"--project", "-p"}:
+                scope = "project"
+            elif token == "--global":
+                scope = "global"
+            else:
+                filtered.append(token)
+
+        workspace = Path.cwd()
+        action = filtered[0].lower() if filtered else "show"
+        rest = filtered[1:]
+
+        if action in {"show", "status", "list"}:
+            try:
+                snap = read_antigravity_permissions(workspace=workspace, scope=scope)
+            except ValueError as exc:
+                log.add_error(str(exc))
+                return
+            t = Text()
+            t.append(
+                "\n  " + format_permissions_summary(snap).replace("\n", "\n  ") + "\n\n",
+                style=THEME["text"],
+            )
+            t.append("  Edit commands (add --project for workspace scope):\n", style=THEME["muted"])
+            for cmd, desc in (
+                (
+                    ":agy permissions mode <default|auto|accept-edits|plan>",
+                    "default agent execution mode",
+                ),
+                (
+                    ":agy permissions tool <request-review|proceed-in-sandbox|always-proceed|strict>",
+                    "tool execution policy",
+                ),
+                (":agy permissions sandbox <on|off>", "terminal sandbox"),
+                (":agy permissions non-workspace <on|off>", "non-workspace file access"),
+                (
+                    ":agy permissions artifacts <asks-for-review|always-proceed|request-review>",
+                    "artifact review policy",
+                ),
+                (":agy permissions queue <queue|send-immediately>", "queued message behavior"),
+                (":agy permissions trust <on|off>", "trust/untrust current workspace"),
+                (
+                    ":agy permissions allow|ask|deny <pattern>",
+                    "add permission rule (e.g. command(pytest))",
+                ),
+                (":agy permissions remove <allow|ask|deny> <pattern>", "remove permission rule"),
+            ):
+                t.append(f"    {cmd}\n", style=THEME["cyan"])
+                t.append(f"      {desc}\n", style=THEME["dim"])
+            log.write(t)
+            return
+
+        def _parse_bool(val: str) -> bool:
+            low = val.strip().lower()
+            if low in {"on", "true", "1", "yes"}:
+                return True
+            if low in {"off", "false", "0", "no"}:
+                return False
+            raise ValueError("Expected on or off.")
+
+        changes: dict[str, Any] = {}
+        try:
+            if action == "mode":
+                if not rest:
+                    raise ValueError(
+                        "Usage: :agy permissions mode <default|auto|accept-edits|plan>"
+                    )
+                changes["agentMode"] = rest[0]
+            elif action == "tool":
+                if not rest:
+                    raise ValueError(
+                        "Usage: :agy permissions tool <request-review|proceed-in-sandbox|always-proceed|strict>"
+                    )
+                changes["toolPermission"] = rest[0]
+            elif action == "sandbox":
+                if not rest:
+                    raise ValueError("Usage: :agy permissions sandbox <on|off>")
+                changes["enableTerminalSandbox"] = _parse_bool(rest[0])
+            elif action in {"non-workspace", "nonworkspace"}:
+                if not rest:
+                    raise ValueError("Usage: :agy permissions non-workspace <on|off>")
+                changes["allowNonWorkspaceAccess"] = _parse_bool(rest[0])
+            elif action in {"artifacts", "artifact"}:
+                if not rest:
+                    raise ValueError(
+                        "Usage: :agy permissions artifacts <asks-for-review|always-proceed|request-review>"
+                    )
+                changes["artifactReviewPolicy"] = rest[0]
+            elif action in {"queue", "queued"}:
+                if not rest:
+                    raise ValueError("Usage: :agy permissions queue <queue|send-immediately>")
+                changes["queuedMessages"] = rest[0]
+            elif action == "trust":
+                if not rest:
+                    raise ValueError("Usage: :agy permissions trust <on|off>")
+                changes["trustWorkspace"] = _parse_bool(rest[0])
+            elif action in {"allow", "ask", "deny"}:
+                if not rest:
+                    raise ValueError(f"Usage: :agy permissions {action} <pattern>")
+                changes["addRule"] = {"bucket": action, "pattern": " ".join(rest)}
+            elif action in {"remove", "rm", "delete"}:
+                if len(rest) < 2:
+                    raise ValueError("Usage: :agy permissions remove <allow|ask|deny> <pattern>")
+                changes["removeRule"] = {"bucket": rest[0], "pattern": " ".join(rest[1:])}
+            else:
+                raise ValueError(
+                    "Unknown :agy permissions action. Use: show, mode, tool, sandbox, "
+                    "non-workspace, artifacts, queue, trust, allow, ask, deny, remove."
+                )
+            updated = update_antigravity_permissions(changes, workspace=workspace, scope=scope)
+        except ValueError as exc:
+            log.add_error(str(exc))
+            return
+
+        # Mark an active Antigravity CLI loop dirty so the next turn reloads settings.json.
+        runtime = self._active_antigravity_runtime()
+        if runtime is not None and getattr(runtime, "name", "") == "antigravity-cli":
+            runtime._persistent_dirty = True
+
+        log.add_success(f"Saved Antigravity permissions ({updated['scope']}): {updated['path']}")
+        log.write(
+            Text(
+                "  " + format_permissions_summary(updated).replace("\n", "\n  ") + "\n",
+                style=THEME["muted"],
+            )
+        )
+
+    def _agy_timeout_cmd(self, value: str, log) -> None:
+        runtime = self._require_agy_cli_runtime(log, "print-timeout")
+        if runtime is None:
+            return
+        if not value:
+            log.add_info(f"Antigravity CLI --print-timeout: {runtime.print_timeout}")
+            return
+        try:
+            runtime.set_print_timeout(value)
+            log.add_success(f"Antigravity CLI --print-timeout set to {runtime.print_timeout}")
+        except ValueError as exc:
+            log.add_error(str(exc))
+
+    def _agy_slash_cmd(self, log) -> None:
+        from superqode.runtime.antigravity_cli import discover_antigravity_slash_commands
+
+        commands = discover_antigravity_slash_commands(Path.cwd())
+        t = Text()
+        t.append("\n  Antigravity CLI slash commands & loops\n\n", style=f"bold {THEME['text']}")
+        by_cat: dict[str, list[dict]] = {}
+        for item in commands:
+            by_cat.setdefault(str(item.get("category") or "Other"), []).append(item)
+        for category, items in by_cat.items():
+            t.append(f"  {category}\n", style=f"bold {THEME['purple']}")
+            for item in items:
+                hint = (item.get("input") or {}).get("hint") or ""
+                label = f"/{item['name']}" + (f" {hint}" if hint else "")
+                t.append(f"    {label:<32}", style=THEME["cyan"])
+                t.append(f"{item.get('description', '')}\n", style=THEME["muted"])
+            t.append("\n")
+        t.append(
+            "  When connected to :agy connect, type any /command directly in the prompt to run it inside the Antigravity loop.\n",
+            style=THEME["dim"],
+        )
+        log.write(t)
+
+    async def _agy_update_and_refresh(self, log) -> None:
+        from superqode.runtime.antigravity_status import (
+            clear_antigravity_cli_cache,
+            probe_antigravity_cli,
+        )
+
+        await self._agy_cli_cmd(["update"], log, "Antigravity update", timeout=600)
+        clear_antigravity_cli_cache()
+        status = await asyncio.to_thread(probe_antigravity_cli, refresh=True)
+        if status.version_text:
+            log.add_info(
+                f"Refreshed Antigravity CLI cache ({status.version_text}). Run :agy models to inspect new Google models."
+            )
+
+    def _agy_artifacts_cmd(self, args: str, log) -> None:
+        from superqode.runtime.antigravity_hub import (
+            list_antigravity_artifacts,
+            read_antigravity_artifact,
+        )
+
+        cleaned = (args or "").strip()
+        if cleaned:
+            target = cleaned.removeprefix("view ").removeprefix("open ").strip()
+            try:
+                art = read_antigravity_artifact(target)
+            except ValueError as exc:
+                log.add_error(str(exc))
+                return
+            t = Text()
+            t.append(f"\n  Artifact: {art['relative_path']}\n\n", style=f"bold {THEME['text']}")
+            if art.get("kind") == "image":
+                t.append(
+                    f"  Image ({art.get('mime_type')}, {art.get('size_bytes')} bytes): {art['path']}\n",
+                    style=THEME["muted"],
+                )
+            else:
+                t.append(str(art.get("content") or "") + "\n", style=THEME["text"])
+            log.write(t)
+            return
+
+        runtime = self._active_antigravity_runtime()
+        conv_id = getattr(runtime, "session_id", None) if runtime is not None else None
+        listing = list_antigravity_artifacts(conversation_id=conv_id, limit=30)
+        artifacts = listing.get("artifacts") or []
+        t = Text()
+        t.append("\n  Antigravity artifacts\n\n", style=f"bold {THEME['text']}")
+        if not artifacts:
+            t.append(f"  No artifacts recorded under {listing.get('root')}\n", style=THEME["muted"])
+        for row in artifacts:
+            t.append(f"    [{row['kind']:<8}] ", style=THEME["dim"])
+            t.append(f"{row['relative_path']}\n", style=THEME["cyan"])
+        if artifacts:
+            t.append("\n  View an artifact: ", style=THEME["muted"])
+            t.append(f":agy artifacts view {artifacts[0]['relative_path']}\n", style=THEME["cyan"])
+        log.write(t)
+
+    # ---- Google Gemini CLI :gemini command surface -------------------------
+    def _gemini_cmd(self, args: str, log) -> None:
+        """Expose Gemini CLI ACP controls and native subcommands inside SuperQode."""
+        parts = (args or "").split(maxsplit=1)
+        sub = parts[0].strip().lower() if parts and parts[0].strip() else "help"
+        rest = parts[1].strip() if len(parts) > 1 else ""
+
+        if sub in {"help", "?"}:
+            self._show_gemini_help(log)
+        elif sub in {"connect", "start", "acp"}:
+            self._connect_acp_cmd(("gemini " + rest).strip(), log)
+        elif sub in {"status", "doctor"}:
+            self._show_gemini_status(log)
+        elif sub == "model":
+            if rest:
+                self._connect_acp_cmd(f"gemini {rest}", log)
+            else:
+                self._connect_acp_cmd("gemini", log)
+        elif sub in {"mcp", "extensions", "skills", "hooks"}:
+            try:
+                tokens = shlex.split(rest or "")
+            except ValueError as exc:
+                log.add_error(f"Could not parse :gemini {sub} arguments: {exc}")
+                return
+            self._run_gemini_native([sub, *tokens], log, f"Gemini CLI {sub}")
+        elif sub in {"slash", "commands"}:
+            self._show_gemini_slash_commands(log)
+        elif sub == "version":
+            self._run_gemini_native(["--version"], log, "Gemini CLI version")
+        elif sub == "update":
+            log.add_info("Update Gemini CLI with: npm install -g @google/gemini-cli")
+        elif sub == "native":
+            self._vendor_native_cli("gemini", rest, log)
+        else:
+            log.add_error(f"Unknown gemini command: {sub}")
+            log.add_info(
+                "Use :gemini help for the catalog, or :gemini native <args> to pass any gemini subcommand directly."
+            )
+
+    def _run_gemini_native(
+        self, command_parts: list[str], log, label: str, *, timeout: int = 120
+    ) -> None:
+        self.run_worker(
+            self._gemini_cli_cmd(command_parts, log, label, timeout=timeout),
+            exclusive=False,
+        )
+
+    async def _gemini_cli_cmd(
+        self, command_parts: list[str], log, label: str, *, timeout: int = 120
+    ) -> None:
+        gemini = shutil.which("gemini")
+        if not gemini:
+            log.add_error(
+                "Gemini CLI was not found. Install with: npm install -g @google/gemini-cli"
+            )
+            return
+        command = [gemini, *command_parts]
+        log.add_info(f"Starting {label}:\n  {' '.join(shlex.quote(p) for p in command)}")
+
+        def _run() -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                command,
+                cwd=Path.cwd(),
+                text=True,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                check=False,
+                timeout=timeout,
+            )
+
+        try:
+            completed = await asyncio.to_thread(_run)
+        except subprocess.TimeoutExpired:
+            log.add_error(f"{label} timed out after {timeout} seconds.")
+            return
+        except Exception as exc:  # noqa: BLE001
+            log.add_error(f"{label} failed to start: {exc}")
+            return
+        output = "\n".join(part for part in (completed.stdout, completed.stderr) if part).strip()
+        if completed.returncode == 0:
+            log.add_success(f"{label} completed.")
+            if output:
+                log.write(Text(output + "\n", style=THEME["text"], overflow="fold"))
+        else:
+            log.add_error(f"{label} failed with exit code {completed.returncode}.")
+            if output:
+                log.write(Text(output + "\n", style=THEME["error"], overflow="fold"))
+
+    def _show_gemini_slash_commands(self, log) -> None:
+        client = getattr(self, "_acp_client", None)
+        live = (
+            client.get_available_commands_cached()
+            if client is not None and getattr(self, "current_agent", "") == "gemini"
+            else []
+        )
+        t = Text()
+        t.append("\n  Gemini CLI slash commands\n\n", style=f"bold {THEME['text']}")
+        if live:
+            t.append(
+                "  Live ACP commands from connected `gemini --acp`:\n",
+                style=f"bold {THEME['purple']}",
+            )
+            for item in live:
+                name = str(item.get("name") or "")
+                desc = str(item.get("description") or "")
+                t.append(f"    /{name:<26}", style=THEME["cyan"])
+                t.append(f"{desc}\n", style=THEME["muted"])
+            t.append("\n")
+        else:
+            t.append(
+                "  Connect with :gemini connect (`gemini --acp`) to receive live commands.\n",
+                style=THEME["muted"],
+            )
+            t.append(
+                "  Common Gemini CLI slash commands: /chat, /compress, /memory, /directory, /plan, /mcp, /extensions, /skills, /hooks, /tools, /permissions, /rewind, /restore, /stats, /init.\n",
+                style=THEME["dim"],
+            )
+        log.write(t)
+
     # ---- Google Antigravity routes :antigravity -------------------------------
     def _antigravity_cmd(self, args: str, log) -> None:
-        """Handle Antigravity CLI handoff/profile commands.
-
-        The current public agy CLI is an interactive terminal UI, not a documented
-        ACP server. Keep SuperQode's integration honest: make it discoverable,
-        migration-aware, and easy to launch from the current repository without
-        pretending we can stream structured tool events yet.
-        """
+        """Handle Antigravity route selection (CLI subscription loop vs ACP vs SDK vs Managed)."""
         parts = (args or "").split(maxsplit=1)
         sub = parts[0].strip().lower() if parts and parts[0].strip() else "connect"
         rest = parts[1].strip() if len(parts) > 1 else ""
         if sub in ("connect", "start", "cli"):
             self._runtime_cmd("antigravity-cli", log)
+        elif sub == "acp":
+            self._connect_acp_cmd(("antigravity " + rest).strip(), log)
         elif sub in ("sdk", "api-key-sdk"):
             self._runtime_cmd("antigravity-sdk", log)
         elif sub in ("managed", "cloud", "remote", "agent-api"):
@@ -3869,6 +4563,8 @@ class CommandImplMixin:
             self._antigravity_model_cmd(rest, log)
         elif sub in ("effort", "thinking"):
             self._antigravity_effort_cmd(rest, log)
+        elif sub == "mode":
+            self._agy_mode_cmd(rest, log)
         elif sub in ("migrate", "migration", "gemini"):
             self._show_antigravity_migration(log)
         elif sub in ("help", "?"):
@@ -3877,7 +4573,7 @@ class CommandImplMixin:
             log.add_error(f"Unknown antigravity command: {sub}")
             log.add_info(
                 "Usage: :antigravity "
-                "[cli|sdk|agent|model|effort|superqode|status|migrate|launch|help]"
+                "[cli|acp|sdk|managed|agent|model|effort|mode|superqode|status|migrate|launch|help]"
             )
 
     def _active_antigravity_runtime(self):
@@ -3944,10 +4640,10 @@ class CommandImplMixin:
         return f"cd {shlex.quote(str(Path.cwd()))} && agy"
 
     def _antigravity_version(self) -> str:
-        agy = shutil.which("agy")
+        agy = agy_binary()
         if not agy:
             return ""
-        for args in (["agy", "--version"], ["agy", "version"]):
+        for args in ([agy, "--version"], [agy, "version"]):
             try:
                 result = subprocess.run(args, capture_output=True, text=True, timeout=5)
             except Exception:
@@ -3959,26 +4655,79 @@ class CommandImplMixin:
 
     # ---- xAI Grok Build :grok command surface ------------------------------
     def _grok_cmd(self, args: str, log) -> None:
-        """Handle Grok Build ACP and the explicit native-harness opt-in."""
+        """Handle Grok Build ACP, Grok CLI loop, native permissions, and CLI management."""
         parts = (args or "").split(maxsplit=1)
         sub = parts[0].strip().lower() if parts and parts[0].strip() else "connect"
         rest = parts[1].strip() if len(parts) > 1 else ""
-        if sub in ("connect", "start"):
+        if sub in ("connect", "start", "acp"):
             # Subscription default = Grok Build, xAI's own agent over ACP
             # (matching the Codex and Claude profiles). SuperQode's harness on
             # the same plan is the explicit opt-in `:grok api`.
             self._connect_acp_cmd(("grok " + rest).strip(), log)
+        elif sub == "cli":
+            self._runtime_cmd("grok-cli", log)
+            if rest:
+                pure = getattr(self, "_pure_mode", None)
+                runtime = getattr(pure, "_runtime", None) if pure is not None else None
+                if runtime is not None and getattr(runtime, "name", "") == "grok-cli":
+                    runtime.set_model(rest)
+                    if hasattr(self, "_set_status_model"):
+                        self._set_status_model(rest)
+                    log.add_success(f"Grok CLI loop model set to {rest}")
         elif sub == "api":
             self._grok_api_cmd(rest, log)
+        elif sub == "native":
+            self._vendor_native_cli("grok", rest, log)
+        elif sub == "effort":
+            from superqode.vendor_command_help import GROK_EFFORTS
+
+            if not rest:
+                current = getattr(self, "_grok_acp_effort", "") or "agent default"
+                log.add_info(
+                    f"Grok Build reasoning effort: {current}. Choose {' | '.join(GROK_EFFORTS)}."
+                )
+            elif rest.lower() in GROK_EFFORTS:
+                self._grok_acp_effort = rest.lower()
+                pure = getattr(self, "_pure_mode", None)
+                runtime = getattr(pure, "_runtime", None) if pure is not None else None
+                if runtime is not None and getattr(runtime, "name", "") == "grok-cli":
+                    runtime.set_reasoning_effort(self._grok_acp_effort)
+                log.add_info(
+                    f"Grok Build reasoning effort for the next message: {self._grok_acp_effort}."
+                )
+            else:
+                log.add_error(f"Choose a Grok reasoning effort: {' | '.join(GROK_EFFORTS)}.")
         elif sub in ("models", "ls"):
             self._show_grok_models(log)
         elif sub == "model":
             if rest:
-                self._grok_api_cmd(rest, log)
+                self._grok_select_model(rest, log)
             else:
                 self._show_grok_model_picker(log)
-        elif sub in ("status", "doctor"):
+        elif sub == "status":
             self._show_grok_status(log)
+        elif sub == "doctor":
+            self._grok_hub_action_cmd("doctor", rest, log)
+        elif sub == "inspect":
+            self._grok_hub_action_cmd("inspect", rest, log)
+        elif sub == "usage":
+            self._grok_usage_cmd(log)
+        elif sub == "du":
+            self._grok_hub_action_cmd("du", rest, log)
+        elif sub in ("sessions", "session"):
+            self._grok_hub_action_cmd("sessions", rest, log)
+        elif sub == "mcp":
+            self._grok_hub_action_cmd("mcp", rest, log)
+        elif sub in ("plugin", "plugins"):
+            self._grok_hub_action_cmd("plugin", rest, log)
+        elif sub in ("worktree", "worktrees"):
+            self._grok_hub_action_cmd("worktree", rest, log)
+        elif sub == "memory":
+            self._grok_hub_action_cmd("memory", rest or "clear", log)
+        elif sub == "update":
+            self._grok_hub_action_cmd("update", rest, log)
+        elif sub in ("permissions", "policy"):
+            self._grok_permissions_cmd(rest, log)
         elif sub in ("login", "auth"):
             self._show_grok_login(log)
         elif sub in ("help", "?"):
@@ -3986,9 +4735,131 @@ class CommandImplMixin:
         else:
             log.add_error(f"Unknown grok command: {sub}")
             log.add_info(
-                "Usage: :grok [connect [model]|model [name]|models|api [model|off]|"
-                "status|login|help] (ACP: :connect acp grok)"
+                "Usage: :grok [connect [model]|cli|model [name]|models|api [model|off]|"
+                "effort|permissions|inspect|doctor|usage|du|sessions|mcp|plugin|worktree|"
+                "memory|update|native|status|login|help]"
             )
+
+    def _grok_hub_action_cmd(self, category: str, rest: str, log) -> None:
+        from pathlib import Path
+        from superqode.runtime.vendor_hub import run_grok_action
+
+        parts = shlex.split(rest) if rest else []
+        if category in {"update", "inspect", "doctor", "du"}:
+            action = "check" if category == "update" and "--check" in parts else category
+            args = parts
+        else:
+            default_act = "clear" if category == "memory" else "list"
+            action = parts[0].lower() if parts else default_act
+            args = parts[1:]
+
+        async def _execute() -> None:
+            log.add_info(f"Running grok {category} {action if action != category else ''}…".strip())
+            try:
+                res = await run_grok_action(Path.cwd(), category, action, args)
+                text = str(res.get("text") or "").strip()
+                if text:
+                    log.add_info(text[:16000])
+                else:
+                    log.add_success(f"Grok {category} completed.")
+            except Exception as exc:  # noqa: BLE001
+                log.add_error(f"Grok {category}: {exc}")
+
+        self.run_worker(_execute(), exclusive=False)
+
+    def _grok_usage_cmd(self, log) -> None:
+        from pathlib import Path
+        from superqode.runtime.vendor_hub import fetch_grok_quota
+
+        async def _execute() -> None:
+            try:
+                info = await fetch_grok_quota(Path.cwd())
+                log.add_info(str(info.get("response") or info.get("compact") or "Grok ready."))
+            except Exception as exc:  # noqa: BLE001
+                log.add_error(f"Grok usage: {exc}")
+
+        self.run_worker(_execute(), exclusive=False)
+
+    def _grok_select_model(self, model_name: str, log) -> None:
+        """Select a Grok model on the active native Grok runtime without importing tokens.
+
+        - Connected to ``grok-cli`` loop → updates ``runtime.set_model(model_name)`` in place.
+        - Connected to ``grok-cli`` chat-proxy (explicit ``:grok api``) → switches chat-proxy model.
+        - Otherwise → connects native Grok Build ACP (``grok agent stdio``) with that model hint.
+        """
+        chosen = (model_name or "").strip()
+        if not chosen:
+            self._show_grok_model_picker(log)
+            return
+        pure = getattr(self, "_pure_mode", None)
+        runtime = getattr(pure, "_runtime", None) if pure is not None else None
+        if runtime is not None and getattr(runtime, "name", "") == "grok-cli":
+            target = "" if chosen.lower() in {"default", "auto"} else chosen
+            runtime.set_model(target)
+            if hasattr(self, "_set_status_model"):
+                self._set_status_model(target or "grok default")
+            log.add_success(
+                f"Grok CLI loop model set to {target or 'default (configured in ~/.grok/config.toml)'}"
+            )
+            return
+        if str(getattr(self, "current_provider", "") or "") == "grok-cli":
+            self._grok_api_cmd(chosen, log)
+            return
+        self._connect_acp_cmd(f"grok {chosen}", log)
+
+    def _grok_permissions_cmd(self, rest: str, log) -> None:
+        import json as _json
+        from pathlib import Path
+        from superqode.runtime.vendor_permissions import (
+            read_grok_permissions,
+            update_grok_permissions,
+        )
+
+        tokens = shlex.split(rest) if rest else []
+        scope = "global"
+        if "--project" in tokens:
+            scope = "project"
+            tokens = [t for t in tokens if t != "--project"]
+        elif "--global" in tokens:
+            scope = "global"
+            tokens = [t for t in tokens if t != "--global"]
+
+        if not tokens or tokens[0].lower() in {"show", "get", "list"}:
+            state = read_grok_permissions(workspace=Path.cwd(), scope=scope)
+            log.add_info(
+                f"Grok permissions ({state['path']}):\n{_json.dumps(state['settings'], indent=2)}"
+            )
+            return
+
+        verb = tokens[0].lower()
+        try:
+            if verb == "mode" and len(tokens) >= 2:
+                updated = update_grok_permissions(
+                    {"permission_mode": tokens[1]}, workspace=Path.cwd(), scope=scope
+                )
+            elif verb == "effort" and len(tokens) >= 2:
+                val = "" if tokens[1].lower() in {"default", "clear", "none"} else tokens[1]
+                updated = update_grok_permissions(
+                    {"reasoning_effort": val}, workspace=Path.cwd(), scope=scope
+                )
+            elif verb in {"allow", "deny", "ask"} and len(tokens) >= 2:
+                cur = read_grok_permissions(workspace=Path.cwd(), scope=scope)["settings"]
+                rule = " ".join(tokens[1:])
+                rules = list(cur.get(verb) or [])
+                if rule not in rules:
+                    rules.append(rule)
+                updated = update_grok_permissions({verb: rules}, workspace=Path.cwd(), scope=scope)
+            else:
+                log.add_error(
+                    "Usage: :grok permissions [show|mode <default|ask|auto|always-approve>|"
+                    "effort <low|medium|high|xhigh|default>|allow <rule>|deny <rule>|ask <rule>] [--project]"
+                )
+                return
+            log.add_success(
+                f"Updated {updated['path']}:\n{_json.dumps(updated['settings'], indent=2)}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.add_error(f"Grok permissions: {exc}")
 
     # ---- Prime Intellect Prime Agent :prime command surface ----------------
     def _prime_cmd(self, args: str, log) -> None:
@@ -4633,6 +5504,8 @@ class CommandImplMixin:
             "auto-bench",
             "candidates",
             "compile",
+            "decision",
+            "decision-providers",
             "diff",
             "drain",
             "eval",
@@ -4866,6 +5739,7 @@ class CommandImplMixin:
                 return
 
         _os.environ["SUPERQODE_HARNESS"] = str(entry.path or entry.id)
+        self._codegem_auto_selected = False
         if hasattr(pure, "select_harness"):
             pure.select_harness(str(entry.path or entry.id))
         else:
@@ -6032,7 +6906,12 @@ class CommandImplMixin:
                     text.append(f"{entry.provider}/{entry.model}", style=THEME["dim"])
                 else:
                     text.append("current route", style=THEME["dim"])
-                label = " pinned" if entry.catalog_tier == "compatibility" else ""
+                if entry.spec.metadata.get("recommended_start"):
+                    label = " recommended"
+                elif entry.catalog_tier == "compatibility":
+                    label = " pinned"
+                else:
+                    label = ""
                 text.append(f"  {len(entry.tools):>2} tools{label}\n", style=THEME["muted"])
         known = {entry.id for entry in entries}
         adapters = [
@@ -6134,7 +7013,7 @@ class CommandImplMixin:
         load_after_write = False
         answers_kwargs: dict[str, Any] = {
             "name": "my-harness",
-            "starter": "qwen-coding",
+            "starter": "coding",
             "provider": "",
             "model": "",
             "allow_write": True,
@@ -7851,6 +8730,19 @@ class CommandImplMixin:
                 self._set_model(subargs, log)
             else:
                 log.add_info("Usage: :acp model <model_id>")
+        elif sub in {
+            "protocol",
+            "status",
+            "activity",
+            "auth",
+            "sessions",
+            "config",
+            "new",
+            "resume",
+            "close",
+            "cancel",
+        }:
+            self._terminal_acp_cmd(sub, subargs, log)
         elif sub in ("doctor", "check"):
             self.run_worker(self._acp_doctor_cmd(subargs, log))
         elif sub in ("refresh", "sync"):
@@ -7865,7 +8757,20 @@ class CommandImplMixin:
         sub = parts[0].lower() if parts else "list"
         subargs = parts[1] if len(parts) > 1 else ""
 
-        if sub in ("list", ""):
+        if sub in {
+            "protocol",
+            "status",
+            "activity",
+            "auth",
+            "sessions",
+            "config",
+            "new",
+            "resume",
+            "close",
+            "cancel",
+        }:
+            self._terminal_acp_cmd(sub, subargs, log)
+        elif sub in ("list", ""):
             self._show_agents(log, include_all=False, catalog_tier="featured")
         elif sub in ("doctor", "check"):
             self.run_worker(self._acp_doctor_cmd(subargs, log))
@@ -7881,12 +8786,108 @@ class CommandImplMixin:
         else:
             self._run_cli_group("agents", args, log, "Agents command")
 
+    def _terminal_acp_cmd(self, action: str, args: str, log: ConversationLog):
+        from superqode.acp.terminal import (
+            control,
+            effective_policy,
+            require_idle,
+            save_policy,
+            status_text,
+        )
+
+        try:
+            fields = shlex.split(args)
+        except ValueError as exc:
+            log.add_error(str(exc))
+            return
+        client = getattr(self, "_acp_client", None)
+        agent = str(getattr(self, "current_agent", "") or "")
+        project = Path.cwd()
+        if (
+            action in {"new", "resume", "close"} or action in {"protocol", "config"} and fields
+        ) and getattr(self, "is_busy", False):
+            log.add_error("Finish or cancel the current response before changing ACP settings")
+            return
+
+        async def operate():
+            if action == "protocol":
+                if len(fields) > 1:
+                    raise ValueError("Use :acp protocol [auto|v1|v2]")
+                if fields:
+                    if client and client.is_running():
+                        require_idle(client)
+                    save_policy(project, agent, fields[0])
+                    return f"ACP policy {fields[0]} saved for {agent} in {project}. Applies to the next agent session; the visible transcript stays, and remote context starts fresh."
+                policy = effective_policy(project, agent)
+                return (
+                    f"ACP policy for {agent or 'selected agent'}: {policy}\nUse :acp protocol auto|v1|v2. Auto prefers v2 with negotiation-only fallback; v2 requires Preview.\n"
+                    + (
+                        status_text(client)
+                        if client and client.is_running()
+                        else "ACP · not negotiated"
+                    )
+                )
+            if client is None or not client.is_running():
+                raise ValueError(
+                    "Connect to an ACP agent and start a session first. Use :acp protocol to choose the next connection's version."
+                )
+            result = await control(client, action, fields)
+            if action in {"resume", "new", "close"}:
+                self._call_ui(self._set_acp_status, client.get_current_model() or "")
+            return result
+
+        def execute():
+            try:
+                from superqode.app.async_utils import _AsyncLoopThread
+
+                if getattr(self, "_acp_loop_runner", None) is None:
+                    self._acp_loop_runner = _AsyncLoopThread()
+                result = self._acp_loop_runner.run(operate())
+                self._call_ui(log.add_info, result)
+            except Exception as exc:
+                self._call_ui(log.add_error, str(exc))
+
+        self.run_worker(execute, thread=True)
+
     async def _acp_doctor_cmd(self, args: str, log: ConversationLog):
         """Run ACP agent diagnostics from the TUI."""
         from superqode.acp.doctor import acp_doctor
 
-        tokens = (args or "").split()
+        try:
+            tokens = shlex.split(args or "")
+        except ValueError as exc:
+            log.add_error(str(exc))
+            return
         live = any(token in ("--live", "live") for token in tokens)
+        protocol_version = None
+        timeout = 10.0
+        json_output = "--json" in tokens
+        tokens = [token for token in tokens if token != "--json"]
+        if "--timeout" in tokens:
+            index = tokens.index("--timeout")
+            try:
+                timeout = float(tokens[index + 1])
+                if not 0 < timeout <= 3600:
+                    raise ValueError
+            except (IndexError, ValueError):
+                log.add_error("Use --timeout with a positive number of seconds (up to 3600)")
+                return
+            del tokens[index : index + 2]
+        policy = None
+        if "--protocol" in tokens:
+            index = tokens.index("--protocol")
+            if index + 1 >= len(tokens) or tokens[index + 1] not in {"auto", "v1", "v2"}:
+                log.add_error("Use --protocol auto, v1 or v2")
+                return
+            policy = tokens[index + 1]
+            del tokens[index : index + 2]
+        if "--protocol-version" in tokens:
+            index = tokens.index("--protocol-version")
+            if index + 1 >= len(tokens) or tokens[index + 1] not in {"1", "2"}:
+                log.add_error("Use --protocol-version 1 or 2")
+                return
+            protocol_version = int(tokens[index + 1])
+            del tokens[index : index + 2]
         agent_parts = [token for token in tokens if token not in ("--live", "live")]
         agent = " ".join(agent_parts).strip() or None
 
@@ -7895,12 +8896,25 @@ class CommandImplMixin:
         else:
             log.add_info("Checking ACP agents...")
 
-        results = await acp_doctor(agent, live=live)
+        try:
+            results = await acp_doctor(
+                agent,
+                live=live,
+                timeout=timeout,
+                protocol_version=protocol_version,
+                protocol_policy=policy,
+            )
+        except ValueError as exc:
+            log.add_error(str(exc))
+            return
         if agent and not results:
             log.add_error(f"ACP agent not found: {agent}")
             return
 
-        self._show_command_output(log, self._format_acp_doctor_results(results, live=live))
+        if json_output:
+            log.add_info(json.dumps(results, indent=2))
+        else:
+            self._show_command_output(log, self._format_acp_doctor_results(results, live=live))
 
     async def _a2a_cmd(self, args: str, log: ConversationLog):
         """Handle :a2a commands."""

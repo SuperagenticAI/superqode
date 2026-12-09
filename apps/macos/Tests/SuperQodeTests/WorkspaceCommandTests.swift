@@ -120,6 +120,20 @@ final class WorkspaceCommandTests: XCTestCase {
     XCTAssertFalse(app.workspaceCommand(.connect)?.isEnabled ?? true)
   }
 
+  @MainActor func testNewTaskStaysAvailableBeforeAProjectIsOpen() {
+    let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil))
+    app.connected = true
+    app.showWelcome = true
+    XCTAssertTrue(app.project.isEmpty)
+    XCTAssertTrue(app.workspaceCommand(.newTask)?.isEnabled == true)
+    app.runWorkspaceCommand(.newTask)
+    XCTAssertTrue(app.showConnection)
+    XCTAssertEqual(app.connectionStartPage, "menu:root")
+    XCTAssertTrue(app.showWelcome)
+    app.connected = false
+    XCTAssertFalse(app.workspaceCommand(.newTask)?.isEnabled ?? true)
+  }
+
   @MainActor func testRecentRunsAreScopedToCurrentProject() {
     let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil))
     app.connected = true
@@ -144,6 +158,43 @@ final class WorkspaceCommandTests: XCTestCase {
     XCTAssertFalse(app.workspaceCommand(.exportEvidence)?.isEnabled ?? true)
     app.selectedJob = "run"
     XCTAssertTrue(app.workspaceCommand(.exportEvidence)?.isEnabled ?? false)
+  }
+
+  @MainActor func testOpenSuperTraceRequiresAProjectAndSelectsObserve() {
+    let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil))
+    app.connected = true
+    XCTAssertEqual(app.workspaceCommand(.openSuperTrace)?.disabledReason, "Open a project first.")
+    app.project = ["id": "project"]
+    XCTAssertEqual(WorkspaceCommand.search(app.workspaceCommands, query: "open supertrace").first?.action, .openSuperTrace)
+    app.showCommandPalette = true
+    app.runWorkspaceCommand(.openSuperTrace)
+    app.finishCommandPalette()
+    XCTAssertEqual(app.section, "Factory Studio")
+    XCTAssertEqual(app.factoryStudio.navigation.project, "project")
+    XCTAssertEqual(app.factoryStudio.navigation.selection, "SuperTrace")
+    XCTAssertEqual(app.factoryStudio.navigation.group.id, "observe")
+  }
+
+  @MainActor func testCodingAndWorkOrderTraceLinksSelectTheirOwnSource() {
+    let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil))
+    app.connected = true
+    app.project = ["id": "project"]
+    app.openSessionTrace("turn", source: .coding, thread: "thread")
+    XCTAssertEqual(app.section, "Factory Studio")
+    XCTAssertEqual(app.factoryStudio.traceSource, .coding)
+    XCTAssertEqual(app.factoryStudio.traceJob, "turn")
+    XCTAssertEqual(app.factoryStudio.traceThread, "thread")
+
+    app.factoryStudio.openWorkOrderTrace("work", stage: "verify", receipt: "receipt")
+    XCTAssertEqual(app.factoryStudio.traceSource, .factory)
+    XCTAssertEqual(app.factoryStudio.traceRun, "work")
+    XCTAssertEqual(app.factoryStudio.traceFocus, "verify")
+    XCTAssertEqual(app.factoryStudio.traceReceipt, "receipt")
+
+    app.openSessionTrace("check", source: .checks)
+    XCTAssertEqual(app.factoryStudio.traceSource, .checks)
+    XCTAssertEqual(app.factoryStudio.traceJob, "check")
+    XCTAssertTrue(app.factoryStudio.traceThread.isEmpty)
   }
 
   @MainActor func testProjectLoadingBlocksOverlappingNavigation() {

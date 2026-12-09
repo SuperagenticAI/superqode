@@ -1,5 +1,15 @@
 # Environment Variables
 
+## Optional Pydantic Coder connector
+
+| Variable | Purpose |
+| --- | --- |
+| `SUPERQODE_PYDANTIC_CODER_PYTHON` | Python executable in the separately installed, pinned Pydantic Coder runtime. |
+| `SUPERQODE_PYDANTIC_CODER_MODEL` | Default advertised `provider:model` for the experimental ACP connector. An explicit command-line model takes precedence. |
+
+These settings configure the optional connector; they do not install its SDKs or
+start inference. See [Pydantic Coder commands](../cli-reference/pydantic-coder-commands.md).
+
 Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-harness or in `superqode.yaml` too; env vars win for quick experiments, CI, and per-shell overrides.
 
 ## Agent loop
@@ -7,6 +17,9 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | Variable | Values | Default | Effect |
 |---|---|---|---|
 | `SUPERQODE_AUTO_COMPACT` | `0`/`1` | on | Adaptive context compaction (prune stale tool output first, summarize only if still needed). |
+| `SUPERQODE_ENABLE_SUMMARIZATION` | `1`, `true`, `yes`, or `on` | unset | Legacy flag copied onto a harness run. Auto-compaction stays controlled by `SUPERQODE_AUTO_COMPACT`. |
+| `SUPERQODE_CONTEXT_WINDOW` | positive integer | unset | Context window for a harness run when the run metadata does not set one. `HLB_CONTEXT_WINDOW` is read when this is empty. |
+| `SUPERQODE_MAX_OUTPUT_TOKENS` | positive integer | unset | Output-token cap for a harness run when the run metadata does not set one. `HLB_MAX_OUTPUT_TOKENS` is read when this is empty. |
 | `SUPERQODE_DOOM_LOOP_THRESHOLD` | int | `3` | Consecutive identical tool calls before the guard intercepts; `0` disables. |
 | `SUPERQODE_RATE_LIMIT_RETRIES` | int | `3` | Retries with backoff on 429/503/529/overloaded (honors `Retry-After`). |
 | `SUPERQODE_REMINDERS` | `0`/`1` | on | `<system-reminder>` notes: externally-changed files, stale todos. |
@@ -23,7 +36,11 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_VERIFY_EDITS` | `0`/`1` | on | Post-edit diagnostics (ruff/py_compile, eslint, gofmt, JSON/YAML) fed back to the model. |
 | `SUPERQODE_FORMAT_ON_EDIT` | `0`/`1` | off | Auto-format files after agent edits. |
 | `SUPERQODE_SEARCH_ROOTS` | paths (`:`-sep) | unset | Extra read-only roots for read/search tools (cloned repos outside the project). |
+| `SUPERQODE_WEB_SEARCH_PROVIDER` | `auto`, `exa`, `parallel`, `zai`, `duckduckgo` | unset | Overrides the saved web search provider for this process. Keys come from `EXA_API_KEY`, `PARALLEL_API_KEY`, `ZAI_API_KEY`, or `superqode websearch key`. See [Web Search Commands](../cli-reference/websearch-commands.md). |
+| `SUPERQODE_ZAI_SEARCH_RECENCY` | `noLimit`, `oneDay`, `oneWeek`, `oneMonth`, `oneYear` | `noLimit` | Default recency filter for Z.AI General API Web Search when a tool call does not pass `after_date`. |
+| `SUPERQODE_ZAI_SEARCH_CONTENT_SIZE` | `high`, `medium` | `high` | Default excerpt depth for Z.AI General API Web Search (`high` for detailed excerpts, `medium` for compact excerpts). |
 | `SUPERQODE_ALLOW_EXTERNAL_SEARCH` | `0`/`1` | off | Permission-gate for absolute search paths outside the workspace. |
+| `SUPERQODE_OFFLINE` | `1`, `true`, `yes`, or `on` | unset | Remove `web_search`, `web_fetch`, `fetch`, and `download` from the tool registry for this process. `HLB_OFFLINE` is the same switch. `tool_search` cannot turn a removed tool back on. |
 | `SUPERQODE_RLM_TOOLS` | `0`/`1`/`true`/`on` | off | Add governed host functions to the standalone Monty `python_repl` tool; does not modify the resident RLM research kernel. |
 | `SUPERQODE_MCP_SEARCH` | `0`/`1` | off | Inject MCP search/execute tools into the registry. |
 | `SUPERQODE_TOOL_DISCOVERY` | `0`/`1`/`legacy`/`shadow`/`unified` | per harness | Enable portable progressive discovery or select its rollout mode. |
@@ -48,6 +65,12 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_SYSTEMONE_MODE` | `enforce`/`shadow` | per harness | Override whether Jev tool-gate decisions enforce or only observe policy. |
 | `SUPERQODE_SYSTEMONE_TOOL_SEARCH` | `off`/`shadow`/`rerank` | per harness | Override Jev's role in deferred tool selection. |
 | `SUPERQODE_SYSTEMONE_TRACE_DIR` | path | unset | Write sanitized System One decision and tool-search traces. |
+| `SUPERQODE_SYSTEMONE_PROVIDER` | `typesafe`/`google`/`openai` | per harness | Select the decision provider. |
+| `SUPERQODE_SYSTEMONE_MODEL` | model ID | per provider | Select the decision model. |
+| `SUPERQODE_SYSTEMONE_ENDPOINT` | URL | per provider | Override the decision endpoint. Google and OpenAI require their documented endpoints. |
+| `SUPERQODE_SYSTEMONE_API_KEY_ENV` | environment variable name | per provider | Read the decision credential from the named variable. |
+| `SUPERQODE_SYSTEMONE_POLICY_REVIEWED` | boolean | per harness | Acknowledge that the configured decision policy has been reviewed. |
+| `SUPERQODE_SYSTEMONE_RECORD_DIR` | path | unset | Save decision API outcomes and redacted request evidence for replay. |
 | `SUPERQODE_TOOL_ROUTING` | `off`/`shadow`/`enforce` | `off` | Ask Jev once per native SuperQode turn which tool schemas are needed. Shadow records the decision; enforce sends only the selected schemas. Missing credentials and decision failures keep the full list. |
 | `SUPERQODE_TOOL_ROUTING_THRESHOLD` | float from `0` to `1` | `0.30` | Minimum Jev Noul probability for a non-core tool to remain visible. |
 | `SUPERQODE_TOOL_ROUTING_TIMEOUT_MS` | positive integer | `1500` | Deadline for the once-per-turn Jev routing decision. |
@@ -72,6 +95,8 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_UHP_HARNESS` | harness id | unset | Harness on the UHP server to select. |
 | `SUPERQODE_UHP_MAX_OUTPUT_TOKENS` | int | unset | Cap the token budget for one UHP task. Useful where a provider checks affordability against the reserved budget rather than usage. |
 | `SUPERQODE_A2A_TOKEN` | bearer token | unset | Operator token for `superqode serve a2a`, and a fallback client token for `superqode connect a2a`. |
+| `SUPERQODE_A2A_MAX_REQUEST_BYTES` | integer from 0 to 16,000,000 | `262144` | Maximum request body size for `superqode serve a2a`. Oversized requests return HTTP `413`. Zero disables the limit. |
+| `SUPERQODE_A2A_UNDERSTAND_REQUESTS` | `0`, `false`, `no`, or `off` to disable | enabled | Disable model-backed Harness Shortlist interpretation for keyed callers. Anonymous calls use keyword matching. |
 | `SUPERQODE_A2A_URL` | URL | unset | A2A agent origin used by `superqode connect a2a`. |
 | `SUPERQODE_A2A_CLIENT_TOKEN` | bearer token | unset | Bearer for `superqode connect a2a`. A value set here is never copied into the saved connection file. |
 | `SUPERQODE_A2A_KEY` | bearer token | unset | Example key variable name in the optional RLM A2A setup screen. It is used only when a peer's `credential_env` names it. Other variable names are supported; setting a key never enables routing or paid fallback. |
@@ -85,11 +110,13 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_A2A_ALLOWED_ORIGINS` | comma-separated hosts | unset | When set, `connect a2a` refuses Agent Card origins that are not on this list. `--allow-origin` adds entries for one invocation. |
 | `SUPERQODE_A2A_JWS_TRUST_ROOT` | path | unset | PEM or JWKS file used to root an Agent Card JWS. A signature without a trust root is not identity and is not authentication. |
 | `SUPERQODE_HARNESS` | path | unset | HarnessSpec YAML/JSON to load on start. |
+| `SUPERQODE_REASONING_EFFORT` | `minimal`/`low`/`medium`/`high`/`xhigh`/`default` | unset | Default reasoning effort for native harnesses and headless runs (overridden by `--effort` or `:effort`). |
 | `SUPERQODE_PIPY_DIR` | path | `~/.superqode/pipy` | Root for everything the PiPy harness writes. |
 | `SUPERQODE_PIPY_SESSION_DIR` | path | `<pipy dir>/sessions` | Where PiPy stores its session tree, one directory per working directory. |
 | `SUPERQODE_RLM_DIR` | path | `~/.superqode/rlm` | Root for native RLM sessions and runtime state. |
 | `SUPERQODE_RLM_SESSION_DIR` | path | `<rlm dir>/sessions` | Where the native RLM harness stores its session trees. |
 | `SUPERQODE_PURE_PERMISSIONS_HEADLESS` | `1` to allow | unset | Allow a harness with no approvals or sandbox, such as PiPy, to run headless. Unattended runs have no reviewer, so this must be set deliberately. |
+| `SUPERQODE_NONINTERACTIVE` | `0`/`1` | unset | Marks the process as non-interactive. Accepts `1`, `true`, `yes` or `on`. SuperQode sets it itself for headless runs (a prompt, `--print` or JSON output) and for Mac app background jobs such as evaluations, checks and tuning. When set, the Alibaba Token Plan route refuses to start, because Token Plan is for interactive coding only. |
 | `SUPERQODE_CONNECT` | profile name | unset | Auto-connect a connection profile when the TUI starts (set by `--connect`). |
 | `SUPERQODE_CONNECT_MENU` | `v1`/`v2` | `v1` | Connect existing-harness layout. `v1` keeps Other harnesses; `v2` shows Open (and Closed once that list is non-empty). Overrides `connect_menu` in `~/.superqode/config.json`. |
 | `SUPERQODE_STDIN_WAIT` | seconds | `0.2` | How long a headless run waits for piped stdin before deciding none was sent. |
@@ -100,9 +127,22 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_COPILOT_AUTH_PROBE_TIMEOUT` | seconds | `15` | Maximum wait for the background check of whether the Copilot CLI is signed in. |
 | `SUPERQODE_CODEX_PREFER_LOCAL_CLI` | `0`/`1` | on | Prefer a compatible installed Codex CLI app-server over the SDK-pinned server. |
 | `SUPERQODE_CODEX_BIN` | executable path or name | `codex` on PATH | Select the executable for the native Codex CLI runtime. An invalid explicit selection reports an error. |
+| `SUPERQODE_GROK_BIN` | executable path or name | `grok` on PATH | Select the executable for the native Grok CLI runtime and its management actions. An invalid explicit selection reports Grok as not installed. |
+| `SUPERQODE_AGY_BIN` | executable path or name | `agy` on PATH | Select the executable for the native Antigravity CLI runtime and its management actions. An invalid explicit selection reports Antigravity as not installed. |
 | `SUPERQODE_CODEX_SERVER` | loopback WebSocket URL | unset | Attach the native Codex runtime to a user-owned local app-server, such as `ws://127.0.0.1:4500`. Its version must match the selected CLI. Unset launches a private stdio app-server. |
+| `SUPERQODE_ANTIGRAVITY_BRAIN_DIR` | path | `~/.gemini/antigravity-cli/brain` | Override the Antigravity CLI brain directory used to read conversation artifacts and history. |
+| `SUPERQODE_ANTIGRAVITY_SETTINGS_PATH` | path | `~/.gemini/antigravity-cli/settings.json` | Override the global Antigravity settings JSON file edited by SuperQode's permissions and policy editor. |
+| `SUPERQODE_ANTIGRAVITY_CLI_PROJECT` | project id | workspace default | Override the project identifier passed to `agy` CLI turns. |
 | `SUPERQODE_ANTIGRAVITY_CLI_AGENT` | custom agent name | CLI default | Pass a custom agent to signed-in `agy --agent`. |
 | `SUPERQODE_ANTIGRAVITY_CLI_EFFORT` | `low`/`medium`/`high` | CLI default | Pass a thinking level to `agy --effort`; requires agy 1.1.5 or newer. |
+| `SUPERQODE_ANTIGRAVITY_CLI_MODE` | `default`/`auto`/`accept-edits`/`plan` | CLI default or `plan` in plan mode | Override the `agy` agent mode passed on CLI turns. |
+| `SUPERQODE_ANTIGRAVITY_CLI_SANDBOX` | `0`/`1` | unset (CLI default) | Explicitly enable or disable the `agy` terminal sandbox flag. |
+| `SUPERQODE_ANTIGRAVITY_CLI_ADD_DIRS` | paths (`:`-sep or `,`-sep) | unset | Additional workspace directories forwarded via `agy --add-dir`. |
+| `SUPERQODE_ANTIGRAVITY_CLI_REMOTE_AGENT` | `0`/`1` | off | Enable remote agent execution flags for `agy` CLI turns. |
+| `SUPERQODE_ANTIGRAVITY_CLI_REMOTE_CONTROL` | `0`/`1` | off | Enable remote control flags for `agy` CLI turns. |
+| `SUPERQODE_ANTIGRAVITY_CLI_SETTINGS` | path or JSON string | unset | Forward an explicit `--settings` override to `agy`. |
+| `SUPERQODE_ANTIGRAVITY_CLI_JSON_SCHEMA` | path or JSON schema string | unset | Forward a `--json-schema` constraint for structured `agy` print output. |
+| `SUPERQODE_ANTIGRAVITY_CLI_PRINT_TIMEOUT` | seconds | runtime default | Override the per-turn timeout for headless `agy --print` invocations. |
 | `SUPERQODE_ANTIGRAVITY_SKILLS` | paths (`:`-sep) | unset | Add skill directories to the local Antigravity SDK runtime. |
 | `SUPERQODE_ANTIGRAVITY_AGENT` | agent id | `antigravity-preview-05-2026` | Override the Google-hosted Antigravity managed agent ID. |
 | `SUPERQODE_ANTIGRAVITY_MODEL` | model id | agent default | Choose a model supported by the managed Antigravity agent. |
@@ -123,6 +163,13 @@ Provider API keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, ...)
 | `SUPERQODE_CAPABILITY_TIMEOUT` | seconds | `2` | Maximum wait when asking a local runtime what a model supports (for example Ollama's capability list). On timeout the model is treated as tool-capable rather than silently downgraded. |
 | `SUPERQODE_DISABLE_LOCAL_SHAPING` | `0`/`1` | off | Skip local-request shaping (num_ctx, keep-alive, tool-temperature clamps). |
 | `SUPERQODE_DISABLE_PROMPT_CACHE` | `0`/`1` | off | Disable prompt-cache annotations on outgoing requests. |
+| `SUPERQODE_DISABLE_FAST_HTTP` | `0`/`1` | off | Disable the direct persistent HTTPX fast path for OpenAI-compatible providers and route every request through LiteLLM instead. |
+| `SUPERQODE_MODEL_PREFETCH` | `startup` or `on-demand` | `startup` | When provider model lists and Doubleword prices load. `startup` lists every provider with a key (including Doubleword) on background threads as the TUI or Mac app opens, so Connect and the first request answer from memory. `on-demand` fetches nothing at startup: providers are listed when opened, and a Doubleword chat request still never waits for prices. Expired lists keep answering instantly while they refresh in the background. |
+| `SUPERQODE_DOUBLEWORD_TIER` | `realtime` or `flex` | unset | Choose the Doubleword service tier. Unset keeps interactive chat on realtime and Factory WorkOrders on async `flex`. `realtime` forces realtime, including inside a Factory run. `flex` forces the async tier for every Doubleword call in the process. |
+| `SUPERQODE_DOUBLEWORD_CACHE` | `5m`, `1h`, or `implicit` | `5m` | Doubleword prompt-caching strategy. `5m` marks the stable system prefix with a 5-minute TTL (1.25× write, 0.30× read). `implicit` omits explicit markers (1.0× write, 0.30× read). `1h` uses a 1-hour TTL (2.0× write). |
+| `SUPERQODE_COMPACT_AT_TOKENS` | int or `full` | `200000` | Maximum context size before auto-compaction triggers on large-window (e.g. 1M-token) models. Set `full` or `0` to compact only near the full model window. |
+| `SUPERQODE_MAX_SESSION_TOKENS` | int | unset | Optional per-session token budget guardrail. When reached, the agent loop stops cleanly with a summary instead of continuing to spend tokens. |
+| `SUPERQODE_MAX_SESSION_COST_USD` | float | unset | Optional per-session USD spend guardrail. When reached, the agent loop stops cleanly. |
 | `SUPERQODE_DS4_THINKING` | mode | unset | Force the DS4 thinking mode instead of the per-model default. |
 | `SUPERQODE_DS4_TOOL_MODE` | `always`/`auto`/`never` | `always` | Control whether DS4 requests include tools. `never` also accepts off/false/0. |
 | `SUPERQODE_DS4_WARMUP` | `0`/`1` | off | Opt into a DS4 warmup request after connecting. Preloading can consume substantial RAM and power. |
@@ -162,6 +209,7 @@ Chat allowlists and defaults live in `~/.superqode/channels.yaml`. See [Chat Cha
 | `SUPERQODE_OBS_LANGSMITH_ENABLED` | `0`/`1` | off | Enable the LangSmith harness-event sink. |
 | `SUPERQODE_OBS_LOGFIRE_ENABLED` | `0`/`1` | off | Enable the Logfire harness-event sink. |
 | `SUPERQODE_OBS_ARIZE_ENABLED` | `0`/`1` | off | Enable the Arize Phoenix harness-event sink. |
+| `SUPERQODE_SUPERTRACE_DB` | path | `~/.superqode/supertrace/traces.db` | Override the local SQLite database path used by SuperTrace MCP observability (`SUPERTRACE_DB` is also accepted). |
 
 Exporter endpoints, project names, service names, and credentials use the
 exporter's standard environment variables or the HarnessSpec observability
@@ -176,6 +224,7 @@ terminal use; it is not a model-performance setting.
 | Variable | Values | Default | Effect |
 |---|---|---|---|
 | `SUPERQODE_ACP_CLIENT` | client id | unset | Pin which ACP client implementation the TUI uses. |
+| `SUPERQODE_ACP_PROTOCOL_VERSION` | `1` or `2` | `1` | Request ACP v1 or opt into v2 Preview. V1-only agents use a bounded reconnect with a v1 handshake. |
 | `SUPERQODE_ACP_STARTUP_TIMEOUT` | seconds | `15` | How long to wait for an ACP agent process to start. |
 | `SUPERQODE_ACP_REQUEST_TIMEOUT` | seconds | `12` | Timeout for individual ACP requests. |
 | `SUPERQODE_ACP_PROMPT_TIMEOUT` | seconds | `180` | Timeout for a full ACP prompt turn. |
@@ -189,6 +238,8 @@ terminal use; it is not a model-performance setting.
 | `SUPERQODE_ACP_HARNESS` | catalog harness id | unset | Select the ACP server's catalog harness, equivalent to `serve acp --harness`; for example `strands`. |
 | `SUPERQODE_STRANDS_PYTHON` | absolute interpreter path | `~/.superqode/runtimes/strands/bin/python` (Windows: `Scripts/python.exe`) | Override the isolated Strands interpreter. Run `superqode harness strands setup --python PATH` first. Finder-launched apps may not inherit shell exports. |
 | `SUPERQODE_ACP_MODEL` | model id | HarnessSpec route | Override the model used by the SuperQode ACP server. |
+| `SUPERQODE_ACP_MODE` | `stdio` or `http` | `stdio` | Select the ACP server transport mode when launching hosted or local ACP services. |
+| `SUPERQODE_ACP_PUBLIC_URL` | URL | `https://acp.superqode.dev` | Public base URL advertised in `/.well-known/acp.json` discovery documents. |
 
 ## MCP harness server
 
@@ -196,6 +247,7 @@ terminal use; it is not a model-performance setting.
 | --- | --- | --- | --- |
 | `SUPERQODE_MCP_PROVIDER` | provider id | HarnessSpec route | Override the provider used by the harness MCP server. |
 | `SUPERQODE_MCP_MODEL` | model id | HarnessSpec route | Override the model used by the harness MCP server. |
+| `SUPERQODE_MCP_PUBLIC_URL` | URL | `https://mcp.superqode.dev` | Public base URL advertised in `/.well-known/mcp.json` discovery documents. |
 
 ## Jev Tool Routing
 
@@ -241,6 +293,7 @@ SDK, HTTP, and MCP.
 | `SUPERQODE_VERBOSE` | `0`/`1` | off | Same as passing `--verbose`. |
 | `SUPERQODE_VIM_MODE` | `0`/`1` | saved preference or off | Override the optional Vim-like modal navigation layer for the TUI. |
 | `SUPERQODE_NO_BROWSER` | `0`/`1` | off | Do not open the system browser automatically during subscription login. Print the login URL instead. |
+| `SUPERQODE_SKIP_CLI_PUBLISH` | `0`/`1` | off | Do not publish the app's CLI shim or modify shell configuration. Source-development app launches set this automatically. |
 | `SUPERQODE_NO_SPLASH` | `0`/`1` | off | Skip the wordmark printed while the TUI starts. The splash covers the wait before the first frame and is already suppressed when output is not a terminal. |
 
 ## Terminal appearance
@@ -279,6 +332,7 @@ alone does not open a log file or enable provider SDK request dumps.
 | `SUPERQODE_LOCAL_COMPARISON_TRACE` | internal request label | unset | Worker-scoped comparison/candidate identifier for matching prompt-free timing records. Contains no model input or credentials. |
 | `LOCAL_RUNTIME_API_KEY` | token | unset | Session-only key passed to the selected local runtime worker; app persistence uses Mac Keychain. Never embedded in profiles or prompts. |
 | `SUPERQODE_APPLE_HELPER` | executable path | bundled helper | Native on-device model bridge. Set by the macOS bundle; source builds can point to their compiled `SuperQodeAppleModel`. No HTTP listener is created. |
+| `SUPERQODE_SWIFT_MLX_HELPER` | executable path | bundled helper or `SuperQodeSwiftMLX` on `PATH` | Native Swift MLX helper on Apple Silicon with macOS 27 or later. Source builds can point to their compiled `SuperQodeSwiftMLX`. |
 
 The Mac app coordinates local inference using its state directory. One generation
 at a time is the default across projects; the Local AI performance panel can

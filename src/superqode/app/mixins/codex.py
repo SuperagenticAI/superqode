@@ -18,8 +18,14 @@ from superqode.app.widgets import (
 
 # --- helpers extracted from app_main (A1) ---
 from superqode.app.recipes import PromptCompletionCandidate
-from superqode.codex_commands import CODEX_ALIASES, CODEX_COMMANDS, CODEX_OPTIONS
-from .codex_controls import CodexControlsMixin, codex_options
+from superqode.codex_commands import (
+    CODEX_ALIASES,
+    CODEX_COMMANDS,
+    CODEX_OPTIONS,
+    codex_options,
+    review_arguments,
+)
+from .codex_controls import CodexControlsMixin
 
 
 class CodexMixin(CodexControlsMixin):
@@ -402,7 +408,7 @@ class CodexMixin(CodexControlsMixin):
                     f"Codex ChatGPT login verified · plan: {status.get('plan', 'unavailable')} · quota unavailable"
                 )
             save_model = getattr(self, "_save_runtime_model_choice", None)
-            if save_model:
+            if save_model and (getattr(runtime, "name", "") != "codex-cli" or runtime.model):
                 save_model(getattr(pure, "runtime_name", "codex-sdk"), model_id)
             log.add_info(f"Active Codex model: {model_id}  ·  switch with :codex model")
         except Exception as exc:  # noqa: BLE001 — background connection feedback
@@ -416,6 +422,9 @@ class CodexMixin(CodexControlsMixin):
         sub = parts[0].lower() if parts else "connect"
         sub = CODEX_ALIASES.get(sub, sub)
         rest = parts[1].strip() if len(parts) > 1 else ""
+        if sub == "native":
+            self._vendor_native_cli("codex", rest, log)
+            return
         if sub in {"", "connect", "start"}:
             self._requested_runtime_target = "codex-cli"
             self._requested_runtime_billing = "subscription"
@@ -492,7 +501,7 @@ class CodexMixin(CodexControlsMixin):
             return
         log.add_error(f"Unknown codex command: {sub}")
         log.add_info(
-            "Use :codex help for supported controls. !codex --help lists the installed CLI commands."
+            "Use :codex help for controls or :codex native --help for the installed CLI commands."
         )
 
     def _codex_runtime_or_connect(self, log):
@@ -646,6 +655,19 @@ class CodexMixin(CodexControlsMixin):
         ):
             if option["id"] in supported and option["id"] not in known:
                 options.append(option)
+        runtime = getattr(getattr(self, "_pure_mode", None), "_runtime", None)
+        if getattr(runtime, "name", "") == "codex-cli":
+            selected = runtime.model or getattr(runtime, "active_model", "")
+            model = next(
+                (model for model in (self._codex_models or []) if model["id"] == selected),
+                None,
+            )
+            if model is not None:
+                return [
+                    option
+                    for option in options
+                    if option["id"] == "default" or option["id"] in model["efforts"]
+                ]
         return options
 
     @staticmethod
@@ -697,7 +719,7 @@ class CodexMixin(CodexControlsMixin):
                         self._codex_models = self._models_from_codex_response(response)
                         self._show_codex_model_picker(log, clear_log=clear_log, refetch=False)
 
-                    self._codex_async_read(log, "models", runtime, runtime.models, show)
+                    self._codex_async_read(log, "models", runtime, runtime.model_catalog, show)
                     return
                 response = runtime.models()
                 self._codex_models = self._models_from_codex_response(response)
@@ -707,15 +729,15 @@ class CodexMixin(CodexControlsMixin):
             return
 
         models = list(getattr(self, "_codex_models", None) or [])
-        if not models:
-            models = [
+        if not any(not model.get("id") for model in models):
+            models.append(
                 {
                     "id": "",
                     "name": "Codex default",
                     "desc": "Use the model configured in ~/.codex.",
                     "efforts": [],
-                }
-            ]
+                },
+            )
             self._codex_models = models
 
         self._reset_connect_selection_states()
@@ -783,7 +805,7 @@ class CodexMixin(CodexControlsMixin):
                         self._codex_models = self._models_from_codex_response(response)
                         self._show_codex_effort_picker(log, clear_log=clear_log, refetch=False)
 
-                    self._codex_async_read(log, "models", runtime, runtime.models, show)
+                    self._codex_async_read(log, "models", runtime, runtime.model_catalog, show)
                     return
             else:
                 self._codex_models = self._models_from_codex_response(runtime.models())
@@ -912,7 +934,7 @@ class CodexMixin(CodexControlsMixin):
                         log,
                         "models",
                         runtime,
-                        lambda: runtime.models(include_hidden=include_hidden),
+                        lambda: runtime.model_catalog(include_hidden=include_hidden),
                         lambda result: self._codex_models_cmd(
                             log, include_hidden=include_hidden, response=result
                         ),
@@ -964,6 +986,12 @@ class CodexMixin(CodexControlsMixin):
         try:
             runtime = self._codex_runtime_or_connect(log)
             runtime.set_model(model)
+            if getattr(runtime, "name", "") == "codex-cli" and runtime.reasoning_effort:
+                if not any(
+                    option["id"] == runtime.reasoning_effort
+                    for option in self._codex_effort_options()
+                ):
+                    runtime.set_reasoning_effort("default")
             if getattr(self, "_pure_mode", None) is not None:
                 self._pure_mode.session.model = model
             label = model or "Codex default"
@@ -1200,17 +1228,7 @@ class CodexMixin(CodexControlsMixin):
         try:
             if self.is_busy:
                 raise ValueError("A task is running; cancel it or wait before starting a review")
-            base = commit = None
-            detached = False
-            if prompt.startswith("--"):
-                options = codex_options(
-                    prompt, flags=("--uncommitted", "--detached"), values=("--base", "--commit")
-                )
-                detached = options.pop("--detached", False)
-                if len(options) > 1 or not options and not detached:
-                    raise ValueError("Choose --base <branch>, --commit <sha>, or --uncommitted")
-                base, commit = options.get("--base"), options.get("--commit")
-                prompt = ""
+            prompt, base, commit, detached = review_arguments(prompt)
             runtime = self._codex_runtime_or_connect(log)
             if getattr(runtime, "name", "") == "codex-cli":
                 if base or commit:

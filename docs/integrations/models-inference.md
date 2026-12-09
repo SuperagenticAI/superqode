@@ -15,7 +15,7 @@ and workflow to the SuperQode harness.
 | LiteLLM gateway | **Included**; set the selected provider's API key | `:connect byok <provider> <model>` | `superqode providers doctor <provider>` | [BYOK Providers](../providers/byok.md) |
 | OpenResponses gateway | **Included**; configure a compatible endpoint and credential | Select `openresponses` in `superqode.yaml` | `superqode config validate` | [OpenResponses](../providers/openresponses.md) |
 | Hugging Face Hub | `uv tool install "superqode[hf]"`; use `HF_TOKEN` for gated models | `superqode models hub <query>` | `superqode models show <model>` | [Model Catalog](../advanced/model-catalog.md) |
-| Exa search client | `uv tool install "superqode[extras]"`, then set the Exa credential | Enable an Exa-backed search route | Run the configured search tool | [Airplane Mode and External Search](../advanced/airplane-mode.md) |
+| Exa or Parallel web search | Set your own `EXA_API_KEY` or `PARALLEL_API_KEY`, or run `superqode websearch key exa`; optional `uv tool install "superqode[extras]"` adds the Exa Python client | `superqode websearch use exa` (or `parallel`, `auto`); macOS app: Settings, Web search | `superqode websearch test` | [Web Search Commands](../cli-reference/websearch-commands.md) |
 
 The provider catalog includes OpenAI, Anthropic, Google, xAI, DeepSeek,
 Mistral, Moonshot, Qwen, Z.AI, MiniMax, OpenRouter, Together, Groq, Fireworks,
@@ -41,9 +41,10 @@ the complete model-provider catalog.
 | vLLM | Start a vLLM OpenAI-compatible endpoint | `:connect local vllm <model>` | `superqode local doctor` | [Local Providers](../providers/local.md) |
 | SGLang | Start an SGLang endpoint | `:connect local sglang <model>` | `superqode local doctor` | [Local Providers](../providers/local.md) |
 | Hugging Face TGI | Start a TGI endpoint | `:connect local tgi <model>` | `superqode local doctor` | [Local Providers](../providers/local.md) |
-| MLX and MLX-VLM | `uv tool install "superqode[mlx]"` on supported Apple Silicon | `:connect local mlx <model>` | `superqode local doctor` | [Local Providers](../providers/local.md) |
+| MLX | `uv tool install "superqode[mlx]"` on supported Apple Silicon | `:connect local mlx <model>` | `superqode local doctor` | [Local Providers](../providers/local.md) |
+| MLX-VLM | `uv tool install "superqode[mlx-vlm]"` on supported Apple Silicon | `superqode models convert-mlx` uses mlx-vlm for multimodal models that mlx-lm cannot convert | `superqode models convert-mlx --help` | [Model Catalog](../advanced/model-catalog.md) |
 | DwarfStar | Install and start a compatible DwarfStar server | Select the discovered local route | `superqode local doctor` | [Local Providers](../providers/local.md#dwarfstar-ds4) |
-| Apple Foundation Models | Bundled native bridge on an eligible Mac with macOS 26+ and Apple Intelligence ready; optional Python SDK remains available for standalone CLI | Local AI → Advanced → Runtimes & performance → Apple on-device model | Check availability; use Direct Chat or explicitly enable utility hooks | [Native setup and limits](../advanced/local-runtime-workspace.md#apple-foundation-models) |
+| Apple Foundation Models | Bundled native bridge on an eligible Mac with macOS 26+ and Apple Intelligence ready; optional Python SDK remains available for standalone CLI | Local AI → Quick Start → Apple on-device model | Check availability; use Direct Chat or explicitly enable utility hooks | [Native setup and limits](../advanced/local-runtime-workspace.md#apple-foundation-models) |
 | Transformers | Install `transformers`, `accelerate`, and the required compute framework | Select the local Transformers route | `superqode local doctor` | [Local Stack Doctor](../advanced/local-stack.md) |
 | EmbeddingGemma 2 for CodeGem | `uv tool install "superqode[semantic-local]"`; weights download from Google/Hugging Face on first use | Set CodeGem `embedding.provider` to `sentence-transformers` | Use `superqode-codegem-index . --provider sentence-transformers --query "your code question"` | [CodeGem](../advanced/codegem.md#add-local-embeddinggemma-search) |
 

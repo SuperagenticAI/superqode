@@ -132,7 +132,12 @@ def test_canonicalization_keeps_legit_quoted_args_safe():
 
 
 def test_permission_manager_auto_allows_safe_and_denies_destructive():
-    from superqode.tools.permissions import Permission, PermissionConfig, PermissionManager
+    from superqode.tools.permissions import (
+        Permission,
+        PermissionConfig,
+        PermissionManager,
+        ToolGroup,
+    )
 
     # Default policy prompts (ASK) for bash.
     manager = PermissionManager(config=PermissionConfig())
@@ -145,6 +150,12 @@ def test_permission_manager_auto_allows_safe_and_denies_destructive():
     assert manager.check_permission("bash", {"command": "git commit -m x"}) == Permission.ASK
     # ... and destructive commands are blocked outright.
     assert manager.check_permission("bash", {"command": "rm -rf /"}) == Permission.DENY
+    allowed = PermissionManager(
+        config=PermissionConfig(
+            default=Permission.ALLOW, groups={ToolGroup.SHELL: Permission.ALLOW}
+        )
+    )
+    assert allowed.check_permission("bash", {"command": "rm -rf build"}) == Permission.ALLOW
 
 
 @pytest.mark.parametrize(
@@ -184,3 +195,40 @@ def test_output_suppression_exception_cannot_bypass_device_guard(command):
 def test_null_suppression_does_not_hide_other_writes():
     assert classify_command("ls 2>/dev/null >listing.txt") == CommandSafety.WRITE
     assert classify_command("ls 2>/dev/null; rm -rf project") == CommandSafety.DESTRUCTIVE
+
+
+def test_interactive_auto_mode_only_prompts_for_dangerous_and_honors_conversation_approval():
+    from superqode.tools.permissions import (
+        Permission,
+        PermissionConfig,
+        PermissionManager,
+        ToolGroup,
+    )
+
+    manager = PermissionManager(
+        config=PermissionConfig(
+            default=Permission.ALLOW,
+            groups={ToolGroup.WRITE: Permission.ALLOW, ToolGroup.SHELL: Permission.ALLOW},
+        ),
+        on_permission_request=lambda _req: True,
+    )
+    # Normal coding actions never prompt in Auto mode.
+    assert manager.check_permission("edit_file", {"path": "app.py"}) == Permission.ALLOW
+    assert manager.check_permission("bash", {"command": "pytest -q"}) == Permission.ALLOW
+    assert manager.check_permission("bash", {"command": "git commit -m wip"}) == Permission.ALLOW
+
+    # Dangerous / irreversible commands still ask once in interactive Auto mode.
+    for cmd in (
+        "rm -rf /tmp/foo",
+        "git push origin main",
+        "git push --force origin main",
+        "git reset --hard HEAD~1",
+        "git clean -fd",
+        "psql -c 'DROP TABLE users;'",
+    ):
+        assert manager.check_permission("bash", {"command": cmd}) == Permission.ASK
+
+    # "Allow for this conversation" silences further prompts for the rest of the conversation.
+    manager.allow_asks()
+    assert manager.check_permission("bash", {"command": "git push origin main"}) == Permission.ALLOW
+    assert manager.check_permission("bash", {"command": "rm -rf /tmp/foo"}) == Permission.ALLOW

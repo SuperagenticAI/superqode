@@ -23,6 +23,10 @@ _console = Console()
 def check_agent_installed(agent: "Agent") -> bool:
     """Check if an agent is installed on the system."""
     import shutil
+    from superqode.pydantic_coder import is_bundled_agent, installed
+
+    if is_bundled_agent(agent):
+        return installed()
 
     declared = agent.get("run_command", {})
     run_command = str(declared.get("*", "")) if isinstance(declared, dict) else str(declared or "")
@@ -31,6 +35,11 @@ def check_agent_installed(agent: "Agent") -> bool:
 
     parts = run_command.split()
     cmd_name = parts[0]
+
+    if parts == ["agy", "acp"]:
+        from superqode.runtime.antigravity_status import antigravity_acp_issue
+
+        return not antigravity_acp_issue()
 
     # Registry launchers download on demand, so npx/uvx alone proves nothing.
     # The agent is often installed anyway (fast-agent ships `fast-agent` on
@@ -561,7 +570,9 @@ def diagnose_agent_issues(agent: "Agent", issues: list[str]) -> None:
     _console.print()
 
 
-async def connect_to_agent(agent_identifier: str, project_dir: str | None = None) -> int:
+async def connect_to_agent(
+    agent_identifier: str, project_dir: str | None = None, *, protocol_policy: str | None = None
+) -> int:
     """Connect to an ACP coding agent.
 
     Args:
@@ -587,6 +598,19 @@ async def connect_to_agent(agent_identifier: str, project_dir: str | None = None
         return 1
 
     # Perform comprehensive health check
+    from superqode.pydantic_coder import is_bundled_agent
+
+    from pathlib import Path
+    from superqode.acp.terminal import effective_policy
+
+    cwd = project_dir or os.getcwd()
+    agent_name = agent.get("short_name") or agent_identifier
+    selected_policy = effective_policy(Path(cwd), agent_name, protocol_policy)
+    if is_bundled_agent(agent) and selected_policy == "v1" and protocol_policy is None:
+        from superqode.commands.pydantic_coder import connect_interactive
+
+        return await connect_interactive(project_dir)
+
     _console.print(f"[cyan]🔍 Checking {agent['name']}...[/cyan]")
     is_healthy, issues = perform_agent_health_check(agent)
 
@@ -617,22 +641,37 @@ async def connect_to_agent(agent_identifier: str, project_dir: str | None = None
 
     # Create agent manager
     manager = ACPAgentManager()
+    from superqode.acp.interactive import InteractiveACP
+
+    terminal = InteractiveACP(_console, Path(cwd), agent_name)
 
     try:
         # Connect to the agent
-        cwd = project_dir or os.getcwd()
         launch_env = agent.get("launch_env") or {}
-        success = (
-            await manager.connect_to_agent(run_command, cwd, extra_env=launch_env)
-            if launch_env
-            else await manager.connect_to_agent(run_command, cwd)
-        )
+
+        async def reconnect(policy):
+            await manager.disconnect()
+            return await manager.connect_to_agent(
+                run_command,
+                cwd,
+                extra_env=launch_env or None,
+                protocol_policy=policy,
+                permission_callback=terminal.permission,
+            )
+
+        success = await reconnect(selected_policy)
 
         if not success:
             _console.print(f"[red]Failed to connect to {agent['name']}.[/red]")
+            detail = getattr(manager._primary, "last_startup_error", "")
+            if detail:
+                _console.print(detail, markup=False)
             return 1
 
         _console.print(f"[green]✓ Connected to {agent['name']}![/green]")
+        if manager._primary:
+            await terminal.run(manager, reconnect)
+            return 0
         _console.print(
             "[dim]Type your messages and press Enter. Type 'exit' or 'quit' to disconnect.[/dim]"
         )
@@ -790,6 +829,19 @@ def install_agent(agent_identifier: str) -> int:
             return 1
 
         # Get available actions
+        from superqode.pydantic_coder import is_bundled_agent
+
+        if is_bundled_agent(agent):
+            from superqode.pydantic_coder.setup import setup_runtime
+
+            try:
+                await asyncio.to_thread(setup_runtime, install=True)
+            except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+                _console.print(f"[red]Pydantic Coder installation failed: {exc}[/red]")
+                return 1
+            _console.print("[green]Pydantic Coder runtime ready.[/green]")
+            return 0
+
         actions = agent.get("actions", {})
 
         # If no actions in agent, try to get from registry
@@ -989,17 +1041,23 @@ def show_agent(agent_identifier: str) -> None:
     show_agent_details(agent)
 
 
-def connect_agent(agent_identifier: str, project_dir: str | None = None) -> int:
+def connect_agent(
+    agent_identifier: str, project_dir: str | None = None, *, protocol_policy: str | None = None
+) -> int:
     """Connect to an ACP agent (synchronous wrapper)."""
     try:
-        return asyncio.run(connect_to_agent(agent_identifier, project_dir))
+        return asyncio.run(
+            connect_to_agent(agent_identifier, project_dir, protocol_policy=protocol_policy)
+        )
     except RuntimeError as e:
         if "asyncio.run() cannot be called from a running event loop" in str(e):
             # We're already in an async context, create a new task
             import nest_asyncio
 
             nest_asyncio.apply()
-            return asyncio.run(connect_to_agent(agent_identifier, project_dir))
+            return asyncio.run(
+                connect_to_agent(agent_identifier, project_dir, protocol_policy=protocol_policy)
+            )
         else:
             raise
 

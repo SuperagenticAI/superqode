@@ -44,7 +44,7 @@ from superqode.a2a.limits import RateLimiter, RateLimitPolicy
 #:
 #: Bump this by hand when the interface URL, capabilities, auth policy, or
 #: skills change.  Nothing else should move it.
-AGENT_CARD_VERSION = "1.0"
+AGENT_CARD_VERSION = "1.2"
 
 
 def _package_version() -> str:
@@ -58,7 +58,12 @@ class A2AServerConfig(BaseModel):
     """Runtime and discovery settings for the A2A bridge."""
 
     name: str = "SuperQode"
-    description: str = "The Harness Layer for Coding Agents"
+    description: str = (
+        "Design a Software Factory, validate its spec, and audit submitted evidence over A2A. "
+        "Free keyless trial (10 req/min, single-turn, no repository access, no code execution, "
+        "no release authorization). Run protected SuperGauge verification locally in Factory "
+        "Studio or contact hello@super-agentic.ai."
+    )
     version: str = AGENT_CARD_VERSION
     url: str = "http://127.0.0.1:8000"
     documentation_url: str = "https://github.com/SuperagenticAI/superqode"
@@ -107,6 +112,10 @@ class A2AServerConfig(BaseModel):
     #: Serve the shortlist skill.  It needs no repository, no model call and no
     #: sandbox, which is what makes it answerable on a public endpoint.
     shortlist_enabled: bool = True
+    #: Serve stateless Software Factory & SuperGauge skills (factory-blueprint,
+    #: factory-validate, supergauge-audit). Pure Python, zero shell execution,
+    #: and zero model spend, so they are safe on public endpoints.
+    factory_skills_enabled: bool = True
     #: Serve the harness skill, which executes a HarnessSpec against
     #: ``working_directory``.
     #:
@@ -124,6 +133,14 @@ class A2AServerConfig(BaseModel):
     hosted_max_turns: int = Field(default=8, ge=1, le=128)
     hosted_max_input_bytes: int = Field(default=128000, ge=1, le=4000000)
     hosted_max_output_bytes: int = Field(default=1000000, ge=1, le=16000000)
+    #: Maximum raw HTTP request body size accepted before JSON/YAML parsing (256 KB).
+    #: Zero disables the pre-parse size guard.
+    max_request_bytes: int = Field(default=262_144, ge=0, le=16_000_000)
+    #: Bounded retention for the in-memory task store (--no-task-store).
+    memory_task_store_max_tasks: int = Field(default=500, ge=1, le=50_000)
+    memory_task_store_ttl_seconds: float = Field(default=900.0, gt=0, le=86_400.0)
+    #: Maximum serialized JSON artifact bytes emitted by public skills.
+    max_public_response_bytes: int = Field(default=524_288, ge=4096, le=8_000_000)
     #: How long a fetched Agent Card may be reused, in seconds.
     #:
     #: Registries and gateways poll the card. Without a freshness window they
@@ -221,6 +238,19 @@ class SuperQodeA2AExecutor:
 
     async def execute(self, context: Any, event_queue: Any) -> None:
         sdk = _a2a_sdk()
+        message = getattr(context, "message", None)
+        if message is not None:
+            parts = getattr(message, "parts", None) or []
+            if len(parts) > 8:
+                from a2a.utils.errors import InvalidParamsError
+
+                raise InvalidParamsError("Send at most 8 message parts.")
+            if not self.config.harness_skill_enabled and any(
+                (hasattr(p, "HasField") and (p.HasField("raw") or p.HasField("url"))) for p in parts
+            ):
+                from a2a.utils.errors import InvalidParamsError
+
+                raise InvalidParamsError("Only text or JSON data parts are supported.")
         task_id = _required_id(context.task_id, "task")
         context_id = _required_id(context.context_id, "context")
         updater = sdk["TaskUpdater"](event_queue, task_id, context_id)
@@ -235,7 +265,7 @@ class SuperQodeA2AExecutor:
             )
         await updater.start_work()
 
-        user_input = context.get_user_input()
+        user_input = _extract_request_input(context)
         principal = caller_principal(context)
         try:
             self._owners.claim(
@@ -247,7 +277,8 @@ class SuperQodeA2AExecutor:
             await updater.failed(updater.new_agent_message([sdk["Part"](text=str(exc))]))
             return
 
-        if self._wants_shortlist(context, user_input):
+        public_skill = self._resolve_public_skill(context, user_input)
+        if public_skill == self.config.shortlist_skill_id:
             await self._answer_shortlist(
                 updater,
                 sdk,
@@ -256,18 +287,33 @@ class SuperQodeA2AExecutor:
                 tier=caller_tier(context),
             )
             return
+        if public_skill in {
+            "factory-blueprint",
+            "factory-validate",
+            "supergauge-audit",
+            "overview",
+        }:
+            await self._answer_factory_skill(
+                updater,
+                sdk,
+                public_skill,
+                user_input,
+                artifact_id=f"{public_skill}-{task_id}",
+            )
+            return
 
         if not self.config.harness_skill_enabled:
             # Refuse rather than fall through.  The card does not advertise
             # the harness skill in this mode, so a request that reaches here
             # asked for work this deployment does not offer.
+            public_list = ", ".join(self._public_skill_ids())
             await updater.failed(
                 updater.new_agent_message(
                     [
                         sdk["Part"](
                             text=(
                                 "This endpoint does not run harnesses. It answers "
-                                f"the '{self.config.shortlist_skill_id}' skill only. "
+                                f"public skills ({public_list}) only. "
                                 "Run SuperQode against your own repository to execute "
                                 "a harness."
                             )
@@ -470,45 +516,223 @@ class SuperQodeA2AExecutor:
             await self.controller.cancel(session)
             raise RuntimeError("Hosted task deadline expired") from None
 
-    def _wants_shortlist(self, context: Any, user_input: str) -> bool:
-        """Decide whether this turn is a shortlist question.
+    def _public_skill_ids(self) -> list[str]:
+        ids: list[str] = []
+        if self.config.factory_skills_enabled:
+            ids.extend(["factory-blueprint", "factory-validate", "supergauge-audit"])
+        if self.config.shortlist_enabled:
+            ids.append(self.config.shortlist_skill_id)
+        return ids
 
-        An explicit skill id in the message metadata always wins, because a
-        calling agent that names the skill should not be second-guessed.  A
-        chat surface sends plain prose instead, so fall back to a deliberately
-        narrow phrase match and let anything ambiguous run the harness, which
-        is the behaviour callers already depend on.
-        """
-        if not self.config.shortlist_enabled:
-            return False
+    def _resolve_public_skill(self, context: Any, user_input: str) -> str | None:
+        """Route a request to one of the stateless public skills when appropriate."""
         requested = _requested_skill(context)
         if requested:
-            return requested == self.config.shortlist_skill_id
+            if requested == self.config.shortlist_skill_id and self.config.shortlist_enabled:
+                return self.config.shortlist_skill_id
+            if (
+                requested in {"factory-blueprint", "factory-validate", "supergauge-audit"}
+                and self.config.factory_skills_enabled
+            ):
+                return requested
+            return None
+
+        lowered = user_input.casefold().strip()
+
+        if self.config.factory_skills_enabled:
+            parsed_input = _try_parse_json_dict(user_input)
+            if parsed_input is not None:
+                if isinstance(parsed_input.get("diff"), str) or isinstance(
+                    parsed_input.get("record"), dict
+                ):
+                    return "supergauge-audit"
+                if isinstance(parsed_input.get("yaml"), str) or "apiVersion" in parsed_input:
+                    return "factory-validate"
+                if any(
+                    k in parsed_input
+                    for k in (
+                        "archetype",
+                        "deliveryMode",
+                        "delivery_mode",
+                        "testCommand",
+                        "test_command",
+                        "reviewerModel",
+                        "reviewer_model",
+                    )
+                ):
+                    return "factory-blueprint"
+
+            # 1. Explicit FactorySpec YAML/JSON -> factory-validate
+            if (
+                ("apiversion:" in lowered and "superqode.dev" in lowered)
+                or ("orchestration:" in lowered and "stages:" in lowered)
+                or any(
+                    phrase in lowered
+                    for phrase in (
+                        "validate factory",
+                        "validate my factory",
+                        "audit factory.yaml",
+                        "check factory.yaml",
+                        "lint factory.yaml",
+                    )
+                )
+            ):
+                return "factory-validate"
+
+            # 2. Unified git diff or SuperGauge AQR -> supergauge-audit
+            if (
+                "diff --git" in user_input
+                or ("\n@@ " in user_input and ("\n+" in user_input or "\n-" in user_input))
+                or "sg/software-factory" in lowered
+                or "advisory_judges" in lowered
+                or "advisoryjudges" in lowered
+                or "schema_version" in lowered
+                or any(
+                    phrase in lowered
+                    for phrase in (
+                        "supergauge",
+                        "audit aqr",
+                        "quality record",
+                        "tests_preserved",
+                        "test tampering",
+                        "verify diff",
+                        "audit diff",
+                        "check diff",
+                    )
+                )
+            ):
+                return "supergauge-audit"
+
+            # 3. Software factory design / blueprint request -> factory-blueprint
+            if any(
+                phrase in lowered
+                for phrase in (
+                    "software factory",
+                    "factory blueprint",
+                    "design a factory",
+                    "build a factory",
+                    "create a factory",
+                    "factory.yaml",
+                    "workflow archetype",
+                    "amp-ship-fast",
+                    "warp-issue-to-pr",
+                    "parallel-review-qa",
+                    "kiro-full-loop",
+                    "ship to main",
+                    "ship-to-main",
+                    "direct to main",
+                    "direct_main",
+                    "stage flowchart",
+                )
+            ):
+                return "factory-blueprint"
+
+        if self.config.shortlist_enabled:
+            asks_for_choice = any(
+                phrase in lowered
+                for phrase in (
+                    "which harness",
+                    "what harness",
+                    "which coding agent",
+                    "what coding agent",
+                    "recommend a harness",
+                    "recommend an harness",
+                    "harness recommendation",
+                    "shortlist",
+                    "which runtime",
+                    "what are our options",
+                )
+            )
+            if asks_for_choice:
+                return self.config.shortlist_skill_id
 
         if not self.config.harness_skill_enabled:
-            # Nothing else is served, so there is nothing to route away to.
-            # Phrase matching here would refuse a caller for describing their
-            # situation in their own words rather than using a magic phrase,
-            # which is the opposite of what a shortlist skill is for.
-            return True
+            # On public/remote endpoints, never refuse greetings or free prose.
+            clean_greeting = lowered.strip(" ?!.,")
+            if self.config.factory_skills_enabled and clean_greeting in {
+                "",
+                "hi",
+                "hello",
+                "hey",
+                "help",
+                "ping",
+                "what can you do",
+                "capabilities",
+                "skills",
+            }:
+                return "overview"
+            if self.config.shortlist_enabled:
+                return self.config.shortlist_skill_id
+            if self.config.factory_skills_enabled:
+                return "factory-blueprint"
 
-        lowered = user_input.casefold()
-        asks_for_choice = any(
-            phrase in lowered
-            for phrase in (
-                "which harness",
-                "what harness",
-                "which coding agent",
-                "what coding agent",
-                "recommend a harness",
-                "recommend an harness",
-                "harness recommendation",
-                "shortlist",
-                "which runtime",
-                "what are our options",
+        return None
+
+    async def _answer_factory_skill(
+        self,
+        updater: Any,
+        sdk: dict[str, Any],
+        skill_id: str,
+        user_input: str,
+        *,
+        artifact_id: str,
+    ) -> None:
+        """Execute a stateless Software Factory or SuperGauge skill with zero model calls."""
+        from superqode.a2a.factory_skills import (
+            audit_supergauge,
+            camelize_payload,
+            design_factory_blueprint,
+            render_capabilities_overview,
+            validate_factory_spec,
+        )
+
+        if skill_id == "factory-blueprint":
+            markdown, payload = await asyncio.to_thread(design_factory_blueprint, user_input)
+            title = "Software Factory blueprint"
+        elif skill_id == "factory-validate":
+            markdown, payload = await asyncio.to_thread(validate_factory_spec, user_input)
+            title = "Factory Spec validation report"
+        elif skill_id == "supergauge-audit":
+            markdown, payload = await asyncio.to_thread(audit_supergauge, user_input)
+            title = "SuperGauge audit receipt"
+        else:
+            markdown, payload = render_capabilities_overview()
+            title = "SuperQode A2A capabilities"
+
+        camel_payload = camelize_payload(payload)
+        encoded_json = json.dumps(camel_payload, separators=(",", ":"), ensure_ascii=False).encode(
+            "utf-8"
+        )
+        if len(encoded_json) > self.config.max_public_response_bytes:
+            camel_payload = {
+                "resultSchemaVersion": str(camel_payload.get("resultSchemaVersion") or "1.0"),
+                "skill": skill_id,
+                "outcome": str(camel_payload.get("outcome") or "reviewRequired"),
+                "authorizationGranted": False,
+                "truncated": True,
+                "reason": "Structured JSON result exceeded public response byte bound.",
+            }
+        await updater.add_artifact(
+            [sdk["Part"](text=markdown)],
+            artifact_id=artifact_id,
+            name=title,
+            last_chunk=True,
+        )
+        await updater.add_artifact(
+            [_json_data_part(sdk, camel_payload)],
+            artifact_id=f"{artifact_id}-json",
+            name=f"{title} (JSON)",
+            last_chunk=True,
+        )
+        await updater.complete(
+            updater.new_agent_message(
+                [sdk["Part"](text=markdown)],
+                metadata={
+                    "superqodeSkill": skill_id,
+                    "superqodeResult": camel_payload,
+                },
             )
         )
-        return asks_for_choice
 
     async def _answer_shortlist(
         self,
@@ -546,10 +770,17 @@ class SuperQodeA2AExecutor:
 
         shortlist = await asyncio.to_thread(build_shortlist, user_input, constraints=constraints)
         text = render_shortlist(shortlist)
+        shortlist_payload = shortlist.to_dict()
         await updater.add_artifact(
             [sdk["Part"](text=text)],
             artifact_id=artifact_id,
             name="Harness shortlist",
+            last_chunk=True,
+        )
+        await updater.add_artifact(
+            [_json_data_part(sdk, shortlist_payload)],
+            artifact_id=f"{artifact_id}-json",
+            name="Harness shortlist (JSON)",
             last_chunk=True,
         )
         await updater.complete(
@@ -557,7 +788,7 @@ class SuperQodeA2AExecutor:
                 [sdk["Part"](text=text)],
                 metadata={
                     "superqodeSkill": self.config.shortlist_skill_id,
-                    "superqodeShortlist": shortlist.to_dict(),
+                    "superqodeShortlist": shortlist_payload,
                     "superqodeUnderstood": understood,
                 },
             )
@@ -651,11 +882,66 @@ class A2AServer:
         self.app = self._build_app()
 
     def _build_app(self) -> FastAPI:
+        from contextlib import asynccontextmanager
+        import os as _os
+        from urllib.parse import urlsplit as _urlsplit
+
         from fastapi.middleware.cors import CORSMiddleware
         from starlette.responses import Response as StarletteResponse
 
         sdk = _a2a_sdk()
-        app = sdk["FastAPI"](title="SuperQode A2A Server", version=_package_version())
+        mcp_public_url = (
+            _os.environ.get("SUPERQODE_MCP_PUBLIC_URL", "").strip() or "https://mcp.superqode.dev"
+        )
+        acp_public_url = (
+            _os.environ.get("SUPERQODE_ACP_PUBLIC_URL", "").strip() or "https://acp.superqode.dev"
+        )
+
+        hosted_mcp = None
+        mcp_http_app = None
+        mcp_discovery_fn = None
+        MCP_PROTOCOL_VERSION = "2026-07-28"
+        try:
+            from superqode.mcp.hosted_server import (
+                MCP_PROTOCOL_VERSION,
+                create_hosted_mcp_http_app,
+                create_hosted_mcp_server,
+                mcp_discovery_document as mcp_discovery_fn,
+            )
+
+            allowed_hosts = [
+                host
+                for host in (
+                    _urlsplit(self.config.url).netloc,
+                    _urlsplit(mcp_public_url).netloc,
+                    _urlsplit(acp_public_url).netloc,
+                    "a2a.superqode.dev",
+                    "mcp.superqode.dev",
+                    "acp.superqode.dev",
+                    "testserver",
+                )
+                if host
+            ]
+            hosted_mcp = create_hosted_mcp_server()
+            mcp_http_app = create_hosted_mcp_http_app(
+                hosted_mcp, allowed_hosts=list(dict.fromkeys(allowed_hosts))
+            )
+        except ImportError:
+            pass
+
+        @asynccontextmanager
+        async def _lifespan(_app: Any):
+            if hosted_mcp is not None:
+                async with hosted_mcp.session_manager.run():
+                    yield
+            else:
+                yield
+
+        app = sdk["FastAPI"](
+            title="SuperQode A2A Server",
+            version=_package_version(),
+            lifespan=_lifespan,
+        )
         card = _agent_card(self.controller, self.config, sdk)
         self.agent_card = card
         task_store = self._task_store_override or self._create_task_store(sdk)
@@ -681,7 +967,48 @@ class A2AServer:
                 media_type="application/json",
             )
 
+        # Mount hosted read-only MCP 2026-07-28 (/mcp/) and ACP 1.1 (/acp).
+        if mcp_http_app is not None and mcp_discovery_fn is not None:
+            app.mount("/mcp", mcp_http_app)
+
+            @app.api_route("/.well-known/mcp.json", methods=["GET", "HEAD"])
+            async def well_known_mcp() -> Any:
+                return sdk["JSONResponse"](
+                    content=mcp_discovery_fn(mcp_public_url),
+                    media_type="application/json",
+                    headers={"Cache-Control": f"public, max-age={self.config.card_cache_max_age}"},
+                )
+
+        try:
+            from superqode.acp.hosted_server import (
+                acp_discovery_document,
+                create_hosted_acp_server,
+                mount_hosted_acp_http,
+            )
+
+            hosted_acp = create_hosted_acp_server()
+            mount_hosted_acp_http(app, hosted_acp)
+
+            @app.api_route("/.well-known/acp.json", methods=["GET", "HEAD"])
+            async def well_known_acp() -> Any:
+                return sdk["JSONResponse"](
+                    content=acp_discovery_document(acp_public_url),
+                    media_type="application/json",
+                    headers={"Cache-Control": f"public, max-age={self.config.card_cache_max_age}"},
+                )
+        except ImportError:
+            pass
+
         context_builder = _AccessContextBuilder(sdk)
+        # Filter out the SDK's multi-tenant /{tenant} catch-all mount so unknown
+        # paths return 404 instead of matching a synthetic tenant route.
+        rest_routes = [
+            route
+            for route in sdk["create_rest_routes"](
+                handler, enable_v0_3_compat=compat, context_builder=context_builder
+            )
+            if not getattr(route, "path", "").startswith("/{tenant}")
+        ]
         sdk["add_a2a_routes_to_fastapi"](
             app,
             agent_card_routes=sdk["create_agent_card_routes"](card),
@@ -691,9 +1018,7 @@ class A2AServer:
                 enable_v0_3_compat=compat,
                 context_builder=context_builder,
             ),
-            rest_routes=sdk["create_rest_routes"](
-                handler, enable_v0_3_compat=compat, context_builder=context_builder
-            ),
+            rest_routes=rest_routes,
         )
 
         @app.api_route("/health", methods=["GET", "HEAD"])
@@ -705,6 +1030,8 @@ class A2AServer:
                 "a2a_protocol_version": "1.0",
                 "a2a_protocol_versions": ["1.0", "0.3"] if self.config.legacy_v0_3 else ["1.0"],
                 "a2a_protocol_bindings": ["JSONRPC", "HTTP+JSON"],
+                "mcp_protocol_version": MCP_PROTOCOL_VERSION,
+                "acp_protocol_version": 1,
                 "harnesses": [item.id for item in self.controller.descriptors()],
                 "limits": self.limiter.snapshot(),
             }
@@ -746,8 +1073,36 @@ class A2AServer:
                         response.headers[name] = value
                 return response
 
-            if request.url.path in {"/health", "/docs", "/openapi.json"}:
+            if request.url.path in {
+                "/health",
+                "/docs",
+                "/openapi.json",
+                "/.well-known/mcp.json",
+                "/.well-known/acp.json",
+            }:
                 return await call_next(request)
+
+            # Hosted MCP (/mcp/) and ACP (/acp) handle their own content types
+            # and are 100% stateless read-only endpoints; still apply rate limits.
+            if request.url.path in {"/mcp", "/mcp/", "/acp", "/acp/"}:
+                decision = decide_access(
+                    request.headers.get("authorization"),
+                    static_token=config.bearer_token,
+                    secret=config.key_secret,
+                    allow_anonymous=True,
+                )
+                identity = request_principal(decision, request)
+                limit = limiter.check(identity, decision.tier)
+                if not limit.allowed:
+                    return sdk["JSONResponse"](
+                        status_code=429,
+                        content={"detail": limit.reason},
+                        headers={"Retry-After": str(limit.retry_after_seconds)},
+                    )
+                response = await call_next(request)
+                if request.method == "POST" and "cache-control" not in response.headers:
+                    response.headers["Cache-Control"] = "no-store"
+                return response
 
             # A JSON-RPC caller that sends the wrong media type gets the
             # spec's ContentTypeNotSupportedError. Without this the body was
@@ -783,10 +1138,22 @@ class A2AServer:
             # the executor, can see which tier is asking.
             request.state.superqode_access = decision
             request.state.superqode_identity = identity
-            return await call_next(request)
+            response = await call_next(request)
+            if request.method == "POST" and "cache-control" not in response.headers:
+                response.headers["Cache-Control"] = "no-store"
+            return response
 
         if self._task_engine is not None:
             app.router.add_event_handler("shutdown", self._task_engine.dispose)
+
+        # Host-based root routing for mcp.superqode.dev and acp.superqode.dev,
+        # plus zero-redirect POST /mcp -> /mcp/.
+        app.add_middleware(_HostedSubdomainRoutingMiddleware)
+
+        # Streaming ASGI body size cap runs before request parsing and rejects
+        # oversized payloads mid-stream without buffering the full body.
+        if config.max_request_bytes > 0:
+            app.add_middleware(_BodySizeLimitMiddleware, max_bytes=config.max_request_bytes)
 
         # Outermost so OPTIONS preflight never hits auth or the SDK catch-all.
         # Browser clients, and the marketing site fetching the operational
@@ -802,6 +1169,11 @@ class A2AServer:
                 "Cache-Control",
                 "Retry-After",
                 "WWW-Authenticate",
+                "A2A-Version",
+                "MCP-Session-Id",
+                "MCP-Protocol-Version",
+                "Acp-Connection-Id",
+                "Acp-Session-Id",
             ],
         )
 
@@ -809,7 +1181,11 @@ class A2AServer:
 
     def _create_task_store(self, sdk: dict[str, Any]) -> Any:
         if self.config.task_store_path is None:
-            return sdk["InMemoryTaskStore"]()
+            return _BoundedInMemoryTaskStore(
+                sdk["InMemoryTaskStore"](),
+                max_tasks=self.config.memory_task_store_max_tasks,
+                ttl_seconds=self.config.memory_task_store_ttl_seconds,
+            )
         path = self.config.task_store_path.expanduser().resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
         database_url = sdk["URL"].create("sqlite+aiosqlite", database=str(path))
@@ -867,6 +1243,8 @@ async def create_a2a_server(
     credit_store_path: str | Path | None = None,
     require_harness_entitlement: bool = False,
     harness_credit_cost: int = 1,
+    understand_requests: bool = True,
+    max_request_bytes: int | None = None,
 ) -> A2AServer:
     """Create an A2A server over a real HarnessSpec or supplied controller.
 
@@ -922,12 +1300,14 @@ async def create_a2a_server(
             credit_store_path=Path(credit_store_path) if credit_store_path else None,
             require_harness_entitlement=require_harness_entitlement,
             harness_credit_cost=harness_credit_cost,
+            understand_requests=understand_requests,
             **{
                 name: value
                 for name, value in (
                     ("anonymous_per_minute", anonymous_per_minute),
                     ("keyed_per_minute", keyed_per_minute),
                     ("global_per_day", global_per_day),
+                    ("max_request_bytes", max_request_bytes),
                 )
                 if value is not None
             },
@@ -978,7 +1358,9 @@ def _agent_card(
     # The bound HarnessSpec still controls execution policy and runtime behavior.
     if not controller.descriptors():
         raise ValueError("A2A serving requires at least one Harness Protocol adapter")
-    if not (config.harness_skill_enabled or config.shortlist_enabled):
+    if not (
+        config.harness_skill_enabled or config.shortlist_enabled or config.factory_skills_enabled
+    ):
         raise ValueError("A2A serving requires at least one enabled skill")
     skill = sdk["AgentSkill"](
         id=config.skill_id,
@@ -994,6 +1376,80 @@ def _agent_card(
         output_modes=["text/plain"],
     )
     skills = [skill] if config.harness_skill_enabled else []
+    if config.factory_skills_enabled:
+        skills.extend(
+            [
+                sdk["AgentSkill"](
+                    id="factory-blueprint",
+                    name="Software Factory Blueprint",
+                    description=(
+                        "Design a 7-layer, schema-validated .superqode/factory.yaml Software Factory "
+                        "blueprint (Issue-to-PR default, Amp Ship-to-Main, Parallel Security + QA, or "
+                        "7-Stage Full Loop) with optional separate review harness, local setup checklist, "
+                        "and template evaluator scaffold ready to open as a draft in Factory Studio."
+                    ),
+                    tags=[
+                        "software-factory",
+                        "workflow",
+                        "blueprint",
+                        "coding",
+                        "ci-cd",
+                    ],
+                    examples=[
+                        "Design an Issue-to-PR software factory for a Python FastAPI repo with a human spec gate and a separate review harness.",
+                        "Design an Amp-style Ship-to-Main software factory for a Python FastAPI repo with Claude Sonnet 4.6.",
+                        "Build a parallel Security Audit + QA software factory for a TypeScript monorepo.",
+                    ],
+                    input_modes=["text/plain", "application/json"],
+                    output_modes=["text/plain", "application/json"],
+                ),
+                sdk["AgentSkill"](
+                    id="factory-validate",
+                    name="Factory Spec Validator & Governance Audit",
+                    description=(
+                        "Statically validate a .superqode/factory.yaml definition across the 7 factory "
+                        "layers for schema errors, stage dependency cycles, permission leaks, missing "
+                        "pinned SuperGauge evaluators, and release-authority governance gaps."
+                    ),
+                    tags=[
+                        "software-factory",
+                        "validation",
+                        "governance",
+                        "security",
+                        "supergauge",
+                    ],
+                    examples=[
+                        "Validate this .superqode/factory.yaml for missing protected evaluators and stage cycles.",
+                        "Audit my factory.yaml delivery governance before enabling direct_main shipping.",
+                    ],
+                    input_modes=["text/plain", "application/json"],
+                    output_modes=["text/plain", "application/json"],
+                ),
+                sdk["AgentSkill"](
+                    id="supergauge-audit",
+                    name="SuperGauge Quality & Diff Integrity Audit",
+                    description=(
+                        "Independent non-authorizing static audit using SuperGauge checker-v0.2.0: "
+                        "audit a submitted Agent Quality Record (L1-L4 conformance and RFC 0005 "
+                        "mechanical integrity) or inspect a unified git diff for test tampering, "
+                        "CI check bypasses, credential leaks, migration hazards, and sensitive blast radius."
+                    ),
+                    tags=[
+                        "supergauge",
+                        "verification",
+                        "audit",
+                        "code-review",
+                        "testing",
+                    ],
+                    examples=[
+                        "Audit this unified git diff for deleted or skipped tests, CI bypasses, and merge risk.",
+                        "Verify this sg/software-factory Agent Quality Record against SuperGauge L2 and RFC 0005.",
+                    ],
+                    input_modes=["text/plain", "application/json"],
+                    output_modes=["text/plain", "application/json"],
+                ),
+            ]
+        )
     if config.shortlist_enabled:
         skills.append(
             sdk["AgentSkill"](
@@ -1004,7 +1460,7 @@ def _agent_card(
                 examples=[
                     "Which coding agents in the catalogue are open source?",
                     "Which harness should we shortlist for a Python monorepo?",
-                    "We run local models only. What are our options?",
+                    "Which coding harnesses pair best with multi-stage software factories?",
                 ],
                 input_modes=["text/plain"],
                 output_modes=["text/plain", "application/json"],
@@ -1070,8 +1526,8 @@ def _agent_card(
             streaming=config.streaming,
             push_notifications=config.push_notifications,
         ),
-        default_input_modes=["text/plain"],
-        default_output_modes=["text/plain"],
+        default_input_modes=["text/plain", "application/json"],
+        default_output_modes=["text/plain", "application/json"],
         skills=skills,
         **kwargs,
     )
@@ -1153,6 +1609,248 @@ def _required_id(value: str | None, label: str) -> str:
     if not value:
         raise ValueError(f"A2A request did not provide a {label} id")
     return value
+
+
+def _try_parse_json_dict(text: str) -> dict[str, Any] | None:
+    stripped = text.strip()
+    if not (stripped.startswith("{") and stripped.endswith("}")):
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _restore_protobuf_ints(value: Any) -> Any:
+    """Restore whole-number floats produced by protobuf ``Value`` back to ``int``."""
+    import math
+
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        if math.isfinite(value) and value.is_integer():
+            return int(value)
+        return value
+    if isinstance(value, dict):
+        return {k: _restore_protobuf_ints(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_restore_protobuf_ints(item) for item in value]
+    return value
+
+
+class _HostedSubdomainRoutingMiddleware:
+    """Zero-redirect path normalization for hosted MCP (/mcp/) and ACP (/acp).
+
+    - ``POST /mcp`` -> ``/mcp/`` (avoids 307 redirect on Streamable HTTP clients)
+    - ``Host: mcp.*`` + ``/`` -> ``/mcp/``
+    - ``Host: acp.*`` + ``/`` -> ``/acp``
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") == "http":
+            path = scope.get("path", "")
+            host = ""
+            for raw_key, raw_val in scope.get("headers") or ():
+                if raw_key.lower() == b"host":
+                    host = raw_val.decode("latin-1", errors="ignore").split(":", 1)[0].lower()
+                    break
+            if path == "/mcp":
+                scope = dict(scope, path="/mcp/", raw_path=b"/mcp/")
+            elif path == "/" and host.startswith("mcp."):
+                scope = dict(scope, path="/mcp/", raw_path=b"/mcp/")
+            elif path == "/" and host.startswith("acp."):
+                scope = dict(scope, path="/acp", raw_path=b"/acp")
+        await self.app(scope, receive, send)
+
+
+class _BodySizeLimitMiddleware:
+    """Pure ASGI middleware that rejects oversized bodies while streaming chunks."""
+
+    def __init__(self, app: Any, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if (
+            self.max_bytes <= 0
+            or scope.get("type") != "http"
+            or scope.get("method") not in {"POST", "PUT", "PATCH"}
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        for raw_key, raw_val in scope.get("headers") or ():
+            if raw_key.lower() == b"content-length":
+                try:
+                    if int(raw_val) > self.max_bytes:
+                        await self._send_413(send)
+                        return
+                except ValueError:
+                    pass
+
+        buffer = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(buffer) + len(chunk) > self.max_bytes:
+                await self._send_413(send)
+                return
+            buffer.extend(chunk)
+            if not message.get("more_body", False):
+                break
+
+        # Validate the size before entering the SDK so its request error
+        # handlers cannot turn a rejected upload into a protocol parse error.
+        body: bytes | None = bytes(buffer)
+        del buffer
+
+        async def receive_body() -> Any:
+            nonlocal body
+            if body is None:
+                return await receive()
+            message = {"type": "http.request", "body": body, "more_body": False}
+            body = None
+            return message
+
+        await self.app(scope, receive_body, send)
+
+    async def _send_413(self, send: Any) -> None:
+        payload = json.dumps(
+            {"detail": f"Request body exceeds maximum size of {self.max_bytes} bytes"}
+        ).encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(payload)).encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": payload, "more_body": False})
+
+
+def _extract_request_input(context: Any) -> str:
+    """Extract text AND native JSON DataPart payloads from an A2A message.
+
+    ``context.get_user_input()`` in ``a2a-sdk`` only concatenates ``TextPart``
+    entries. Callers following the Agent Card's ``application/json`` input mode
+    may send a native ``DataPart`` (e.g. ``{"diff": "..."}`` or an AQR object).
+    Reading both keeps text and structured JSON inputs consistent over the wire.
+    """
+    text_input = str(context.get_user_input() or "").strip()
+    message = getattr(context, "message", None)
+    parts = getattr(message, "parts", None) or []
+    data_chunks: list[str] = []
+    for part in parts:
+        try:
+            as_dict = sdk_message_to_dict(part)
+        except Exception:
+            continue
+        if "data" in as_dict and as_dict["data"] is not None:
+            normalized = _restore_protobuf_ints(as_dict["data"])
+            data_chunks.append(json.dumps(normalized, ensure_ascii=False))
+    if data_chunks and not text_input:
+        return "\n".join(data_chunks)
+    if data_chunks and text_input:
+        # Preserve explicit structured payload when a caller sends a short prose
+        # instruction alongside a JSON DataPart.
+        if len(data_chunks) == 1 and _try_parse_json_dict(data_chunks[0]) is not None:
+            return data_chunks[0]
+        return text_input + "\n" + "\n".join(data_chunks)
+    return text_input
+
+
+def _json_data_part(sdk: dict[str, Any], payload: dict[str, Any]) -> Any:
+    """Build an official A2A ``Part`` carrying a structured JSON ``data`` value."""
+    from google.protobuf import json_format, struct_pb2
+
+    value = struct_pb2.Value()
+    json_format.ParseDict(payload, value)
+    return sdk["Part"](data=value, media_type="application/json")
+
+
+class _BoundedInMemoryTaskStore:
+    """LRU + TTL retention cap around ``InMemoryTaskStore`` for stateless hosts.
+
+    Keeps per-process memory bounded when ``--no-task-store`` is used on
+    ephemeral hosts like Cloud Run.
+    """
+
+    def __init__(
+        self,
+        inner: Any,
+        *,
+        max_tasks: int = 500,
+        ttl_seconds: float = 900.0,
+    ) -> None:
+        from collections import OrderedDict
+
+        self._inner = inner
+        self._max_tasks = max(1, int(max_tasks))
+        self._ttl_seconds = float(ttl_seconds)
+        self._entries: OrderedDict[str, tuple[float, Any]] = OrderedDict()
+        self._lock = asyncio.Lock()
+
+    async def _prune(self, now: float) -> None:
+        expired = [
+            (tid, ctx)
+            for tid, (ts, ctx) in list(self._entries.items())
+            if now - ts > self._ttl_seconds
+        ]
+        for tid, ctx in expired:
+            self._entries.pop(tid, None)
+            try:
+                await self._inner.delete(tid, ctx)
+            except Exception:
+                pass
+        while len(self._entries) > self._max_tasks:
+            tid, (_, ctx) = self._entries.popitem(last=False)
+            try:
+                await self._inner.delete(tid, ctx)
+            except Exception:
+                pass
+
+    async def save(self, task: Any, context: Any) -> None:
+        import time
+
+        now = time.monotonic()
+        async with self._lock:
+            await self._inner.save(task, context)
+            task_id = str(getattr(task, "id", "") or "")
+            if task_id:
+                self._entries[task_id] = (now, context)
+                self._entries.move_to_end(task_id)
+            await self._prune(now)
+
+    async def get(self, task_id: str, context: Any) -> Any:
+        import time
+
+        now = time.monotonic()
+        async with self._lock:
+            await self._prune(now)
+            if task_id in self._entries:
+                self._entries.move_to_end(task_id)
+            return await self._inner.get(task_id, context)
+
+    async def list(self, params: Any, context: Any) -> Any:
+        import time
+
+        async with self._lock:
+            await self._prune(time.monotonic())
+            return await self._inner.list(params, context)
+
+    async def delete(self, task_id: str, context: Any) -> None:
+        async with self._lock:
+            self._entries.pop(task_id, None)
+            await self._inner.delete(task_id, context)
 
 
 def sdk_message_to_dict(message: Any) -> dict[str, Any]:

@@ -77,7 +77,9 @@ def classify_model_ref(model_ref: str) -> dict[str, Any]:
     model = parsed.model or raw
     provider_lower = provider.lower()
     tags: list[str] = []
-    if provider_lower in {
+    if provider_lower == "apple-foundation":
+        tags.extend(["LOCAL", "PRIVATE"])
+    elif provider_lower in {
         "local",
         "ollama",
         "lmstudio",
@@ -85,6 +87,12 @@ def classify_model_ref(model_ref: str) -> dict[str, Any]:
         "vllm",
         "llamacpp",
         "llama.cpp",
+        "local-openai",
+        "swift-mlx",
+        "mlx",
+        "ds4",
+        "sglang",
+        "tgi",
     }:
         tags.extend(["LOCAL", "OSS", "PRIVATE"])
     elif provider_lower in {
@@ -95,8 +103,18 @@ def classify_model_ref(model_ref: str) -> dict[str, Any]:
         "gemini",
         "openrouter",
         "huggingface",
+        "qwen-intl",
+        "qwen-cn",
+        "alibaba",
+        "deepseek",
+        "zhipu",
+        "zai",
+        "moonshot",
+        "minimax",
     }:
         tags.extend(["BYOK", "CLOUD"])
+    elif provider_lower in {"alibaba-token-plan", "minimax-token-plan"}:
+        tags.extend(["SUBSCRIPTION", "CLOUD"])
     elif provider_lower in {"codex", "claude", "gemini-cli", "acp"}:
         tags.extend(["RUNTIME", "CLOUD_OR_LOCAL"])
     else:
@@ -175,6 +193,16 @@ class SoftwareFactory:
         loaded = yaml.safe_load(self.policy_path.read_text(encoding="utf-8")) or {}
         if not isinstance(loaded, dict):
             return default_policy()
+        if "apiVersion" in loaded or "kind" in loaded:
+            from superqode.factory.definition import load_factory
+
+            root = self.policy_path.absolute().parent
+            definition = load_factory(self.policy_path.name, root=root)
+            loaded = {
+                key: definition.data[key]
+                for key in ("default_route", "routes")
+                if key in definition.data
+            }
         policy = default_policy()
         policy.update(loaded)
         routes = dict(policy.get("routes") or {})
@@ -187,13 +215,33 @@ class SoftwareFactory:
         policy["routes"] = merged_routes
         return policy
 
-    def init_policy(self, *, force: bool = False) -> Path:
+    def init_policy(
+        self, *, force: bool = False, routes_only: bool = False, template: str = "fix-and-verify"
+    ) -> Path:
+        """Create the project factory file.
+
+        By default this writes a full FactorySpec from ``template`` that keeps
+        the local-first route policy. ``routes_only`` writes the older
+        route-only policy file. An existing file is kept unless ``force``.
+        """
         if self.policy_path.exists() and not force:
             return self.policy_path
         self.policy_path.parent.mkdir(parents=True, exist_ok=True)
+        if routes_only:
+            self.policy_path.write_text(
+                yaml.safe_dump(default_policy(), sort_keys=False),
+                encoding="utf-8",
+            )
+            return self.policy_path
+        if self.policy_path.parent.name == ".superqode" and self.policy_path.name == "factory.yaml":
+            from superqode.factory.authoring import init_from_template
+
+            init_from_template(self.policy_path.parent.parent, template, force=True)
+            return self.policy_path
+        from superqode.factory.templates import factory_template
+
         self.policy_path.write_text(
-            yaml.safe_dump(default_policy(), sort_keys=False),
-            encoding="utf-8",
+            yaml.safe_dump(factory_template(template), sort_keys=False), encoding="utf-8"
         )
         return self.policy_path
 

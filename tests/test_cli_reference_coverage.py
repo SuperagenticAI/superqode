@@ -216,6 +216,8 @@ def test_every_connection_profile_has_a_sidebar_page(monkeypatch):
         "protocol-uhp": "providers/uhp.md",
         "models": "providers/index.md",
         "systemone-models": "advanced/systemone.md",
+        "systemone-google": "advanced/systemone-providers.md",
+        "systemone-openai": "advanced/systemone-providers.md",
         "build": "concepts/modes.md",
         "harness-core": "concepts/modes.md",
         "harness-systemone": "advanced/systemone.md",
@@ -231,7 +233,6 @@ def test_every_connection_profile_has_a_sidebar_page(monkeypatch):
         "harness-workbench": "concepts/modes.md",
         "harness-pipy": "advanced/pipy.md",
         "harness-codegem": "advanced/codegem.md",
-        "harness-presets": "concepts/modes.md",
         "harness-repo": "concepts/modes.md",
         "build-import": "concepts/modes.md",
         "build-preset": "concepts/modes.md",
@@ -269,6 +270,8 @@ def test_every_connection_profile_has_a_sidebar_page(monkeypatch):
         "fx-key": "providers/fx.md",
         "deepagents-code": "providers/deepagents.md",
         "antigravity": "providers/antigravity.md",
+        "antigravity-acp": "providers/antigravity.md",
+        "antigravity-managed": "providers/antigravity.md",
         "muse": "concepts/modes.md",
         "prime-agent": "providers/prime-agent.md",
         "grok": "providers/grok.md",
@@ -393,6 +396,8 @@ def test_superqode_environment_variables_are_in_the_environment_reference():
         "SUPERQODE_ICONS",
         "SUPERQODE_REF",
         "SUPERQODE_REVIEW",
+        # Structured stage-output marker, not an environment lookup.
+        "SUPERQODE_OUTPUT",
         "SUPERQODE_SENTINEL_4",
         # Generated read-check content marker, not an environment lookup.
         "SUPERQODE_READ_CHECK_",
@@ -403,6 +408,11 @@ def test_superqode_environment_variables_are_in_the_environment_reference():
         "SUPERQODE_DESKTOP_TOOL_SECRETS",
         "SUPERQODE_DESKTOP_PARENT_PID",
         "SUPERQODE_DESKTOP_LEASE_FD",
+        "SUPERQODE_SYSTEMONE_API_KEY",
+        # Prefix used when filtering inherited overrides.
+        "SUPERQODE_SYSTEMONE_",
+        # Naming-pattern prefix for caller-declared webhook secret bindings.
+        "SUPERQODE_FACTORY_",
     }
 
     source_names = set(re.findall(r"SUPERQODE_[A-Z0-9_]+", source_text))

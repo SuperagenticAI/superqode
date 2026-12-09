@@ -79,7 +79,7 @@ struct GettingStartedView: View {
       Button("Getting started & learning") { app.showLearningGuide = true }
         .buttonStyle(.link).font(.caption)
     }
-    .padding(.horizontal, 28).padding(.top, app.connectionDisconnected ? 20 : 56).padding(.bottom, 20)
+    .padding(.horizontal, 28).padding(.top, app.connectionDisconnected ? 20 : 48).padding(.bottom, 32)
     .frame(maxWidth: .infinity)
   }
   private var guide: some View {
@@ -136,14 +136,7 @@ struct GettingStartedView: View {
             Text("Describe your change").foregroundStyle(.secondary)
           }.font(.caption)
           if !hasConnection {
-            HStack(spacing: 12) {
-              Button("Connect an agent…") { app.openConnections("menu:root") }
-                .buttonStyle(BrandButtonStyle())
-              Button("Use a local model…") { app.openConnections("source:local") }
-                .buttonStyle(BrandButtonStyle())
-            }.disabled(app.connectionPickerDisabled)
-            Button("Use an API key or another harness…") { app.openConnections("menu:harness") }
-              .disabled(app.connectionPickerDisabled)
+            ConnectionStartGrid()
           }
           Button("Start with a project overview") {
             app.draft =
@@ -343,7 +336,12 @@ struct LearningGuideView: View {
               "Improve with a budget",
               "Optimization runs bounded experiments and presents a candidate diff for review. Set evaluation and cost budgets before live execution. Tools exposes more engine workflows when you need them."
             )
-            navigate("Explore Harness Hub", section: "Harness Hub")
+            HStack(spacing: 10) {
+              navigate("Explore Harness Hub", section: "Harness Hub")
+              if !app.project.isEmpty {
+                navigate("Open Factory Studio", section: "Factory Studio")
+              }
+            }
           }
         }.padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
       }.defaultScrollAnchor(.top).id(app.learningTopic)

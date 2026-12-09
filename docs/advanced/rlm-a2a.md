@@ -86,11 +86,18 @@ other peers may ignore this metadata. Third-party/BYOK charges remain the user's
 ## Select context, delegate, and collect
 
 ```python
-selected = context.select('src/auth*.py')
-bundle = [{'path': c.path, 'start': c.start, 'end': c.end, 'text': c.text}
-          for c in selected.chunk(size=12000)]
-review = a2a.start(peer='reviewer', task='Audit these authentication paths',
-                   context=bundle, request_id='auth-audit-v1', required=True)
+selected = context.select("src/auth*.py")
+bundle = [
+    {"path": c.path, "start": c.start, "end": c.end, "text": c.text}
+    for c in selected.chunk(size=12000)
+]
+review = a2a.start(
+    peer="reviewer",
+    task="Audit these authentication paths",
+    context=bundle,
+    request_id="auth-audit-v1",
+    required=True,
+)
 review.wait(timeout=20)
 review.status()
 findings = review.read(size=4000)
@@ -142,10 +149,10 @@ shared across root/child processes in `.delegations.subcalls.sqlite3`.
 ## Retained local inboxes
 
 ```python
-rlm.message(rlm.parent_id(), 'Findings are ready', delivery_id='findings-v1')
+rlm.message(rlm.parent_id(), "Findings are ready", delivery_id="findings-v1")
 inbox = rlm.inbox()
-rlm.ack_inbox(inbox[0]['id'])
-continuation = rlm.follow_up(completed_child, 'Check the follow-up question')
+rlm.ack_inbox(inbox[0]["id"])
+continuation = rlm.follow_up(completed_child, "Check the follow-up question")
 ```
 
 Inbox delivery IDs are durable and idempotent within a recursive root. Reading

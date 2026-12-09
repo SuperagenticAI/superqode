@@ -1,6 +1,50 @@
 import AppKit
 import SwiftUI
 
+/// Keep URL edits in a stable native field, including across hidden-page updates.
+struct LocalRuntimeEndpointField: NSViewRepresentable {
+  @Binding var value: String
+  @Environment(\.isEnabled) private var enabled
+
+  final class Coordinator: NSObject, NSTextFieldDelegate {
+    var parent: LocalRuntimeEndpointField
+    init(_ parent: LocalRuntimeEndpointField) { self.parent = parent }
+
+    func controlTextDidChange(_ notification: Notification) {
+      guard let field = notification.object as? NSTextField, field.isEnabled else { return }
+      parent.value = field.stringValue
+    }
+
+    func update(_ field: NSTextField, parent: LocalRuntimeEndpointField, enabled: Bool) {
+      self.parent = parent
+      if field.stringValue != parent.value { field.stringValue = parent.value }
+      if field.isEnabled != enabled { field.isEnabled = enabled }
+      if !enabled && field.currentEditor() != nil { field.window?.makeFirstResponder(nil) }
+    }
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator(self) }
+  func makeNSView(context: Context) -> NSTextField {
+    let field = NSTextField()
+    field.identifier = NSUserInterfaceItemIdentifier("local.runtime.endpoint")
+    field.setAccessibilityIdentifier("local.runtime.endpoint")
+    field.placeholderString = "Local base URL, e.g. http://127.0.0.1:8000/v1"
+    field.isEditable = true
+    field.isSelectable = true
+    field.isBezeled = true
+    field.drawsBackground = true
+    field.bezelStyle = .roundedBezel
+    field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    field.setAccessibilityLabel("Local base URL")
+    field.delegate = context.coordinator
+    context.coordinator.update(field, parent: self, enabled: enabled)
+    return field
+  }
+  func updateNSView(_ field: NSTextField, context: Context) {
+    context.coordinator.update(field, parent: self, enabled: enabled)
+  }
+}
+
 @MainActor final class LocalRuntimeLibrary: ObservableObject {
   @Published var profiles: [[String: Any]] = []
   @Published var templates: [[String: Any]] = []
@@ -26,75 +70,128 @@ import SwiftUI
 struct LocalRuntimeWorkspace: View {
   @EnvironmentObject var app: Workspace
   var active = true
+  let exoOnly: Bool
+  @State private var form: LocalRuntimeDraft
+  init(active: Bool = true, form: LocalRuntimeDraft? = nil, exoOnly: Bool = false) {
+    self.active = active
+    self.exoOnly = exoOnly
+    _form = State(initialValue: form ?? LocalRuntimeDraft())
+  }
   @StateObject private var library = LocalRuntimeLibrary()
   @State private var restoringProfile = false
-  @State private var template = "vllm-metal"
-  @State private var identity = UUID().uuidString.lowercased()
-  @State private var name = "vLLM Metal"
-  @State private var endpoint = "http://127.0.0.1:8000/v1"
-  @State private var context = 8192
-  @State private var capability = "unknown"
-  @State private var apiKey = ""
-  @State private var rememberKey = false
-  @State private var includeUsage = true
-  @State private var models: [[String: Any]] = []
-  @State private var model = ""
-  @State private var coding = false
-  @State private var harness = "core"
+  private var template: String {
+    get { form.template }
+    nonmutating set { form.template = newValue }
+  }
+  private var identity: String {
+    get { form.identity }
+    nonmutating set { form.identity = newValue }
+  }
+  private var name: String {
+    get { form.name }
+    nonmutating set { form.name = newValue }
+  }
+  private var endpoint: String {
+    get { form.endpoint }
+    nonmutating set { form.endpoint = newValue }
+  }
+  private var context: Int {
+    get { form.context }
+    nonmutating set { form.context = newValue }
+  }
+  private var capability: String {
+    get { form.capability }
+    nonmutating set { form.capability = newValue }
+  }
+  private var apiKey: String {
+    get { form.apiKey }
+    nonmutating set { form.apiKey = newValue }
+  }
+  private var rememberKey: Bool {
+    get { form.rememberKey }
+    nonmutating set { form.rememberKey = newValue }
+  }
+  private var includeUsage: Bool {
+    get { form.includeUsage }
+    nonmutating set { form.includeUsage = newValue }
+  }
+  private var models: [[String: Any]] {
+    get { form.models }
+    nonmutating set { form.models = newValue }
+  }
+  private var model: String {
+    get { form.model }
+    nonmutating set { form.model = newValue }
+  }
+  private var coding: Bool {
+    get { form.coding }
+    nonmutating set { form.coding = newValue }
+  }
+  private var harness: String {
+    get { form.harness }
+    nonmutating set { form.harness = newValue }
+  }
   @State private var harnesses: [[String: Any]] = []
+  @State private var cluster: [String: Any] = [:]
+  /// Every exo model on a node: running, downloaded or still downloading.
+  @State private var exoModels: [[String: Any]] = []
+  /// The downloaded exo model waiting for the Start confirmation.
+  @State private var startCandidate = ""
+  @State private var confirmStart = false
   @State private var busy = false
   @State private var message = ""
-  @State private var apple: [String: Any] = [:]
-  @State private var appleUtility = false
   @State private var setup: [String: Any] = [:]
   @State private var showSetup = false
+  @State private var servers: [[String: Any]] = []
+  @State private var serverAction: [String: Any]?
+  @State private var serverConnection: String?
   @State private var operation = ""
   @State private var operationDetail: [String: Any] = [:]
   @State private var operationAfter = 0
   @State private var pollingOperation = false
 
-  private var selected: [String: Any] { library.profiles.first { string($0, "id") == identity } ?? [:] }
+  private var profiles: [[String: Any]] {
+    exoOnly ? library.profiles.filter { string($0, "template") == "exo" } : library.profiles
+  }
+  private var selected: [String: Any] { profiles.first { string($0, "id") == identity } ?? [:] }
   private var jobRunning: Bool { ["queued", "running", "cancelling", "needs_approval"].contains(string(operationDetail, "status")) }
   private var projectReady: Bool { !app.projectID.isEmpty && !app.openingProject }
+  private var modelVerified: Bool { template != "exo" || !cluster.isEmpty }
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 20) {
-        PageTitle(eyebrow: "Local AI", title: "Runtimes & performance",
-          subtitle: "Connect a local server, check its tools and see where your Mac spends time.")
-        LocalExecutionPanel(value: library.performance) { limit in
-          app.perform {
-            _ = try await app.engine.call("local.execution.configure", ["concurrency": limit])
-            await library.refreshPerformance(app.engine)
-          }
-        }
-        applePanel
-        runtimePanel
-        if !operation.isEmpty { operationPanel }
-        if !message.isEmpty { Text(message).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
-        if !library.failure.isEmpty { Text(library.failure).foregroundStyle(.orange).textSelection(.enabled) }
-        HStack {
-          Text("Compare real coding outcomes").font(.headline)
-          Spacer()
-          Button("Harness evaluations") { app.section = "Evaluations" }.disabled(!projectReady)
-          Button("Local benchmarks") { app.section = "Models"; benchmark = true }.disabled(!projectReady)
-        }
-        Text("A tool-shape check does not certify coding quality. Compare identical tasks, model artifacts, context and cold/warm cache state before choosing a default.")
-          .font(.caption).foregroundStyle(.secondary)
-      }.padding(24)
-    }
-    .task(id: active) {
-      guard active else { return }
+    content
+    .task(id: String(active) + "\n" + String(app.connected)) {
+      guard active, app.connected else { return }
       await library.load(app.engine)
+      guard !Task.isCancelled else { return }
+      if exoOnly {
+        if template != "exo" {
+          if let profile = profiles.first { select(profile) }
+          else { configureTemplate("exo") }
+        }
+      } else {
+        await refreshServers()
+      }
       if projectReady { await loadHarnesses() }
       await restoreOperation()
-      while !Task.isCancelled && active {
+      while !Task.isCancelled {
         await library.refreshPerformance(app.engine)
         await pollOperation()
         do { try await Task.sleep(for: .seconds(2)) } catch { return }
       }
     }
     .onChange(of: app.projectID) { _, _ in models = []; model = ""; Task { await loadHarnesses() } }
+    .onChange(of: active) { _, visible in
+      if !visible { serverAction = nil; serverConnection = nil; showSetup = false; benchmark = false }
+    }
+    .centeredDialog(isPresented: Binding(get: { serverAction != nil }, set: { if !$0 { serverAction = nil } }),
+      title: "Review local operation", onDismiss: { Task { await refreshServers() } }) {
+      if let serverAction { LocalModelActionView(request: serverAction).environmentObject(app) }
+    }
+    .centeredDialog(isPresented: Binding(get: { serverConnection != nil }, set: { if !$0 { serverConnection = nil } }),
+      title: "Use a local model") {
+      if let serverConnection { LocalModelConnectionView(engine: serverConnection, project: app.projectID).environmentObject(app) }
+    }
     .centeredDialog(isPresented: $showSetup, title: "Review runtime installation") {
       VStack(alignment: .leading, spacing: 16) {
         Text("Install " + string(setup, "name")).font(.title2)
@@ -111,112 +208,120 @@ struct LocalRuntimeWorkspace: View {
         }
       }.padding(24).frame(width: 650)
     }
+    .alert("Start this model in exo?", isPresented: $confirmStart) {
+      Button("Start model") { startExoModel(startCandidate) }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("exo places \(startCandidate) on your cluster with its own placement and loads it. It uses memory on your nodes until you stop it in exo. If a node it uses is missing part of the model, exo downloads that part first. Stopping here stops waiting; exo may keep loading.")
+    }
     .centeredDialog(isPresented: $benchmark, title: "Local benchmarks") {
       ToolsView(workflow: "local bench").environmentObject(app).frame(width: 920, height: 680)
     }
   }
   @State private var benchmark = false
 
-  private var applePanel: some View {
-    VStack(alignment: .leading, spacing: 12) {
+  private var content: some View {
+    VStack(alignment: .leading, spacing: 16) {
       HStack {
-        Image(systemName: "apple.logo").font(.title).foregroundStyle(Color.qAccent)
-        VStack(alignment: .leading, spacing: 3) {
-          Text("Apple on-device model").font(.headline)
-          Text("Private chat, structured tasks and focused development. No API key.").font(.caption).foregroundStyle(.secondary)
-        }
+        Text(exoOnly ? "exo cluster" : "Runtimes & performance").font(.title2.weight(.semibold))
         Spacer()
-        Button("Check availability") {
-          action {
-            apple = try await app.engine.call("local.apple.status") as? [String: Any] ?? [:]
-            appleUtility = apple["utility_enabled"] as? Bool == true
+        if !exoOnly { Button("Refresh runtimes") { Task { await refreshServers() } } }
+      }
+      if !exoOnly {
+        LocalExecutionPanel(value: library.performance) { limit in
+          app.perform {
+            _ = try await app.engine.call("local.execution.configure", ["concurrency": limit])
+            await library.refreshPerformance(app.engine)
           }
-        }.disabled(busy)
-      }
-      Text(string(apple, "guidance", "Requires a supported Mac, macOS 26+ and Apple Intelligence enabled. Apple's system model is separate from downloaded Qwen, GLM or Gemma weights."))
-        .font(.callout).foregroundStyle(.secondary)
-      if apple["current_locale_supported"] as? Bool == false {
-        Text("Apple reports that your current locale is unsupported. Use a language supported by Apple Intelligence or select another local model.")
-          .font(.caption).foregroundStyle(.orange)
-      }
-      Toggle("Use for optional summaries and utility tasks", isOn: Binding(get: { appleUtility }, set: { enabled in
-        action {
-          let result = try await app.engine.call("local.apple.utility", ["enabled": enabled]) as? [String: Any] ?? [:]
-          appleUtility = result["utility_enabled"] as? Bool == true
         }
-      })).disabled(busy || (apple["available"] as? Bool != true && !appleUtility))
-      Text("Utility hooks include summaries and rubric grading. Validate grading quality before using scores as a release gate. If this native model becomes unavailable, its utility input is not silently sent to a cloud model.")
-        .font(.caption).foregroundStyle(.secondary)
-      Text("Use small, focused tasks. The Apple configuration offers three file tools through SuperQode permissions; shell and network tools are disabled. Compare outcomes in Local AI → Advanced → Compare before relying on coding results. Conversations use a bounded context and may need a new thread. Images are not supported by this route.")
-        .font(.caption).foregroundStyle(.secondary)
-      HStack {
-        Link("Apple setup guide", destination: URL(string: "https://support.apple.com/en-us/121115")!)
-        Spacer()
-        Button("Use for development") {
-          app.chooseAppleModel(development: true)
-          app.notice = "Apple on-device selected with read, write and edit. File access uses your existing permissions. Shell and network tools are disabled."
-        }.disabled(apple["available"] as? Bool != true || !projectReady || app.anyActive)
-        Button("Use for chat") {
-          app.chooseAppleModel(development: false)
-          app.notice = "Apple on-device chat selected. Your messages stay on this Mac."
-        }.buttonStyle(BrandButtonStyle())
-          .disabled(apple["available"] as? Bool != true || !projectReady || app.anyActive)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 10)], spacing: 10) {
+          ForEach(servers, id: \.projectRowID) { row in
+            LocalServerCard(row: row, onOperation: { serverAction = $0 }, onConnect: { serverConnection = $0 })
+          }
+        }
       }
-    }.padding(18).brandSurface()
+      if !exoOnly || template == "exo" { runtimePanel }
+      else if library.failure.isEmpty { ProgressView("Loading exo setup…") }
+      if !operation.isEmpty { operationPanel }
+      if !library.failure.isEmpty { Text(library.failure).foregroundStyle(.orange).textSelection(.enabled) }
+      HStack {
+        Button("Harness evaluations") { app.section = "Evaluations" }.disabled(!projectReady)
+        Button("Local benchmarks") { benchmark = true }.disabled(!projectReady)
+      }
+    }
+  }
+
+  private func refreshServers() async {
+    do {
+      let result = try await app.engine.call("local.models.servers") as? [[String: Any]] ?? []
+      if !Task.isCancelled { servers = result }
+    } catch { if !Task.isCancelled { library.failure = error.localizedDescription } }
   }
 
   private var runtimePanel: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack {
-        Text("Other local inference servers").font(.title3.weight(.semibold))
+        Text(exoOnly ? "Connect to exo on this Mac" : "Other local inference servers").font(.title3.weight(.semibold))
         Spacer()
-        Button("New profile") { reset() }.disabled(busy)
+        Button("New profile") {
+          if exoOnly { configureTemplate("exo") }
+          else { reset() }
+        }.disabled(busy || form.saving)
       }
       Text("Keep your existing server. Profiles connect only to this Mac's loopback addresses; redirects and remote hosts are refused.")
         .font(.caption).foregroundStyle(.secondary)
-      if !library.profiles.isEmpty {
+      if !profiles.isEmpty {
         ScrollView(.horizontal) {
           HStack {
-            ForEach(library.profiles, id: \.projectRowID) { row in
+            ForEach(profiles, id: \.projectRowID) { row in
               Button(string(row, "name")) { select(row) }.buttonStyle(.bordered)
                 .tint(identity == string(row, "id") ? Color.qAccent : .secondary)
+                .disabled(form.saving)
             }
           }
         }
       }
       HStack {
-        Picker("Setup template", selection: $template) {
-          Text("vLLM Metal").tag("vllm-metal"); Text("oMLX").tag("omlx")
-          Text("Jan").tag("jan"); Text("GPT4All").tag("gpt4all"); Text("Other compatible server").tag("custom")
-        }.onChange(of: template) { _, next in
+        if !exoOnly { CatalogPopup(label: "Setup template", options: [
+          CatalogPopupOption(id: "exo", title: "exo cluster"),
+          CatalogPopupOption(id: "vllm-metal", title: "vLLM Metal"),
+          CatalogPopupOption(id: "omlx", title: "oMLX"),
+          CatalogPopupOption(id: "jan", title: "Jan"),
+          CatalogPopupOption(id: "gpt4all", title: "GPT4All"),
+          CatalogPopupOption(id: "custom", title: "Other compatible server"),
+        ], selection: $form.template, placeholder: "Choose a setup template")
+        .onChange(of: template) { _, next in
           if restoringProfile { restoringProfile = false; return }
-          if let row = library.templates.first(where: { string($0, "id") == next }) {
-            identity = UUID().uuidString.lowercased(); name = string(row, "name"); endpoint = string(row, "endpoint")
-            capability = next == "gpt4all" ? "no" : "unknown"; apiKey = ""; rememberKey = false; models = []; model = ""; setup = [:]
-          }
-        }
-        TextField("Profile name", text: $name).textFieldStyle(.roundedBorder)
+          configureTemplate(next)
+        } }
+        TextField("Profile name", text: $form.name).textFieldStyle(.roundedBorder)
       }
-      TextField("Local base URL, e.g. http://127.0.0.1:8000/v1", text: $endpoint).textFieldStyle(.roundedBorder)
+      LocalRuntimeEndpointField(value: $form.endpoint).frame(maxWidth: .infinity).frame(height: 24)
       HStack {
-        SecureField("Local API key (optional)", text: $apiKey).textFieldStyle(.roundedBorder)
-        Toggle("Save in Keychain", isOn: $rememberKey).toggleStyle(.checkbox)
+        SecureField("Local API key (optional)", text: $form.apiKey).textFieldStyle(.roundedBorder)
+        Toggle("Save in Keychain", isOn: $form.rememberKey).toggleStyle(.checkbox)
       }
       if selected["key_configured"] as? Bool == true {
         HStack {
           Text("A key is configured for this app session.").font(.caption).foregroundStyle(.secondary)
           Button("Remove key") { removeKey() }.font(.caption).disabled(busy)
         }
+      } else if selected["remember_key"] as? Bool == true {
+        Button("Use saved key", action: useSavedKey).font(.caption).disabled(busy)
       }
       HStack {
-        Picker("Context cap", selection: $context) {
-          ForEach([2048, 4096, 8192, 16384, 32768, 65536], id: \.self) { Text($0.formatted()).tag($0) }
-        }
-        Picker("Tool capability", selection: $capability) {
-          Text("Unknown · check first").tag("unknown"); Text("Declared supported").tag("yes"); Text("Chat only").tag("no")
-        }
+        Text("Context cap").font(.caption)
+        CatalogPopup(label: "Context cap", options: [2048, 4096, 8192, 16384, 32768, 65536].map {
+          CatalogPopupOption(id: String($0), title: $0.formatted())
+        }, selection: Binding(get: { String(context) }, set: { if let value = Int($0) { context = value } }), placeholder: "Choose a context cap")
+        Text("Tool support").font(.caption)
+        CatalogPopup(label: "Tool capability", options: [
+          CatalogPopupOption(id: "unknown", title: "Unknown · check first"),
+          CatalogPopupOption(id: "yes", title: "Declared supported"),
+          CatalogPopupOption(id: "no", title: "Chat only"),
+        ], selection: $form.capability, placeholder: "Choose tool support")
       }
-      Toggle("Request token usage from this server", isOn: $includeUsage).font(.caption)
+      Toggle("Request token usage from this server", isOn: $form.includeUsage).font(.caption)
       Text("Disable usage reporting only if an older server rejects stream_options. Missing token counts are shown as unknown.")
         .font(.caption2).foregroundStyle(.secondary)
       Text("Set the context to what the server actually loaded. A model's advertised maximum is not its loaded memory allocation. Keys stay in this session or your Mac Keychain.")
@@ -227,33 +332,46 @@ struct LocalRuntimeWorkspace: View {
         Button("Installation & setup…") { reviewInstall() }.disabled(busy || !savedReady || app.anyActive)
         if let guide = guideURL { Link("Vendor guide", destination: guide) }
       }
+      if template == "exo" {
+        if cluster.isEmpty {
+          Text("On your network · Start exo on this Mac and join your cluster before checking the server.")
+            .font(.caption).foregroundStyle(.secondary)
+        } else {
+          exoClusterSummary
+        }
+        if !exoModels.isEmpty { exoModelList }
+      }
       if !models.isEmpty {
         Divider()
-        Picker("Advertised model", selection: $model) {
-          Text("Choose a model").tag("")
-          ForEach(models, id: \.projectRowID) { row in Text(string(row, "id")).tag(string(row, "id")) }
-        }
+        CatalogPopup(label: template == "exo" ? "Running model" : "Advertised model", options: models.map {
+          CatalogPopupOption(id: string($0, "id"), title: string($0, "id"))
+        }, selection: $form.model, placeholder: "Choose a model")
         if let row = models.first(where: { string($0, "id") == model }) {
           Text("Context cap: \(row["context"] ?? context) · " + string(row, "context_source")).font(.caption).foregroundStyle(.secondary)
         }
-        Toggle("Use a coding harness", isOn: $coding)
+        Toggle("Use a coding harness", isOn: $form.coding)
         if coding {
-          Picker("Harness", selection: $harness) {
+          Picker("Harness", selection: $form.harness) {
             ForEach(harnesses.filter { $0["selectable"] as? Bool == true }, id: \.projectRowID) { row in Text(string(row, "name")).tag(string(row, "id")) }
           }
           Text("Run the read-only tool check first. It inspects generated-data arguments without executing tools or reading project files.").font(.caption).foregroundStyle(.secondary)
         }
         HStack {
-          Button("Warm model") { startWarmup() }.disabled(busy || !savedReady || !projectReady || model.isEmpty || app.anyActive)
-          Button("Run tool check") { startCheck() }.disabled(busy || !savedReady || !projectReady || model.isEmpty || app.anyActive || capability == "no")
+          Button("Warm model") { startWarmup() }.disabled(busy || !savedReady || !projectReady || model.isEmpty || !modelVerified || app.anyActive)
+          Button("Run tool check") { startCheck() }.disabled(busy || !savedReady || !projectReady || model.isEmpty || !modelVerified || app.anyActive || capability == "no")
           Spacer()
           Button(coding ? "Use for coding" : "Use for chat") { connect() }.buttonStyle(BrandButtonStyle())
-            .disabled(busy || !savedReady || !projectReady || model.isEmpty || app.anyActive || (coding && !toolCheckPassed))
+            .disabled(busy || !savedReady || !projectReady || model.isEmpty || !modelVerified || app.anyActive || (coding && !toolCheckPassed))
         }
         if !projectReady { Text("Open a project to run a check or start a conversation.").font(.caption).foregroundStyle(.secondary) }
+        if template == "exo" {
+          Text("To send a finished coding turn to exo, use Send to… in the conversation. It lists running models that passed the tool check.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
       }
+      if !message.isEmpty { Text(message).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
       if busy { ProgressView("Working with local runtime…").controlSize(.small) }
-    }.padding(18).brandSurface().disabled(busy)
+    }.padding(18).brandSurface().disabled(busy || form.saving)
   }
 
   private var guideURL: URL? {
@@ -274,6 +392,9 @@ struct LocalRuntimeWorkspace: View {
         if jobRunning { Button("Stop") { app.perform { _ = try await app.engine.call("jobs.cancel", ["id": operation]) } } }
       }
       let result = operationDetail["result"] as? [String: Any] ?? [:]
+      if result["exo_started"] != nil {
+        Text(string(result, "message", "exo is running this model.")).font(.callout)
+      }
       if let check = result["verification"] as? [String: Any] {
         Text(check["tool_call_success"] as? Bool == true ? "Tool shape check passed. Coding quality still needs evaluation." : "The model did not produce the expected tool call. Use chat or review its parser/model setup.")
           .font(.callout)
@@ -291,19 +412,37 @@ struct LocalRuntimeWorkspace: View {
     busy = true; library.failure = ""
     Task { defer { busy = false }; do { try await work() } catch { library.failure = error.localizedDescription } }
   }
+  private func configureTemplate(_ next: String) {
+    guard let row = library.templates.first(where: { string($0, "id") == next }) else { return }
+    restoringProfile = template != next
+    template = next
+    identity = UUID().uuidString.lowercased()
+    name = string(row, "name")
+    endpoint = string(row, "endpoint")
+    context = 8192
+    capability = next == "gpt4all" ? "no" : "unknown"
+    apiKey = ""; rememberKey = false; models = []; model = ""; setup = [:]; cluster = [:]; exoModels = []
+    includeUsage = row["include_usage"] as? Bool ?? true
+    coding = false
+    message = ""
+    setOperation("")
+  }
+
   private func reset() {
+    guard !form.saving else { return }
     identity = UUID().uuidString.lowercased(); name = "Local server"; template = "custom"
     endpoint = "http://127.0.0.1:8000/v1"; context = 8192; capability = "unknown"
-    apiKey = ""; rememberKey = false; includeUsage = true; models = []; model = ""; coding = false; setup = [:]
+    apiKey = ""; rememberKey = false; includeUsage = true; models = []; model = ""; coding = false; setup = [:]; cluster = [:]; exoModels = []
     setOperation("")
   }
   private func select(_ row: [String: Any]) {
+    guard !form.saving else { return }
     let next = string(row, "template", "custom")
     restoringProfile = template != next; template = next
     identity = string(row, "id"); name = string(row, "name"); endpoint = string(row, "endpoint")
     context = row["context"] as? Int ?? 8192; includeUsage = row["include_usage"] as? Bool ?? true; rememberKey = row["remember_key"] as? Bool == true
     capability = row["tools"] as? Bool == true ? "yes" : row["tools"] as? Bool == false ? "no" : "unknown"
-    models = []; model = ""; apiKey = ""; setup = [:]
+    models = []; model = ""; apiKey = ""; setup = [:]; cluster = [:]; exoModels = []
     Task { await restoreOperation() }
   }
   private var savedReady: Bool {
@@ -313,43 +452,125 @@ struct LocalRuntimeWorkspace: View {
       && capability == savedCapability && includeUsage == (selected["include_usage"] as? Bool ?? true) && apiKey.isEmpty && rememberKey == (selected["remember_key"] as? Bool == true)
   }
   private func saveProfile() {
+    guard !form.saving else { return }
+    let profileID = identity
+    let profileName = name
+    let profileTemplate = template
+    let profileEndpoint = endpoint
+    let profileContext = context
+    let profileCapability = capability
+    let profileRemember = rememberKey
+    let profileUsage = includeUsage
+    let keyValue = apiKey
+    let savedRow = selected
+    form.saving = true
     action {
-      let keyValue = apiKey
-      var params: [String: Any] = ["id": identity, "name": name, "template": template, "endpoint": endpoint, "context": context, "remember_key": rememberKey, "include_usage": includeUsage]
-      if capability == "unknown" { params["tools"] = NSNull() }
-      else { params["tools"] = capability == "yes" }
-      if rememberKey && keyValue.isEmpty && selected["key_configured"] as? Bool == true && selected["remember_key"] as? Bool != true {
+      defer { form.saving = false }
+      var params: [String: Any] = ["id": profileID, "name": profileName, "template": profileTemplate, "endpoint": profileEndpoint, "context": profileContext, "remember_key": profileRemember, "include_usage": profileUsage]
+      if profileCapability == "unknown" { params["tools"] = NSNull() }
+      else { params["tools"] = profileCapability == "yes" }
+      if profileRemember && keyValue.isEmpty && savedRow["key_configured"] as? Bool == true && savedRow["remember_key"] as? Bool != true {
         throw EngineError(message: "Reenter the local key to save it in Keychain. It can stay in the current session without saving.")
       }
       let saved = try await app.engine.call("local.runtimes.save", params) as? [String: Any] ?? [:]
-      endpoint = string(saved, "endpoint", endpoint)
-      if !rememberKey && keyValue.isEmpty {
-        let store = app.credentialStore; let account = "local-runtime:" + identity
+      let savedEndpoint = string(saved, "endpoint", profileEndpoint)
+      if !profileRemember && keyValue.isEmpty {
+        let store = app.credentialStore; let account = "local-runtime:" + profileID
         try await Task.detached { try store.remove(account) }.value
       }
       if !keyValue.isEmpty {
-        let store = app.credentialStore; let account = "local-runtime:" + identity
-        if rememberKey { try await Task.detached { try store.save(account, key: keyValue) }.value }
+        let store = app.credentialStore; let account = "local-runtime:" + profileID
+        if profileRemember { try await Task.detached { try store.save(account, key: keyValue) }.value }
         else { try await Task.detached { try store.remove(account) }.value }
-        _ = try await app.engine.call("local.runtimes.key", ["id": identity, "key": keyValue])
-        apiKey = ""
+        _ = try await app.engine.call("local.runtimes.key", ["id": profileID, "key": keyValue])
       }
-      await library.load(app.engine); await loadHarnesses(); message = "Profile saved. Check the server to choose a model."
+      await library.load(app.engine)
+      guard identity == profileID else { return }
+      endpoint = savedEndpoint
+      if !keyValue.isEmpty { apiKey = "" }
+      await loadHarnesses(); message = "Profile saved. Check the server to choose a model."
     }
   }
+  private func useSavedKey() {
+    let profileID = identity
+    let store = app.credentialStore
+    action {
+      guard let key = try await Task.detached(operation: {
+        try store.read("local-runtime:" + profileID)
+      }).value else {
+        throw EngineError(message: "The saved key is missing. Enter the key to reconnect.")
+      }
+      _ = try await app.engine.call("local.runtimes.key", ["id": profileID, "key": key, "restore": true])
+      await library.load(app.engine)
+      if identity == profileID { message = "Saved key is available for this session." }
+    }
+  }
+
   private func removeKey() {
     action {
-      let store = app.credentialStore; let account = "local-runtime:" + identity
+      let profileID = identity
+      let store = app.credentialStore; let account = "local-runtime:" + profileID
       try await Task.detached { try store.remove(account) }.value
-      _ = try await app.engine.call("local.runtimes.key", ["id": identity, "key": NSNull()])
-      apiKey = ""; await library.load(app.engine)
+      _ = try await app.engine.call("local.runtimes.key", ["id": profileID, "key": NSNull()])
+      await library.load(app.engine)
+      guard identity == profileID else { return }
+      apiKey = ""
     }
   }
   private func probe() {
+    cluster = [:]; exoModels = []
     action {
       let result = try await app.engine.call("local.runtimes.probe", ["id": identity]) as? [String: Any] ?? [:]
-      models = result["models"] as? [[String: Any]] ?? []; model = models.first.map { string($0, "id") } ?? ""
+      let previous = model
+      models = result["models"] as? [[String: Any]] ?? []
+      model = models.contains(where: { string($0, "id") == previous }) ? previous : models.first.map { string($0, "id") } ?? ""
+      cluster = result["cluster"] as? [String: Any] ?? [:]
+      exoModels = result["exo_models"] as? [[String: Any]] ?? []
+      if let error = result["cluster_error"] as? String { message = error; return }
+      if template == "exo" {
+        message = ExoModelRows.message(running: models.count, all: exoModels)
+        return
+      }
       message = models.isEmpty ? "Server answered but advertised no chat models. Load a model in the vendor app, then check again." : "Server models found. No model prompt was sent."
+    }
+  }
+  private var exoClusterSummary: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(ExoModelRows.clusterLine(cluster)).font(.caption).foregroundStyle(.secondary)
+      ForEach(cluster["nodes"] as? [[String: Any]] ?? [], id: \.projectRowID) { node in
+        Text(ExoModelRows.nodeLine(node)).font(.caption).foregroundStyle(.secondary)
+          .accessibilityIdentifier("local.exo.node")
+      }
+    }
+  }
+  private var exoModelList: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text("Models on your cluster").font(.headline)
+      ForEach(exoModels, id: \.projectRowID) { row in
+        HStack(spacing: 10) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(string(row, "id")).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
+            Text(ExoModelRows.detail(row)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+          }
+          Spacer(minLength: 8)
+          Text(ExoModelRows.status(row)).font(.caption.weight(.semibold))
+            .foregroundStyle(string(row, "status") == "running" ? Color.qAccent : Color.secondary)
+          if string(row, "status") == "downloaded" {
+            Button("Start") { startCandidate = string(row, "id"); confirmStart = true }
+              .disabled(busy || jobRunning || !savedReady || !projectReady || app.anyActive)
+              .help(projectReady ? "Ask exo to load this model on your cluster" : "Open a project first")
+          }
+        }.accessibilityIdentifier("local.exo.model")
+      }
+      Text("Only running models can be checked and used. The list shows what exo reports in its cluster state.")
+        .font(.caption2).foregroundStyle(.secondary)
+    }.padding(.top, 4)
+  }
+  private func startExoModel(_ candidate: String) {
+    guard !candidate.isEmpty else { return }
+    action {
+      let job = try await app.engine.call("local.runtimes.exo.start", ["id": identity, "project": app.projectID, "model": candidate, "command_id": UUID().uuidString]) as? [String: Any] ?? [:]
+      setOperation(string(job, "id")); await pollOperation()
     }
   }
   private func connect() {
@@ -423,9 +644,241 @@ struct LocalRuntimeWorkspace: View {
       operationAfter = page.nextSequence
       let previous = operationDetail["events"] as? [[String: Any]] ?? []
       next["events"] = Array((previous + page.events).suffix(40))
+      let wasRunning = !operationDetail.isEmpty && jobRunning
       let finished = (operationDetail.isEmpty || jobRunning) && !["queued", "running", "cancelling", "needs_approval"].contains(string(next, "status"))
       if !NSDictionary(dictionary: operationDetail).isEqual(to: next) { operationDetail = next }
       if finished { await library.load(app.engine) }
+      // A model exo just started appears in the running list after a fresh check.
+      if finished && wasRunning && template == "exo"
+        && (next["result"] as? [String: Any])?["exo_started"] != nil && !busy { probe() }
     } catch { if !Task.isCancelled { library.failure = error.localizedDescription } }
   }
+}
+
+/// Text for the exo panel, kept pure so the wording can be tested.
+enum ExoModelRows {
+  static func clusterLine(_ cluster: [String: Any]) -> String {
+    let count = cluster["node_count"] as? Int ?? 0
+    var line = "On your network · \(count) " + (count == 1 ? "node" : "nodes")
+    if cluster["installed_memory_bytes"] is NSNumber {
+      line += " · " + localBytes(cluster["installed_memory_bytes"]) + " installed"
+    }
+    if cluster["available_memory_bytes"] is NSNumber {
+      line += " · " + localBytes(cluster["available_memory_bytes"]) + " available"
+    }
+    return line
+  }
+
+  static func nodeLine(_ node: [String: Any]) -> String {
+    var parts = [string(node, "name", string(node, "id"))]
+    if !string(node, "chip").isEmpty { parts.append(string(node, "chip")) }
+    if node["ram_total_bytes"] is NSNumber {
+      var memory = localBytes(node["ram_total_bytes"]) + " memory"
+      if node["ram_available_bytes"] is NSNumber {
+        memory += ", " + localBytes(node["ram_available_bytes"]) + " available"
+      }
+      parts.append(memory)
+    }
+    return parts.joined(separator: " · ")
+  }
+
+  static func status(_ row: [String: Any]) -> String {
+    switch string(row, "status") {
+    case "running": return "Running"
+    case "downloaded": return "Downloaded"
+    case "downloading":
+      if let progress = row["progress"] as? NSNumber {
+        return "Downloading \(Int((progress.doubleValue * 100).rounded()))%"
+      }
+      return "Downloading"
+    default: return string(row, "status")
+    }
+  }
+
+  static func detail(_ row: [String: Any]) -> String {
+    var parts: [String] = []
+    if row["size_bytes"] is NSNumber { parts.append(localBytes(row["size_bytes"])) }
+    if let context = row["context"] as? Int { parts.append("context cap \(context.formatted())") }
+    let nodes = row["nodes"] as? [String] ?? []
+    if !nodes.isEmpty { parts.append("on " + nodes.joined(separator: ", ")) }
+    return parts.joined(separator: " · ")
+  }
+
+  static func message(running: Int, all: [[String: Any]]) -> String {
+    if running > 0 { return "exo models found. Choose a running model, then run the tool check. No model prompt was sent." }
+    if all.contains(where: { string($0, "status") == "downloaded" }) {
+      return "No model is running in exo. Start a downloaded model below, then run the tool check."
+    }
+    if all.isEmpty { return "exo has no downloaded models yet. Download one in exo, then check again." }
+    return "exo is still downloading. Check again when a download finishes."
+  }
+}
+
+struct AppleContextLabel: View {
+  let status: [String: Any]
+
+  var body: some View {
+    if let context = status["context"] as? Int, let source = status["context_source"] as? String {
+      Text("Context: \(context.formatted()) tokens · " + source)
+        .font(.caption).foregroundStyle(.secondary)
+    }
+  }
+}
+
+struct AppleLocalModelPanel: View {
+  @EnvironmentObject var app: Workspace
+  let project: String
+  var active = true
+  let onUse: () -> Void
+  @State private var status: [String: Any] = [:]
+  @State private var checking = false
+  @State private var failure = ""
+  @State private var checkedNote = ""
+  /// A click during an in-flight check still reports when that check finishes.
+  @State private var announceResult = false
+  @State private var appleHarness = ""
+
+  private var available: Bool { flag(status, "available") }
+  private var utility: Bool { flag(status, "utility_enabled") }
+  /// A local server job stays up while Ollama or LM Studio is running. It must not block Apple.
+  private var agentBusy: Bool {
+    app.jobs.contains {
+      string($0, "kind") != "local"
+        && ["running", "needs_approval", "queued", "cancelling"].contains(string($0, "status"))
+    }
+  }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        AppleDeviceMark().fill(.primary).frame(width: 22, height: 22)
+          .accessibilityHidden(true)
+        Text("Apple on-device model").font(.headline)
+        Spacer()
+        Button(checking ? "Checking…" : "Check availability") { Task { await refresh(announce: true) } }
+          .disabled(checking)
+      }
+      Text(string(status, "guidance", "Requires macOS 26 or later and Apple Intelligence on a supported Mac."))
+        .font(.callout).foregroundStyle(.secondary)
+      AppleContextLabel(status: status)
+      if !checkedNote.isEmpty {
+        Text(checkedNote).font(.callout).textSelection(.enabled)
+          .accessibilityIdentifier("local.appleStatus")
+      }
+      if !failure.isEmpty { Text(failure).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
+      if !app.appleProjectHarnesses.isEmpty {
+        Picker("Harness:", selection: Binding(get: { app.appleHarnessChoice(appleHarness) }, set: { appleHarness = $0 })) {
+          Text("Silicon Harness").tag("silicon")
+          ForEach(app.appleProjectHarnesses, id: \.projectRowID) { row in
+            Text(string(row, "name", string(row, "id")) + " · This project").tag(string(row, "id"))
+          }
+        }
+        .pickerStyle(.menu).fixedSize().disabled(checking)
+        .accessibilityIdentifier("local.apple.harnessPicker")
+      }
+      HStack {
+        if let url = URL(string: string(status, "docs_url")), url.scheme == "https" {
+          Link("Apple setup guide", destination: url).font(.caption)
+        }
+        Spacer()
+        Button("Use for chat") { use(development: false) }.disabled(checking)
+        Button("Use with Silicon Harness") { use(development: true) }
+          .buttonStyle(BrandButtonStyle()).disabled(checking)
+      }
+      DisclosureGroup("Apple model settings") {
+        Text("Silicon Harness uses your project’s file permissions for focused repository edits and checks.")
+          .font(.caption).foregroundStyle(.secondary)
+        Toggle("Use for optional summaries and utility tasks", isOn: Binding(get: { utility }, set: { enabled in
+          app.perform {
+            let result = try await app.engine.call("local.apple.utility", ["enabled": enabled]) as? [String: Any] ?? [:]
+            status["utility_enabled"] = result["utility_enabled"] as? Bool == true
+          }
+        })).disabled(checking || (!available && !utility))
+      }
+    }.padding(16).brandSurface()
+      .accessibilityIdentifier("local.appleModel")
+      .task(id: String(active) + "\n" + String(app.connected)) {
+        if appleHarness.isEmpty { appleHarness = LocalAISetupMemory.appleHarness(project: project) }
+        if active && app.connected { await refresh(announce: false) }
+      }
+  }
+
+  private func use(development: Bool) {
+    if let reason = useBlocker() {
+      failure = reason
+      return
+    }
+    let chosen = app.appleHarnessChoice(appleHarness)
+    app.chooseAppleModel(development: development, codingHarness: chosen)
+    if development { LocalAISetupMemory.saveAppleHarness(chosen, project: project) }
+    app.notice = development
+      ? "Using Apple's on-device model for development."
+      : "Using Apple's on-device model for chat."
+    failure = ""
+    onUse()
+  }
+
+  private func useBlocker() -> String? {
+    if !app.connected {
+      return "The local engine is not running. Open a project, then check again."
+    }
+    if status.isEmpty {
+      return "Check availability first, then choose chat or development."
+    }
+    if !available {
+      return string(status, "guidance", "Apple's on-device model is not available on this Mac.")
+    }
+    if project.isEmpty || project != app.projectID {
+      return "Open a project before using Apple's on-device model."
+    }
+    if app.openingProject {
+      return "Wait until the project finishes opening, then try again."
+    }
+    if agentBusy {
+      return "Finish the current run, then use Apple's on-device model."
+    }
+    return nil
+  }
+
+  private func refresh(announce: Bool) async {
+    if announce { announceResult = true }
+    guard !checking else { return }
+    if !app.connected {
+      let message = "The local engine is not running. Open a project, then check again."
+      failure = message
+      if announceResult {
+        checkedNote = message
+        announceResult = false
+      }
+      return
+    }
+    checking = true
+    defer { checking = false }
+    do {
+      let result = try await app.engine.call("local.apple.status") as? [String: Any] ?? [:]
+      guard !Task.isCancelled else { return }
+      status = result
+      failure = ""
+      guard announceResult else { return }
+      announceResult = false
+      let time = Date.now.formatted(date: .omitted, time: .standard)
+      checkedNote = flag(result, "available")
+        ? "Checked at \(time). Apple's on-device model is ready."
+        : "Checked at \(time). " + string(result, "guidance", "Apple's on-device model is not available on this Mac.")
+    } catch {
+      if !Task.isCancelled {
+        failure = error.localizedDescription
+        if announceResult {
+          checkedNote = failure
+          announceResult = false
+        }
+      }
+    }
+  }
+}
+
+/// JSON booleans arrive as Bool. NSNumber is accepted so a bridge flag cannot leave the buttons inert.
+private func flag(_ row: [String: Any], _ key: String) -> Bool {
+  if let value = row[key] as? Bool { return value }
+  if let value = row[key] as? NSNumber { return value.boolValue }
+  return false
 }

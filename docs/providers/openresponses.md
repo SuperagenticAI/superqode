@@ -127,17 +127,12 @@ Search and retrieve files:
 from superqode.providers.gateway import GatewayFactory
 
 gateway = GatewayFactory.create(
-    "openresponses",
-    base_url="http://localhost:11434",
-    reasoning_effort="medium"
+    "openresponses", base_url="http://localhost:11434", reasoning_effort="medium"
 )
 
 # Chat completion
 response = await gateway.chat_completion(
-    messages=[
-        {"role": "user", "content": "Analyze this code..."}
-    ],
-    model="qwen3:8b"
+    messages=[{"role": "user", "content": "Analyze this code..."}], model="qwen3:8b"
 )
 
 print(response.content)
@@ -146,10 +141,7 @@ print(response.content)
 ### Streaming
 
 ```python
-async for chunk in gateway.stream_completion(
-    messages=messages,
-    model="qwen3:8b"
-):
+async for chunk in gateway.stream_completion(messages=messages, model="qwen3:8b"):
     if chunk.type == "response.output.text.delta":
         print(chunk.content, end="", flush=True)
 ```
@@ -163,30 +155,22 @@ tools = [
         "function": {
             "name": "read_file",
             "description": "Read a file",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"}
-                }
-            }
-        }
+            "parameters": {"type": "object", "properties": {"path": {"type": "string"}}},
+        },
     }
 ]
 
-response = await gateway.chat_completion(
-    messages=messages,
-    model="qwen3:8b",
-    tools=tools
-)
+response = await gateway.chat_completion(messages=messages, model="qwen3:8b", tools=tools)
 ```
 
 ### Reasoning Configuration
 
 ```python
-gateway = GatewayFactory.create("openresponses", 
+gateway = GatewayFactory.create(
+    "openresponses",
     base_url="http://localhost:11434",
     reasoning_effort="high",  # Get detailed reasoning
-    truncation="auto"         # Auto-truncate if needed
+    truncation="auto",  # Auto-truncate if needed
 )
 ```
 
@@ -226,7 +210,7 @@ gateway = GatewayFactory.create(
     reasoning_effort="medium",
     truncation="auto",
     timeout=300.0,
-    track_costs=False  # Local providers typically do not charge
+    track_costs=False,  # Local providers typically do not charge
 )
 ```
 
@@ -241,9 +225,7 @@ OpenResponses uses an items-based format. SuperQode automatically converts:
 ```python
 from superqode.providers.openresponses import messages_to_items
 
-messages = [
-    {"role": "user", "content": "Hello"}
-]
+messages = [{"role": "user", "content": "Hello"}]
 
 items = messages_to_items(messages)
 # Converts to OpenResponses item format
@@ -308,7 +290,7 @@ OpenResponses tools are automatically converted:
 ```python
 from superqode.providers.openresponses import (
     convert_tools_to_openresponses,
-    convert_tools_from_openresponses
+    convert_tools_from_openresponses,
 )
 
 # Convert SuperQode tools to OpenResponses
@@ -329,9 +311,7 @@ Minimal reasoning, fastest:
 ```python
 from superqode.providers.gateway import GatewayFactory
 
-gateway = GatewayFactory.create("openresponses", 
-    reasoning_effort="low"
-)
+gateway = GatewayFactory.create("openresponses", reasoning_effort="low")
 ```
 
 **Use when:**
@@ -344,9 +324,7 @@ gateway = GatewayFactory.create("openresponses",
 Balanced reasoning:
 
 ```python
-gateway = GatewayFactory.create("openresponses", 
-    reasoning_effort="medium"
-)
+gateway = GatewayFactory.create("openresponses", reasoning_effort="medium")
 ```
 
 **Use when:**
@@ -359,9 +337,7 @@ gateway = GatewayFactory.create("openresponses",
 Detailed reasoning, slower:
 
 ```python
-gateway = GatewayFactory.create("openresponses", 
-    reasoning_effort="high"
-)
+gateway = GatewayFactory.create("openresponses", reasoning_effort="high")
 ```
 
 **Use when:**
@@ -380,9 +356,7 @@ Automatically truncate if needed:
 ```python
 from superqode.providers.gateway import GatewayFactory
 
-gateway = GatewayFactory.create("openresponses", 
-    truncation="auto"
-)
+gateway = GatewayFactory.create("openresponses", truncation="auto")
 ```
 
 ### Disabled
@@ -390,9 +364,7 @@ gateway = GatewayFactory.create("openresponses",
 Never truncate:
 
 ```python
-gateway = GatewayFactory.create("openresponses", 
-    truncation="disabled"
-)
+gateway = GatewayFactory.create("openresponses", truncation="disabled")
 ```
 
 ---
@@ -400,11 +372,7 @@ gateway = GatewayFactory.create("openresponses",
 ## Error Handling
 
 ```python
-from superqode.providers.gateway import (
-    GatewayError,
-    ModelNotFoundError,
-    RateLimitError
-)
+from superqode.providers.gateway import GatewayError, ModelNotFoundError, RateLimitError
 
 try:
     response = await gateway.chat_completion(messages, model)
@@ -462,16 +430,12 @@ tools = [
         "function": {
             "name": "analyze_code",
             "description": "Analyze code quality",
-            "parameters": {...}
-        }
+            "parameters": {...},
+        },
     }
 ]
 
-response = await gateway.chat_completion(
-    messages,
-    model,
-    tools=tools
-)
+response = await gateway.chat_completion(messages, model, tools=tools)
 ```
 
 ---
@@ -513,6 +477,7 @@ else:
 ```python
 # Enable debug logging
 import logging
+
 logging.basicConfig(level=logging.DEBUG)
 ```
 
@@ -526,8 +491,7 @@ logging.basicConfig(level=logging.DEBUG)
 gateway = GatewayFactory.create("openresponses", base_url="http://localhost:11434")
 
 response = await gateway.chat_completion(
-    messages=[{"role": "user", "content": "Test"}],
-    model="qwen3:8b"
+    messages=[{"role": "user", "content": "Test"}], model="qwen3:8b"
 )
 ```
 
@@ -537,8 +501,7 @@ response = await gateway.chat_completion(
 gateway = GatewayFactory.create("openresponses", base_url="http://localhost:8000")
 
 response = await gateway.chat_completion(
-    messages=[{"role": "user", "content": "Test"}],
-    model="Qwen/Qwen2.5-Coder-7B-Instruct"
+    messages=[{"role": "user", "content": "Test"}], model="Qwen/Qwen2.5-Coder-7B-Instruct"
 )
 ```
 

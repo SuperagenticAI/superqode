@@ -247,6 +247,8 @@ Access via Command Palette (`Ctrl+K`) or Command Mode (`:`) in TUI:
 - `:chat` - Raw direct-to-model chat: no repo/tools, shows TTFT + tok/s (off by default)
 - `:harness` - Open all coding agents, HarnessSpecs, presets, and project harnesses
 - `:gauge` - Emit and check Agent Quality Records for a release decision
+- `:quorum` - Cross-model review and SuperGauge checks with installed native CLIs
+- `:verify` - Standalone SuperGauge verification from `.superqode/verify.yaml`
 - `:harness switch` - Open the same Harness Switcher
 - `:harness switch codex` - Connect a vendor coding agent from the same command family
 - `:harness switch kimi-code` - Connect Kimi Code from the unified picker
@@ -285,7 +287,8 @@ Access via Command Palette (`Ctrl+K`) or Command Mode (`:`) in TUI:
 - `:plugins` - List, validate, install, enable, or disable plugins
 - `:codex` - Connect to and manage the Codex SDK runtime
 - `:claude` - Connect to and manage the Claude Agent SDK runtime
-- `:antigravity` - Show Antigravity CLI handoff, status, and migration help
+- `:antigravity` - Manage Antigravity CLI sessions, permissions, quota, artifacts, MCP, plugins, and native handoff
+- `:gemini` - Manage Gemini CLI ACP sessions (`gemini --acp`), models, slash commands, MCP servers, extensions, skills, hooks, and native CLI access
 - `:muse` (alias `:muse-code`) - Show Muse Code readiness; `:muse login` runs Meta's own browser sign-in (see [Meta Muse Code](../providers/muse-code.md))
 - `:fx` - Show fx readiness; `:fx login` runs Vercel's own `fx login`; `:fx connect` attaches over ACP (see [fx](../providers/fx.md))
 - `:grok` - Grok Build (xAI's agent) on your subscription; `:grok api` runs SuperQode's harness on the same plan; also status/login/models
@@ -296,9 +299,11 @@ Access via Command Palette (`Ctrl+K`) or Command Mode (`:`) in TUI:
 - `:compare <models>` - Re-run your last message across several models side by side
 - `:context` - Show, pin, or re-detect the model's loaded context window
 - `:thinking` - Cycle thinking-log verbosity (also `Ctrl+T`)
+- `:effort [minimal|low|medium|high|xhigh|default]` - Show or set reasoning effort for the active model/session
 - `:queue clear` - Clear queued type-ahead messages
 - `:queue send` - Send the next queued message when idle
 - `:workspace add|remove|list` - Register extra repositories for cross-repo search
+- `:websearch [use|test|key]` - Show or change the web search provider (Exa, Parallel or DuckDuckGo)
 - `:memory` - Search, remember, and inspect project memory providers
 - `:sandbox` - Show or set the local command sandbox mode
 - `:help` - Show all available commands
@@ -320,10 +325,10 @@ show status, or display its local help where supported.
 | General operation | `:help`, `:keys`, `:status`, `:health`, `:doctor`, `:doctor-current`, `:diagnostics`, `:usage`, `:summary`, `:clear`, `:update`, `:demo`, `:exit`, `:quit`, `:q` |
 | Discovery | `:explore`, `:capabilities`, `:tour` |
 | Connections and authentication | `:connect`, `:free`, `:connect a2a`, `:connect uhp`, `:disconnect`, `:agents`, `:agent`, `:acp`, `:providers`, `:provider`, `:profiles`, `:auth`, `:models`, `:model`, `:catalog`, `:model-guide`, `:recommend`, `:hf` |
-| Vendor runtimes | `:codex`, `:copilot`, `:claude`, `:antigravity`, `:agy`, `:muse`, `:muse-code`, `:fx`, `:grok`, `:xai-grok`, `:runtime` |
-| Agent modes and context | `:chat`, `:build`, `:mode`, `:context`, `:thinking`, `:toggle_thinking`, `:compact`, `:retry`, `:redo`, `:compare`, `:prompt`, `:log` |
-| Files and repositories | `:files`, `:find`, `:open`, `:view`, `:search`, `:workspace`, `:sidebar`, `:home`, `:attach`, `:image`, `:img`, `:paste`, `:copy`, `:select` |
-| Harness and delivery | `:hub`, `:harness`, `:tau`, `:pipy`, `:rlm`, `:workflow`, `:workflows`, `:factory`, `:work`, `:policy`, `:eval`, `:evals`, `:gauge`, `:benchmark`, `:benchmarks`, `:systemone`, `:discovery` |
+| Vendor runtimes | `:codex`, `:copilot`, `:claude`, `:antigravity`, `:agy`, `:gemini`, `:muse`, `:muse-code`, `:fx`, `:grok`, `:xai-grok`, `:runtime`, `:pydantic-coder` |
+| Agent modes and context | `:chat`, `:build`, `:mode`, `:context`, `:thinking`, `:effort`, `:toggle_thinking`, `:compact`, `:retry`, `:redo`, `:compare`, `:prompt`, `:log` |
+| Files and repositories | `:files`, `:find`, `:open`, `:view`, `:search`, `:websearch`, `:workspace`, `:sidebar`, `:home`, `:attach`, `:image`, `:img`, `:paste`, `:copy`, `:select` |
+| Harness and delivery | `:hub`, `:harness`, `:tau`, `:pipy`, `:rlm`, `:workflow`, `:workflows`, `:factory`, `:work`, `:policy`, `:eval`, `:evals`, `:gauge`, `:quorum`, `:verify`, `:benchmark`, `:benchmarks`, `:systemone`, `:discovery` |
 | Sessions and history | `:activity`, `:session`, `:sessions`, `:sessions-current`, `:resume`, `:tree`, `:switchboard`, `:sw`, `:share`, `:transcript`, `:timeline`, `:rewind`, `:history`, `:stash`, `:checkpoints`, `:clone`, `:fork`, `:queue` |
 | Execution control | `:approval`, `:approve`, `:reject`, `:permissions`, `:plan`, `:diff`, `:undo`, `:sandbox`, `:trust`, `:tools` |
 | Extensions and protocols | `:plugins`, `:plugin`, `:skills`, `:skillopt`, `:recipes`, `:recipe`, `:mcp`, `:a2a`, `:connect protocols` |
@@ -709,6 +714,24 @@ Antigravity CLI handoff:
 :antigravity status
 :antigravity migrate
 :agy status
+```
+
+Gemini CLI (ACP):
+
+```text
+:gemini
+:gemini connect [model]
+:gemini status
+:gemini doctor
+:gemini model [name]
+:gemini slash
+:gemini mcp [args]
+:gemini extensions [args]
+:gemini skills [args]
+:gemini hooks [args]
+:gemini version
+:gemini update
+:gemini native [args]
 ```
 
 fx (Vercel login over ACP):
@@ -1382,4 +1405,4 @@ nested tool scopes. Omitting it preserves the harness's existing policy;
 it never grants new permissions. Trust is checked again before execution,
 and symlinked files, malformed headers and permission-widening metadata are
 rejected. Use `:settings` for appearance, `:trial` for connection validation
-and a first task, and `:feedback` for a reviewed diagnostic export.
+and a first task, `:trace` for local SuperTrace MCP observability, and `:feedback` for a reviewed diagnostic export.

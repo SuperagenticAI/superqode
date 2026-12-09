@@ -1,5 +1,16 @@
 # Codex command coverage
 
+Run `superqode codex [args…]` (or `sq codex [args…]`) for the installed
+CLI, including its own help, aliases, input and output formats. In the
+SuperQode TUI use `:codex native [args…]`. On macOS, open **Agent Controls**
+and use **Open interactive CLI** for Codex’s slash commands and model picker,
+or **Run in terminal** for CLI subcommands and flags. Each launcher uses the
+installed Codex binary and honors `SUPERQODE_CODEX_BIN`.
+
+The managed Codex connection uses the app-server for SuperQode conversations.
+The table below describes its built-in controls. For a command listed as CLI
+or deferred, the native entry points above run it directly.
+
 Checked on **2026-10-08** against installed **codex-cli 0.160.0** on macOS arm64.
 The audit read all **72 named CLI command paths** (plus root help), **26 top-level commands**, and **62 slash-command variants** in the matching release source. Hidden/debug/platform-gated slash variants are included in the source count; they are not all shown in every Codex menu. The generated app-server JSON schemas were also inspected.
 

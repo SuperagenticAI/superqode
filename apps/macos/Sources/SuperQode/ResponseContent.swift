@@ -138,6 +138,25 @@ func highlightedSource(_ code: String, language: String, dark: Bool, highContras
   let value = NSMutableAttributedString(string: code, attributes: [.foregroundColor: dark ? NSColor(srgbRed: 0.93, green: 0.95, blue: 0.98, alpha: 1) : NSColor.labelColor])
   guard !highContrast else { return AttributedString(value) }
   let name = language.lowercased().components(separatedBy: CharacterSet(charactersIn: " \t")).first ?? ""
+  if name == "diff" {
+    let red = dark ? NSColor(srgbRed: 1, green: 0.55, blue: 0.52, alpha: 1) : NSColor.systemRed
+    let green = dark ? NSColor(srgbRed: 0.62, green: 0.86, blue: 0.64, alpha: 1) : NSColor(srgbRed: 0.13, green: 0.38, blue: 0.19, alpha: 1)
+    let comment = dark ? NSColor(srgbRed: 0.65, green: 0.70, blue: 0.76, alpha: 1) : NSColor.secondaryLabelColor
+    let source = code as NSString
+    var index = 0
+    while index < source.length {
+      let range = source.lineRange(for: NSRange(location: index, length: 0))
+      let line = source.substring(with: range)
+      let color: NSColor? = line.hasPrefix("+") && !line.hasPrefix("+++") ? green
+        : line.hasPrefix("-") && !line.hasPrefix("---") ? red
+        : (line.hasPrefix("@@") || line.hasPrefix("---") || line.hasPrefix("+++")) ? comment : nil
+      if let color { value.addAttribute(.foregroundColor, value: color, range: range) }
+      let next = range.location + range.length
+      if next <= index { break }
+      index = next
+    }
+    return AttributedString(value)
+  }
   let supported = ["swift", "python", "py", "javascript", "js", "typescript", "ts", "tsx", "jsx", "json", "bash", "sh", "zsh", "shell", "ruby", "rb", "go", "rust", "rs", "java", "kotlin", "c", "cpp", "c++", "cs", "csharp", "sql", "yaml", "yml", "toml", "css", "html", "xml", "md", "mdx", "markdown"]
   // Untagged fences still receive conservative lexical colouring; explicit prose stays plain.
   guard name.isEmpty || supported.contains(name) else { return AttributedString(value) }
@@ -215,38 +234,153 @@ struct ResponseCodeBlock: View {
 struct AgentActivityView: View {
   let events: [[String: Any]]
   let active: Bool
+  /// Stays folded until a web search starts, then opens once so the provider is visible.
   @State private var expanded = false
+  @State private var revealedSearch = false
+
+  init(events: [[String: Any]], active: Bool, expanded: Bool = false) {
+    self.events = events
+    self.active = active
+    _expanded = State(initialValue: expanded)
+  }
+
   var body: some View {
+    let decisions = events.compactMap(SystemOneActivity.init(event:))
+    let otherEvents = events.filter { event in
+      let data = event["data"] as? [String: Any] ?? [:]
+      return string(data, "event") != "systemone.decision"
+    }
+    let presented = presentedActivityEvents(otherEvents)
     DisclosureGroup(isExpanded: $expanded) {
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 10) {
-        ForEach(Array(events.enumerated()), id: \.offset) { _, event in
-          let data = event["data"] as? [String: Any] ?? [:]
-          let payload = data["payload"] as? [String: Any] ?? data
-          let name = string(data, "event", string(event, "type"))
-          DisclosureGroup {
-            if string(event, "type") == "output" {
-              ResponseCodeBlock(language: "", code: string(data, "text"))
-            } else {
-              Text(pretty(payload)).font(.system(size: 12, design: .monospaced))
-                .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-            }
-          } label: {
-            VStack(alignment: .leading, spacing: 3) {
-              Text(name.replacingOccurrences(of: "_", with: " ").capitalized).font(.caption.weight(.medium))
-              let title = agentToolAction(payload)
-              if !title.isEmpty { Text(title).font(.caption.monospaced()).lineLimit(3).help(title).textSelection(.enabled) }
-            }
+      if !decisions.isEmpty {
+        SystemOneActivityList(decisions: decisions)
+      }
+      if events.isEmpty {
+        Text("Activity appears here as the agent works.")
+          .font(.caption).foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.top, 8)
+      } else if !presented.rows.isEmpty {
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+              ForEach(Array(presented.rows.enumerated()), id: \.offset) { index, event in
+                let data = event["data"] as? [String: Any] ?? [:]
+                let payload = data["payload"] as? [String: Any] ?? data
+                let name = string(data, "event", string(event, "type"))
+                let action = agentToolAction(payload)
+                let heading = (name == "tool_call" || name == "tool_result") && !action.isEmpty
+                  ? action
+                  : agentActivityTitle(name, payload)
+                DisclosureGroup {
+                  if string(event, "type") == "output" {
+                    ResponseCodeBlock(language: "", code: string(data, "text"))
+                  } else {
+                    Text(pretty(payload)).font(.system(size: 12, design: .monospaced))
+                      .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                  }
+                } label: {
+                  VStack(alignment: .leading, spacing: 3) {
+                    Text(agentActivityTitle(name, payload)).font(.caption.weight(.medium))
+                    if heading != agentActivityTitle(name, payload) {
+                      Text(heading).font(.caption.monospaced()).lineLimit(3).help(heading).textSelection(.enabled)
+                    }
+                  }
+                }.id(index)
+              }
+            }.padding(.top, 10).padding(.trailing, 6)
           }
+          .frame(height: min(180, CGFloat(presented.rows.count) * 54))
+          .onAppear { scrollToLatest(proxy, count: presented.rows.count) }
+          .onChange(of: presented.rows.count) { _, count in scrollToLatest(proxy, count: count) }
         }
-        }.padding(.top, 10).padding(.trailing, 6)
-      }.frame(height: min(180, CGFloat(events.count) * 54))
+      }
     } label: {
       HStack(spacing: 8) {
-        Image(systemName: "terminal").foregroundStyle(Color.qAccent)
-        Text(active ? "Agent activity · Working" : "Agent activity").font(.system(size: 13, weight: .medium))
-        Text("\(events.count) events").font(.caption).foregroundStyle(.secondary)
+        Image(systemName: "terminal").font(.caption).foregroundStyle(Color.qAccent)
+        Text(active ? "Agent activity · Working" : "Agent activity").font(.system(size: 12, weight: .medium))
+        if presented.toolCalls > 0 {
+          Text(presented.toolCalls == 1 ? "1 tool call" : "\(presented.toolCalls) tool calls")
+            .font(.caption).foregroundStyle(.secondary)
+        } else {
+          Text(presented.rows.count == 1 ? "1 event" : "\(presented.rows.count) events")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        if presented.thinking > 0 {
+          Text("·").font(.caption).foregroundStyle(.tertiary)
+          Text(presented.thinking == 1 ? "1 thinking note" : "\(presented.thinking) thinking notes")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        let search = latestWebSearchActivity(events)
+        if !search.isEmpty {
+          Text("·").font(.caption).foregroundStyle(.tertiary)
+          Text(search).font(.caption.monospaced()).lineLimit(1).foregroundStyle(.secondary)
+            .help(search)
+        }
+        if !decisions.isEmpty {
+          Text("·").font(.caption).foregroundStyle(.tertiary)
+          Text(decisions.count == 1 ? "1 SystemOne check" : "\(decisions.count) SystemOne checks")
+            .font(.caption.weight(.medium)).foregroundStyle(Color.qAccent)
+        }
       }
-    }.padding(12).outlinedSurface(radius: 9)
+    }.padding(.horizontal, 10).padding(.vertical, 6).outlinedSurface(radius: 8)
+      .onAppear { revealSearchIfNeeded() }
+      .onChange(of: events.count) { _, _ in revealSearchIfNeeded() }
+  }
+
+  private func revealSearchIfNeeded() {
+    guard active, !revealedSearch, !latestWebSearchActivity(events).isEmpty else { return }
+    revealedSearch = true
+    expanded = true
+  }
+
+  private func scrollToLatest(_ proxy: ScrollViewProxy, count: Int) {
+    guard active, count > 0 else { return }
+    proxy.scrollTo(count - 1, anchor: .bottom)
+  }
+}
+
+private struct SystemOneActivityList: View {
+  let decisions: [SystemOneActivity]
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Label("SystemOne decisions", systemImage: "checkmark.shield")
+        .font(.caption.weight(.semibold)).foregroundStyle(Color.qAccent)
+        .accessibilityAddTraits(.isHeader)
+      if decisions.count == 1, let decision = decisions.first {
+        row(decision)
+      } else {
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(decisions.enumerated()), id: \.offset) { _, decision in
+              row(decision)
+            }
+          }.padding(.trailing, 6)
+        }.frame(height: 150)
+      }
+    }.padding(.top, 8)
+  }
+
+  private func row(_ decision: SystemOneActivity) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text([decision.tool, decision.outcome, decision.recommendation]
+        .filter { !$0.isEmpty }.joined(separator: " · "))
+        .font(.callout.weight(.medium))
+      Text([decision.provider, decision.model, decision.mode, decision.telemetry]
+        .filter { !$0.isEmpty }.joined(separator: " · "))
+        .font(.caption).foregroundStyle(.secondary)
+      if !decision.requestID.isEmpty {
+        Text("Request ID · " + decision.requestID)
+          .font(.caption.monospaced()).foregroundStyle(.secondary)
+      }
+      if !decision.note.isEmpty {
+        Text(decision.note).font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    .fixedSize(horizontal: false, vertical: true)
+    .textSelection(.enabled)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(8).outlinedSurface(radius: 7)
   }
 }

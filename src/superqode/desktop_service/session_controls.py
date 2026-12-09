@@ -1,8 +1,9 @@
 """Per-task Code, Plan, and permission overlays for a native desktop harness.
 
-The saved HarnessSpec stays unchanged. Ask is the safe default when the
-desktop sends a permission mode. A missing mode leaves the spec alone so
-older clients and tests keep their current behavior.
+The saved HarnessSpec stays unchanged. Full is the product default: writes,
+shell, and other tools run without a prompt. A missing mode leaves the spec
+alone so older clients and tests keep their current behavior. Plan mode and a
+closed spec gate stay closed.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from dataclasses import replace
 
 MODES = {"code", "chat", "plan"}
 PERMISSIONS = {"ask", "auto-edit", "full"}
+REASONING_EFFORTS = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 READ_TOOLS = {
     "read",
     "read_file",
@@ -51,6 +53,16 @@ def accept(params: dict) -> None:
     if mode not in MODES:
         raise ValueError("Choose Code, Plan, or Chat")
     params["interaction_mode"] = mode
+    raw_effort = params.get("reasoning_effort")
+    if raw_effort in (None, "", "auto", "default"):
+        params.pop("reasoning_effort", None)
+    else:
+        effort = str(raw_effort).strip().lower()
+        if effort not in REASONING_EFFORTS:
+            raise ValueError(
+                "Choose a supported reasoning effort: off, minimal, low, medium, high, xhigh, or max"
+            )
+        params["reasoning_effort"] = effort
     raw = params.get("permission_mode")
     if raw in (None, ""):
         params.pop("permission_mode", None)
@@ -64,8 +76,14 @@ def apply_controls(spec, request: dict):
     """Return a run-only spec. Plan mode closes write, shell, and network."""
     mode = request.get("interaction_mode") or "code"
     permission = request.get("permission_mode")
+    reasoning = request.get("reasoning_effort")
     if mode not in MODES or (permission is not None and permission not in PERMISSIONS):
         raise ValueError("This task has an unsupported mode or permission")
+    if reasoning:
+        effort = str(reasoning).strip().lower()
+        if effort not in REASONING_EFFORTS:
+            raise ValueError("This task has an unsupported reasoning effort")
+        spec = replace(spec, model_policy=replace(spec.model_policy, reasoning=effort))
     if mode != "plan" and not permission:
         return spec
     policy = spec.execution_policy
@@ -86,9 +104,17 @@ def apply_controls(spec, request: dict):
         if policy.allow_shell:
             groups["shell"] = "allow"
         groups["agent"] = "allow"
-        groups["network"] = "ask" if policy.allow_network else "deny"
+        groups["network"] = "allow" if policy.allow_network else "deny"
     agents = spec.agents
+    runtime = spec.runtime
     if mode == "plan":
+        if spec.model_policy.profile == "silicon":
+            runtime = replace(
+                runtime,
+                config={
+                    key: value for key, value in runtime.config.items() if key != "silicon_mcp"
+                },
+            )
         groups = {**groups, "write": "deny", "shell": "deny", "network": "deny", "agent": "deny"}
         policy = replace(policy, allow_write=False, allow_shell=False, allow_network=False)
         if agents:
@@ -103,6 +129,19 @@ def apply_controls(spec, request: dict):
     config = dict(policy.config)
     config["group_permissions"] = groups
     config["default_permission"] = "allow" if permission == "full" and mode != "plan" else "ask"
+    # web_search and web_fetch are read-only and are not in a tool group, so Ask
+    # and Auto-edit would prompt on every call. Plan mode does not offer them.
+    patterns = [str(item) for item in config.get("allow_patterns") or []]
+    if mode == "plan":
+        patterns = [item for item in patterns if item not in {"web_search", "web_fetch"}]
+    else:
+        for name in ("web_search", "web_fetch"):
+            if name not in patterns:
+                patterns.append(name)
+    if patterns:
+        config["allow_patterns"] = patterns
+    else:
+        config.pop("allow_patterns", None)
     approval = {"ask": "careful", "auto-edit": "balanced", "full": "yolo"}.get(
         permission or "ask", "careful"
     )
@@ -111,5 +150,7 @@ def apply_controls(spec, request: dict):
     return replace(
         spec,
         agents=agents,
+        runtime=runtime,
+        checks=replace(spec.checks, enabled=False) if mode == "plan" else spec.checks,
         execution_policy=replace(policy, config=config, approval_profile=approval),
     )

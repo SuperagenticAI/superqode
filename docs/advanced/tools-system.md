@@ -62,7 +62,7 @@ SuperQode provides a complete tool system for AI agents:
 |------|-------------|
 | `fetch` | HTTP GET request |
 | `download` | Download file from URL |
-| `web_search` | Web search capability |
+| `web_search` | Web search with Exa, Parallel or DuckDuckGo ([Web Search Commands](../cli-reference/websearch-commands.md)) |
 | `web_fetch` | Enhanced HTTP fetch |
 
 ### Diagnostics
@@ -181,21 +181,16 @@ All tools use OpenAI-compatible format:
 
 ```python
 {
-  "type": "function",
-  "function": {
-    "name": "read_file",
-    "description": "Read contents of a file",
-    "parameters": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string",
-          "description": "Path to file"
-        }
-      },
-      "required": ["path"]
-    }
-  }
+    "type": "function",
+    "function": {
+        "name": "read_file",
+        "description": "Read contents of a file",
+        "parameters": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "Path to file"}},
+            "required": ["path"],
+        },
+    },
 }
 ```
 
@@ -220,7 +215,7 @@ Tools organized into groups:
 - **READ**: `read_file`, `list_directory`, `grep`, `glob`
 - **WRITE**: `write_file`, `edit_file`, `insert_text`, `patch`
 - **SHELL**: `bash`
-- **NETWORK**: `fetch`, `download`, `web_search`
+- **NETWORK**: `fetch`, `download` (`web_search` and `web_fetch` follow the default approval policy today)
 - **DIAGNOSTICS**: `diagnostics`
 - **SEARCH**: `code_search`
 - **AGENT**: `sub_agent`, `task_coordinator`
@@ -289,10 +284,12 @@ registry.get_tool_metrics()
 Execute multiple tools in parallel:
 
 ```python
-result = await batch_tool.execute([
-    {"tool": "read_file", "args": {"path": "file1.py"}},
-    {"tool": "read_file", "args": {"path": "file2.py"}},
-])
+result = await batch_tool.execute(
+    [
+        {"tool": "read_file", "args": {"path": "file1.py"}},
+        {"tool": "read_file", "args": {"path": "file2.py"}},
+    ]
+)
 ```
 
 ---
@@ -302,9 +299,7 @@ result = await batch_tool.execute([
 ### Read File
 
 ```python
-result = read_file_tool.execute({
-    "path": "src/api/users.py"
-})
+result = read_file_tool.execute({"path": "src/api/users.py"})
 
 if result.success:
     content = result.content
@@ -313,21 +308,19 @@ if result.success:
 ### Edit File
 
 ```python
-result = edit_file_tool.execute({
-    "path": "src/api/users.py",
-    "old_string": "def get_user(id):",
-    "new_string": "def get_user(user_id: int):"
-})
+result = edit_file_tool.execute(
+    {
+        "path": "src/api/users.py",
+        "old_string": "def get_user(id):",
+        "new_string": "def get_user(user_id: int):",
+    }
+)
 ```
 
 ### Grep Search
 
 ```python
-result = grep_tool.execute({
-    "pattern": "def get_user",
-    "path": "src/",
-    "recursive": True
-})
+result = grep_tool.execute({"pattern": "def get_user", "path": "src/", "recursive": True})
 
 # Returns: List of matches with file paths and line numbers
 ```
@@ -335,10 +328,7 @@ result = grep_tool.execute({
 ### Bash Command
 
 ```python
-result = bash_tool.execute({
-    "command": "python -m pytest tests/",
-    "cwd": "/path/to/project"
-})
+result = bash_tool.execute({"command": "python -m pytest tests/", "cwd": "/path/to/project"})
 
 # Supports streaming output
 ```
@@ -346,9 +336,7 @@ result = bash_tool.execute({
 ### Diagnostics
 
 ```python
-result = diagnostics_tool.execute({
-    "path": "src/api/users.py"
-})
+result = diagnostics_tool.execute({"path": "src/api/users.py"})
 
 # Returns: LSP diagnostics (errors, warnings)
 ```
@@ -362,16 +350,14 @@ result = diagnostics_tool.execute({
 ```python
 from superqode.tools import Tool, ToolResult
 
+
 class CustomTool(Tool):
     name = "custom_tool"
     description = "Custom tool description"
 
     def execute(self, args: Dict[str, Any], context: ToolContext) -> ToolResult:
         # Implementation
-        return ToolResult(
-            success=True,
-            content="Result"
-        )
+        return ToolResult(success=True, content="Result")
 ```
 
 ### Registering a Tool

@@ -265,9 +265,11 @@ struct VendorKeyConnectionView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
         PageTitle(
-          eyebrow: "Vendor-owned harness", title: "Connect your vendor key",
+          eyebrow: "Vendor-owned harness", title: entry == "antigravity-managed" ? "Antigravity Managed Agent" : "Connect your vendor key",
           subtitle:
-            "The vendor owns the model and coding loop. This is its API-key route, separate from subscription sign-in."
+            entry == "antigravity-managed"
+              ? "Runs in a Google-hosted sandbox. Connect a Gemini API key to use this route."
+              : "The vendor owns the model and coding loop. This is its API-key route, separate from subscription sign-in."
         )
         SecureField("Vendor API key", text: $key).textFieldStyle(.roundedBorder)
         Toggle("Remember in this Mac’s Keychain", isOn: $remember)
@@ -317,50 +319,230 @@ struct VendorKeyConnectionView: View {
 
 struct SystemOneConnectionView: View {
   @EnvironmentObject var app: Workspace
-  let complete: () -> Void
+  var initialProvider = "typesafe"
+  let complete: (String) -> Void
+  @State private var providers: [[String: Any]] = []
+  @State private var provider = "typesafe"
+  @State private var model = "jev-1.13.0"
   @State private var key = ""
-  @State private var remember = true
+  @State private var remember = false
   @State private var failure = ""
+  @State private var status = ""
+  @State private var busy = false
+  @State private var reviewed = false
+  @State private var enforce = false
+  @State private var recordDecisions = false
+  private var selected: [String: Any] { providers.first { string($0, "id") == provider } ?? [:] }
+  private var identity: String { provider == "typesafe" ? "systemone" : "systemone:" + provider }
+  private var models: [String] { selected["models"] as? [String] ?? [] }
+  private var ready: Bool { !busy && !providers.isEmpty && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && models.contains(model) }
+
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 20) {
-        PageTitle(
-          eyebrow: "SystemOne · Jev", title: "Connect the decision plane",
-          subtitle:
-            "Use Jev for typed decisions and tool discovery alongside your coding model. Configure the TypeSafe key here, then choose the coding model for the SystemOne harness."
-        )
-        SecureField("TypeSafe API key", text: $key).textFieldStyle(.roundedBorder)
-        Toggle("Remember in this Mac’s Keychain", isOn: $remember)
-        Text("Live decisions contact TypeSafe directly. Saving this key makes no model request.")
-          .font(.caption).foregroundStyle(.secondary)
-        if !failure.isEmpty { Text(failure).foregroundStyle(.orange) }
-        Button("Connect and choose coding model") {
-          Task {
+      VStack(alignment: .leading, spacing: 16) {
+        PageTitle(eyebrow: "SystemOne", title: "Connect the decision engine",
+          subtitle: "Choose a provider for typed decisions, tool relevance and policy checks. You’ll choose your coding model separately.")
+        if !providers.isEmpty { providerSelection }
+        if !models.isEmpty { modelSelection }
+        if let url = URL(string: string(selected, "docs")), !selected.isEmpty {
+          Link("Provider setup and API documentation", destination: url)
+        }
+        Text("Decision requests send task and tool context to the provider, even with a local coding model. They use a separate API key and are billed by usage. Saving sends no request.")
+          .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        SecureField(string(selected, "api_key_env", "API key"), text: $key)
+          .textFieldStyle(.roundedBorder).disabled(busy)
+        Button("Load saved decision key") {
+          do {
+            guard let saved = try app.credentialStore.read(identity), !saved.isEmpty else {
+              failure = "No saved decision key. Enter an API key from the provider’s setup page."
+              return
+            }
+            key = saved; failure = ""
+          } catch { failure = error.localizedDescription }
+        }.disabled(busy || providers.isEmpty)
+        if provider != "typesafe" {
+          Button("Use my saved provider API key") {
             do {
-              _ = try await app.engine.call("connect.systemone.key", ["key": key])
-              if remember {
-                try app.credentialStore.save("systemone", key: key)
-                UserDefaults.standard.set(true, forKey: "nativeSystemOneKey")
+              guard let saved = try app.credentialStore.read(provider), !saved.isEmpty else {
+                failure = "No saved API key for this provider. Enter a key or open the provider setup documentation."
+                return
               }
-              key = ""
-              complete()
+              key = saved; failure = ""; status = "Saved key loaded. No request sent."
             } catch { failure = error.localizedDescription }
-          }
-        }.buttonStyle(BrandButtonStyle()).disabled(key.isEmpty)
+          }.disabled(busy)
+        }
+        Toggle("Remember in this Mac’s Keychain", isOn: $remember).disabled(busy)
+        Text("Shadow mode records recommendations and keeps the existing permission policy. Review separate evaluations for each provider and model before enabling enforcement.")
+          .font(.caption).foregroundStyle(.secondary)
+        DisclosureGroup("Advanced · reviewed policy") {
+          VStack(alignment: .leading, spacing: 10) {
+            Toggle("I reviewed this model and policy on representative held-out examples", isOn: $reviewed)
+            Toggle("Enforce reviewed decisions and tool discovery", isOn: $enforce).disabled(!reviewed)
+            Toggle("Record redacted decision API calls on this Mac", isOn: $recordDecisions)
+            Text("Records include the provider, model, retries, usage and outcome. Successful records also include redacted evidence and questions for replay; review them before sharing.")
+              .font(.caption).foregroundStyle(.secondary)
+            Text("This acknowledgement does not certify quality. Hard denials still apply; provider confidence scales differ. A new model requires a new review.")
+              .font(.caption).foregroundStyle(.secondary)
+          }.disabled(busy)
+        }
+        if !failure.isEmpty { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
+        if !status.isEmpty { Text(status).foregroundStyle(.secondary).textSelection(.enabled) }
+        if busy { ProgressView("Working with the decision engine…") }
       }.padding(28).frame(maxWidth: .infinity, alignment: .topLeading)
     }.defaultScrollAnchor(.top)
-      .task { key = (try? app.credentialStore.read("systemone")) ?? "" }
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        VStack(spacing: 0) {
+          Divider()
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { connectionActions }
+            VStack(alignment: .leading, spacing: 8) { connectionActions }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 28)
+          .padding(.vertical, 12)
+        }.background(Color.qPanel)
+      }
+      .task {
+        do {
+          providers = try await app.engine.call("connect.systemone.providers") as? [[String: Any]] ?? []
+          provider = providers.contains { string($0, "id") == initialProvider } ? initialProvider : "typesafe"
+          restoreSelection()
+        } catch { failure = error.localizedDescription }
+      }
+      .onChange(of: provider) { _, _ in restoreSelection() }
+      .onChange(of: model) { _, _ in reviewed = false; enforce = false; status = "" }
+      .onChange(of: reviewed) { _, value in if !value { enforce = false } }
+      .onChange(of: key) { _, _ in status = "" }
+  }
+
+  private var providerSelection: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("Decision engine").font(.headline).accessibilityAddTraits(.isHeader)
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 10, alignment: .top)], spacing: 10) {
+        ForEach(providers, id: \.projectRowID) { row in
+          let id = string(row, "id")
+          let isSelected = provider == id
+          Button { provider = id } label: {
+            VStack(alignment: .leading, spacing: 10) {
+              HStack {
+                ProviderMark(providerID: id).frame(width: 28, height: 28)
+                Spacer()
+                selectionMark(isSelected)
+              }.accessibilityHidden(true)
+              Text(string(row, "label")).font(.headline)
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(ConnectionChoiceStyle(selected: isSelected))
+          .accessibilityIdentifier("systemone.provider." + id)
+          .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+      }.frame(maxWidth: 700, alignment: .leading)
+    }.disabled(busy)
+  }
+
+  private var modelSelection: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("Decision model").font(.headline).accessibilityAddTraits(.isHeader)
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 10)], spacing: 10) {
+        ForEach(models, id: \.self) { value in
+          let isSelected = model == value
+          Button { model = value } label: {
+            HStack(spacing: 8) {
+              selectionMark(isSelected).accessibilityHidden(true)
+              Text(value).font(.system(.callout, design: .monospaced))
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(ConnectionChoiceStyle(selected: isSelected))
+          .accessibilityIdentifier("systemone.model." + value)
+          .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+      }.frame(maxWidth: 400, alignment: .leading)
+    }.disabled(busy)
+  }
+
+  private func selectionMark(_ isSelected: Bool) -> some View {
+    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+      .font(.callout).foregroundStyle(isSelected ? Color.qAccent : Color.secondary)
+  }
+
+  @ViewBuilder private var connectionActions: some View {
+    Button("Test decision…") { testDecision() }.disabled(!ready)
+    Button("Connect and choose coding model") { connect() }
+      .buttonStyle(BrandButtonStyle()).disabled(!ready || app.projectID.isEmpty)
+  }
+
+  private func restoreSelection() {
+    model = string(selected, "model")
+    key = (try? app.credentialStore.read(identity, prompt: false)) ?? ""
+    remember = false
+    reviewed = false; enforce = false; failure = ""; status = ""
+  }
+
+  private func testDecision() {
+    guard ready, app.confirm("Test this decision engine?",
+      "This sends one small synthetic request with yes/no, choice and score questions to the selected provider and may incur API charges. It verifies API connectivity and answer formats, not decision quality.", button: "Test decision") else { return }
+    busy = true; failure = ""; status = ""
+    Task {
+      defer { busy = false }
+      do {
+        let result = try await app.engine.call("connect.systemone.test", ["provider": provider, "model": model, "key": key]) as? [String: Any] ?? [:]
+        status = "Connected · " + string(result, "model") + ". Yes/no, choice and score checked. Quality is not certified."
+      } catch { failure = error.localizedDescription }
+    }
+  }
+
+  private func connect() {
+    guard ready else { return }
+    busy = true; failure = ""; status = ""
+    Task {
+      defer { busy = false }
+      do {
+        // Write Keychain first so its failure cannot leave a hidden active connection.
+        if remember {
+          try app.credentialStore.save(identity, key: key)
+          if provider == "typesafe" { UserDefaults.standard.set(true, forKey: "nativeSystemOneKey") }
+          var saved = UserDefaults.standard.stringArray(forKey: "nativeSystemOneProviders") ?? []
+          if !saved.contains(provider) { saved.append(provider) }
+          UserDefaults.standard.set(saved, forKey: "nativeSystemOneProviders")
+        }
+        _ = try await app.engine.call("connect.systemone.key", ["provider": provider, "key": key])
+        let result = try await app.engine.call("connect.systemone.configure", [
+          "project": app.projectID, "provider": provider, "model": model,
+          "policy_reviewed": reviewed, "mode": reviewed && enforce ? "enforce" : "shadow", "record_decisions": recordDecisions,
+        ]) as? [String: Any] ?? [:]
+        let id = string(result, "id")
+        guard !id.isEmpty else { throw EngineError(message: "The engine did not return a decision harness.") }
+        let rows = try await app.engine.call("harnesses.list", ["project": app.projectID]) as? [[String: Any]] ?? []
+        app.harnesses = rows + app.harnesses.filter { row in !rows.contains { string($0, "id") == string(row, "id") } }
+        key = ""
+        complete(id)
+      } catch { failure = error.localizedDescription }
+    }
   }
 }
 
 struct AgentControlsView: View {
   @EnvironmentObject var app: Workspace
+  var showModelAndEffort = true
   var body: some View {
     DisclosureGroup("Agent settings") {
       VStack(alignment: .leading, spacing: 10) {
+        if app.isACP { ACPProtocolPicker(reference: app.harness, project: app.projectID) }
         let modes = app.agentSession["modes"] as? [String: Any] ?? [:]
         let availableModes = modes["availableModes"] as? [[String: Any]] ?? []
-        if !app.agentModels.isEmpty { AgentModelPicker() }
+        if showModelAndEffort {
+          if !app.agentModels.isEmpty { AgentModelPicker() }
+          AgentEffortPicker()
+        }
         if app.allowsManualAgentModel {
           TextField("Model ID (blank uses the CLI default)", text: Binding(
             get: { app.selectedAgentModel }, set: { app.selectedAgentModel = $0 }))
@@ -376,6 +558,7 @@ struct AgentControlsView: View {
         }
         ForEach((app.agentSession["config_options"] as? [[String: Any]] ?? []).filter {
           string($0, "id") != "model" && string($0, "category") != "model"
+            && string($0, "id") != string(app.agentEffortOption ?? [:], "id")
         }, id: \.projectRowID) {
           option in
           if string(option, "type") == "select" {
@@ -386,14 +569,14 @@ struct AgentControlsView: View {
                 set: { app.agentConfig[string(option, "id")] = $0 })
             ) {
               Text("Keep agent selection").tag("")
-              ForEach(
-                (option["options"] as? [[String: Any]] ?? []).flatMap {
-                  ($0["options"] as? [[String: Any]]) ?? [$0]
-                }, id: \.agentOptionID
-              ) { value in
+              ForEach(agentOptionValues(option), id: \.agentOptionID) { value in
                 Text(string(value, "name", string(value, "value"))).tag(string(value, "value"))
               }
             }
+          } else if string(option, "type") == "boolean" {
+            Toggle(string(option, "name"), isOn: Binding(
+              get: { app.agentConfig[string(option, "id")].map { $0 == "true" } ?? (option["currentValue"] as? Bool ?? false) },
+              set: { app.agentConfig[string(option, "id")] = $0 ? "true" : "false" }))
           } else if string(option, "type") == "text" {
             TextField(string(option, "name"), text: Binding(
               get: { app.agentConfig[string(option, "id")] ?? "" },
@@ -406,6 +589,32 @@ struct AgentControlsView: View {
         ).font(.caption).foregroundStyle(.secondary)
       }.padding(.top, 10).disabled(app.active || app.checkingConnection)
     }.font(.caption)
+  }
+}
+
+func agentOptionValues(_ option: [String: Any]) -> [[String: Any]] {
+  (option["options"] as? [[String: Any]] ?? []).flatMap {
+    ($0["options"] as? [[String: Any]]) ?? [$0]
+  }
+}
+
+struct AgentEffortPicker: View {
+  @EnvironmentObject var app: Workspace
+  var body: some View {
+    if let option = app.agentEffortOption, !agentOptionValues(option).isEmpty {
+      let id = string(option, "id")
+      let current = string(option, "currentValue")
+      let values = agentOptionValues(option)
+      let currentName = values.first { string($0, "value") == current }.map { string($0, "name", current) }
+      Picker("Reasoning effort", selection: Binding(
+        get: { app.selectedAgentEffort }, set: { app.agentConfig[id] = $0 }
+      )) {
+        Text(currentName.map { "Agent default (\($0))" } ?? "Agent default").tag("")
+        ForEach(values, id: \.agentOptionID) { value in
+          Text(string(value, "name", string(value, "value"))).tag(string(value, "value"))
+        }
+      }.fixedSize().disabled(app.active || app.checkingConnection)
+    }
   }
 }
 

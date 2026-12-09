@@ -3,7 +3,7 @@
 SuperQode is a harness engineering coding agent, optimized for local and open
 models. Unlike agents with a fixed loop, the loop SuperQode runs is a
 **HarnessSpec**: a portable YAML contract in your repository that controls
-model routing, tools, memory, sandbox, approvals, and checks — and that you
+model routing, tools, memory, sandbox, approvals, and checks, and that you
 can version, measure with eval scorecards, and optimize.
 
 ## How sessions resolve their harness
@@ -13,7 +13,7 @@ Each ACP session picks its HarnessSpec from the project you have open:
 1. `superqode.local.yaml` in the session directory
 2. `harness.yaml` in the session directory
 3. Specs under `.superqode/harness/` (and other conventional harness dirs)
-4. The built-in coding template as a fallback
+4. The built-in Workbench harness (`workbench`) in `auto` mode as the default fallback (safe reads, edits, and non-destructive commands run without prompting; destructive shell commands and sensitive file writes still request ACP permission; pass `--mode ask` to prompt for all approvals)
 
 ## Model configuration
 

@@ -27,6 +27,16 @@ WIRE_LOCK = threading.Lock()
 sys.stdout = sys.stderr
 
 
+def _allow_remaining_asks(session) -> None:
+    """Allow for this conversation covers the tools still queued in this turn."""
+    runtime = getattr(session, "_pending_runtime", None)
+    loop = getattr(runtime, "loop", None) if runtime is not None else None
+    manager = getattr(loop, "permission_manager", None)
+    allow = getattr(manager, "allow_asks", None)
+    if callable(allow):
+        allow()
+
+
 def emit(kind: str, data: dict):
     with WIRE_LOCK:
         WIRE.write(
@@ -36,6 +46,16 @@ def emit(kind: str, data: dict):
             + "\n"
         )
         WIRE.flush()
+
+
+async def run_async_job(operation):
+    from superqode.local import apple_sessions
+
+    try:
+        return await operation
+    finally:
+        # Cached helpers must be reaped while their owning event loop is open.
+        await apple_sessions.close()
 
 
 def snapshot_spec(request: dict, output: Path):
@@ -67,21 +87,24 @@ def snapshot_spec(request: dict, output: Path):
 async def task(request, directory):
     from .conversations import with_handoff
 
+    connection = request.get("_desktop_connection")
+    if (
+        request.get("interaction_mode") != "chat"
+        and connection
+        and connection.get("runtime") != "prime-agent"
+    ):
+        from .connection_worker import run_connection
+
+        return await run_connection(request, directory, emit, SECRETS)
     request = with_handoff(request)
     if request.get("interaction_mode") == "chat":
         from .chat import run_chat
 
         return await run_chat(request, emit)
 
-    connection = request.get("_desktop_connection")
     if connection:
-        if connection.get("runtime") == "prime-agent":
-            request = {**request, "harness": "prime-agent-python"}
-            request.pop("_desktop_connection", None)
-        else:
-            from .connection_worker import run_connection
-
-            return await run_connection(request, directory, emit, SECRETS)
+        request = {**request, "harness": "prime-agent-python"}
+        request.pop("_desktop_connection", None)
     if request.get("_desktop_route"):
         from .acp_worker import run_acp
 
@@ -155,11 +178,40 @@ async def task(request, directory):
         item = dict(pending[0])
         emit("approval", {"request_id": request_id, "tool": item})
         decision = await asyncio.to_thread(controls.decision, request_id)
-        if decision.get("allow") is True:
-            response = await session.approve_pending(0, always=False)
-        else:
-            response = await session.reject_pending(0, message="Denied in SuperQode Desktop")
-        if response.content:
+        from superqode.runtime.tool_events import bind_tool_activity
+
+        runtime = getattr(session, "_pending_runtime", None)
+        restore_activity = bind_tool_activity(
+            getattr(runtime, "loop", None) if runtime is not None else None,
+            lambda event_type, payload: emit(
+                "harness_event", {"event": event_type, "payload": payload}
+            ),
+        )
+        try:
+            if decision.get("allow") is True:
+                if decision.get("scope") == "conversation":
+                    _allow_remaining_asks(session)
+                response = await session.approve_pending(0, always=False)
+            else:
+                response = await session.reject_pending(0, message="Denied in SuperQode Desktop")
+        finally:
+            if restore_activity is not None:
+                restore_activity()
+        if (
+            decision.get("allow") is True
+            and response.stopped_reason == "complete"
+            and not response.error
+        ):
+            from superqode.harness.silicon import render_checks, run_checks
+
+            checks = await run_checks(spec, Path(request["cwd"]))
+            for row in checks:
+                emit("harness_event", {"event": "check_result", "payload": row})
+            if checks:
+                response.content += render_checks(checks)
+        from .conversations import tool_protocol_leak
+
+        if response.content and not tool_protocol_leak(response.content):
             emit("answer", {"text": response.content})
         if response.stopped_reason in {"error", "cancelled"}:
             raise RuntimeError(response.content or f"Harness stopped: {response.stopped_reason}")
@@ -301,6 +353,19 @@ def check(request, directory):
     emit("result", result)
 
 
+_NONINTERACTIVE_JOBS = frozenset(
+    {
+        "evaluation",
+        "tuning",
+        "optimization",
+        "check",
+        "studio",
+        "factory",
+        "local-comparison",
+    }
+)
+
+
 def main():
     try:
         raw = sys.stdin.readline(1_000_001)
@@ -331,71 +396,88 @@ def main():
                 else "Starting execution on this Mac"
             },
         )
-        if request["kind"] == "task":
-            capture = None
-            if not remote and request.get("interaction_mode") != "chat":
-                try:
-                    from .checkpoints import begin_task
-
-                    capture = begin_task(request["cwd"], request["prompt"])
-                    emit("checkpoint", {"id": capture[2], "phase": "baseline"})
-                except (ValueError, OSError) as exc:
-                    emit("checkpoint", {"available": False, "reason": str(exc)})
-            try:
-                asyncio.run(task(request, directory))
-            finally:
-                if capture:
+        kind = request["kind"]
+        prior_noninteractive = os.environ.get("SUPERQODE_NONINTERACTIVE")
+        if kind in _NONINTERACTIVE_JOBS:
+            os.environ["SUPERQODE_NONINTERACTIVE"] = "1"
+        try:
+            if request["kind"] == "task":
+                capture = None
+                if not remote and request.get("interaction_mode") != "chat":
                     try:
-                        from .checkpoints import finish_task
+                        from .checkpoints import begin_task
 
-                        emit("checkpoint", {"id": finish_task(capture), "phase": "sealed"})
+                        capture = begin_task(request["cwd"], request["prompt"])
+                        emit("checkpoint", {"id": capture[2], "phase": "baseline"})
                     except (ValueError, OSError) as exc:
                         emit("checkpoint", {"available": False, "reason": str(exc)})
-        elif request["kind"] == "compaction":
-            from .compaction import compact
+                try:
+                    asyncio.run(run_async_job(task(request, directory)))
+                finally:
+                    if capture:
+                        try:
+                            from .checkpoints import finish_task
 
-            asyncio.run(compact(request, emit))
-        elif request["kind"] == "evaluation":
-            asyncio.run(evaluate(request, directory))
-        elif request["kind"] == "tuning":
-            from .tuning import run
+                            emit("checkpoint", {"id": finish_task(capture), "phase": "sealed"})
+                        except (ValueError, OSError) as exc:
+                            emit("checkpoint", {"available": False, "reason": str(exc)})
+            elif request["kind"] == "compaction":
+                from .compaction import compact
 
-            run(request, emit)
-        elif request["kind"] == "optimization":
-            optimize(request, directory)
-        elif request["kind"] == "check":
-            check(request, directory)
-        elif request["kind"] == "tool":
-            from .tools import run_tool
+                asyncio.run(run_async_job(compact(request, emit)))
+            elif request["kind"] == "evaluation":
+                asyncio.run(run_async_job(evaluate(request, directory)))
+            elif request["kind"] == "tuning":
+                from .tuning import run
 
-            run_tool(request, emit)
-        elif request["kind"] == "studio":
-            from superqode.harness.verification import run
+                run(request, emit)
+            elif request["kind"] == "optimization":
+                optimize(request, directory)
+            elif request["kind"] == "check":
+                check(request, directory)
+            elif request["kind"] == "tool":
+                from .tools import run_tool
 
-            run(request["studio_plan"], directory, emit)
-        elif request["kind"] == "local-runtime":
-            from .local_runtimes import worker
+                run_tool(request, emit)
+            elif request["kind"] == "studio":
+                from superqode.harness.verification import run
 
-            asyncio.run(worker(request, emit))
-        elif request["kind"] == "local-comparison":
-            from .local_comparisons import run
+                run(request["studio_plan"], directory, emit)
+            elif request["kind"] == "factory":
+                from .factory_studio import run
 
-            asyncio.run(run(request, directory, emit, SECRETS))
-        elif request["kind"] == "local":
-            from superqode.local.workbench import run
+                asyncio.run(run_async_job(run(request, emit)))
+            elif request["kind"] == "local-runtime":
+                from .local_runtimes import worker
 
-            run(
-                request["local_plan"],
-                Path(request["state_root"]) / "model-servers",
-                emit,
-                owner_job=request["job_id"],
-            )
-        else:
-            raise ValueError("Unknown job kind")
+                asyncio.run(run_async_job(worker(request, emit)))
+            elif request["kind"] == "local-comparison":
+                from .local_comparisons import run
+
+                asyncio.run(run_async_job(run(request, directory, emit, SECRETS)))
+            elif request["kind"] == "local":
+                from superqode.local.workbench import run
+
+                run(
+                    request["local_plan"],
+                    Path(request["state_root"]) / "model-servers",
+                    emit,
+                    owner_job=request["job_id"],
+                )
+            else:
+                raise ValueError("Unknown job kind")
+        finally:
+            if kind in _NONINTERACTIVE_JOBS:
+                if prior_noninteractive is None:
+                    os.environ.pop("SUPERQODE_NONINTERACTIVE", None)
+                else:
+                    os.environ["SUPERQODE_NONINTERACTIVE"] = prior_noninteractive
     except Exception as exc:
         emit("error", {"message": str(exc), "type": type(exc).__name__})
         raise SystemExit(1) from None
 
 
 if __name__ == "__main__":
-    main()
+    from .process_exit import run_and_exit
+
+    run_and_exit(main)

@@ -3,8 +3,8 @@
     "id": "coding",
     "title": "Coding and planning",
     "group": "Daily development",
-    "status": "On iPhone",
-    "detail": "Fresh conversations, explicit shared connections, supported Code/Plan/Direct Chat, protected drafts and recovery of interrupted submissions. Native phone tasks use Ask; Auto-edit and Full overrides remain Mac controls.",
+    "status": "On device",
+    "detail": "Fresh conversations, explicit shared connections, supported Code/Plan/Direct Chat, live agent plan checklists, timing and reported token usage, one-tap private copy, per-turn changed files with guarded undo, protected drafts and recovery of interrupted submissions. Native mobile tasks use Full. Ask and Auto-edit remain explicit Mac choices.",
     "workflow": "Code",
     "mac_sections": [
       "Workspace"
@@ -17,7 +17,7 @@
     "id": "threads",
     "title": "Conversation library",
     "group": "Daily development",
-    "status": "On iPhone",
+    "status": "On device",
     "detail": "Search, paginate, rename, pin, archive and continue recorded project conversations.",
     "workflow": "Conversations",
     "mac_sections": [
@@ -31,7 +31,7 @@
     "id": "review",
     "title": "Contextual review",
     "group": "Daily development",
-    "status": "On iPhone",
+    "status": "On device",
     "detail": "Review uncommitted, branch or completed-turn changes. Prepare line-bound feedback. Staging requires a separate permission approved on the Mac.",
     "workflow": "Review",
     "mac_sections": [
@@ -45,7 +45,7 @@
     "id": "files",
     "title": "Project files",
     "group": "Daily development",
-    "status": "On iPhone",
+    "status": "On device",
     "detail": "Read highlighted project source, create files and save edits against the exact loaded revision with a separately approved editing grant. Conflicting saves can be compared with current Mac content before an explicit new save.",
     "workflow": "Project files",
     "mac_sections": [
@@ -59,7 +59,7 @@
     "id": "context",
     "title": "Reference files",
     "group": "Daily development",
-    "status": "On iPhone",
+    "status": "On device",
     "detail": "Attach up to ten non-sensitive UTF-8 files to Code/Plan and check their context before sending.",
     "workflow": "Code",
     "mac_sections": [],
@@ -71,7 +71,7 @@
     "id": "images",
     "title": "Images and screenshots",
     "group": "Daily development",
-    "status": "On iPhone",
+    "status": "On device",
     "detail": "Attach up to four PNG, JPEG, GIF or WebP images. Other photo formats are converted on the phone. Image drafts are protected locally; uploads are private, idempotent and bound to this device and project. Model image support still applies.",
     "mac_sections": [],
     "mac_tools": [],
@@ -83,7 +83,7 @@
     "id": "evaluation",
     "title": "Harness evaluation",
     "group": "Harness quality",
-    "status": "On iPhone",
+    "status": "On device",
     "detail": "Inspect bundled suites, choose task splits, validate setup and explicitly authorize live runs. Custom suites and candidate definitions are configured on the Mac.",
     "workflow": "Evaluate",
     "mac_sections": [
@@ -190,7 +190,7 @@
     "id": "queue",
     "title": "Task queue",
     "group": "Execution and recovery",
-    "status": "On iPhone",
+    "status": "On device",
     "detail": "Add tasks through shared connections; inspect, run, pause, reorder, remove and reset retries using explicit queue permission and a reviewed queue revision. Mac-only routes and control overrides cannot be started through this grant.",
     "workflow": "Task queue",
     "mac_sections": [],
@@ -202,7 +202,7 @@
     "id": "checkpoints",
     "title": "Task checkpoints",
     "group": "Execution and recovery",
-    "status": "On iPhone",
+    "status": "On device",
     "detail": "Inspect recorded diffs; explicitly undo, redo or restore sealed checkpoints with restoration permission. Changed checkpoint state and later file edits are refused by the Mac.",
     "workflow": "Checkpoints",
     "mac_sections": [
@@ -336,7 +336,7 @@
     "id": "activity",
     "title": "Run activity and approvals",
     "group": "Execution and recovery",
-    "status": "On iPhone",
+    "status": "On device",
     "detail": "Inspect live runs, approve or deny exact requests, steer supported runs and stop permitted jobs. Updates resume when the phone app returns to the foreground.",
     "workflow": "Activity",
     "mac_sections": [
@@ -433,7 +433,7 @@
     "id": "handoff",
     "title": "Thread handoff",
     "group": "Daily development",
-    "status": "On iPhone",
+    "status": "On device",
     "detail": "Review bounded visible thread context, share it or prepare a fresh conversation with no inherited connection, permissions, images or private reasoning. Export recorded evidence as Markdown, JSON or HTML.",
     "mac_sections": [],
     "mac_tools": [],
@@ -446,10 +446,63 @@
     "title": "Windows, tabs and command palette",
     "group": "Daily development",
     "status": "On Mac",
-    "detail": "Multiple workspace windows, persistent thread tabs, layout controls and the full command palette remain Mac features. The phone uses native navigation and a searchable What you can do on iPhone list.",
+    "detail": "Multiple workspace windows, persistent thread tabs, layout controls and the full command palette remain Mac features. The mobile app uses native navigation and a searchable workflow directory.",
     "mac_sections": [],
     "mac_tools": [],
     "macRoute": "Workspace windows / thread tabs / command palette",
+    "parity": "mac_only"
+  },
+  {
+    "id": "factory_studio",
+    "title": "Factory Studio & SuperGauge",
+    "group": "Harness quality",
+    "status": "Inspect & gates",
+    "detail": "Inspect shared milestones, Factory runs, SuperGauge verification and team decision history. Review assigned workflow gates with approval permission. Factory authoring, verification runs and cryptographic release signing remain on the Mac.",
+    "workflow": "Factory",
+    "mac_sections": [
+      "Factory Studio"
+    ],
+    "mac_tools": [],
+    "macRoute": "Factory Studio",
+    "parity": "partial"
+  },
+  {
+    "id": "local_harnesses",
+    "title": "Local harnesses",
+    "group": "Connections and setup",
+    "status": "On Mac",
+    "detail": "Configure, preflight and launch advanced local harness adapters on the Mac. Shared local connections can be used from mobile once configured.",
+    "mac_sections": [
+      "Local harnesses"
+    ],
+    "mac_tools": [],
+    "macRoute": "Local harnesses",
+    "parity": "mac_only"
+  },
+  {
+    "id": "recursive_agents",
+    "title": "Recursive agents",
+    "group": "Harness quality",
+    "status": "On Mac",
+    "detail": "Inspect recursive agent trees, child runs and RLM budgets in the Mac workspace.",
+    "mac_sections": [
+      "Recursive agents"
+    ],
+    "mac_tools": [],
+    "macRoute": "Recursive agents",
+    "parity": "mac_only"
+  },
+  {
+    "id": "a2a",
+    "title": "A2A Agent Card & Marketplace",
+    "group": "Connections and setup",
+    "status": "On Mac",
+    "detail": "Inspect SuperQode's live A2A Agent Card, open A2A Market and Microsoft Foundry, and test stateless A2A JSON-RPC calls from the Mac workspace.",
+    "mac_sections": [
+      "A2A"
+    ],
+    "mac_tools": [],
+    "macRoute": "A2A",
     "parity": "mac_only"
   }
 ]

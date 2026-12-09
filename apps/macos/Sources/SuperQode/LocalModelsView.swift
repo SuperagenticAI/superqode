@@ -44,36 +44,156 @@ import UniformTypeIdentifiers
 struct ModelsView: View {
   @EnvironmentObject var app: Workspace
   var active = true
-  @State private var tab = "local"
+  @State private var localDraft = LocalQuickStartDraft()
   var body: some View {
     VStack(spacing: 0) {
-      Picker("Model workspace", selection: $tab) {
-        Text("Quick Start").tag("local")
+      Picker("Local AI workspace", selection: $app.localAITab) {
+        Text("Start").tag("start")
         Text("Advanced").tag("advanced")
-      }.pickerStyle(.segmented).padding(.horizontal, 28).padding(.top, 20)
-      if tab == "local" {
-        if active { LocalQuickStartView(project: app.projectID, embedded: true).id(app.projectID) }
-      } else { AdvancedLocalAIView(active: active) }
+      }.pickerStyle(.segmented).frame(maxWidth: 320).padding(.horizontal, 28).padding(.top, 20)
+      if active {
+        if app.localAITab == "advanced" {
+          AdvancedLocalAIView(active: active, runtime: localDraft.runtime, exo: localDraft.exo)
+        } else {
+          LocalAIStartView(project: app.projectID, active: active, form: localDraft.installed,
+            openAdvanced: { app.openLocalAIAdvanced($0) })
+        }
+      }
     }
   }
 }
 
+/// Tuning and custom setups. Nothing here appears on the Start tab.
 struct AdvancedLocalAIView: View {
+  @EnvironmentObject var app: Workspace
   var active = true
-  @State private var tab = "runtimes"
+  var runtime: LocalRuntimeDraft?
+  var exo: LocalRuntimeDraft?
   var body: some View {
-    VStack(spacing: 0) {
-      Picker("Advanced Local AI", selection: $tab) {
-        Text("Runtimes & performance").tag("runtimes")
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .center, spacing: 12) {
+        Image(systemName: "slider.horizontal.3").font(.title2).foregroundStyle(Color.qAccent)
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 3) {
+          Text("Advanced Local AI").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+          Text("For tuning and custom setups").font(.callout).foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button {
+          app.section = "Harness Studio"
+        } label: {
+          Label("Harness Studio", systemImage: "hammer")
+        }.disabled(app.projectID.isEmpty)
+          .help("Build or edit a harness for your local models")
+        Button("Back to Start") { app.localAITab = "start" }
+      }.padding(.horizontal, 28).padding(.top, 16)
+      Picker("Advanced Local AI", selection: $app.localAIAdvancedTab) {
+        Text("Apple on-device").tag("apple")
+        Text("Swift MLX").tag("swift-mlx")
+        Text("exo cluster").tag("exo")
+        Text("Engines & performance").tag("runtimes")
+        Text("Model library").tag("models")
         Text("Compare").tag("comparisons")
         Text("Model routes").tag("routes")
-        Text("Models & setup").tag("models")
-      }.pickerStyle(.segmented).padding(.horizontal, 28).padding(.top, 20)
-      if tab == "runtimes" { LocalRuntimeWorkspace(active: active) }
-      else if tab == "comparisons" { LocalComparisonWorkspace(active: active) }
-      else if tab == "routes" { ModelRoutesView() }
-      else { LocalModelWorkbenchView(active: active) }
+        Text("Harness compatibility").tag("compatibility")
+      }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 28).padding(.top, 12)
+      switch app.localAIAdvancedTab {
+      case "swift-mlx":
+        ScrollView { SwiftMLXPanel(active: active).padding(28).frame(maxWidth: 760) }
+      case "runtimes":
+        ScrollView { LocalRuntimeWorkspace(active: active, form: runtime).padding(28) }
+      case "exo":
+        ScrollView { LocalRuntimeWorkspace(active: active, form: exo, exoOnly: true).padding(28) }
+      case "models":
+        LocalModelWorkbenchView(active: active)
+      case "comparisons":
+        LocalComparisonWorkspace(active: active)
+      case "routes":
+        ModelRoutesView()
+      case "compatibility":
+        ScrollView([.vertical, .horizontal]) { LocalModelCompatibilityView(project: app.projectID) }
+      default:
+        ScrollView {
+          AppleLocalModelPanel(project: app.projectID, active: active) {}
+            .padding(28).frame(maxWidth: 760, alignment: .leading)
+        }
+      }
     }
+  }
+}
+
+private struct SwiftMLXPanel: View {
+  let active: Bool
+  @EnvironmentObject var app: Workspace
+  @State private var status: [String: Any] = [:]
+  @State private var model = ""
+  @State private var busy = false
+  @State private var showDownload = false
+  @State private var error = ""
+
+  private var models: [[String: Any]] { status["models"] as? [[String: Any]] ?? [] }
+  private var available: Bool { status["available"] as? Bool == true }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Swift MLX").font(.title2)
+      if available {
+        if models.isEmpty {
+          Text("Download a Qwen3 model to run it on this Mac.")
+        } else {
+          Picker("Cached model", selection: $model) {
+            ForEach(models, id: \.projectRowID) { row in
+              Text(string(row, "id")).tag(string(row, "id"))
+            }
+          }
+          HStack {
+            Button("Use with Silicon Harness") { connect(coding: true) }.buttonStyle(BrandButtonStyle())
+            Button("Use for chat") { connect(coding: false) }
+          }.disabled(model.isEmpty || app.projectID.isEmpty || app.anyActive || busy)
+          if app.projectID.isEmpty {
+            Text("Open a project to use this model for chat or coding.")
+              .foregroundStyle(.secondary)
+          }
+        }
+        if !models.contains(where: { string($0, "id") == string(status, "starter") }) {
+          Button("Download starter model…") { showDownload = true }
+            .disabled(!app.connected || busy)
+        }
+      } else if !status.isEmpty {
+        Text("Swift MLX requires Apple Silicon, macOS 27 or later, and a build with the native helper.")
+          .foregroundStyle(.secondary)
+      }
+      if !error.isEmpty { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
+      Button(busy ? "Checking…" : "Refresh cached models") { Task { await refresh() } }
+        .disabled(busy || !app.connected)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .task(id: active && app.connected) { if active && app.connected { await refresh() } }
+    .centeredDialog(isPresented: $showDownload, title: "Swift MLX starter model", onDismiss: {
+      Task { await refresh() }
+    }) {
+      LocalModelActionView(request: ["action": "download", "model": string(status, "starter"),
+        "source": "hf", "format": "mlx", "engine": "mlx"]).environmentObject(app)
+    }
+  }
+
+  private func refresh() async {
+    busy = true
+    defer { busy = false }
+    do {
+      status = try await app.engine.call("local.swift-mlx.status") as? [String: Any] ?? [:]
+      if !models.contains(where: { string($0, "id") == model }) { model = string(models.first ?? [:], "id") }
+      error = ""
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+
+  private func connect(coding: Bool) {
+    app.interactionMode = coding ? "code" : "chat"
+    app.chooseHarness(coding ? "silicon" : "no-tool", restoreRemembered: false)
+    app.chooseModelRoute("swift-mlx", model, preserveHarness: true)
+    app.section = "Workspace"
   }
 }
 
@@ -91,21 +211,19 @@ struct LocalModelWorkbenchView: View {
   @State private var workflow = false
   @State private var setup = false
   @State private var compatibility = false
-  @State private var quickStart = false
   private var rows: [[String: Any]] { library.hits.filter { !fitsOnly || ($0["fit"] as? [String: Any])?["likely_fits"] as? Bool == true } }
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      PageTitle(eyebrow: "Your models. Your machine.", title: "Local AI",
+      PageTitle(eyebrow: "Advanced Local AI", title: "Model library",
         subtitle: "Find weights, review their size, start a server and choose a harness to code with.")
       HStack {
         VStack(alignment: .leading, spacing: 4) {
           Text("Start coding with a local model").font(.headline)
-          Text("Reuse a model or get guided through download, setup and a tool check.").font(.callout).foregroundStyle(.secondary)
+          Text("The Start tab lists installed models and connects one in a single step.").font(.callout).foregroundStyle(.secondary)
         }
         Spacer()
-        Button("Local Quick Start…") { quickStart = true }.buttonStyle(BrandButtonStyle()).disabled(app.projectID.isEmpty)
+        Button("Open Start") { app.localAITab = "start" }.buttonStyle(BrandButtonStyle())
       }.padding(16).brandSurface()
-      if app.projectID.isEmpty { Text("Open a project to use Local Quick Start.").font(.caption).foregroundStyle(.secondary) }
       HStack {
         let hardware = library.overview["hardware"] as? [String: Any] ?? [:]
         Label(string(hardware, "chip", "Detecting device…"), systemImage: "desktopcomputer")
@@ -120,7 +238,9 @@ struct LocalModelWorkbenchView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 12)], spacing: 12) {
-            ForEach(library.overview["engines"] as? [[String: Any]] ?? [], id: \.projectRowID) { row in engineCard(row) }
+            ForEach(library.overview["engines"] as? [[String: Any]] ?? [], id: \.projectRowID) { row in
+              LocalServerCard(row: row, onOperation: { action = $0 }, onConnect: { connecting = $0 })
+            }
           }
           HStack {
             TextField("Search families or enter an Ollama tag", text: $query).textFieldStyle(.roundedBorder).onSubmit { search() }
@@ -184,7 +304,7 @@ struct LocalModelWorkbenchView: View {
       .onChange(of: active) { _, visible in
         if !visible {
           action = nil; connecting = nil; log = nil
-          workflow = false; setup = false; compatibility = false; quickStart = false
+          workflow = false; setup = false; compatibility = false
         }
       }
       .task(id: active) {
@@ -220,46 +340,8 @@ struct LocalModelWorkbenchView: View {
       .centeredDialog(isPresented: $compatibility, title: "Local harness compatibility") {
         LocalModelCompatibilityView(project: app.projectID).environmentObject(app)
       }
-      .centeredDialog(isPresented: $quickStart, title: "Local Quick Start") {
-        LocalQuickStartView(project: app.projectID).environmentObject(app)
-      }
   }
   private func search() { Task { await library.search(engine: app.engine, query: query, source: source, format: format) } }
-  private func engineCard(_ row: [String: Any]) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack { Label(string(row, "name", string(row, "id")), systemImage: "server.rack").font(.headline); Spacer(); Pill(title: string(row, "state")) }
-      Text(string(row, "base_url")).font(.caption.monospaced()).foregroundStyle(.secondary)
-      HStack {
-        if string(row, "id") == "ds4" {
-          Button("Configure & start…") { action = ["action": "serve", "engine": "ds4"] }.disabled(app.anyActive || string(row, "state") == "starting")
-          if row["running"] as? Bool == true {
-            Button("Use model…") { connecting = "ds4" }.disabled(app.projectID.isEmpty || app.anyActive)
-            Button("Check…") { action = ["action": "verify", "engine": "ds4"] }.disabled(app.anyActive)
-          }
-        } else if row["installed"] as? Bool != true {
-          let install = row["install"] as? [String: Any] ?? [:]
-          if install["automatic"] as? Bool == true {
-            Button("Review installation…") { action = ["action": "install", "engine": string(row, "id")] }
-          }
-          if let url = URL(string: string(install, "docs_url")) { Link("Setup guide", destination: url) }
-        } else {
-          Button("Configure & start…") { action = ["action": "serve", "engine": string(row, "id")] }.disabled(app.anyActive || string(row, "state") == "starting")
-          if row["running"] as? Bool == true {
-            Button("Use model…") { connecting = string(row, "id") }.disabled(app.projectID.isEmpty || app.anyActive)
-            Button("Check…") { action = ["action": "verify", "engine": string(row, "id")] }.disabled(app.anyActive)
-          }
-        }
-      }.controlSize(.small)
-      if string(row, "id") == "ds4" {
-        Text("Use your own ds4-server and downloaded DeepSeek V4 GGUF. Configure context and disk-KV cache before starting.").font(.caption).foregroundStyle(.secondary)
-        Link("DS4 setup guide", destination: URL(string: "https://github.com/antirez/ds4")!).font(.caption)
-      }
-      if row["can_stop"] as? Bool == true {
-        Button("Review stop…") { action = ["action": "stop", "engine": string(row, "id")] }.font(.caption).disabled(app.anyActive)
-      }
-      if app.projectID.isEmpty { Text("Open a project when ready to code.").font(.caption2).foregroundStyle(.secondary) }
-    }.padding(16).frame(maxWidth: .infinity, alignment: .leading).brandSurface()
-  }
   private var operations: some View {
     VStack(alignment: .leading, spacing: 10) {
       Text("Downloads and setup history").font(.headline)
@@ -279,6 +361,52 @@ struct LocalModelWorkbenchView: View {
       }
     }
   }
+}
+
+struct LocalServerCard: View {
+  @EnvironmentObject var app: Workspace
+  let row: [String: Any]
+  let onOperation: ([String: Any]) -> Void
+  let onConnect: (String) -> Void
+
+  private var id: String { string(row, "id") }
+  private var isDS4: Bool { id == "ds4" }
+  private var running: Bool { row["running"] as? Bool == true }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 9) {
+      HStack {
+        Label(string(row, "name", id), systemImage: "server.rack").font(.headline)
+        Spacer()
+        Pill(title: string(row, "state"))
+      }
+      Text(string(row, "base_url")).font(.caption.monospaced()).foregroundStyle(.secondary)
+      HStack {
+        if isDS4 || row["installed"] as? Bool == true {
+          Button("Configure & start…") { operation("serve") }
+            .disabled(app.anyActive || string(row, "state") == "starting")
+          if running {
+            Button("Use model…") { onConnect(id) }.disabled(app.projectID.isEmpty || app.anyActive)
+            Button("Check…") { operation("verify") }.disabled(app.anyActive)
+          }
+        } else {
+          let install = row["install"] as? [String: Any] ?? [:]
+          if install["automatic"] as? Bool == true {
+            Button("Review installation…") { operation("install") }
+          }
+          if let url = URL(string: string(install, "docs_url")) { Link("Setup guide", destination: url) }
+        }
+      }.controlSize(.small)
+      if isDS4 {
+        Link("DS4 setup guide", destination: URL(string: "https://github.com/antirez/ds4")!).font(.caption)
+      }
+      if row["can_stop"] as? Bool == true {
+        Button("Review stop…") { operation("stop") }.font(.caption).disabled(app.anyActive)
+      }
+    }.padding(16).frame(maxWidth: .infinity, alignment: .leading).brandSurface()
+  }
+
+  private func operation(_ action: String) { onOperation(["action": action, "engine": id]) }
 }
 
 struct LocalModelActionView: View {
@@ -304,6 +432,7 @@ struct LocalModelActionView: View {
   @State private var failure = ""
   @State private var closed = false
   @State private var commandID = UUID().uuidString
+  @State private var operationJob = ""
   private var signature: String { [engine, model, filename, String(context), cache, check, ds4Binary, ds4KVDirectory, String(ds4DiskMB)].joined(separator: "\n") }
   private var parameters: [String: Any] {
     var values: [String: Any] = ["engine": engine, "model": model, "filename": filename, "context": context, "kv_cache": cache, "check": check]
@@ -311,6 +440,19 @@ struct LocalModelActionView: View {
     return request.merging(values) { _, value in value }
   }
   var body: some View {
+    Group {
+      if operationJob.isEmpty {
+        configurationForm
+      } else {
+        VStack(alignment: .trailing, spacing: 0) {
+          LocalModelOperationView(job: operationJob)
+          Button("Close") { dismiss() }.padding([.bottom, .trailing], 24)
+        }
+      }
+    }.onDisappear { closed = true }
+  }
+
+  private var configurationForm: some View {
     VStack(alignment: .leading, spacing: 14) {
       Text(string(request, "action") == "download" ? "Choose weights to download" : string(request, "action") == "verify" ? "Check model readiness" : "Configure your local runtime").font(.title2)
       if engine == "ds4" && string(request, "action") == "serve" {
@@ -335,7 +477,9 @@ struct LocalModelActionView: View {
         Button("Refresh model files") { Task { await loadFiles() } }.disabled(busy)
         Text("All split-GGUF shards are included. LM Studio imports a link to cached weights.").font(.caption).foregroundStyle(.secondary)
       }
-      TextField(engine == "ds4" ? "Downloaded GGUF file" : "Model ID or downloaded path", text: $model).textFieldStyle(.roundedBorder).disabled(string(request, "action") != "serve")
+      if string(request, "action") != "install" {
+        TextField(engine == "ds4" ? "Downloaded GGUF file" : "Model ID or downloaded path", text: $model).textFieldStyle(.roundedBorder).disabled(string(request, "action") != "serve" && request["edit_model"] as? Bool != true)
+      }
       if string(request, "source") == "hf" {
         HStack {
           if let url = URL(string: "https://huggingface.co/" + model) { Link("Model card & access conditions", destination: url) }
@@ -417,7 +561,6 @@ struct LocalModelActionView: View {
       }
       .onChange(of: signature) { _, _ in plan = [:]; commandID = UUID().uuidString }
       .onChange(of: hubSetup) { _, _ in reviewGeneration += 1; plan = [:] }
-      .onDisappear { closed = true }
       .centeredDialog(isPresented: $hubSetup, title: "Hugging Face access", onDismiss: {
         plan = [:]
         if string(request, "format") != "mlx" { Task { await loadFiles() } }
@@ -455,8 +598,17 @@ struct LocalModelActionView: View {
     Task {
       defer { busy = false }
       do {
-        _ = try await app.engine.call("local.models.start", ["plan": string(plan, "id"), "expected_digest": string(plan, "digest"), "command_id": commandID])
-        guard !closed else { return }; dismiss()
+        let result = try await app.engine.call("local.models.start", [
+          "plan": string(plan, "id"), "expected_digest": string(plan, "digest"), "command_id": commandID,
+        ]) as? [String: Any] ?? [:]
+        guard !closed else { return }
+        let job = string(result, "id")
+        guard !job.isEmpty else { throw EngineError(message: "The local operation did not return a job.") }
+        if ["install", "download"].contains(string(request, "action")) {
+          operationJob = job
+        } else {
+          dismiss()
+        }
       } catch { failure = error.localizedDescription }
     }
   }
@@ -540,7 +692,7 @@ struct LocalModelConnectionView: View {
           let choices = try await app.engine.call("local.models.harnesses", ["project": project]) as? [[String: Any]] ?? []
           guard !closed, !Task.isCancelled else { return }
           models = result["models"] as? [String] ?? []; harnesses = choices; model = models.first ?? ""
-          harness = choices.first(where: { string($0, "id") == "core" && $0["selectable"] as? Bool == true }).map { string($0, "id") }
+          harness = choices.first(where: { $0["recommended"] as? Bool == true && $0["selectable"] as? Bool == true }).map { string($0, "id") }
             ?? choices.first(where: { $0["selectable"] as? Bool == true }).map { string($0, "id") } ?? ""
         } catch { failure = error.localizedDescription }
       }.onDisappear { closed = true }
@@ -558,12 +710,15 @@ struct LocalModelOperationView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       Text(string(detail, "title", "Local model operation")).font(.title2)
-      Text(string(detail, "status")).foregroundStyle(.secondary)
-      if string(detail, "status") == "running" { LocalDownloadProgress(value: progress) }
+      Text(string(detail, "status", "Queued").capitalized).foregroundStyle(.secondary)
+      if ["", "queued", "running"].contains(string(detail, "status")) { LocalDownloadProgress(value: progress) }
       ScrollView { Text(lines).font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+      if let result = detail["result"] as? [String: Any], let error = result["error"] as? String {
+        Text(error).foregroundStyle(.orange).textSelection(.enabled)
+      }
       if !failure.isEmpty { Text(failure).foregroundStyle(.orange) }
       HStack {
-        Text("Cache entries are reused on retry. Cancellation is not a pause/resume guarantee.").font(.caption).foregroundStyle(.secondary); Spacer()
+        Spacer()
         Button("Cancel operation") { app.perform { _ = try await app.engine.call("jobs.cancel", ["id": job]) } }
           .disabled(!["running", "queued", "needs_approval"].contains(string(detail, "status")))
       }

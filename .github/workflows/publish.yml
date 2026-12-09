@@ -50,7 +50,11 @@ jobs:
       - name: Install CodeGem system tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes ripgrep bash
+          sudo apt-get install --yes ripgrep bash bubblewrap libseccomp2
+          # Permit real namespace probes on this disposable GitHub runner.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
           rg --version
       - name: Set up Node for pinned Codex protocol checks
         uses: actions/setup-node@v4
@@ -70,6 +74,26 @@ jobs:
         run: uv run ruff format --check .
       - name: Public documentation style
         run: uv run python scripts/check_public_docs_style.py
+      - name: ACP terminal and dual-version release contracts
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        run: >-
+          uv run --frozen pytest -p pytest_asyncio.plugin
+          tests/test_acp_terminal.py tests/test_acp_v2_tui.py
+          tests/test_acp_protocol_policy.py tests/test_acp_v2.py
+          tests/test_acp_v2_server.py
+          tests/test_tui_smoke.py::test_opencode_acp_empty_turn_retries_once_in_fresh_session -q
+      - name: Factory onboarding and replay release contracts
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+          SUPERQODE_VERIFY_NATIVE: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: >-
+          uv run --frozen pytest -p pytest_asyncio.plugin
+          tests/test_factory_demo.py tests/test_factory_onboarding.py
+          tests/test_factory_next_milestone.py tests/test_factory_model_setup.py
+          tests/test_factory_tui_commands.py tests/test_factory_delivery_and_inbox.py
+          tests/test_a2a_factory_skills.py tests/test_pydantic_coder.py -q
       - name: Developer workflow release contracts
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
@@ -199,10 +223,14 @@ jobs:
         run: uv publish --check-url https://pypi.org/simple/
       - name: Create GitHub release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SUPERAGENTIC_RELEASE_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::SUPERAGENTIC_RELEASE_TOKEN secret is missing or empty."
+            exit 1
+          fi
           tag="${{ needs.resolve.outputs.tag }}"
           version="${tag#v}"
           python scripts/changelog_notes.py "$tag" > "${RUNNER_TEMP}/notes.md"

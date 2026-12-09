@@ -437,21 +437,25 @@ def test_provider(provider_id: str, model: Optional[str]):
         console.print(f"[red]Error: Provider '{provider_id}' not found[/red]")
         return
 
-    # Check if configured
-    is_configured = False
-    for env_var in provider_def.env_vars:
-        if os.environ.get(env_var):
-            is_configured = True
-            break
+    # Check if configured (env var or local auth storage)
+    from superqode.providers.credentials import provider_api_key
+
+    is_configured = bool(provider_api_key(provider_def)) or not provider_def.env_vars
 
     if not is_configured and provider_def.env_vars:
         console.print(f"[red]Error: Provider '{provider_id}' is not configured[/red]")
         console.print(f"\nSet one of: {', '.join(provider_def.env_vars)}")
+        console.print(f"Or run: superqode auth login {provider_id}")
         console.print(f"Get your API key at: {provider_def.docs_url}")
         return
 
     current_models = list(get_models_for_provider(provider_id))
-    test_model = model or (current_models[0] if current_models else None)
+    example_models = list(provider_def.example_models or [])
+    test_model = (
+        model
+        or (current_models[0] if current_models else None)
+        or (example_models[0] if example_models else None)
+    )
 
     if not test_model:
         console.print("[red]Error: No model specified and no example models available[/red]")
@@ -1098,6 +1102,24 @@ def providers_models(provider_id, json_output):
         raise click.ClickException(f"Provider not found: {provider_id}")
 
     models = list(get_models_for_provider(provider_id).keys())
+    labels: dict[str, str] = {}
+    prices: dict[str, dict[str, dict[str, float]]] = {}
+    live = False
+    if provider_id == "doubleword":
+        from superqode.desktop_service.connections import connection_catalog
+        from superqode.providers.doubleword import price_summary
+
+        # Same list the Mac app shows: Amazon Ergo first with its published
+        # title, the key's live models merged in, and live prices when a key
+        # is set. Without a key this is the saved catalog.
+        listed = connection_catalog(provider_id, refresh=True)
+        ids = list(listed.get("example_models") or [])
+        if ids:
+            models = ids
+            labels = dict(zip(ids, listed.get("example_model_labels") or []))
+        live = bool(listed.get("fetched_live"))
+        if live:
+            prices = {model: price_summary(model) for model in models if price_summary(model)}
     if not models:
         models = list(provider_def.example_models)
 
@@ -1108,12 +1130,31 @@ def providers_models(provider_id, json_output):
         "recommended_models": models,
         "env_vars": provider_def.env_vars,
     }
+    if labels:
+        payload["labels"] = {model: label for model, label in labels.items() if label != model}
+    if live:
+        payload["live"] = True
+        payload["prices_usd_per_million_tokens"] = prices
     if json_output:
         click.echo(json.dumps(payload, indent=2))
         return
     click.echo(f"{provider_def.name} ({provider_id})")
     for model in models:
-        click.echo(f"  {model}")
+        line = f"  {model}"
+        title = labels.get(model)
+        if title and title != model:
+            line += f"  ({title})"
+        row = prices.get(model)
+        if row:
+            parts = [
+                f"{name} ${row[name]['input']:g}/${row[name]['output']:g}"
+                for name in ("realtime", "flex")
+                if name in row
+            ]
+            line += "  " + ", ".join(parts)
+        click.echo(line)
+    if prices:
+        click.echo("  Prices are USD per million tokens, input/output.")
 
 
 @providers.command("doctor")

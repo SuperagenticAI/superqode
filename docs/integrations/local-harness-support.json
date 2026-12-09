@@ -14,6 +14,21 @@
   },
   "entries": [
     {
+      "id": "acp:pydantic-coder",
+      "harness": "Pydantic Coder (Experimental)",
+      "group": "ACP registry",
+      "verdict": "Unofficial or workaround only",
+      "mechanism": "The connector forwards OPENAI_BASE_URL or OPENAI_API_BASE to its isolated SDK runtime. Local model compatibility is unverified and no Advanced launcher adapter is wired.",
+      "tool_calling": "Coder file, shell and MCP tools require approval. Local model tool-calling quality has not been qualified.",
+      "version_requirement": "The optional pinned Python 3.13 runtime is installed by superqode pydantic-coder setup; no qualified local-capable release floor.",
+      "source_urls": [
+        "https://github.com/SuperagenticAI/superqode/blob/main/src/superqode/pydantic_coder/launcher.py",
+        "https://github.com/SuperagenticAI/superqode/blob/main/docs/cli-reference/pydantic-coder-commands.md"
+      ],
+      "advanced_adapter": "",
+      "notes": "Coverage entry added on 2026-11-28 from the bundled connector source. This does not add an Advanced local-model option or qualify a local model."
+    },
+    {
       "id": "acp:minimax",
       "harness": "MiniMax Code",
       "group": "ACP registry",
@@ -1068,7 +1083,22 @@
         "https://developer.apple.com/documentation/foundationmodels"
       ],
       "advanced_adapter": "",
-      "notes": "Selected in Local AI → Advanced → Runtimes & performance via Use for development and available in local comparisons at context 4096 or less. Native session reuse is bounded to a worker; desktop turns replay native transcripts. No inferred support for images or Private Cloud Compute."
+      "notes": "Selected in Local AI → Quick Start via Use for development and available in local comparisons up to the context reported by the native helper. Native session reuse is bounded to a worker; desktop turns replay native transcripts. No inferred support for images or Private Cloud Compute."
+    },
+    {
+      "id": "harness:silicon",
+      "harness": "Silicon Harness",
+      "group": "First-party/optional harness",
+      "verdict": "Supported (documented)",
+      "mechanism": "Built-in focused coding profile for Apple Foundation Models and compatible local models.",
+      "tool_calling": "Bounded search, read, edit and write. Configured checks run in the local OS sandbox. Optional MCP uses search and execute.",
+      "version_requirement": "Apple system route needs an eligible Mac with macOS 26+ and Apple Intelligence ready.",
+      "source_urls": [
+        "https://github.com/SuperagenticAI/superqode/blob/main/src/superqode/harness/templates.py",
+        "https://developer.apple.com/documentation/foundationmodels"
+      ],
+      "advanced_adapter": "",
+      "notes": "Available from Local AI and Compare. Model and hardware quality vary."
     },
     {
       "id": "harness:rlm",

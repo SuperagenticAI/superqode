@@ -1,32 +1,84 @@
 import SwiftUI
 
-/// Each action uses an engine-reviewed plan; reopening observes existing jobs.
+/// The guided download and setup sheet. Each action uses an engine-reviewed plan;
+/// reopening observes existing jobs. The Local AI Start view lives in LocalAIStartView.swift.
 struct LocalQuickStartView: View {
   @EnvironmentObject var app: Workspace
   @DialogDismiss private var dismiss
   let project: String
   var embedded = false
+  var active = true
   var showInstalled = true
-  @State private var hardware: [String: Any] = [:]
-  @State private var engines: [[String: Any]] = []
-  @State private var warnings: [String] = []
+  var dismissOnConnect = false
+  var preferredHarness = ""
+  var openProject: (() -> Void)?
+  var showComparisons: (() -> Void)?
+  @State private var form: LocalQuickStartDraft
+  init(project: String, embedded: Bool = false, active: Bool = true, showInstalled: Bool = true,
+    dismissOnConnect: Bool = false, preferredHarness: String = "", form: LocalQuickStartDraft? = nil,
+    openProject: (() -> Void)? = nil, showComparisons: (() -> Void)? = nil) {
+    self.project = project; self.embedded = embedded; self.active = active; self.showInstalled = showInstalled
+    self.dismissOnConnect = dismissOnConnect; self.preferredHarness = preferredHarness
+    self.openProject = openProject; self.showComparisons = showComparisons
+    _form = State(initialValue: form ?? LocalQuickStartDraft())
+  }
+  private var hardware: [String: Any] {
+    get { form.hardware }
+    nonmutating set { form.hardware = newValue }
+  }
+  private var engines: [[String: Any]] {
+    get { form.engines }
+    nonmutating set { form.engines = newValue }
+  }
+  private var warnings: [String] {
+    get { form.warnings }
+    nonmutating set { form.warnings = newValue }
+  }
   @State private var learnMore = false
-  @State private var advanced = false
   @State private var operation: [String: Any]?
-  @State private var operationJob = ""
-  @State private var operationStatus = ""
+  private var operationJob: String {
+    get { form.operationJob }
+    nonmutating set { form.operationJob = newValue }
+  }
+  private var operationStatus: String {
+    get { form.operationStatus }
+    nonmutating set { form.operationStatus = newValue }
+  }
   @State private var showOperationLog = false
-  @State private var choices: [[String: Any]] = []
-  @State private var presets: [[String: Any]] = []
-  @State private var selection = ""
-  @State private var step: [String: Any] = [:]
-  @State private var failure = ""
+  private var choices: [[String: Any]] {
+    get { form.choices }
+    nonmutating set { form.choices = newValue }
+  }
+  private var selection: String {
+    get { form.selection }
+    nonmutating set { form.selection = newValue }
+  }
+  private var step: [String: Any] {
+    get { form.step }
+    nonmutating set { form.step = newValue }
+  }
+  private var failure: String {
+    get { form.failure }
+    nonmutating set { form.failure = newValue }
+  }
   @State private var busy = false
-  @State private var progress: [String: Any] = [:]
-  @State private var output = ""
-  @State private var command = UUID().uuidString
+  private var progress: [String: Any] {
+    get { form.progress }
+    nonmutating set { form.progress = newValue }
+  }
+  private var output: String {
+    get { form.output }
+    nonmutating set { form.output = newValue }
+  }
+  private var command: String {
+    get { form.command }
+    nonmutating set { form.command = newValue }
+  }
   @State private var closed = false
-  @State private var showSetup = false
+  private var showSetup: Bool {
+    get { form.showSetup }
+    nonmutating set { form.showSetup = newValue }
+  }
   private var state: String { string(step, "step") }
   private var plan: [String: Any] { step["plan"] as? [String: Any] ?? [:] }
   private var validProject: Bool { app.projectID == project && !closed && !app.openingProject }
@@ -34,26 +86,10 @@ struct LocalQuickStartView: View {
   var body: some View {
     ScrollView {
     VStack(alignment: .leading, spacing: 16) {
-      HStack {
-        Text("Local AI").font(.title2.weight(.semibold))
-        Spacer()
-        Button("Advanced…") { advanced = true }
-      }
-      if showInstalled {
-        InstalledLocalModelPicker(project: project, dismissOnUse: !embedded)
-          .id(project)
-        DisclosureGroup(isExpanded: $showSetup) {
-          VStack(alignment: .leading, spacing: 16) {
-            LocalAINotice(learnMore: $learnMore)
-            setupGuide
-          }.padding(.top, 8)
-        } label: {
-          Text("Download or set up a model").font(.headline)
-        }
-      } else {
-        LocalAINotice(learnMore: $learnMore)
-        setupGuide
-      }
+      Text("Download a local model").font(.title2.weight(.semibold))
+      devicePanel
+      LocalAINotice(learnMore: $learnMore)
+      setupGuide()
     }
     }.padding(24).frame(width: embedded ? nil : 780, height: embedded ? nil : 760)
       .centeredDialog(isPresented: $learnMore, title: "About Local AI") {
@@ -62,42 +98,49 @@ struct LocalQuickStartView: View {
       .centeredDialog(isPresented: $showOperationLog, title: "Local operation progress") {
         LocalModelOperationView(job: operationJob).environmentObject(app)
       }
-      .centeredDialog(isPresented: $advanced, title: "Advanced Local AI") {
-        AdvancedLocalAIView().environmentObject(app).frame(width: 1080, height: 780)
-      }
       .centeredDialog(isPresented: Binding(get: { operation != nil }, set: { if !$0 { operation = nil } }), title: "Review local operation", onDismiss: {
         Task { await load(); await observeOperations() }
       }) {
         if let operation { LocalModelActionView(request: operation).environmentObject(app) }
       }
-      .task { await load() }
-      .task(id: string(step, "job")) {
-        guard state == "working" else { return }
+      .task(id: project + "\n" + String(active)) {
+        guard active else { return }
+        await load()
+        // A starter chosen on the Start tab opens here preselected; show its first reviewed step.
+        if step.isEmpty && !selection.isEmpty { await refresh() }
+      }
+      .task(id: String(active) + "\n" + string(step, "job")) {
+        guard active, state == "working" else { return }
         while !Task.isCancelled && validProject && state == "working" {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
           await refresh()
         }
       }
-      .task {
+      .task(id: active) {
+        guard active else { return }
         while !Task.isCancelled && !closed {
           do { try await Task.sleep(for: .seconds(2)) } catch { return }
           await observeOperations()
         }
       }
       .onChange(of: selection) { _, _ in step = [:]; output = ""; progress = [:]; Task { await refresh() } }
+      .onChange(of: active) { _, visible in
+        if !visible {
+          learnMore = false; operation = nil; showOperationLog = false
+        }
+      }
+      .onAppear { closed = false }
       .onDisappear { closed = true }
   }
 
-  private var setupGuide: some View {
+  private func setupGuide(onReady: (() -> Void)? = nil) -> some View {
     VStack(alignment: .leading, spacing: 16) {
-      devicePanel
-      presetPanel
-      if !showInstalled { enginePanel }
+      enginePanel
       Text("Download a starter model only when it is not already installed. Review each install, download and load before it runs.").foregroundStyle(.secondary)
-      Picker("Model", selection: $selection) {
-        Text("Choose a model or preset").tag("")
-        ForEach(setupChoices, id: \.projectRowID) { row in Text(string(row, "name") + " · " + string(row["fit"] as? [String: Any] ?? [:], "rating", "Unknown")).tag(string(row, "id")) }
-      }.disabled(busy || state == "working")
+      CatalogPopup(label: "Model", options: setupChoices.map { row in
+        CatalogPopupOption(id: string(row, "id"), title: string(row, "name") + " · " + string(row["fit"] as? [String: Any] ?? [:], "rating", "Unknown"))
+      }, selection: $form.selection, placeholder: "Choose a model")
+        .disabled(busy || state == "working")
       if let row = choices.first(where: { string($0, "id") == selection }) {
         Text(string(row, "detail")).font(.callout).foregroundStyle(.secondary)
         if let context = row["suggested_context"] as? Int {
@@ -142,9 +185,7 @@ struct LocalQuickStartView: View {
         if !output.isEmpty { DisclosureGroup("Setup output") { Text(output).font(.caption.monospaced()).textSelection(.enabled) } }
         if !failure.isEmpty { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
         if downloads.isEmpty && !busy {
-          Text(showInstalled
-            ? "No starter download is suggested for this Mac. Use an installed model above, or open Advanced setup."
-            : "No starter download is suggested for this Mac.")
+          Text("No starter download is suggested for this Mac.")
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
       HStack {
@@ -154,41 +195,16 @@ struct LocalQuickStartView: View {
         Button("Re-detect engines") { Task { await load() } }.disabled(busy)
         Button("Check again") { Task { await refresh() } }.disabled(busy || selection.isEmpty || project.isEmpty || !validProject)
         if state == "ready" {
-          Button("Start coding") { Task { await useModel() } }.buttonStyle(BrandButtonStyle()).disabled(busy || app.anyActive || !validProject)
+          Button(app.connectionReturnSection.isEmpty ? (onReady == nil ? "Start coding" : "Choose harness") : "Use in Factory") {
+            if let onReady { onReady() }
+            else { Task { await useModel() } }
+          }.buttonStyle(.borderedProminent).disabled(busy || app.anyActive || !validProject)
         } else if !plan.isEmpty {
           Button(stepTitle) { Task { await runStep() } }.buttonStyle(BrandButtonStyle()).disabled(busy || app.anyActive || !validProject)
         } else if state == "retry" {
           Button("Retry remaining setup") { Task { await refresh(retry: true) } }.disabled(busy || !validProject)
         }
       }
-    }
-  }
-
-  private var presetPanel: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("Choose a starting point").font(.headline)
-      HStack(alignment: .top, spacing: 10) {
-        ForEach(presets, id: \.projectRowID) { preset in
-          let choice = preset["choice"] as? [String: Any] ?? [:]
-          Button {
-            selection = string(choice, "id")
-          } label: {
-            VStack(alignment: .leading, spacing: 6) {
-              Label(string(preset, "name"), systemImage: string(preset, "id") == "fast" ? "bolt.fill" : string(preset, "id") == "balanced" ? "scale.3d" : "cpu")
-                .font(.headline).foregroundStyle(Color.qAccent)
-              Text(string(choice, "model", "No fitting suggestion")).font(.caption).lineLimit(2)
-              Text(string(preset, "detail")).font(.caption2).foregroundStyle(.secondary)
-              if let context = choice["suggested_context"] as? Int {
-                Text("\(context.formatted()) context · " + (choice["installed"] as? Bool == true ? "Reuse installed" : "Review download"))
-                  .font(.caption2).foregroundStyle(.secondary)
-              }
-            }.frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading).padding(12)
-              .background(selection == string(choice, "id") ? Color.qAccent.opacity(0.12) : Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-          }.buttonStyle(.plain).disabled(choice.isEmpty || busy || state == "working")
-        }
-      }
-      Text("These are memory-based starting points. Speed and coding quality need measurement. Selecting a card prepares setup; each download, load and check is reviewed separately.")
-        .font(.caption).foregroundStyle(.secondary)
     }
   }
 
@@ -199,10 +215,21 @@ struct LocalQuickStartView: View {
   private var devicePanel: some View {
     VStack(alignment: .leading, spacing: 4) {
       Text("Your Mac").font(.headline)
-      Text(string(hardware, "chip", "Chip not reported") + " · " + memoryLabel + " · macOS " + string(hardware, "macos_version", "Unknown")).font(.caption)
+      if hardware.isEmpty {
+        Text("Detecting chip and memory…").font(.callout).foregroundStyle(.secondary)
+      } else {
+        Text(string(hardware, "chip", "Chip not reported") + " · " + memoryLabel + " · macOS " + string(hardware, "macos_version", "Unknown"))
+          .font(.callout)
+      }
       Text("Model GPU budget is estimated at about 70% of unified memory, with extra headroom reserved.").font(.caption).foregroundStyle(.secondary)
       ForEach(warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
-      if project.isEmpty { Text("Open a project to finish guided model setup and start coding. Engine controls remain available here.").font(.caption) }
+      if project.isEmpty {
+        HStack {
+          Text("Open a project to connect a model or run a comparison.").font(.callout).foregroundStyle(.secondary)
+          Button("Open project…", action: openProject ?? app.chooseProject)
+            .disabled(app.openingProject || !app.connected)
+        }
+      }
     }
   }
   private var agentBusy: Bool {
@@ -241,7 +268,7 @@ struct LocalQuickStartView: View {
             Button("Stop…") { operation = ["action": "stop", "engine": identifier] }
               .disabled(agentBusy || busy || state == "working")
           }
-        }.font(.caption)
+        }.font(.callout)
       }
       if let row = choices.first(where: { string($0, "id") == selection }), row["installed"] as? Bool == true {
         Button("Unload selected model…") { operation = ["action": "unload", "engine": string(row, "engine"), "model": string(row, "model")] }
@@ -270,12 +297,12 @@ struct LocalQuickStartView: View {
         output = string(row, "title") + " · " + string(row, "status")
         if changed && ["completed", "failed", "cancelled"].contains(string(row, "status")) { await load() }
       }
-    } catch { failure = error.localizedDescription }
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
 
-  private var downloads: [[String: Any]] { choices.filter { $0["installed"] as? Bool != true && $0["setup_preset"] == nil } }
+  private var downloads: [[String: Any]] { choices.filter { $0["installed"] as? Bool != true } }
   private var setupChoices: [[String: Any]] {
-    choices.filter { ($0["installed"] as? Bool != true && $0["setup_preset"] == nil) || string($0, "id") == selection }
+    choices.filter { $0["installed"] as? Bool != true || string($0, "id") == selection }
   }
   private var stepTitle: String {
     switch state {
@@ -297,21 +324,15 @@ struct LocalQuickStartView: View {
       engines = result["engines"] as? [[String: Any]] ?? []
       warnings = (result["guardrails"] as? [String: Any])?["warnings"] as? [String] ?? []
       choices = result["choices"] as? [[String: Any]] ?? []
-      presets = result["setup_presets"] as? [[String: Any]] ?? []
-      for preset in presets {
-        if let choice = preset["choice"] as? [String: Any], !choices.contains(where: { string($0, "id") == string(choice, "id") }) {
-          choices.append(choice)
-        }
-      }
       let saved = selection.isEmpty ? string(result, "selected") : selection
       let savedRow = choices.first { string($0, "id") == saved }
       // Installed models are chosen from the list above. Do not open them as a download.
-      if (savedRow?["installed"] as? Bool == true && savedRow?["setup_preset"] == nil) || !choices.contains(where: { string($0, "id") == saved }) {
+      if savedRow?["installed"] as? Bool == true || !choices.contains(where: { string($0, "id") == saved }) {
         selection = ""
       } else {
         selection = saved
       }
-    } catch { failure = error.localizedDescription }
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
   private func refresh(retry: Bool = false) async {
     let selected = selection
@@ -339,21 +360,38 @@ struct LocalQuickStartView: View {
       let job = try await app.engine.call("local.models.quickstart.start", ["project": project, "choice": selection, "plan": string(plan, "id"), "expected_digest": string(plan, "digest"), "command_id": command]) as? [String: Any] ?? [:]
       guard validProject else { return }
       step = ["step": "working", "job": string(job, "id")]; output = ""; failure = ""
-    } catch { failure = error.localizedDescription }
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
+  private func useInstalledSelection() {
+    form.installed.preparedModel = (engine: string(step, "engine"), model: string(step, "model"))
+    form.installed.refreshToken += 1
+    showSetup = false
+  }
+
   private func useModel() async {
     guard validProject else { return }
     busy = true
     defer { busy = false }
     do {
       let requested = app.harness.isEmpty ? "core" : app.harness
+      let returning = !app.connectionReturnSection.isEmpty
       let result = try await connect(requested)
       guard validProject, !app.anyActive else { return }
       app.chooseHarness(string(result, "harness")); app.chooseModelRoute(string(result, "provider"), string(result, "model"))
-      try await app.warmLocalModel(
-        endpoint: string(result, "endpoint"), model: string(result, "model"), server: string(result, "provider"))
-      app.section = "Workspace"; closed = true; dismiss()
-    } catch { failure = error.localizedDescription }
+      // Factory drafting does not need a warmed coding session.
+      if !returning {
+        try await app.warmLocalModel(
+          endpoint: string(result, "endpoint"), model: string(result, "model"), server: string(result, "provider"))
+      }
+      if !returning {
+        app.section = "Workspace"
+      } else {
+        app.finishConnectionSelection()
+        app.notice = "Connected \(app.provider)/\(app.model). Factory Studio can draft with it."
+        app.showConnection = false
+      }
+      closed = true; dismiss()
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
   private func connect(_ requested: String) async throws -> [String: Any] {
     do {

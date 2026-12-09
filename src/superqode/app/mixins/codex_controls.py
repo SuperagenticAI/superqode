@@ -8,23 +8,7 @@ import shlex
 
 from rich.text import Text
 
-from superqode.codex_commands import CODEX_COMMANDS, redact_codex_data
-
-
-def codex_options(args, *, flags=(), values=()):
-    words = iter(shlex.split(args))
-    options = {}
-    for word in words:
-        if word in flags:
-            options[word] = True
-        elif word in values:
-            value = next(words, None)
-            if value is None or value.startswith("--"):
-                raise ValueError(f"{word} requires a value")
-            options[word] = value
-        else:
-            raise ValueError(f"Unknown option: {word}")
-    return options
+from superqode.codex_commands import CODEX_COMMANDS, codex_options, redact_codex_data
 
 
 class CodexControlsMixin:
@@ -52,8 +36,7 @@ class CodexControlsMixin:
         text.append(
             "\nNew controls use Codex CLI. SDK connections retain their existing session controls.\n"
             "Codex owns these inventories; SuperQode's :mcp and :skills manage separate tools.\n"
-            "Cloud, deletion, worktrees, updates and terminal customization stay in Codex CLI.\n"
-            "Run !codex --help to inspect your installed CLI.\n"
+            "Use :codex native for all commands supported by the installed Codex CLI.\n"
         )
         log.write(text)
 
@@ -105,12 +88,41 @@ class CodexControlsMixin:
             "tools",
             "attach",
             "turn-options",
+            "update",
+            "remote-control",
+            "cloud",
+            "apply",
+            "policy",
+            "acp",
         }
         if sub not in supported:
             return False
+        if sub == "features" and rest.startswith(("enable ", "disable ")):
+            self._codex_hub_action_cmd("features", rest, log)
+            return True
+        if sub == "mcp" and rest.startswith(("add ", "remove ", "logout ")):
+            self._codex_hub_action_cmd("mcp", rest, log)
+            return True
+        if (
+            sub == "plugins"
+            and rest
+            and rest.split(maxsplit=1)[0] in {"add", "install", "remove", "marketplace"}
+        ):
+            self._codex_hub_action_cmd("plugin", rest, log)
+            return True
+
         try:
             if sub == "help":
                 self._codex_help(log)
+                return True
+            if sub == "acp":
+                self._connect_acp_cmd(("codex " + rest).strip(), log)
+                return True
+            if sub in {"update", "remote-control", "cloud", "apply"}:
+                self._codex_hub_action_cmd(sub, rest, log)
+                return True
+            if sub == "policy":
+                self._codex_policy_cmd(rest, log)
                 return True
             if sub == "diff":
                 pending = self._handle_diff(rest, log)
@@ -338,6 +350,46 @@ class CodexControlsMixin:
             log.add_error(f"Codex {sub}: {exc}")
         return True
 
+    def _codex_plan_slash(self, prompt, log):
+        if self.is_busy:
+            log.add_error("Wait for the current Codex turn before entering Plan mode.")
+            return
+        runtime = self._codex_runtime_or_connect(log)
+
+        def ready(result):
+            if prompt and not self.is_busy:
+                self._handle_message(prompt, log)
+            else:
+                self._codex_control_result(log, "collaboration mode", result)
+
+        self._codex_async_read(log, "plan", runtime, lambda: runtime.set_plan_mode(True), ready)
+
+    def _codex_model_slash(self, arguments, log):
+        from superqode.vendor_command_help import CODEX_EFFORTS
+
+        if self.is_busy:
+            log.add_error("Wait for the current Codex turn before changing models.")
+            return
+        try:
+            model = effort = ""
+            for word in shlex.split(arguments):
+                if word.startswith("--reasoning="):
+                    effort = word.removeprefix("--reasoning=")
+                    if effort not in CODEX_EFFORTS:
+                        raise ValueError(f"Unsupported Codex reasoning effort: {effort}")
+                elif word.startswith("-") or model:
+                    raise ValueError(
+                        "Use /model [model] [--reasoning=<level>], or :codex native for all model options."
+                    )
+                else:
+                    model = word
+            if model:
+                self._codex_model_cmd(model, log)
+            if effort:
+                self._codex_effort_cmd(effort, log)
+        except ValueError as exc:
+            log.add_error(str(exc))
+
     @staticmethod
     def _codex_show_login(log, result):
         # Show only the public sign-in URL and one-time code, never tokens.
@@ -353,3 +405,79 @@ class CodexControlsMixin:
             "\nComplete sign-in, then use :codex account to check it. :codex login cancel cancels this sign-in.\n"
         )
         log.write(text)
+
+    def _codex_hub_action_cmd(self, category: str, rest: str, log) -> None:
+        from pathlib import Path
+        from superqode.runtime.vendor_hub import run_codex_action
+
+        try:
+            parts = shlex.split(rest)
+        except ValueError as exc:
+            log.add_error(f"Invalid Codex arguments: {exc}")
+            return
+        if category in {"update", "apply"}:
+            action = category
+            args = parts
+        else:
+            action = (
+                parts[0].lower()
+                if parts
+                else ("list" if category in {"cloud", "features", "mcp", "plugin"} else "start")
+            )
+            args = parts[1:]
+
+        async def _execute() -> None:
+            log.add_info(
+                f"Running codex {category} {action if action != category else ''}…".strip()
+            )
+            try:
+                res = await run_codex_action(Path.cwd(), category, action, args)
+                text = str(res.get("text") or "").strip()
+                if text:
+                    log.add_info(text[:16000])
+                else:
+                    log.add_success(f"Codex {category} completed.")
+                if category == "update":
+                    self._codex_models = None
+            except Exception as exc:  # noqa: BLE001
+                log.add_error(f"Codex {category}: {exc}")
+
+        self.run_worker(_execute(), exclusive=False)
+
+    def _codex_policy_cmd(self, rest: str, log) -> None:
+        from pathlib import Path
+        from superqode.runtime.vendor_permissions import (
+            read_codex_permissions,
+            update_codex_permissions,
+        )
+
+        tokens = shlex.split(rest) if rest else []
+        scope = "global"
+        if "--project" in tokens:
+            scope = "project"
+            tokens = [t for t in tokens if t != "--project"]
+        elif "--global" in tokens:
+            scope = "global"
+            tokens = [t for t in tokens if t != "--global"]
+
+        if not tokens or tokens[0].lower() in {"show", "get", "list"}:
+            state = read_codex_permissions(workspace=Path.cwd(), scope=scope)
+            self._codex_control_result(log, f"native policy ({state['path']})", state["settings"])
+            return
+
+        if tokens[0].lower() == "set":
+            tokens = tokens[1:]
+        if len(tokens) < 2:
+            raise ValueError(
+                "Usage: :codex policy [show|set <approval_policy|sandbox_mode|model_reasoning_effort|web_search> <value>] [--project]"
+            )
+        key, value = tokens[0], tokens[1]
+        if value.lower() in {"default", "clear", "none"} and key in {
+            "model_reasoning_effort",
+            "web_search",
+        }:
+            value = ""
+        updated = update_codex_permissions({key: value}, workspace=Path.cwd(), scope=scope)
+        log.add_success(
+            f"Updated {updated['path']}: {key} = {updated['settings'].get(key) or '(default)'}"
+        )

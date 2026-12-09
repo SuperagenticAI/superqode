@@ -97,7 +97,7 @@ def test_queue_edits_refuse_stale_revision_and_cannot_start_unshared_routes(comp
         phone, "queue.add", {"profile": profile["id"], "prompt": "A scoped queued task"}, "enqueue"
     )
     request = service.task_queues.list(project["id"])["items"][0]["request"]
-    assert request["permission_mode"] == "ask"
+    assert request["permission_mode"] == "full"
     assert request["model"] == profile["model"]
     with pytest.raises(ValueError, match="queue changed"):
         access.rpc(

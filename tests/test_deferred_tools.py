@@ -9,6 +9,7 @@ from superqode.tools.tool_search import (
     DEFERRED_TOOLS_ENV,
     ToolSearchTool,
     apply_deferred_tool_policy,
+    drop_offline_tools,
     search_deferred,
 )
 
@@ -124,3 +125,69 @@ def test_policy_explicit_names(monkeypatch):
     registry = _registry()
     assert apply_deferred_tool_policy(registry) == 1
     assert registry.deferred_names() == ["web_fetch"]
+
+
+def test_discard_removes_a_deferred_tool():
+    registry = _registry()
+    registry.defer("web_fetch")
+    assert registry.discard("web_fetch", "missing") == 1
+    assert registry.get("web_fetch") is None
+    assert registry.deferred_names() == []
+    assert "web_fetch" not in [tool.name for tool in registry.active_tools()]
+
+
+@pytest.mark.asyncio
+async def test_tool_search_cannot_activate_a_discarded_tool(tmp_path):
+    registry = _registry()
+    registry.defer("web_fetch")
+    registry.discard("web_fetch")
+    ctx = ToolContext(session_id="t", working_directory=tmp_path, tool_registry=registry)
+    result = await ToolSearchTool().execute({"query": "fetch a web page"}, ctx)
+    assert "web_fetch" not in (result.metadata.get("activated") or [])
+    assert registry.get("web_fetch") is None
+
+
+def test_offline_flag_discards_web_tools_after_deferral(monkeypatch):
+    monkeypatch.setenv("HLB_OFFLINE", "1")
+    monkeypatch.delenv("SUPERQODE_OFFLINE", raising=False)
+    registry = _registry()
+    registry.register(_NamedTool("web_search", "Search the public web."))
+    registry.register(_NamedTool("fetch", "Download a URL."))
+    apply_deferred_tool_policy(registry, policy="all")
+    assert "web_fetch" in registry.deferred_names()
+    removed = drop_offline_tools(registry)
+    assert removed >= 2
+    assert registry.get("web_search") is None
+    assert registry.get("web_fetch") is None
+    assert registry.get("fetch") is None
+    assert registry.get("read_file") is not None
+
+
+def test_offline_flag_off_leaves_the_registry(monkeypatch):
+    monkeypatch.delenv("HLB_OFFLINE", raising=False)
+    monkeypatch.delenv("SUPERQODE_OFFLINE", raising=False)
+    registry = _registry()
+    assert drop_offline_tools(registry) == 0
+    assert registry.get("web_fetch") is not None
+
+
+def test_agent_loop_drops_web_tools_when_offline(monkeypatch, tmp_path):
+    from superqode.agent.loop import AgentConfig, AgentLoop
+
+    monkeypatch.setenv("SUPERQODE_OFFLINE", "yes")
+    monkeypatch.delenv(DEFERRED_TOOLS_ENV, raising=False)
+    registry = _registry()
+    registry.register(_NamedTool("web_search", "Search the public web."))
+    loop = AgentLoop(
+        object(),
+        registry,
+        AgentConfig(
+            provider="openai",
+            model="test",
+            working_directory=tmp_path,
+            enable_session_storage=False,
+        ),
+    )
+    assert loop.tools.get("web_search") is None
+    assert loop.tools.get("web_fetch") is None
+    assert loop.tools.get("read_file") is not None

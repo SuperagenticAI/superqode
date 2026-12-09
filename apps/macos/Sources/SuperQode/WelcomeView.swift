@@ -5,6 +5,7 @@ import SwiftUI
 struct WelcomeView: View {
   @EnvironmentObject var app: Workspace
   @State private var showBetaGuide = false
+  @State private var showFactoryTour = false
   var body: some View {
     GeometryReader { geometry in
       ScrollView {
@@ -21,6 +22,7 @@ struct WelcomeView: View {
               showBetaGuide = true
             }.buttonStyle(.link).font(.callout)
           }
+          FactoryPresentationLaunchCard().frame(maxWidth: 860)
           Group {
             if geometry.size.width >= 980 {
               HStack(alignment: .top, spacing: 24) {
@@ -40,9 +42,15 @@ struct WelcomeView: View {
             } label: {
               Label("Getting started", systemImage: "book.closed")
             }
+            Button {
+              showFactoryTour = true
+            } label: {
+              Label("Software Factory tour", systemImage: "building.2")
+            }
+            .accessibilityIdentifier("welcome.factoryTour")
             if !app.project.isEmpty {
               Button("Return to " + string(app.project, "name", "Agent Space")) {
-                app.showWelcome = false
+                app.runWorkspaceCommand(.section("Workspace"))
               }
             }
           }.font(.callout)
@@ -60,8 +68,48 @@ struct WelcomeView: View {
       .centeredDialog(isPresented: $showBetaGuide, title: "Public Beta") {
         BetaGuideView()
       }
+      .sheet(isPresented: $showFactoryTour) {
+        FactoryTourSheet(
+          onJumpToPage: app.project.isEmpty ? nil : { destination in
+            app.factoryStudio.navigation.select(destination)
+            app.section = "Factory Studio"
+            app.showWelcome = false
+          },
+          onStartStarter: app.project.isEmpty ? nil : { _ in
+            app.factoryStudio.navigation.select("Stack")
+            app.section = "Factory Studio"
+            app.showWelcome = false
+          }
+        )
+      }
   }
   private var startCard: some View {
+    Button(action: app.chooseProject) {
+      startColumn
+        .padding(28)
+        .frame(maxWidth: .infinity, minHeight: 280, alignment: .topLeading)
+        .background(Color.qPanel)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(!app.connected || app.openingProject)
+    .accessibilityIdentifier("welcome.openProject")
+    .accessibilityLabel(app.openingProject ? "Opening project" : "Open project")
+    .clipShape(RoundedRectangle(cornerRadius: 20))
+    .overlay(
+      RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.08))
+        .allowsHitTesting(false))
+  }
+
+  private var startColumn: some View {
+    VStack(alignment: .leading, spacing: 20) {
+      startIntro
+      openProjectRow
+      startFootnote
+    }
+  }
+
+  private var startIntro: some View {
     VStack(alignment: .leading, spacing: 20) {
       Label("Start building", systemImage: "chevron.left.forwardslash.chevron.right")
         .font(.headline)
@@ -69,23 +117,25 @@ struct WelcomeView: View {
         "Open a project, connect the agent or model you already use, then describe your first change."
       )
       .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-      Button(action: app.chooseProject) {
-        HStack {
-          Label(
-            app.openingProject ? "Opening project…" : "Open project…",
-            systemImage: "folder.badge.plus")
-          Spacer()
-          Text("⌘O").opacity(0.65)
-        }
-      }.buttonStyle(BrandButtonStyle()).disabled(!app.connected || app.openingProject)
-      Text("Your project stays on your Mac. Your chosen agent or provider handles model requests.")
-        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-    }.padding(28).frame(maxWidth: .infinity, minHeight: 280, alignment: .topLeading)
-      .background(
-        Color.qPanel,
-        in: RoundedRectangle(cornerRadius: 20)
-      )
-      .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.08)))
+    }
+  }
+
+  private var openProjectRow: some View {
+    HStack {
+      Label(
+        app.openingProject ? "Opening project…" : "Open project…",
+        systemImage: "folder.badge.plus")
+      Spacer()
+      Text("⌘O").opacity(0.65)
+    }
+    .font(.body.weight(.semibold))
+    .padding(.horizontal, 10).padding(.vertical, 7)
+    .outlinedSurface(radius: 7)
+  }
+
+  private var startFootnote: some View {
+    Text("Your project stays on your Mac. Your chosen agent or provider handles model requests.")
+      .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
   }
   private var recentCard: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -97,7 +147,7 @@ struct WelcomeView: View {
       } else {
         ForEach(Array(app.projects.prefix(3)), id: \.projectRowID) { project in
           Button {
-            app.perform { try await app.open(string(project, "path")) }
+            app.openProjectInAgentSpace(string(project, "path"))
           } label: {
             HStack(spacing: 12) {
               Image(systemName: "folder").foregroundStyle(Brand.gradient)
@@ -115,7 +165,7 @@ struct WelcomeView: View {
           Menu("All recent projects") {
             ForEach(app.projects, id: \.projectRowID) { project in
               Button(string(project, "name", "Project")) {
-                app.perform { try await app.open(string(project, "path")) }
+                app.openProjectInAgentSpace(string(project, "path"))
               }
             }
           }.font(.caption).disabled(!app.connected || app.openingProject)

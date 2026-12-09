@@ -11,6 +11,7 @@ import yaml
 
 from .spec import (
     AgentSpec,
+    AppleContainerCheckSpec,
     ContextSpec,
     ExecutionPolicySpec,
     HarnessFlavor,
@@ -336,6 +337,16 @@ def harness_spec_to_dict(spec: HarnessSpec) -> dict[str, Any]:
                     "command": step.command,
                     "enabled": step.enabled,
                     "timeout": step.timeout,
+                    **(
+                        {
+                            "apple_container": {
+                                "image": step.apple_container.image,
+                                "files": list(step.apple_container.files),
+                            }
+                        }
+                        if step.apple_container is not None
+                        else {}
+                    ),
                 }
                 for step in spec.checks.custom_steps
             ],
@@ -409,6 +420,12 @@ def harness_spec_to_dict(spec: HarnessSpec) -> dict[str, Any]:
                     "trace_dir": spec.systemone.trace_dir,
                     "tool_search_mode": spec.systemone.tool_search_mode,
                     "client": spec.systemone.client,
+                    **(
+                        {"provider": spec.systemone.provider}
+                        if spec.systemone.provider != "typesafe"
+                        else {}
+                    ),
+                    **({"policy_reviewed": True} if spec.systemone.policy_reviewed else {}),
                     "pack": spec.systemone.pack,
                     **(
                         {"replay_path": spec.systemone.replay_path}
@@ -614,6 +631,20 @@ def harness_spec_json_schema() -> dict[str, Any]:
                                 "command": {"type": "string"},
                                 "enabled": {"type": "boolean"},
                                 "timeout": {"type": "integer"},
+                                "apple_container": {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "required": ["image", "files"],
+                                    "properties": {
+                                        "image": {"type": "string"},
+                                        "files": {
+                                            "type": "array",
+                                            "minItems": 1,
+                                            "uniqueItems": True,
+                                            "items": {"type": "string"},
+                                        },
+                                    },
+                                },
                             },
                         },
                     },
@@ -704,6 +735,8 @@ def harness_spec_json_schema() -> dict[str, Any]:
                     "trace_dir": {"type": "string"},
                     "tool_search_mode": {"type": "string", "enum": ["off", "shadow", "rerank"]},
                     "client": {"type": "string", "enum": ["stub", "replay", "live"]},
+                    "provider": {"type": "string", "enum": ["typesafe", "google", "openai"]},
+                    "policy_reviewed": {"type": "boolean"},
                     "endpoint": {"type": "string"},
                     "api_key_env": {"type": "string"},
                     "pack": {"type": "string"},
@@ -951,12 +984,29 @@ def _checks(value: Any) -> ChecksSpec:
     for index, item in enumerate(data.get("custom_steps") or ()):
         if not isinstance(item, dict):
             raise ValueError(f"Checks step at index {index} must be a mapping")
+        container = None
+        if "apple_container" in item:
+            raw = item["apple_container"]
+            if (
+                not isinstance(raw, dict)
+                or set(raw) != {"image", "files"}
+                or not isinstance(raw["image"], str)
+                or not isinstance(raw["files"], list)
+                or not raw["files"]
+                or any(not isinstance(path, str) or not path for path in raw["files"])
+                or len(set(raw["files"])) != len(raw["files"])
+            ):
+                raise ValueError(
+                    "Apple Container checks require an image and distinct project files"
+                )
+            container = AppleContainerCheckSpec(raw["image"], tuple(raw["files"]))
         steps.append(
             CheckStepSpec(
                 name=str(item.get("name") or f"step-{index + 1}"),
                 command=str(item.get("command") or ""),
                 enabled=bool(item.get("enabled", True)),
                 timeout=int(item.get("timeout", data.get("timeout_seconds", 300)) or 0),
+                apple_container=container,
             )
         )
     return ChecksSpec(
@@ -1056,6 +1106,11 @@ def _optimization(value: Any) -> OptimizationSpec:
 
 def _systemone(value: Any) -> SystemOneSpec:
     data = value if isinstance(value, dict) else {}
+    from superqode.systemone.providers import get_provider
+
+    provider = get_provider(str(data.get("provider") or "typesafe"))
+    if not isinstance(data.get("policy_reviewed", False), bool):
+        raise ValueError("systemone.policy_reviewed must be a boolean")
     client = str(data.get("client") or "stub").strip().lower() or "stub"
     if client not in {"stub", "replay", "live"}:
         raise ValueError("systemone.client must be stub, replay, or live")
@@ -1077,10 +1132,12 @@ def _systemone(value: Any) -> SystemOneSpec:
         trace_dir=str(data.get("trace_dir") or ""),
         enabled=bool(data.get("enabled", False)),
         client=client,
+        provider=provider.id,
+        policy_reviewed=data.get("policy_reviewed", False),
         pack=str(data.get("pack") or "tool_gate").strip() or "tool_gate",
-        model=str(data.get("model") or "jev-1.13.0").strip() or "jev-1.13.0",
-        endpoint=str(data.get("endpoint") or "https://api.typesafe.ai/v1/systemone"),
-        api_key_env=str(data.get("api_key_env", "TYPESAFE_API_KEY")),
+        model=str(data.get("model") or provider.model).strip() or provider.model,
+        endpoint=str(data.get("endpoint") or provider.endpoint),
+        api_key_env=str(data.get("api_key_env", provider.api_key_env)),
         replay_path=str(data.get("replay_path") or ""),
         replay_trace=str(data.get("replay_trace") or ""),
         record_dir=str(data.get("record_dir") or ""),

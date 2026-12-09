@@ -724,43 +724,36 @@ class ACPDiscovery:
                     id="gpt-4o", name="GPT-4o", provider="openai", description="Multimodal GPT"
                 ),
             ],
-            # Grok Build follows the signed-in account's current default.
-            # grok-4.6 is the live consumer default; grok-build remains an alias.
+            # Grok Build follows the signed-in account's live `grok models` catalog;
+            # fallback leads with grok-4.7 when the binary is missing or logged out.
             "grok": [
+                AgentModel(
+                    id="grok-4.7",
+                    name="Grok 4.7",
+                    provider="xai",
+                    description="Current Grok subscription default (fallback)",
+                    context_window=500000,
+                ),
+                AgentModel(
+                    id="grok-4.7-build-fast",
+                    name="Grok 4.7 Build Fast",
+                    provider="xai",
+                    description="Fast Grok 4.7 coding model tuned for agentic loops",
+                    context_window=500000,
+                ),
                 AgentModel(
                     id="grok-4.6",
                     name="Grok 4.6",
                     provider="xai",
-                    description="Current Grok subscription default",
-                    context_window=500000,
-                ),
-                AgentModel(
-                    id="grok-build",
-                    name="Grok Build (account alias)",
-                    provider="xai",
-                    description="Official Grok Build default-model alias",
+                    description="Grok 4.6 on your subscription",
                     context_window=500000,
                 ),
                 AgentModel(
                     id="grok-4.5",
                     name="Grok 4.5",
                     provider="xai",
-                    description="xAI's flagship model for agentic coding and reasoning",
+                    description="Grok 4.5 on your subscription",
                     context_window=500000,
-                ),
-                AgentModel(
-                    id="grok-build-0.1",
-                    name="Grok Build 0.1",
-                    provider="xai",
-                    description="Fast coding model tuned for agentic engineering loops",
-                    context_window=256000,
-                ),
-                AgentModel(
-                    id="grok-4.3",
-                    name="Grok 4.3",
-                    provider="xai",
-                    description="1M-context Grok for document-heavy work",
-                    context_window=1000000,
                 ),
             ],
             # JetBrains Junie

@@ -1,0 +1,259 @@
+# Draft for harness-hub/harness-lens. Fill `sha` with the full commit that
+# contains these line numbers, then run `npm run verify -- --only superqode-systemone`.
+# Do not open the PR against a SHA that does not contain this tree.
+# Dimension ids and tool categories match data/taxonomy.yaml as fetched 2026-12-08.
+id: superqode-systemone
+name: SuperQode SystemOne
+vendor: Superagentic
+tagline: Native coding loop with deferred heavy tools and a shadow decision plane.
+repo: SuperagenticAI/superqode
+homepage: https://superqode.dev
+license: Apache-2.0
+language: Python
+source_kind: open
+surfaces: [cli-tui, sdk]
+ref: main
+sha: c08414412ed508baf34f6ce9fb46a1deb719e88e
+snapshot_date: 2026-12-08
+enabled: false
+notes:
+  - "sha is SuperQode 2.37.16. enabled stays false until npm run verify passes on harness-lens."
+  - "Leaderboard listing is separate and is launched by the Space owner, not by this folder."
+
+dimensions:
+  system_prompt:
+    headline: "Full coding prompt plus project AGENTS.md"
+    summary: |
+      SystemOne uses system level full from the workbench template. The prompt
+      body is SYSTEM_PROMPTS for SystemPromptLevel.FULL. The loop appends the
+      active provider and model, then project instructions.
+    fields:
+      construction: section-assembled
+    refs:
+      - path: src/superqode/agent/system_prompts.py
+        lines: "195-230"
+        anchor: "You are an expert coding assistant with access to the following tools:"
+        note: "FULL system prompt"
+      - path: src/superqode/harness/templates.py
+        lines: "200-236"
+        anchor: "def systemone_template"
+        note: "SystemOne spec, deferred_tools all"
+  tools:
+    headline: "29 coding tools, 5 deferred, tool_search added"
+    summary: |
+      The catalogue is ToolRegistry.coding. With Monty installed that is 29
+      tools. Policy all defers code_search, shell_session, view_image,
+      web_fetch, and web_search, and registers tool_search. The first call
+      advertises 25 schemas. python_repl stays visible because the defer list
+      names monty_python_repl. Jev gating defaults to shadow and fails open.
+    fields:
+      default_count: 25
+      deferred_loading: true
+      deferred_default: true
+      deferred_scope: "code_search, shell_session, view_image, web_fetch, web_search"
+      deferred_toggle: "SUPERQODE_DEFERRED_TOOLS and model_policy.config.deferred_tools"
+      parallel_calls: true
+    tools:
+      - { name: read_file, category: read, default: true }
+      - { name: write_file, category: write, default: true }
+      - { name: create_file, category: write, default: true }
+      - { name: list_directory, category: list, default: true }
+      - { name: edit_file, category: edit, default: true }
+      - { name: insert_text, category: edit, default: true }
+      - { name: patch, category: edit, default: true }
+      - { name: multi_edit, category: edit, default: true }
+      - { name: apply_patch, category: edit, default: true }
+      - { name: todo_write, category: todo, default: true }
+      - { name: todo_read, category: todo, default: true }
+      - { name: batch, category: other, default: true }
+      - { name: bash, category: shell, default: true }
+      - { name: grep, category: search, default: true }
+      - { name: glob, category: search, default: true }
+      - { name: local_code_search, category: search, default: true }
+      - { name: repo_search, category: search, default: true }
+      - { name: python_repl, category: code_exec, default: true }
+      - { name: ask_user, category: ask_user, default: true }
+      - { name: confirm, category: ask_user, default: true }
+      - { name: compact, category: context, default: true }
+      - { name: dynamic_workflow, category: other, default: true }
+      - { name: dynamic_workflow_script, category: other, default: true }
+      - { name: get_context_remaining, category: context, default: true }
+      - { name: tool_search, category: tool_search, default: true }
+      - { name: shell_session, category: shell, default: false, note: "Deferred until tool_search" }
+      - { name: code_search, category: search, default: false, note: "Deferred until tool_search" }
+      - { name: view_image, category: media, default: false, note: "Deferred until tool_search" }
+      - { name: web_search, category: web, default: false, note: "Deferred until tool_search" }
+      - { name: web_fetch, category: web, default: false, note: "Deferred until tool_search" }
+    refs:
+      - path: src/superqode/tools/base.py
+        lines: "357-436"
+        anchor: "def coding"
+      - path: src/superqode/tools/tool_search.py
+        lines: "35-65"
+        anchor: "DEFAULT_DEFERRABLE"
+      - path: src/superqode/tools/tool_search.py
+        lines: "106-139"
+        anchor: "def apply_deferred_tool_policy"
+  edit_format:
+    headline: "search-replace edit_file plus apply_patch"
+    summary: |
+      File changes use edit_file, insert_text, patch, multi_edit, apply_patch,
+      and whole-file write_file. There is no separate diff-fenced channel.
+    fields:
+      primary: multiple
+      mechanisms: [str-replace, apply-patch, whole-file, multi-edit]
+    refs:
+      - path: src/superqode/tools/apply_patch.py
+        lines: "1-40"
+        anchor: "trailing-whitespace-insensitive"
+  agent_loop:
+    headline: "Unlimited turns, stop when the model stops"
+    summary: |
+      max_iterations 0 means the loop runs until the model stops, errors, or
+      an approval pause. There is no 30-turn cap.
+    fields:
+      max_turns: "0 means unlimited"
+      stop_condition: "model stop, error, or approval pause"
+      headless: true
+    refs:
+      - path: src/superqode/agent/loop.py
+        lines: "614-614"
+        anchor: "max_iterations: int = 0"
+      - path: src/superqode/agent/loop.py
+        lines: "3451-3451"
+        anchor: "max_iterations <= 0 means unlimited"
+  compaction:
+    headline: "On by default, ceiling 200k tokens"
+    summary: |
+      Auto-compaction runs unless SUPERQODE_AUTO_COMPACT=0. The trigger is
+      min(window - reserve, ceiling). Reserve is max(1024, min(16384, 20
+      percent of the window)). The ceiling defaults to 200000 tokens.
+      SUPERQODE_COMPACT_AT_TOKENS=0 removes the ceiling. On a 1048576 window
+      the trigger is 200000. The formula min(200000, window - 16384) matches
+      only when the window is at least 81920. The summary is COMPACTION_PROMPT.
+      Tool output sent back to the model is capped at 32768 bytes.
+    fields:
+      strategies: [llm-summary, tool-output-pruning]
+      trigger:
+        at: { min: [ { tokens: 200000 }, { reserve: 16384 } ] }
+        configurable: true
+        note: "Exact for windows of at least 81920 tokens. Smaller windows use a 20 percent reserve instead of 16384. SUPERQODE_COMPACT_AT_TOKENS=0 removes the 200000 ceiling."
+      summary_format: "9-section Markdown template in COMPACTION_PROMPT"
+    refs:
+      - path: src/superqode/agent/loop.py
+        lines: "2122-2133"
+        anchor: "def _compaction_active"
+      - path: src/superqode/agent/loop.py
+        lines: "2272-2285"
+        anchor: "DEFAULT_MAX_COMPACTION_TOKENS"
+      - path: src/superqode/agent/loop.py
+        lines: "2345-2364"
+        anchor: "def _compaction_budgets"
+      - path: src/superqode/agent/compaction.py
+        lines: "25-63"
+        anchor: "COMPACTION_PROMPT"
+      - path: src/superqode/agent/terminal_output_limits.py
+        lines: "29-29"
+        anchor: "MAX_TERMINAL_OUTPUT_BYTE_LIMIT"
+  subagents:
+    headline: "No sub_agent in the default catalogue"
+    summary: |
+      ToolRegistry.coding does not register sub_agent. dynamic_workflow and
+      dynamic_workflow_script are available. _run_sub_agent builds a child
+      AgentLoop only when a delegating tool calls it.
+    fields:
+      support: none
+      teams: false
+    refs:
+      - path: src/superqode/agent/loop.py
+        lines: "1674-1707"
+        anchor: "async def _run_sub_agent"
+  permissions:
+    headline: "Balanced approvals, shell on, fetch/download denied"
+    summary: |
+      The template sets sandbox local and approval profile balanced, with
+      read, write, and shell allowed. allow_network stays false, and the
+      compiler denies the network tool group, which is fetch and download.
+      web_search and web_fetch are separate tools. They stay deferred until
+      tool_search. SUPERQODE_OFFLINE or HLB_OFFLINE discards web_search,
+      web_fetch, fetch, and download so tool_search cannot activate them.
+      Untrusted shell egress is hard-denied only when SUPERQODE_NET_STRICT is set.
+    fields:
+      approval_modes: ["balanced"]
+    refs:
+      - path: src/superqode/harness/templates.py
+        lines: "130-136"
+        anchor: "approval_profile"
+      - path: src/superqode/harness/spec.py
+        lines: "77-85"
+        anchor: "allow_network: bool = False"
+      - path: src/superqode/agent/network_policy.py
+        lines: "170-180"
+        anchor: "def strict_mode"
+      - path: src/superqode/tools/tool_search.py
+        lines: "345-349"
+        anchor: "def drop_offline_tools"
+  instructions_memory:
+    headline: "AGENTS.md, else CLAUDE.md, closer directories later"
+    summary: |
+      load_project_instructions appends AGENTS.md from global dirs and from
+      the working directory's parents. CLAUDE.md is read only in a directory
+      that has no AGENTS.md. ContextSpec also names SUPERQODE.md, and this
+      loader does not read that file. Conditional sq:when blocks stay in the
+      always-on text unless SUPERQODE_CONDITIONAL_INSTRUCTIONS is set.
+    fields:
+      files: ["AGENTS.md", "CLAUDE.md"]
+      lookup: "globals, then parents, then the working directory; AGENTS.md wins over CLAUDE.md in the same directory"
+    refs:
+      - path: src/superqode/skills.py
+        lines: "192-263"
+        anchor: "def load_project_instructions"
+      - path: src/superqode/harness/spec.py
+        lines: "149-152"
+        anchor: "instruction_files"
+      - path: src/superqode/agent/loop.py
+        lines: "1470-1480"
+        anchor: "def _refresh_opt_in_instructions"
+  extensibility:
+    headline: "HarnessSpec inherit, hooks, optional MCP code mode"
+    summary: |
+      SystemOne is a built-in HarnessSpec. A user file can inherit it. The
+      runtime registers MCPCodeModeTool when code mode is available and the
+      tool is not already present. Hooks are built from the spec.
+    fields:
+      mcp: client
+      hooks: "HarnessSpec hook rules via build_hook_registry"
+    refs:
+      - path: src/superqode/harness/templates.py
+        lines: "200-236"
+        anchor: "def systemone_template"
+      - path: src/superqode/harness/backends/runtime.py
+        lines: "483-487"
+        anchor: "MCPCodeModeTool"
+  providers:
+    headline: "OpenAI-compatible meter via OPENAI_BASE_URL"
+    summary: |
+      The builtin runtime uses LiteLLMGateway. The openai provider honors
+      OPENAI_BASE_URL, which is how a Harbor meter is attached. Context window
+      and reply limit come from HLB_CONTEXT_WINDOW and HLB_MAX_OUTPUT_TOKENS,
+      with SUPERQODE_* aliases. Reasoning effort comes from
+      HLB_REASONING_EFFORT. When the window is set, each call clamps max_tokens
+      under the window by 8192 tokens. max_iterations 0 means no turn cap.
+    fields:
+      abstraction: "LiteLLMGateway, OpenAI-compatible fast path for openai and doubleword"
+    refs:
+      - path: src/superqode/harness/backends/runtime.py
+        lines: "428-438"
+        anchor: "HLB_CONTEXT_WINDOW"
+      - path: src/superqode/harness/backends/runtime.py
+        lines: "538-548"
+        anchor: "def _gateway_for_request"
+      - path: src/superqode/providers/gateway/litellm_gateway.py
+        lines: "921-933"
+        anchor: "_DIRECT_OPENAI_BASE_URLS"
+      - path: src/superqode/agent/reply_limit.py
+        lines: "17-55"
+        anchor: "def clamp_max_output_tokens"
+      - path: src/superqode/agent/loop.py
+        lines: "614-614"
+        anchor: "max_iterations: int = 0"

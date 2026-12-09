@@ -615,6 +615,8 @@ class SuperQodeGroup(click.Group):
 
     def main(self, args=None, **kwargs):
         argv = list(args if args is not None else sys.argv[1:])
+        if argv[:1] == ["codex"]:
+            return super().main(args=argv, **kwargs)
         machine_mode = None
         for index, arg in enumerate(argv):
             if arg.startswith("--mode="):
@@ -661,6 +663,74 @@ class SuperQodeGroup(click.Group):
 
         finally:
             machine_events.reset(token)
+
+    def _root_option_arity(self) -> dict[str, int]:
+        """Root option spelling -> number of values it consumes (0 for flags)."""
+        arity: dict[str, int] = {}
+        for param in self.params:
+            if not isinstance(param, click.Option):
+                continue
+            count = 0 if (param.is_flag or param.count) else max(1, param.nargs)
+            for spelling in (*param.opts, *param.secondary_opts):
+                arity[spelling] = count
+        return arity
+
+    def _headless_args(self, args: list[str]) -> list[str]:
+        """Let root options follow the prompt in a headless run.
+
+        ``superqode -p "task" --provider X --model Y`` would otherwise treat
+        the prompt as a command name and fold every later option into the
+        prompt text. Known root options are moved in front of the prompt, in
+        their original order. Anything else, including subcommand names and
+        subcommand options, is left alone.
+        """
+        if not args or "--help" in args or "-h" in args:
+            return args
+        arity = self._root_option_arity()
+        commands = set(self.list_commands(None))  # type: ignore[arg-type]
+        options: list[str] = []
+        prompt: list[str] = []
+        index = 0
+        in_prompt = False
+        while index < len(args):
+            token = args[index]
+            if token == "--":
+                prompt.extend(args[index:])  # Everything after -- is prompt text.
+                break
+            name, has_inline_value, _ = token.partition("=")
+            known = name in arity and (has_inline_value or token == name)
+            if known and token.startswith("-"):
+                count = arity[name]
+                if has_inline_value or count == 0:
+                    options.append(token)
+                    index += 1
+                else:
+                    options.extend(args[index : index + 1 + count])
+                    index += 1 + count
+                continue
+            if not in_prompt:
+                if not token.startswith("-") and token in commands:
+                    return args  # A real subcommand owns the rest of the line.
+                if not token.startswith("-"):
+                    in_prompt = True
+            prompt.append(token)
+            index += 1
+        if not in_prompt:
+            return args
+        wants_headless = any(
+            item in {"-p", "--print"} or item.startswith("--print=") for item in options
+        )
+        for position, item in enumerate(options):
+            if item == "--mode" and position + 1 < len(options):
+                wants_headless = wants_headless or options[position + 1] in {"json", "jsonl"}
+            elif item in {"--mode=json", "--mode=jsonl"}:
+                wants_headless = True
+        if not wants_headless:
+            return args
+        return [*options, *prompt]
+
+    def parse_args(self, ctx, args):
+        return super().parse_args(ctx, self._headless_args(list(args)))
 
     def register_lazy(self, name, module, attribute, help_text, short_help=None, hidden=False):
         if not hasattr(self, "lazy_commands"):
@@ -757,7 +827,17 @@ class SuperQodeGroup(click.Group):
     "harness_path",
     envvar="SUPERQODE_HARNESS",
     default=None,
-    help="Harness name or HarnessSpec YAML/JSON path (default: core)",
+    help="Harness name or HarnessSpec YAML/JSON path (default: core, or codegem for Gemini/Gemma)",
+)
+@click.option(
+    "--effort",
+    "reasoning_effort",
+    envvar="SUPERQODE_REASONING_EFFORT",
+    type=click.Choice(
+        ["auto", "off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+    ),
+    default=None,
+    help="Reasoning/thinking effort for supported models (e.g. low/medium/high/xhigh for Gemini 4 Neon)",
 )
 @click.option(
     "--resume", help="Resume a stored session; opens the TUI unless a headless prompt is supplied"
@@ -862,7 +942,9 @@ class SuperQodeGroup(click.Group):
     help=(
         "Connection source to start with: agents / models / build, a method "
         "such as local / acp / byok, or a product such as codex / grok / "
-        "copilot / antigravity."
+        "copilot / antigravity. Account routes can reuse a vendor CLI sign-in. "
+        "Use the TUI for interactive ACP profiles, or 'superqode connect byok' "
+        "to select a provider and model using your API key."
     ),
 )
 @click.pass_context
@@ -878,6 +960,7 @@ def cli_main(
     provider,
     model_name,
     harness_path,
+    reasoning_effort,
     resume,
     approval_mode,
     interaction_mode,
@@ -894,6 +977,8 @@ def cli_main(
     debug=False,
     log_file=None,
 ):
+    if ctx.invoked_subcommand == "codex":
+        return
     # Tool-output verbosity propagates through env so the TUI widget
     # picks it up at construction time without us threading another
     # argument through every Textual subclass. The env-first design
@@ -905,12 +990,21 @@ def cli_main(
         _os.environ["SUPERQODE_LOG_VERBOSITY"] = "verbose"
     elif quiet_logs and not verbose_logs:
         _os.environ["SUPERQODE_LOG_VERBOSITY"] = "minimal"
+    if reasoning_effort:
+        if reasoning_effort == "auto":
+            _os.environ.pop("SUPERQODE_REASONING_EFFORT", None)
+        else:
+            _os.environ["SUPERQODE_REASONING_EFFORT"] = reasoning_effort
 
     # A prompt/output flag means this invocation will not enter the TUI. This is
     # needed while resolving dynamic connection profiles below.
     headless_intent = bool(
         print_mode or output_mode in {"json", "jsonl"} or _headless_messages or ctx.args
     )
+    # Token Plan keys are refused outside an interactive session. Set the flag
+    # before any provider call in this process.
+    if headless_intent:
+        _os.environ["SUPERQODE_NONINTERACTIVE"] = "1"
 
     # Runtime precedence: CLI flag > superqode.yaml > env > default. We resolve
     # the YAML value here (best-effort: ignore failures so a broken config
@@ -956,7 +1050,11 @@ def cli_main(
                     )
             # Runtime-connector profiles (Codex) map to a runtime backend; an
             # explicit --runtime still wins.
-            if _profile.connector == "runtime" and _profile.runtime and not runtime_name:
+            if (
+                (_profile.connector == "runtime" or _profile.id == "antigravity-managed")
+                and _profile.runtime
+                and not runtime_name
+            ):
                 effective_runtime = _profile.runtime
             # ACP sessions are interactive today; a one-shot Copilot command
             # therefore uses the SDK path explicitly. The TUI leaves this unset
@@ -975,7 +1073,8 @@ def cli_main(
             elif _profile.connector == "acp" and headless_intent and not runtime_name:
                 raise click.UsageError(
                     f"--connect {_profile.id} starts an interactive ACP session and "
-                    "cannot serve a one-shot run. Use the TUI for this agent, or pass "
+                    f"cannot serve a one-shot run. Open the TUI with "
+                    f"'superqode --connect {_profile.id}', or pass "
                     "an explicit --runtime/--provider for headless use."
                 )
             # Hint the TUI to auto-run the connection on startup.
@@ -992,6 +1091,18 @@ def cli_main(
         # A project default is for SuperQode's native loop. Direct Codex
         # routes own their harness; --harness remains an explicit opt-in.
         effective_harness = "core"
+    elif (
+        effective_harness == "core"
+        and ctx.get_parameter_source("harness_path") != ParameterSource.COMMANDLINE
+        and not yaml_harness
+        and (not effective_runtime or effective_runtime == "builtin")
+        and provider
+        and model_name
+    ):
+        from superqode.codegem.profiles import is_codegem_preferred
+
+        if is_codegem_preferred(model_name, provider):
+            effective_harness = "codegem"
     # A model-aware harness is directly runnable: when provider/model were not
     # explicitly supplied, inherit its exact curated target. Explicit CLI or
     # environment choices still win.
@@ -1181,6 +1292,11 @@ def cli_main(
                                 ),
                                 output_schema=output_schema,
                                 rubric=rubric_text,
+                                **(
+                                    {"reasoning_effort": reasoning_effort}
+                                    if reasoning_effort and reasoning_effort != "auto"
+                                    else {}
+                                ),
                                 **({"approval_mode": approval_mode} if approval_mode else {}),
                                 **({"on_event": events} if events else {}),
                             )
@@ -1260,31 +1376,38 @@ def cli_main(
                 ctx.exit(130)
             ctx.exit(0 if response.stopped_reason == "complete" and not response.error else 1)
 
-        # Import and run the TUI
-        _os.environ["SUPERQODE_HARNESS"] = effective_harness
-        if provider:
-            _os.environ["SUPERQODE_PROVIDER"] = provider
-        if model_name:
-            _os.environ["SUPERQODE_MODEL"] = model_name
-        from superqode.app import run_textual_app
+        # Start the animated launch splash before importing Textual/widgets.
+        from superqode.launch_splash import start_launch_splash, stop_launch_splash
 
-        startup = {}
-        if resume:
-            startup["resume"] = resume
-        if fork_from:
-            startup["fork_from"] = fork_from
-        if approval_mode is not None:
-            startup["approval_mode"] = approval_mode
-        if interaction_mode is not None:
-            startup["interaction_mode"] = interaction_mode
-        if theme_selection is not None:
-            startup["theme_selection"] = theme_selection
-        from superqode.theming import ThemeError
-
+        start_launch_splash()
         try:
-            run_textual_app(**startup)
-        except (ThemeError, ValueError) as exc:
+            # Import and run the TUI
+            _os.environ["SUPERQODE_HARNESS"] = effective_harness
+            if provider:
+                _os.environ["SUPERQODE_PROVIDER"] = provider
+            if model_name:
+                _os.environ["SUPERQODE_MODEL"] = model_name
+            from superqode.app import run_textual_app
+
+            startup = {}
+            if resume:
+                startup["resume"] = resume
+            if fork_from:
+                startup["fork_from"] = fork_from
+            if approval_mode is not None:
+                startup["approval_mode"] = approval_mode
+            if interaction_mode is not None:
+                startup["interaction_mode"] = interaction_mode
             if theme_selection is not None:
+                startup["theme_selection"] = theme_selection
+            from superqode.theming import ThemeError
+
+            run_textual_app(**startup)
+        except BaseException as exc:
+            stop_launch_splash()
+            from superqode.theming import ThemeError
+
+            if isinstance(exc, (ThemeError, ValueError)) and theme_selection is not None:
                 raise click.BadParameter(str(exc), param_hint="--theme") from exc
             raise
         return
@@ -1526,7 +1649,9 @@ def doctor(ctx, json_output):
     from superqode.headless import list_sessions
     from superqode.providers.recommendations import provider_doctor_cards, recommend_models
 
-    provider_cards = provider_doctor_cards(["ds4", "ollama", "openai", "anthropic", "google"])
+    provider_cards = provider_doctor_cards(
+        ["ds4", "ollama", "openai", "anthropic", "google", "qwen-intl", "alibaba-token-plan"]
+    )
     ready_providers = [card["provider"] for card in provider_cards if card["configured"]]
     sessions = list_sessions(limit=5)
     from superqode.providers.default_model import configured_target, resolve_default_model
@@ -1593,6 +1718,12 @@ def doctor(ctx, json_output):
             setup_step = f"superqode auth login {shlex.quote(target.provider)}"
         else:
             setup_step = "superqode providers list"
+    try:
+        from superqode.tools.web_search import status as web_search_status
+
+        web_search = web_search_status()
+    except Exception:
+        web_search = {"selected": "auto", "effective": "duckduckgo", "providers": []}
     payload = {
         "version": __version__,
         "cwd": str(Path.cwd()),
@@ -1620,6 +1751,7 @@ def doctor(ctx, json_output):
             for session in sessions
         ],
         "recommended_models": [item.to_dict() for item in recommendations],
+        "web_search": web_search,
         "next_steps": [
             "superqode",
             "superqode providers recommend coding",
@@ -1656,6 +1788,11 @@ def doctor(ctx, json_output):
         click.echo(f"Next: {payload['next_steps'][-1]}")
     else:
         click.echo("Next: start a local model server or run `superqode auth login <provider>`.")
+    if web_search.get("providers"):
+        from superqode.commands.websearch import render_status
+
+        for line in render_status(web_search):
+            click.echo(line)
 
 
 @cli_main.group("mcp", invoke_without_command=True)
@@ -1733,7 +1870,7 @@ def _scaffold_project_config(force: bool = False) -> tuple[Path, list[Path]]:
     local_model_policy = ModelPolicySpec(
         primary="ollama/qwen3:8b",
         fallbacks=("ollama/qwen3-coder:30b-a3b", "ollama/gemma4:e4b"),
-        profile="qwen-coding",
+        profile="coding",
         temperature=0.2,
         tool_call_format="prompt",
         pack="qwen-coder",
@@ -1895,12 +2032,40 @@ cli_main.register_lazy(
     hidden=False,
 )
 
+cli_main.register_lazy(
+    "pydantic-coder",
+    "superqode.commands.pydantic_coder",
+    "pydantic_coder",
+    "Install, check or serve the experimental Pydantic Coder ACP agent.",
+    hidden=False,
+)
+
 
 cli_main.register_lazy(
     "gauge",
     "superqode.commands.gauge",
     "gauge",
     "Emit and check Agent Quality Records.",
+    short_help=None,
+    hidden=False,
+)
+
+
+cli_main.register_lazy(
+    "quorum",
+    "superqode.commands.quorum",
+    "quorum",
+    "Zero-harness cross-model review and SuperGauge verification using installed native CLIs.",
+    short_help=None,
+    hidden=False,
+)
+
+
+cli_main.register_lazy(
+    "verify",
+    "superqode.commands.quorum",
+    "verify_cmd",
+    "Run standalone SuperGauge real-app verification (API, Contract/Pact, Browser, Mobile, A11y).",
     short_help=None,
     hidden=False,
 )
@@ -1992,8 +2157,9 @@ def config_init(force):
 @click.pass_context
 def tui_command(ctx):
     """Launch the Textual TUI interface."""
-    from superqode.app import run_textual_app
+    from superqode.launch_splash import start_launch_splash, stop_launch_splash
 
+    start_launch_splash()
     startup = {
         key: value
         for key, value in (ctx.parent.params if ctx.parent else {}).items()
@@ -2001,9 +2167,12 @@ def tui_command(ctx):
         and value is not None
     }
     try:
+        from superqode.app import run_textual_app
+
         run_textual_app(**startup)
-    except ValueError as exc:
-        if startup.get("theme_selection") is not None:
+    except BaseException as exc:
+        stop_launch_splash()
+        if isinstance(exc, ValueError) and startup.get("theme_selection") is not None:
             raise click.BadParameter(str(exc), param_hint="--theme") from exc
         raise
 
@@ -2039,6 +2208,14 @@ cli_main.register_lazy(
     "agents",
     "Manage ACP (Agent-Client Protocol) coding agents.",
     short_help=None,
+    hidden=False,
+)
+
+cli_main.register_lazy(
+    "acp",
+    "superqode.commands.acp_protocol",
+    "acp",
+    "Inspect ACP protocol compatibility, including opt-in v2 Preview.",
     hidden=False,
 )
 
@@ -2264,6 +2441,14 @@ cli_main.register_lazy(
     "Manage API keys and view authentication status.\n\nSuperQode supports three auth modes:\n\n\x08\n1. BYOK (env vars)  - Primary, set ANTHROPIC_API_KEY etc.\n2. Local storage    - Optional, stored in ~/.superqode/auth.json\n3. ACP (agents)     - Delegated to coding agents\n\nEnvironment variables always take precedence over local storage.\n",
 )
 
+# Web search provider (superqode websearch, superqode websearch use exa, etc.)
+cli_main.register_lazy(
+    "websearch",
+    "superqode.commands.websearch",
+    "websearch",
+    "Show and change the web search provider used by the web_search tool.",
+)
+
 # Add Server commands (superqode serve lsp, superqode serve web, etc.)
 cli_main.register_lazy(
     "serve", "superqode.commands.serve", "serve", "Server commands for IDE and web integration."
@@ -2274,7 +2459,7 @@ cli_main.register_lazy(
     "optimize",
     "superqode.commands.optimize",
     "optimize",
-    "Jev Tool Routing for local coding harnesses.",
+    "SystemOne Tool Routing for local coding harnesses.",
 )
 
 # Add runtime management commands (superqode runtime list, superqode runtime doctor)
@@ -2285,6 +2470,13 @@ cli_main.register_lazy(
     "Manage the agent runtime backend.",
     short_help=None,
     hidden=False,
+)
+
+cli_main.register_lazy(
+    "codex",
+    "superqode.commands.codex",
+    "codex",
+    "Run the installed Codex CLI with its native commands and options.",
 )
 
 # Add local stack commands (superqode local doctor, superqode local bench)
@@ -2304,6 +2496,16 @@ cli_main.register_lazy(
     "daemon",
     "Run the SuperQode channel daemon (Telegram, Slack, Discord).\n\nChats become a remote control for local agent runs: prompts, progress,\ntool-approval relay, mid-run steering, and session commands. Configure\ntokens and chat allowlists in ~/.superqode/channels.yaml; by default\nevery channel with a token starts.\n\nSecurity: chats not in the allowlist only ever receive pairing\ninstructions. The agent never runs for unknown chats.\n",
     short_help=None,
+    hidden=False,
+)
+
+# Add top-level SuperTrace MCP observability CLI (sq trace ui/wrap/proxy/mcp/import/export)
+cli_main.register_lazy(
+    "trace",
+    "superqode.commands.trace",
+    "trace",
+    "SuperTrace: local-first OpenTelemetry MCP tracer, OTLP receiver, and analytics UI.",
+    short_help="Local-first OpenTelemetry MCP tracer and dashboard",
     hidden=False,
 )
 

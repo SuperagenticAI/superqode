@@ -294,7 +294,11 @@ def _optional_module_available(module_name: str) -> bool:
 
 
 def _uses_mcp(spec) -> bool:
-    if spec.runtime.config.get("mcp") or spec.runtime.config.get("mcp_servers"):
+    if (
+        spec.runtime.config.get("mcp")
+        or spec.runtime.config.get("mcp_servers")
+        or spec.runtime.config.get("acp_mcp_servers")
+    ):
         return True
     for agent in spec.agents:
         if "mcp" in agent.tools or agent.config.get("mcp") or agent.config.get("mcp_servers"):

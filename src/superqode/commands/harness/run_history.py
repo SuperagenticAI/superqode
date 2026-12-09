@@ -8,6 +8,39 @@ import click
 from ._group import harness
 
 
+def _write_atif(path, events, **kwargs):
+    """Write one ATIF trajectory. Returns the path string, or None when unset."""
+    if path is None:
+        return None
+    from superqode.harness.atif_export import build_atif_trajectory, write_atif_trajectory
+
+    write_atif_trajectory(path, build_atif_trajectory(events, **kwargs))
+    return str(path)
+
+
+def _protocol_usage(events) -> dict:
+    for event in reversed(events):
+        if getattr(event, "type", "") != "model.completed":
+            continue
+        usage = event.data.get("usage") if isinstance(event.data, dict) else None
+        if isinstance(usage, dict):
+            return usage
+    return {}
+
+
+def _protocol_stopped_reason(events) -> str | None:
+    for event in reversed(events):
+        if getattr(event, "type", "") == "model.completed":
+            reason = event.data.get("stopped_reason") if isinstance(event.data, dict) else None
+            if reason:
+                return str(reason)
+        if getattr(event, "type", "") == "run.completed":
+            status = event.data.get("status") if isinstance(event.data, dict) else None
+            if status:
+                return str(status)
+    return None
+
+
 @harness.command("run")
 @click.argument("reference", required=False)
 @click.argument("task", required=False)
@@ -18,6 +51,23 @@ from ._group import harness
     "--model", "model_name", envvar="SUPERQODE_MODEL", default="gpt-4o-mini", show_default=True
 )
 @click.option("--runtime", "runtime_name", default=None, help="Override runtime or backend")
+@click.option(
+    "--decision-provider",
+    type=click.Choice(["typesafe", "google", "openai"]),
+    default=None,
+    help="SystemOne decision engine, independent of the coding provider. New selections use shadow mode.",
+)
+@click.option(
+    "--decision-model", default=None, help="Model for the selected SystemOne decision engine"
+)
+@click.option(
+    "--decision-mode", type=click.Choice(["shadow", "enforce"]), default="shadow", show_default=True
+)
+@click.option(
+    "--reviewed-decision-policy",
+    is_flag=True,
+    help="Acknowledge evaluation of this decision provider/model policy before enforcement",
+)
 @click.option("--session", "session_id", default=None, help="Reuse a harness session id")
 @click.option(
     "--store",
@@ -41,6 +91,13 @@ from ._group import harness
 )
 @click.option("--json", "json_output", is_flag=True, help="Emit JSON")
 @click.option(
+    "--atif",
+    "atif_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Write an ATIF-v1.8 trajectory JSON file for this run",
+)
+@click.option(
     "--file",
     "input_files",
     multiple=True,
@@ -63,6 +120,10 @@ def harness_run(
     provider,
     model_name,
     runtime_name,
+    decision_provider,
+    decision_model,
+    decision_mode,
+    reviewed_decision_policy,
     session_id,
     store_kind,
     working_dir,
@@ -70,6 +131,7 @@ def harness_run(
     stream,
     single_step,
     json_output,
+    atif_path,
 ):
     """Run a HarnessSpec or installed Python harness."""
     import asyncio
@@ -104,6 +166,34 @@ def harness_run(
             if spec_path is not None
             else resolve_harness(reference, root=working_dir).spec
         )
+        if decision_provider:
+            from dataclasses import replace
+            from superqode.systemone.providers import get_provider
+
+            definition = get_provider(decision_provider)
+            if decision_model and decision_model not in definition.models:
+                raise click.ClickException("Unsupported decision model")
+            if decision_mode == "enforce" and not reviewed_decision_policy:
+                raise click.UsageError(
+                    "Evaluate this provider/model policy first, then explicitly use --reviewed-decision-policy for enforcement"
+                )
+            spec = replace(
+                spec,
+                metadata={**spec.metadata, "decision_provider_pinned": True},
+                systemone=replace(
+                    spec.systemone,
+                    enabled=True,
+                    client="live",
+                    provider=definition.id,
+                    model=decision_model or definition.model,
+                    endpoint=definition.endpoint,
+                    api_key_env=definition.api_key_env,
+                    mode=decision_mode,
+                    policy_reviewed=reviewed_decision_policy,
+                ),
+            )
+        elif decision_model or reviewed_decision_policy or decision_mode != "shadow":
+            raise click.UsageError("Use --decision-provider with decision-model and policy options")
         store = create_harness_store(
             store_kind or spec.observability.run_store,
             (
@@ -131,6 +221,29 @@ def harness_run(
                 sandbox_backend=sandbox_backend,
                 session_id=session_id,
             )
+            atif_written = None
+            if atif_path is not None and workflow_result.results:
+                for index, item in enumerate(workflow_result.results, start=1):
+                    dest = (
+                        atif_path
+                        if len(workflow_result.results) == 1
+                        else atif_path.with_name(f"{atif_path.stem}-{index}{atif_path.suffix}")
+                    )
+                    written = _write_atif(
+                        dest,
+                        item.events,
+                        prompt=prompt,
+                        final_message=item.content,
+                        session_id=item.session_id,
+                        trajectory_id=item.run_id,
+                        harness=spec.name,
+                        provider=provider,
+                        model=model_name,
+                        prompt_tokens=item.tokens_in,
+                        completion_tokens=item.tokens_out,
+                        cost_usd=item.cost_usd,
+                    )
+                    atif_written = atif_written or written
             if json_output:
                 click.echo(
                     json.dumps(
@@ -156,6 +269,7 @@ def harness_run(
                                 }
                                 for item in workflow_result.results
                             ],
+                            **({"atif": atif_written} if atif_written else {}),
                         },
                         indent=2,
                     )
@@ -189,6 +303,15 @@ def harness_run(
                     click.echo(json.dumps(item))
                 elif event.type in {"delta", "model_delta"}:
                     click.echo(event.data.get("text", ""), nl=False)
+            _write_atif(
+                atif_path,
+                events,
+                prompt=prompt,
+                session_id=session_id,
+                harness=spec.name,
+                provider=provider,
+                model=model_name,
+            )
             if json_output:
                 return None
             click.echo()
@@ -202,6 +325,20 @@ def harness_run(
             sandbox_backend=sandbox_backend,
         )
         pending_approvals = list(session_obj.pending_approvals())
+        atif_written = _write_atif(
+            atif_path,
+            result.events,
+            prompt=prompt,
+            final_message=result.content,
+            session_id=result.session_id,
+            trajectory_id=result.run_id,
+            harness=result.spec.name,
+            provider=provider,
+            model=model_name,
+            prompt_tokens=result.tokens_in,
+            completion_tokens=result.tokens_out,
+            cost_usd=result.cost_usd,
+        )
         if json_output:
             click.echo(
                 json.dumps(
@@ -223,6 +360,7 @@ def harness_run(
                         "cost_usd": result.cost_usd,
                         "cost_currency": result.response.cost_currency,
                         "pending_approvals": pending_approvals,
+                        **({"atif": atif_written} if atif_written else {}),
                         "context_events": [
                             event.to_dict()
                             for event in result.events
@@ -310,6 +448,27 @@ def harness_run(
             None,
         )
         content = str(assistant.data.get("content") or "") if assistant else ""
+        usage = _protocol_usage(events)
+        descriptor_meta = {}
+        started = next((event for event in events if event.type == "run.started"), None)
+        if started is not None:
+            descriptor = started.data.get("descriptor") if isinstance(started.data, dict) else None
+            if isinstance(descriptor, dict) and isinstance(descriptor.get("metadata"), dict):
+                descriptor_meta = descriptor["metadata"]
+        atif_written = _write_atif(
+            atif_path,
+            events,
+            prompt=prompt,
+            final_message=content,
+            session_id=session.session_id,
+            trajectory_id=terminal.run_id,
+            harness=str(descriptor_meta.get("spec") or adapter.descriptor.id),
+            provider=provider,
+            model=model_name,
+            prompt_tokens=usage.get("input_tokens"),
+            completion_tokens=usage.get("output_tokens"),
+            cost_usd=usage.get("cost_usd"),
+        )
         if stream:
             if not json_output:
                 click.echo()
@@ -322,6 +481,12 @@ def harness_run(
                         "session_id": session.session_id,
                         "run_id": terminal.run_id,
                         "harness": adapter.descriptor.id,
+                        "tokens_in": usage.get("input_tokens"),
+                        "tokens_out": usage.get("output_tokens"),
+                        "total_tokens": usage.get("total_tokens"),
+                        "cost_usd": usage.get("cost_usd"),
+                        "stopped_reason": _protocol_stopped_reason(events),
+                        **({"atif": atif_written} if atif_written else {}),
                         "events": [event.to_dict() for event in events],
                     },
                     indent=2,

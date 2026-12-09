@@ -44,6 +44,7 @@ from superqode.app.async_utils import _AsyncLoopThread
 from superqode.app.session_state import get_session
 
 from superqode.herdr import child_env
+from superqode.runtime.cli_binaries import grok_binary
 
 _ACP_AGENT_SHORT_NAMES: frozenset[str] | None = None
 
@@ -2001,7 +2002,8 @@ class AgentRunMixin:
         import time
         from pathlib import Path
 
-        from superqode.acp.client import ACPClient
+        from superqode.acp.terminal_client import TerminalACPClient as ACPClient
+        from superqode.acp.terminal import TerminalACPBusy
 
         images = getattr(self, "_current_images", [])
         self._current_images = []
@@ -2050,7 +2052,7 @@ class AgentRunMixin:
         elif agent_type == "grok":
             command = "grok agent stdio"
             model_display = f"grok/{model}" if model and model != "auto" else "grok/grok-4.6"
-            if shutil.which("grok") is None:
+            if grok_binary() is None:
                 self._call_ui(self._stop_thinking)
                 self._call_ui(log.add_error, "Grok CLI not found. Install it before connecting.")
                 self._call_ui(log.add_info, "  curl -fsSL https://x.ai/cli/install.sh | bash")
@@ -2256,6 +2258,105 @@ class AgentRunMixin:
                 text_parts.append(text)
                 # Stream response chunks directly - always visible
                 self._call_ui(log.add_response_chunk, text)
+
+        async def on_message_update(snapshot: dict) -> None:
+            _flush_thinking_buffer()
+            text_parts[:] = [snapshot["text"]]
+            self._call_ui(log.set_response_snapshot, snapshot["text"])
+
+        async def on_v2_update(params: dict) -> None:
+            update = params["update"]
+            identity = params["sessionId"]
+            kind = update.get("sessionUpdate")
+            acp_client = getattr(self, "_acp_client", None)
+            state = acp_client.sessions.get(identity) if acp_client else None
+            if acp_client and kind in {
+                "state_update",
+                "subagent_update",
+                "tool_call_update",
+                "tool_call_content_chunk",
+                "terminal_update",
+                "terminal_output_chunk",
+            }:
+                from superqode.acp.terminal import activity_text
+
+                self._call_ui(
+                    log.set_acp_entity_snapshot,
+                    ("acp", "activity", "current"),
+                    activity_text(acp_client, include_transcript=False),
+                )
+            if (
+                state
+                and kind in {"tool_call_update", "tool_call_content_chunk"}
+                and identity != getattr(acp_client, "_session_id", "")
+            ):
+                from superqode.acp.state import content_text
+
+                tool_id = update["toolCallId"]
+                tool = state.tools[tool_id]
+                self._call_ui(
+                    log.set_acp_entity_snapshot,
+                    (identity, "tool", tool_id),
+                    f"[{identity}] {tool.get('title') or tool_id} · {tool.get('status', 'pending')}\n{content_text(tool.get('content'))}",
+                )
+            if kind == "subagent_update":
+                self._call_ui(
+                    log.add_meta,
+                    f"Subagent {update.get('title') or update['sessionId']} · {update['sessionId']}",
+                    "↳",
+                )
+            elif (
+                identity != getattr(acp_client, "_session_id", "")
+                and kind
+                in {
+                    "agent_message",
+                    "agent_message_chunk",
+                    "session_message",
+                    "session_message_chunk",
+                }
+                and state
+            ):
+                from superqode.acp.state import content_text
+
+                message_id = update["messageId"]
+                text = content_text(state.messages[message_id].get("content"))
+                self._call_ui(
+                    log.set_acp_entity_snapshot,
+                    (identity, "message", message_id),
+                    f"[{identity}] {text}" if text else "",
+                )
+            elif kind in {"terminal_update", "terminal_output_chunk"} and state:
+                terminal_id = update["terminalId"]
+                terminal = state.terminals[terminal_id]
+                output = terminal.get("bytes", b"").decode("utf-8", errors="replace")[-100_000:]
+                self._call_ui(
+                    log.set_acp_entity_snapshot,
+                    (identity, "terminal", terminal_id),
+                    f"[{identity}] Terminal {terminal_id}: {terminal.get('command') or ''}\n{output}",
+                )
+            elif kind in {"plan_update", "plan_removed"} and state:
+                plan_id = update["plan"]["planId"] if kind == "plan_update" else update["planId"]
+                plan = state.plans.get(plan_id)
+                self._call_ui(
+                    log.set_acp_entity_snapshot,
+                    (identity, "plan", plan_id),
+                    f"[{identity}] Plan: " + str(plan.get("entries", [])) if plan else "",
+                )
+            elif kind == "state_update" and update.get("background"):
+                self._call_ui(
+                    log.add_meta,
+                    "Background work: "
+                    + ", ".join(
+                        str(
+                            item.get("toolCallId")
+                            or item.get("terminalId")
+                            or item.get("sessionId")
+                        )
+                        for item in update["background"]
+                    )
+                    + ". Use :agents cancel <session> tool|terminal <id> to stop a supported item.",
+                    "↳",
+                )
 
         async def on_thinking(text: str) -> None:
             """Handle agent thinking/session logs - toggleable with Ctrl+T."""
@@ -2639,7 +2740,8 @@ class AgentRunMixin:
                 self._call_ui(log.add_thinking, f"📋 Plan: {len(todos)} tasks", "planning")
 
         async def on_available_commands(commands: list[dict]) -> None:
-            """Remember agent-advertised commands without spamming the transcript."""
+            """Remember agent-advertised commands for `/` forwarding & completion."""
+            self._live_acp_commands = list(commands or [])
             if commands:
                 self._call_ui(log.add_meta, f"Agent commands available: {len(commands)}")
 
@@ -2675,7 +2777,9 @@ class AgentRunMixin:
                 self._call_ui(self._show_thinking_line, f"✅ Auto-allowed: {tool_name}", log)
                 return _pick_option(options, ["allow_once", "allow_always"])
 
-            needs_permission = self._tool_needs_permission(tool_name, tool_input)
+            needs_permission = tool_call.get(
+                "acp_permission"
+            ) is True or self._tool_needs_permission(tool_name, tool_input)
             if needs_permission:
                 self._call_ui(self._show_permission_prompt, tool_name, tool_input, log)
                 self._permission_pending = True
@@ -2687,7 +2791,7 @@ class AgentRunMixin:
                     if self._cancel_requested:
                         self._permission_pending = False
                         break
-                    time.sleep(0.1)
+                    await asyncio.sleep(0.1)
 
                 if self._permission_response == "allow":
                     return _pick_option(options, ["allow_once", "allow_always"])
@@ -2706,6 +2810,9 @@ class AgentRunMixin:
             model_id = self._normalize_acp_model_id(agent_type, model)
 
             project_root = Path.cwd()
+            from superqode.acp.terminal import effective_policy
+
+            selected_policy = effective_policy(project_root, agent_type)
             # Environment is part of the identity: a startup-only setting would
             # otherwise keep serving from a process launched with the old value.
             client_key = (
@@ -2713,6 +2820,7 @@ class AgentRunMixin:
                 command,
                 model_id or "",
                 tuple(sorted((acp_extra_env or {}).items())),
+                selected_policy,
             )
             ui_terminals = getattr(self, "_acp_ui_terminals", None)
             if ui_terminals is None:
@@ -2753,12 +2861,20 @@ class AgentRunMixin:
                     return await self._run("terminal/wait_for_exit", params)
 
             client = getattr(self, "_acp_client", None)
+            if client is not None and client.is_running():
+                from superqode.acp.terminal import require_idle
+
+                require_idle(client)
             if (
                 client is None
                 or getattr(self, "_acp_client_key", None) != client_key
                 or not client.is_running()
             ):
                 if client is not None:
+                    if client.is_running():
+                        from superqode.acp.terminal import require_idle
+
+                        require_idle(client)
                     try:
                         await client.stop()
                     except Exception:
@@ -2767,10 +2883,11 @@ class AgentRunMixin:
                     project_root=project_root,
                     command=command,
                     model=model_id,
+                    protocol_policy=selected_policy,
                     extra_env=acp_extra_env or None,
                     startup_timeout=float(os.getenv("SUPERQODE_ACP_STARTUP_TIMEOUT", "15")),
                     request_timeout=float(os.getenv("SUPERQODE_ACP_REQUEST_TIMEOUT", "12")),
-                    prompt_timeout=float(os.getenv("SUPERQODE_ACP_PROMPT_TIMEOUT", "180")),
+                    prompt_timeout=float(os.getenv("SUPERQODE_ACP_PROMPT_TIMEOUT", "600")),
                     # Set only when this agent was reached from Subscriptions, so
                     # the vendor process starts without API keys that would move
                     # the session onto metered billing.
@@ -2779,10 +2896,19 @@ class AgentRunMixin:
                 self._bind_acp_client(client, client_key)
 
             client.on_message = on_message
+            client.on_message_update = on_message_update
+            client.on_session_update = on_v2_update
             client.on_thinking = on_thinking
             client.on_tool_call = on_tool_call
             client.on_tool_update = on_tool_update
-            client.on_permission_request = on_permission_request
+
+            async def permission_callback(options, tool):
+                try:
+                    return await on_permission_request(options, tool)
+                finally:
+                    self._permission_pending = False
+
+            client.on_permission_request = permission_callback
             client.on_plan = on_plan
             client.on_available_commands = on_available_commands
             client.on_mode_update = on_mode_update
@@ -2841,8 +2967,35 @@ class AgentRunMixin:
                 if getattr(self, "_pending_acp_fresh_target", None) == agent_type:
                     self._pending_acp_fresh_target = None
 
+                if agent_type == "grok" and (effort := getattr(self, "_grok_acp_effort", "")):
+                    options = client.get_session_config_options()
+                    option = next(
+                        (row for row in options if row.get("category") == "thought_level"), {}
+                    )
+                    if option.get("currentValue") != effort and (
+                        not option.get("id")
+                        or not await client.set_config_option(option["id"], effort)
+                    ):
+                        raise RuntimeError(
+                            f"Grok rejected reasoning effort {effort}. No prompt was sent."
+                        )
+
                 # Store for cancellation cleanup (deduped)
                 self._bind_acp_client(client, client_key)
+                from superqode.acp.terminal import status_text
+
+                self._call_ui(
+                    self._set_acp_status,
+                    getattr(client, "_current_model_id", None) or model_id or "",
+                )
+                announced = (id(client), client.get_session_id(), selected_policy)
+                if getattr(self, "_acp_status_announced", None) != announced:
+                    self._call_ui(
+                        log.add_info,
+                        status_text(client)
+                        + "\n:acp protocol · :acp activity · :acp auth · :acp config · :acp sessions",
+                    )
+                    self._acp_status_announced = announced
                 if getattr(client, "_process", None) is not None:
                     self._agent_process = client._process  # type: ignore[attr-defined]
 
@@ -2859,6 +3012,9 @@ class AgentRunMixin:
                         self._call_ui(log.add_meta, "ACP session ready. Sending prompt...", "⚡")
 
                 async def send_and_wait() -> str | None:
+                    from superqode.acp.terminal import require_idle
+
+                    require_idle(client)
                     image_kwargs = {"images": images} if images else {}
                     prompt_task = asyncio.create_task(client.send_prompt(message, **image_kwargs))
                     prompt_started_at = time.monotonic()
@@ -2894,9 +3050,11 @@ class AgentRunMixin:
                 # OpenCode free endpoints can occasionally close a turn with
                 # end_turn after an upstream streaming failure, without an ACP
                 # error or agent message. A single retry on a fresh session is
-                # safe here because no text or tool action was emitted.
+                # retained only for the legacy v1 path. V2 acceptance is not
+                # undone by an empty answer, so never resubmit it as a new task.
                 if (
                     agent_type == "opencode"
+                    and client.negotiated_version == 1
                     and stop_reason == "end_turn"
                     and not text_parts
                     and not tool_actions
@@ -2912,6 +3070,8 @@ class AgentRunMixin:
                 stats = client.get_stats().__dict__
                 stats["duration"] = time.monotonic() - total_start
                 return stop_reason, stats
+            except TerminalACPBusy:
+                raise
             except Exception:
                 try:
                     await client.stop()
@@ -2950,7 +3110,27 @@ class AgentRunMixin:
                 self._cancel_requested = False
                 self.is_busy = False
                 return
+            if stop_reason == "error":
+                self._call_ui(
+                    log.end_agent_session,
+                    False,
+                    response_text or "The ACP agent reported a foreground execution error.",
+                    stats.get("prompt_tokens", 0),
+                    stats.get("completion_tokens", 0),
+                    stats.get("thinking_tokens", 0),
+                    stats.get("cost", 0.0),
+                )
+                self.is_busy = False
+                return
             if not response_text.strip() and not tool_actions:
+                if self._acp_client is not None and self._acp_client.negotiated_version == 2:
+                    self._call_ui(
+                        log.end_agent_session,
+                        True,
+                        "ACP v2 foreground work finished without visible answer text. The task was not resent. Use :acp activity to inspect tools and background work.",
+                    )
+                    self.is_busy = False
+                    return
                 if agent_type == "opencode":
                     active_model = (
                         getattr(self._acp_client, "_current_model_id", None)
@@ -3004,6 +3184,16 @@ class AgentRunMixin:
                     self._show_final_outcome, response_text, display_name, action_summary, log
                 )
 
+        except TerminalACPBusy as exc:
+            self._call_ui(self._restore_image_input, images)
+            self._call_ui(self._stop_thinking)
+            self._call_ui(self._stop_stream_animation)
+            self._call_ui(
+                log.end_agent_session,
+                False,
+                str(exc) + " No prompt was sent; the existing session remains connected.",
+            )
+            self.is_busy = False
         except FileNotFoundError:
             self._agent_process = None
             self._acp_client = None

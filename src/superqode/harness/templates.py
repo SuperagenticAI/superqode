@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from .spec import (
     AgentSpec,
     ExecutionPolicySpec,
@@ -13,7 +15,6 @@ from .spec import (
     SystemOneSpec,
     ToolDiscoverySpec,
 )
-from .model_routes import model_policy_for_route
 
 
 def core_template(*, name: str = "core", backend: str = "builtin") -> HarnessSpec:
@@ -63,7 +64,6 @@ def apple_local_template() -> HarnessSpec:
         model_policy=ModelPolicySpec(
             primary="apple-foundation/system-on-device",
             profile="apple-local",
-            context_window=4096,
             config={
                 "system_level": "minimal",
                 "tool_profile": "apple-local",
@@ -90,6 +90,33 @@ def apple_local_template() -> HarnessSpec:
         ),
         checks=ChecksSpec(enabled=False),
         metadata={"template": "apple-local", "builtin_harness": True},
+    )
+
+
+def silicon_template() -> HarnessSpec:
+    """Small, editable repository coding harness for local models."""
+    base = apple_local_template()
+    return replace(
+        base,
+        name="silicon",
+        description="Focused local coding with bounded repository search and verification.",
+        model_policy=replace(
+            base.model_policy,
+            profile="silicon",
+            config={**base.model_policy.config, "tool_profile": "silicon"},
+        ),
+        agents=(
+            replace(
+                base.agents[0],
+                tools=("read", "search", "edit", "write"),
+                system_prompt=(
+                    "Complete one focused repository task. Search for relevant code and read short "
+                    "ranges. Make the smallest correct change. Report changes and any checks "
+                    "observed. Never claim a check passed without its result."
+                ),
+            ),
+        ),
+        metadata={"template": "silicon", "builtin_harness": True},
     )
 
 
@@ -141,7 +168,10 @@ def workbench_template(*, name: str = "workbench", backend: str = "builtin") -> 
     return HarnessSpec(
         **{
             **base.__dict__,
-            "description": "Feature-rich native coding harness with the full workbench toolset.",
+            "description": (
+                "Best place to start. Web search and MCP are enabled, "
+                "with the full native tool set."
+            ),
             "model_policy": ModelPolicySpec(
                 profile="workbench",
                 config={
@@ -152,7 +182,17 @@ def workbench_template(*, name: str = "workbench", backend: str = "builtin") -> 
                     "parallel_tools": True,
                 },
             ),
-            "metadata": {"template": "workbench", "builtin_harness": True},
+            "agents": (
+                replace(
+                    base.agents[0],
+                    tools=(*base.agents[0].tools, "web_search", "web_fetch"),
+                ),
+            ),
+            "metadata": {
+                "template": "workbench",
+                "builtin_harness": True,
+                "recommended_start": True,
+            },
         }
     )
 
@@ -191,7 +231,8 @@ def systemone_template(*, name: str = "systemone") -> HarnessSpec:
             activation={"limit": 3},
             mcp={"mode": "deferred_tools"},
         ),
-        metadata={**base.metadata, "template": "systemone", "category": "workflow"},
+        metadata={key: value for key, value in base.metadata.items() if key != "recommended_start"}
+        | {"template": "systemone", "category": "workflow"},
     )
 
 
@@ -818,234 +859,6 @@ def deepagents_template(*, name: str = "deepagents") -> HarnessSpec:
     )
 
 
-def gemma4_coding_template() -> HarnessSpec:
-    """Gemma4-optimized coding harness starting point."""
-    base = coding_template(name="gemma4-coding")
-    return HarnessSpec(
-        **{
-            **base.__dict__,
-            "description": "Gemma4 local coding harness tuned for strict JSON tool calls.",
-            "model_policy": ModelPolicySpec(
-                primary="gemma4-local",
-                fallbacks=("ds4-local",),
-                profile="gemma4-coding",
-                temperature=0.2,
-                local_hardware="mlx",
-                tool_call_format="strict-json",
-            ),
-            "metadata": {"template": "gemma4-coding"},
-        }
-    )
-
-
-def gemma4_no_tool_template() -> HarnessSpec:
-    """Gemma4-optimized no-tool harness starting point."""
-    base = no_tool_template(name="gemma4-no-tool")
-    return HarnessSpec(
-        **{
-            **base.__dict__,
-            "description": "Gemma4 local reasoning harness with no repository tools.",
-            "model_policy": ModelPolicySpec(
-                primary="gemma4-local",
-                fallbacks=("ds4-local",),
-                profile="gemma4-no-tool",
-                temperature=0.2,
-                local_hardware="mlx",
-            ),
-            "metadata": {"template": "gemma4-no-tool"},
-        }
-    )
-
-
-def ds4_coding_template() -> HarnessSpec:
-    """DS4/local-fast coding harness starting point."""
-    base = coding_template(name="ds4-coding")
-    return HarnessSpec(
-        **{
-            **base.__dict__,
-            "description": "DS4 local coding harness tuned for compact JSON tool calls.",
-            "model_policy": ModelPolicySpec(
-                primary="ds4-local",
-                profile="ds4-coding",
-                temperature=0.2,
-                tool_call_format="compact-json",
-            ),
-            "metadata": {"template": "ds4-coding"},
-        }
-    )
-
-
-def ds4_fast_local_template() -> HarnessSpec:
-    """DS4 template for latency-sensitive local coding runs."""
-    base = ds4_coding_template()
-    return HarnessSpec(
-        **{
-            **base.__dict__,
-            "name": "ds4-fast-local",
-            "description": "Compact DS4 coding harness for fast local iteration.",
-            "model_policy": ModelPolicySpec(
-                primary="ds4-local",
-                profile="ds4-fast-local",
-                temperature=0.1,
-                tool_call_format="compact-json",
-                config={
-                    "max_iterations": 0,
-                    "session_history_limit": 10,
-                    "parallel_tools": False,
-                    "tool_profile": "ds4",
-                },
-            ),
-            "metadata": {"template": "ds4-fast-local"},
-        }
-    )
-
-
-def qwen_coding_template() -> HarnessSpec:
-    """Qwen-Coder optimized local coding harness starting point."""
-    base = coding_template(name="qwen-coding")
-    return HarnessSpec(
-        **{
-            **base.__dict__,
-            "description": "Qwen-Coder local coding harness: low temperature, native tools.",
-            "model_policy": ModelPolicySpec(
-                primary="ollama/qwen3-coder",
-                fallbacks=("ollama/qwen3.5", "glm-4.6"),
-                profile="qwen-coding",
-                pack="qwen-coder",
-                temperature=0.1,
-            ),
-            "metadata": {"template": "qwen-coding"},
-        }
-    )
-
-
-def glm_coding_template() -> HarnessSpec:
-    """GLM optimized coding harness starting point."""
-    base = coding_template(name="glm-coding")
-    return HarnessSpec(
-        **{
-            **base.__dict__,
-            "description": "GLM local/endpoint coding harness: strong agentic coder, native tools.",
-            "model_policy": ModelPolicySpec(
-                primary="glm-4.6",
-                fallbacks=("ollama/qwen3-coder",),
-                profile="glm-coding",
-                pack="glm",
-                temperature=0.2,
-            ),
-            "metadata": {"template": "glm-coding"},
-        }
-    )
-
-
-def glm52_coding_template() -> HarnessSpec:
-    """GLM-5.2 harness for Z.AI's first-party general API."""
-    base = coding_template(name="glm52-coding")
-    return HarnessSpec(
-        **{
-            **base.__dict__,
-            "description": (
-                "GLM-5.2 long-horizon coding harness via the first-party Z.AI general API."
-            ),
-            "model_policy": ModelPolicySpec(
-                primary="zai/glm-5.3",
-                fallbacks=("zai/glm-5.2", "zai/glm-5.1", "zai/glm-5"),
-                profile="glm52-coding",
-                pack="glm",
-                temperature=0.2,
-                context_window=1_000_000,
-                reasoning="max",
-                config={
-                    "parallel_tools": True,
-                    "session_history_limit": 30,
-                },
-            ),
-            "metadata": {
-                "template": "glm52-coding",
-                "provider": "zai",
-                "api_endpoint": "general",
-            },
-        }
-    )
-
-
-def minimax_coding_template() -> HarnessSpec:
-    """MiniMax optimized coding harness starting point."""
-    base = coding_template(name="minimax-coding")
-    return HarnessSpec(
-        **{
-            **base.__dict__,
-            "description": "MiniMax local/endpoint coding harness: long-context reasoning with measured tool behavior.",
-            "model_policy": ModelPolicySpec(
-                primary="minimax/minimax-m1",
-                fallbacks=("ollama/qwen3-coder",),
-                profile="minimax-coding",
-                pack="minimax",
-                temperature=0.2,
-                reasoning="medium",
-            ),
-            "metadata": {"template": "minimax-coding"},
-        }
-    )
-
-
-def kimi_k3_coding_template() -> HarnessSpec:
-    """Frozen Kimi K3 harness retained for reproducible configurations."""
-    base = coding_template(name="kimi-k3-coding")
-    return HarnessSpec(
-        **{
-            **base.__dict__,
-            "description": (
-                "Kimi K3 long-horizon coding harness with 1M context, max reasoning, "
-                "native tools, and cache-friendly extended history."
-            ),
-            "model_policy": ModelPolicySpec(
-                primary="moonshot/kimi-k3",
-                fallbacks=("moonshot/kimi-k2.7-code-highspeed", "moonshot/kimi-k2.7-code"),
-                profile="kimi-k3-coding",
-                context_window=1_048_576,
-                reasoning="max",
-                config={
-                    "parallel_tools": True,
-                    "session_history_limit": 40,
-                },
-            ),
-            "metadata": {
-                "template": "kimi-k3-coding",
-                "provider": "moonshot",
-                "api_endpoint": "global",
-                "automatic_context_caching": True,
-                "deprecated": True,
-                "replaced_by": "kimi-coding",
-            },
-        }
-    )
-
-
-def kimi_coding_template() -> HarnessSpec:
-    """Stable Kimi-family coding harness maintained by SuperQode."""
-    base = coding_template(name="kimi-coding")
-    return HarnessSpec(
-        **{
-            **base.__dict__,
-            "description": (
-                "Stable Kimi-family coding harness with long context, max reasoning, "
-                "native tools, and cache-friendly extended history."
-            ),
-            "model_policy": model_policy_for_route("kimi", profile="kimi-coding"),
-            "metadata": {
-                "template": "kimi-coding",
-                "category": "model-family",
-                "provider": "moonshot",
-                "route": "kimi",
-                "channel": "stable",
-                "api_endpoint": "global",
-                "automatic_context_caching": True,
-            },
-        }
-    )
-
-
 _BENCHMARK_STANCE = """You are running unattended in a headless benchmark environment.
 
 - There is NO user available. Never ask questions, never request confirmation, and
@@ -1099,6 +912,7 @@ def strands_template() -> HarnessSpec:
 
 
 BUILTIN_TEMPLATES = {
+    "silicon": silicon_template,
     "strands": strands_template,
     "core": core_template,
     "systemone": systemone_template,
@@ -1125,21 +939,6 @@ BUILTIN_TEMPLATES = {
     # Underscore keys stay out of list-templates, matching the other aliases.
     "deepseek_harness": deepseek_harness_template,
     "deepagents": deepagents_template,
-    "gemma4-coding": gemma4_coding_template,
-    "gemma4-no-tool": gemma4_no_tool_template,
-    "gemma4-no_tool": gemma4_no_tool_template,
-    "ds4-coding": ds4_coding_template,
-    "ds4-fast-local": ds4_fast_local_template,
-    "ds4-fast_local": ds4_fast_local_template,
-    "qwen-coding": qwen_coding_template,
-    "glm-coding": glm_coding_template,
-    "glm52-coding": glm52_coding_template,
-    "glm52_coding": glm52_coding_template,
-    "minimax-coding": minimax_coding_template,
-    "kimi-coding": kimi_coding_template,
-    "kimi_coding": kimi_coding_template,
-    "kimi-k3-coding": kimi_k3_coding_template,
-    "kimi_k3_coding": kimi_k3_coding_template,
 }
 
 

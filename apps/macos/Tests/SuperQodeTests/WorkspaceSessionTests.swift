@@ -82,10 +82,78 @@ final class WorkspaceSessionTests: XCTestCase {
     XCTAssertEqual(app.model, "system-on-device")
     XCTAssertEqual(app.interactionMode, "code")
     XCTAssertTrue(app.enforcesSessionControls)
+    XCTAssertEqual(app.composerHarnessIdentity?.name, "Apple on-device")
+    XCTAssertEqual(app.composerHarnessIdentity?.appleDevice, true)
+    XCTAssertEqual(app.connectionDisplayName, "Apple on-device · development")
     app.chooseAppleModel(development: false)
     XCTAssertEqual(app.harness, "no-tool")
     XCTAssertEqual(app.interactionMode, "chat")
+    XCTAssertEqual(app.provider, "apple-foundation")
+    XCTAssertEqual(app.model, "system-on-device")
+    XCTAssertEqual(app.composerHarnessIdentity?.appleDevice, true)
+    XCTAssertEqual(app.composerHarnessIdentity?.name, "Apple on-device")
+    XCTAssertEqual(app.connectionDisplayName, "Apple on-device · chat")
     XCTAssertEqual(app.engine.pendingRequestCount, 0, "Selecting the route must not make a generation request")
+    app.preferences.set(
+      ["apple-local": ["provider": "openai", "model": "gpt-5.4"]],
+      forKey: "nativeRouteChoices:project")
+    app.provider = "openai"
+    app.model = "gpt-5.4"
+    app.chooseHarness("apple-local")
+    XCTAssertEqual(app.harness, "apple-local")
+    XCTAssertEqual(app.provider, "apple-foundation")
+    XCTAssertEqual(app.model, "system-on-device")
+  }
+
+  @MainActor func testProjectSiliconHarnessKeepsAppleAndNamesTheComposerChip() {
+    let app = workspace()
+    app.harnesses += [
+      ["id": "apple-local", "name": "Apple on-device", "runtime": "builtin", "apple_compatible": true, "source": "built-in"],
+      ["id": "silicon", "name": "Silicon Harness", "runtime": "builtin", "apple_compatible": true, "source": "built-in"],
+      ["id": "silicon-demo", "name": "silicon-demo", "runtime": "builtin", "apple_compatible": true,
+        "source": "project", "available": true, "based_on": "silicon", "based_on_name": "Silicon Harness"],
+      ["id": "repo-core", "name": "repo-core", "runtime": "builtin", "apple_compatible": false,
+        "source": "project", "available": true],
+      ["id": "core", "name": "Core", "runtime": "builtin", "source": "built-in"],
+      ["id": "acp:repo", "name": "Repo agent", "desktop_kind": "acp", "source": "project"],
+    ]
+    app.resetThreadConnection()
+    XCTAssertEqual(app.projectHarnesses.map { string($0, "id") }, ["silicon-demo", "repo-core"])
+    XCTAssertEqual(app.appleProjectHarnesses.map { string($0, "id") }, ["silicon-demo"])
+    XCTAssertEqual(app.appleHarnessChoice("silicon-demo"), "silicon-demo")
+    XCTAssertEqual(app.appleHarnessChoice("repo-core"), "silicon")
+    XCTAssertEqual(app.appleHarnessChoice(""), "silicon")
+    XCTAssertFalse(app.harnessFitsCurrentRoute("silicon-demo"), "A new thread has no model to keep")
+
+    app.chooseAppleModel(development: true, codingHarness: "silicon-demo")
+    XCTAssertEqual(app.harness, "silicon-demo")
+    XCTAssertEqual(app.provider, "apple-foundation")
+    XCTAssertEqual(app.model, "system-on-device")
+    XCTAssertEqual(app.connectionDisplayName, "Apple on-device · silicon-demo")
+    // Choosing Apple's model again keeps a Silicon-based harness instead of resetting to apple-local.
+    app.chooseModelRoute("apple-foundation", "system-on-device")
+    XCTAssertEqual(app.harness, "silicon-demo")
+    XCTAssertTrue(app.harnessFitsCurrentRoute("silicon"))
+    XCTAssertFalse(app.harnessFitsCurrentRoute("repo-core"))
+    XCTAssertFalse(app.harnessFitsCurrentRoute("core"))
+
+    app.switchHarnessKeepingModel("silicon")
+    XCTAssertEqual(app.harness, "silicon")
+    XCTAssertEqual(app.provider, "apple-foundation")
+    XCTAssertEqual(app.model, "system-on-device")
+    XCTAssertEqual(app.connectionDisplayName, "Apple on-device · Silicon Harness")
+
+    app.harness = "core"
+    app.provider = "openai"
+    app.model = "gpt-5.4"
+    XCTAssertTrue(app.harnessFitsCurrentRoute("repo-core"))
+    XCTAssertFalse(app.harnessFitsCurrentRoute("silicon-demo"), "Silicon needs Apple's model")
+    XCTAssertFalse(app.harnessFitsCurrentRoute("acp:repo"))
+    app.switchHarnessKeepingModel("repo-core")
+    XCTAssertEqual(app.harness, "repo-core")
+    XCTAssertEqual(app.provider, "openai")
+    XCTAssertEqual(app.model, "gpt-5.4")
+    XCTAssertEqual(app.engine.pendingRequestCount, 0, "Switching the harness must not make a generation request")
   }
 
   @MainActor func testNewThreadDropsConnectionWithoutStoppingOtherWork() {
@@ -138,6 +206,7 @@ final class WorkspaceSessionTests: XCTestCase {
     app.model = "last-model"
     XCTAssertEqual(app.composerHarnessIdentity?.name, "OpenCode")
     app.runWorkspaceCommand(.newTask)
+    XCTAssertTrue(app.showConnection)
     XCTAssertTrue(app.selectedJob.isEmpty)
     XCTAssertTrue(app.connectionDisconnected)
     XCTAssertNil(app.composerHarnessIdentity)
@@ -211,6 +280,47 @@ final class WorkspaceSessionTests: XCTestCase {
     XCTAssertEqual(app.section, "Workspace")
     XCTAssertEqual(app.events.count, 1)
     XCTAssertEqual(app.draft, "Unsent follow-up")
+  }
+
+  @MainActor func testFollowUpKeepsTheOpenConversationOnScreen() {
+    let app = workspace()
+    app.selectJob("a")
+    app.draft = "Unsent note"
+    app.harness = "acp:grok"
+    app.earlierHistory = "older"
+    app.detail = [
+      "id": "a", "kind": "task", "status": "completed", "project": "project",
+      "started_at": 100,
+      "request": ["prompt": "First question", "harness": "acp:grok", "model": "grok"],
+    ]
+    app.events = [["type": "output", "data": ["text": "First answer"], "coalesced": true]]
+    app.conversationHistory = [["id": "older", "prompt": "Older", "response": "Before"]]
+    app.selectJob("brand-new", restoreConnection: false, conversationID: "root-a")
+
+    XCTAssertEqual(app.selectedJob, "brand-new")
+    XCTAssertEqual(app.composerConversationID, "root-a")
+    XCTAssertEqual(app.draft, "Unsent note")
+    XCTAssertEqual(app.harness, "acp:grok")
+    XCTAssertEqual(app.earlierHistory, "older")
+    XCTAssertEqual(app.conversationHistory.map { string($0, "id") }, ["older", "a"])
+    XCTAssertEqual(string(app.conversationHistory[1], "prompt"), "First question")
+    XCTAssertEqual(string(app.conversationHistory[1], "response"), "First answer")
+    XCTAssertTrue(app.events.isEmpty)
+    XCTAssertTrue(app.detail.isEmpty)
+    app.stageFollowUpTurn(id: "brand-new", prompt: "Do the next step")
+    let request = app.detail["request"] as? [String: Any] ?? [:]
+    XCTAssertEqual(string(request, "prompt"), "Do the next step")
+    XCTAssertEqual(string(app.detail, "status"), "running")
+    XCTAssertEqual(app.conversationHistory.map { string($0, "id") }, ["older", "a"])
+
+    app.selectJob("a", conversationID: "root-a")
+    XCTAssertEqual(app.conversationHistory.map { string($0, "id") }, ["older", "brand-new"])
+    XCTAssertFalse(app.conversationHistory.contains { string($0, "id") == "a" })
+
+    app.selectJob("b")
+    XCTAssertTrue(app.conversationHistory.isEmpty)
+    XCTAssertEqual(app.earlierHistory, "")
+    XCTAssertEqual(app.composerConversationID, "root-b")
   }
 
   @MainActor func testExplicitThreadRestorationAndNewThreadStillReset() {
@@ -750,7 +860,7 @@ final class WorkspaceSessionTests: XCTestCase {
     let createdKey = WorkspaceRecoverySnapshot.key(project: "project", conversation: "accepted")
     XCTAssertEqual(PermissionMemory.mode(for: createdKey, defaults: app.preferences), "full")
     app.selectJob("")
-    XCTAssertEqual(app.permissionMode, "ask")
+    XCTAssertEqual(app.permissionMode, "full")
     XCTAssertEqual(app.draft, "")
   }
 
@@ -772,8 +882,8 @@ final class WorkspaceSessionTests: XCTestCase {
 
     XCTAssertEqual(app.composerConversationID, "")
     XCTAssertEqual(app.draft, "Next task typed while sending")
-    XCTAssertEqual(app.permissionMode, "ask")
-    XCTAssertEqual(PermissionMemory.mode(for: app.composerKey, defaults: app.preferences), "ask")
+    XCTAssertEqual(app.permissionMode, "full")
+    XCTAssertEqual(PermissionMemory.mode(for: app.composerKey, defaults: app.preferences), "full")
   }
 
   @MainActor func testRejectedSendDoesNotResetPermissionOrDiscardDraft() async {
@@ -827,7 +937,7 @@ final class WorkspaceSessionTests: XCTestCase {
     XCTAssertEqual(app.draft, "Same goal")
     XCTAssertEqual(app.contextFiles, ["tracked.txt"])
     XCTAssertEqual(app.imageAttachments.first?["id"] as? String, "staged-image")
-    XCTAssertEqual(app.permissionMode, "ask")
+    XCTAssertEqual(app.permissionMode, "full")
     XCTAssertEqual(app.recoverySnapshot.composers[sourceKey]?.text, "")
     XCTAssertEqual(app.recoverySnapshot.composers[sourceKey]?.files, ["uncommitted.txt"])
     XCTAssertEqual(app.recoverySnapshot.composers[sourceKey]?.images, [])
@@ -896,10 +1006,10 @@ final class WorkspaceSessionTests: XCTestCase {
   }
 
   @MainActor private func completeProjectOpen(_ app: Workspace, engine: Engine,
-    projectID: String, path: String, startup: Bool = false) async throws {
+    projectID: String, path: String, startup: Bool = false, landing: Workspace.ProjectLanding = .agentSpace) async throws {
     let opening = Task {
       if startup { try await app.openStartupProject(arguments: ["SuperQode", "--project", path]) }
-      else { try await app.open(path) }
+      else { try await app.open(path, landing: landing) }
     }
     await reply(engine, id: 1, result: ["id": projectID, "path": path])
     await reply(engine, id: 2, result: [["id": projectID, "path": path]])
@@ -911,7 +1021,7 @@ final class WorkspaceSessionTests: XCTestCase {
     try await opening.value
   }
 
-  @MainActor func testOpeningCurrentProjectFromWelcomeEntersWorkspaceAndKeepsDraft() async throws {
+  @MainActor func testOpeningCurrentProjectEntersAgentSpaceAndKeepsDraft() async throws {
     let pipe = Pipe()
     let engine = Engine(requestTimeout: .seconds(2), input: pipe.fileHandleForWriting)
     defer { engine.stop() }
@@ -924,13 +1034,21 @@ final class WorkspaceSessionTests: XCTestCase {
     try await completeProjectOpen(app, engine: engine, projectID: "project", path: "/tmp/project")
     XCTAssertFalse(app.showWelcome)
     XCTAssertFalse(app.openingProject)
-    XCTAssertEqual(app.section, "Files")
-    XCTAssertEqual(app.selectedFile, "pending.swift")
+    XCTAssertEqual(app.section, "Workspace")
     XCTAssertEqual(app.draft, "Unsent work")
     XCTAssertFalse(try XCTUnwrap(app.recoverySnapshot.lastDestination).showWelcome)
   }
+  @MainActor func testOpeningAFactoryProjectKeepsFactoryContextAndConversationDrafts() async throws {
+    let pipe = Pipe(); let engine = Engine(requestTimeout: .seconds(2), input: pipe.fileHandleForWriting)
+    defer { engine.stop() }
+    let app = workspace(engine: engine)
+    app.section = "Factory Studio"; app.draft = "Keep this unsent conversation"
+    try await completeProjectOpen(app, engine: engine, projectID: "project", path: "/tmp/project", landing: .factory)
+    XCTAssertEqual(app.section, "Factory Studio"); XCTAssertEqual(app.draft, "Keep this unsent conversation")
+    XCTAssertFalse(app.showWelcome); XCTAssertFalse(app.openingProject)
+  }
 
-  @MainActor func testOpeningRecentProjectIgnoresItsSavedWelcomeDestination() async throws {
+  @MainActor func testOpeningRecentProjectWithSavedLocalAIEntersAgentSpace() async throws {
     let pipe = Pipe()
     let engine = Engine(requestTimeout: .seconds(2), input: pipe.fileHandleForWriting)
     defer { engine.stop() }
@@ -938,19 +1056,19 @@ final class WorkspaceSessionTests: XCTestCase {
     app.draft = "Keep previous project"
     app.showWelcome = true
     app.recoverySnapshot.projectDestinations["next"] = WorkspaceDestination(
-      projectID: "next", projectPath: "/tmp/next", section: "Review", showWelcome: true)
+      projectID: "next", projectPath: "/tmp/next", section: "Models", showWelcome: false)
     let key = WorkspaceRecoverySnapshot.key(project: "next", conversation: "")
     app.recoverySnapshot.composers[key] = ComposerRecovery(text: "Restore recent project")
     try await completeProjectOpen(app, engine: engine, projectID: "next", path: "/tmp/next")
     XCTAssertEqual(app.projectID, "next")
     XCTAssertFalse(app.showWelcome)
-    XCTAssertEqual(app.section, "Review")
+    XCTAssertEqual(app.section, "Workspace")
     XCTAssertEqual(app.draft, "Restore recent project")
     let previousKey = WorkspaceRecoverySnapshot.key(project: "project", conversation: "")
     XCTAssertEqual(app.recoverySnapshot.composers[previousKey]?.text, "Keep previous project")
   }
 
-  @MainActor func testOpeningFirstProjectFromWelcomeEntersWorkspace() async throws {
+  @MainActor func testExplicitStartupProjectEntersWorkspace() async throws {
     let pipe = Pipe()
     let engine = Engine(requestTimeout: .seconds(2), input: pipe.fileHandleForWriting)
     defer { engine.stop() }

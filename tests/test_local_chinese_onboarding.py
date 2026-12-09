@@ -74,14 +74,116 @@ def test_region_keys_do_not_overwrite_each_other_or_claim_verified_access():
         assert "test-key" not in json.dumps(rows[name])
 
 
-def test_qwen_setup_launches_interactive_cli_not_acp_or_removed_auth(desktop, monkeypatch):
+def test_model_studio_endpoint_applies_to_discovery_and_worker_without_saving_preview_key(
+    desktop, monkeypatch
+):
+    from superqode.providers import live_models
+    from superqode.providers.models import ModelInfo, ModelCapability
+
+    service, _, _ = desktop
+    endpoint = "https://ws-demo.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+    preview = "https://ws-preview.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+
+    async def discover(provider, *, api_key, base_url):
+        assert provider == "qwen-intl" and api_key == "sk-entered-for-discovery"
+        assert base_url == preview
+        return live_models.LiveDiscoveryResult(
+            provider,
+            [
+                ModelInfo(
+                    id="qwen3.8-flash",
+                    name="Qwen Flash",
+                    provider=provider,
+                    context_window=256000,
+                    max_output=16384,
+                    capabilities=[ModelCapability.TOOLS],
+                    pricing_known=False,
+                )
+            ],
+            "live",
+        )
+
+    monkeypatch.setattr(live_models, "discover_provider_models", discover)
+    monkeypatch.delenv("QWEN_INTL_API_BASE", raising=False)
+    service.dispatch("providers.credentials.set", {"provider": "qwen-intl", "key": "sk-saved"})
+    service.dispatch("providers.endpoint.set", {"provider": "qwen-intl", "endpoint": endpoint})
+    result = service.dispatch(
+        "providers.models",
+        {"provider": "qwen-intl", "key": "sk-entered-for-discovery", "endpoint": preview},
+    )
+    assert result["source"] == "live" and result["models"] == ["qwen3.8-flash"]
+    assert result["error"] is None
+    detail = result["model_details"][0]
+    assert detail["context_window"] == 256000 and detail["max_output"] == 16384
+    assert detail["capabilities"] == ["tools"] and not detail["pricing_known"]
+    assert detail["thinking_policy"] == "configurable"
+    assert service.credential_environment({"qwen-intl"}) == {
+        "QWEN_INTL_API_KEY": "sk-saved",
+        "QWEN_INTL_API_BASE": endpoint,
+    }
+    assert service.credential_environment({"qwen-cn"}) == {}
+    with pytest.raises(ValueError, match="OpenAI-compatible"):
+        service.dispatch(
+            "providers.endpoint.set",
+            {
+                "provider": "qwen-intl",
+                "endpoint": endpoint.replace("aliyuncs.com", "example.com"),
+            },
+        )
+    assert service.credential_environment({"qwen-intl"})["QWEN_INTL_API_BASE"] == endpoint
+    service.dispatch("providers.endpoint.set", {"provider": "qwen-intl", "endpoint": ""})
+    assert "QWEN_INTL_API_BASE" not in service.credential_environment({"qwen-intl"})
+
+
+def test_workspace_model_details_do_not_claim_unknown_capabilities_or_optional_glm_thinking(
+    monkeypatch,
+):
+    from superqode.providers import live_models
+
+    async def discover(provider, **kwargs):
+        return live_models.LiveDiscoveryResult(
+            provider,
+            [
+                live_models._model_studio_info(provider, "glm-5.3"),
+                live_models._model_studio_info(provider, "future-workspace-model"),
+            ],
+            "live",
+        )
+
+    monkeypatch.setattr(live_models, "discover_provider_models", discover)
+    result = connections.list_workspace_models({}, {"provider": "qwen-intl"})
+    glm, unknown = result["model_details"]
+    assert glm["thinking_policy"] == "required"
+    assert unknown["thinking_policy"] == "unknown"
+    assert unknown["context_window"] is None and unknown["max_output"] is None
+    assert unknown["capabilities"] == [] and not unknown["pricing_known"]
+
+
+@pytest.mark.parametrize("model", ["deepseek-v4-pro", "deepseek-v4.1-flash-1017"])
+def test_current_deepseek_workspace_aliases_can_disable_thinking(model):
+    from superqode.providers.model_studio import thinking_options, thinking_policy
+
+    assert thinking_options(model, "off") == {"enable_thinking": False}
+    assert thinking_policy(model) == "configurable"
+
+
+@pytest.mark.parametrize("reference", ["qwen-code", "acp:qwen"])
+def test_qwen_setup_launches_interactive_cli_not_acp_or_removed_auth(
+    desktop, monkeypatch, reference
+):
     service, project, _ = desktop
     monkeypatch.setattr("shutil.which", lambda name: "/vendor/qwen" if name == "qwen" else None)
+    menu = service.dispatch("connect.menu", {"project": project["id"], "menu": "vendors"})
+    row = next(row for row in menu["rows"] if row["id"] == "qwen-code")
+    assert row["route"]["id"] == "qwen-code" and row["route"]["agent_id"] == "qwen"
+    assert row["route"]["command"] == "qwen --acp"
     plan = service.dispatch(
-        "connect.acp.login.plan", {"project": project["id"], "reference": "acp:qwen"}
+        "connect.acp.login.plan", {"project": project["id"], "reference": reference}
     )
     assert plan["interactive"] and plan["argv"] == ["/vendor/qwen"]
+    assert plan["env"] == {}
     assert "/auth" in plan["instructions"] and "region" in plan["instructions"]
+    assert "Token Plan" in plan["instructions"] and "Coding Plan" in plan["instructions"]
 
 
 def test_newcomer_shows_only_primary_engines_with_installed_models_first(desktop, monkeypatch):
@@ -98,13 +200,13 @@ def test_newcomer_shows_only_primary_engines_with_installed_models_first(desktop
     monkeypatch.setattr("superqode.local.inventory.installed_chat_models", lambda: [])
     result = local_quickstart.catalog(service, project["id"])
     rows = result["choices"]
-    assert {row["engine"] for row in rows} == {"ollama", "lmstudio"}
-    assert {row["id"] for row in result["engines"]} == {"ollama", "lmstudio"}
-    assert {row["id"] for row in result["other_engines"]} == {"mlx", "llama.cpp", "ds4"}
-    assert all(row["installed"] for row in rows[:2])
-    assert all(not row["installed"] for row in rows[2:])
-    assert {row["engine"] for row in rows[:2]} == {"ollama", "lmstudio"}
-    assert all(row["preset"] == "suggested" and row["fit"]["rating"] == "Fits" for row in rows[2:])
+    assert {row["engine"] for row in rows} == {"ollama", "lmstudio", "mlx"}
+    assert {row["id"] for row in result["engines"]} == {"ollama", "lmstudio", "mlx"}
+    assert {row["id"] for row in result["other_engines"]} == {"llama.cpp", "ds4"}
+    assert all(row["installed"] for row in rows[:3])
+    assert all(not row["installed"] for row in rows[3:])
+    assert {row["engine"] for row in rows[:3]} == {"ollama", "lmstudio", "mlx"}
+    assert all(row["preset"] == "suggested" and row["fit"]["rating"] == "Fits" for row in rows[3:])
     # Advanced server controls still expose all configured engines and running states.
     advanced = local_models.servers(service)
     assert {row["id"] for row in advanced} == set(engines)

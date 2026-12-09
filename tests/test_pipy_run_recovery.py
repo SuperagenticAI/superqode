@@ -37,7 +37,7 @@ else:
  store_module.time.time=lambda:original_time()+1000
  store.recover_stale('work')
  store_module.time.time=original_time
-claimed=store.claim_next_task(worker_id=stage,reference='work',lease_seconds=1 if stage!='resume' else 300)
+claimed=store.claim_next_task(worker_id=stage,reference='work',lease_seconds=300)
 if claimed is None:
  print(json.dumps({'status':'blocked','error':'WorkOrder requires reconciliation'}));sys.exit(0)
 _,task=claimed

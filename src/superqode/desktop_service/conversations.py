@@ -7,6 +7,7 @@ retry that could execute a coding request twice.
 """
 
 import json
+import re
 import uuid
 
 from superqode.session.switchboard import HandoffPacket
@@ -188,6 +189,104 @@ def lineage(service, identity):
     return list(reversed(nodes))
 
 
+def edit_diff_markdown(payload) -> str:
+    """A fenced diff for one completed ACP edit, bounded so a huge rewrite stays readable."""
+    content = payload.get("content")
+    items = content if isinstance(content, list) else [content] if isinstance(content, dict) else []
+    blocks = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("type") != "diff":
+            continue
+        old = item.get("oldText")
+        new = item.get("newText")
+        if not isinstance(old, str) or not isinstance(new, str) or old == new:
+            continue
+        path = str(item.get("path") or "file")
+        name = path.rsplit("/", 1)[-1] or path
+        body = "\n".join(
+            [f"--- {name}", f"+++ {name}"]
+            + [f"- {line}" for line in old.splitlines()]
+            + [f"+ {line}" for line in new.splitlines()]
+        )
+        if len(body) > 4_000:
+            body = body[:4_000].rstrip() + "\n…"
+        fence = "```"
+        while fence in body:
+            fence += "`"
+        blocks.append(f"{fence}diff\n{body}\n{fence}")
+    return "\n\n".join(blocks)
+
+
+_TOOL_CALL_TAG_RE = re.compile(r"<tool_call\b[^>]*>.*?</tool_call>", re.IGNORECASE | re.DOTALL)
+_CTRL_TAG_RE = re.compile(r"<ctrl\d*>", re.IGNORECASE)
+_PROTOCOL_MARKERS = (
+    '"arguments"',
+    'command":',
+    '"working_dir"',
+    '"file_path":',
+    '"path":',
+    '"pattern":',
+    '"old_string":',
+    '"new_string":',
+    '"tool_name":',
+    '"tool_call":',
+    '"directory":',
+    '"glob":',
+    '"query":',
+)
+
+
+def strip_tool_protocol_leaks(text: str) -> str:
+    """Remove inline control or XML tool-call tags without altering normal text."""
+    value = text or ""
+    changed = False
+    if "<tool_call" in value.lower():
+        value = _TOOL_CALL_TAG_RE.sub("", value)
+        changed = True
+    if "<ctrl" in value.lower():
+        value = _CTRL_TAG_RE.sub("", value)
+        changed = True
+    return value.strip() if changed else value
+
+
+def tool_protocol_leak(text: str) -> bool:
+    """True when a model echoed tool-call arguments into the answer channel.
+
+    Amazon Ergo on Doubleword puts argument fragments and a ``<ctrl4>`` token
+    in ``content`` on the same turn as a real tool call. Those fragments are
+    not the reply. The structured tool_call events stay in Agent Activity.
+    """
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    lower = stripped.lower()
+    if (
+        "<ctrl" in lower
+        or "<tool_call" in lower
+        or "</tool_call>" in lower
+        or "<|call|>" in lower
+        or "<|tool_call|>" in lower
+        or lower.startswith("<function=")
+    ):
+        return True
+    if stripped.startswith("#") or stripped.startswith("```"):
+        return False
+    sample = stripped[:4000]
+    first = sample.splitlines()[0].lstrip()
+    protocol = first.startswith('":') or any(marker in sample for marker in _PROTOCOL_MARKERS)
+    if not protocol:
+        return False
+    if first[:1] not in '{["' and not first.startswith(('command":', 'name":', 'path":', '":')):
+        return False
+    return True
+
+
+def _append_paragraph(parts: list[str], text: str) -> None:
+    if parts and not "".join(parts).endswith("\n\n"):
+        parts.append("\n\n")
+    parts.append(text)
+
+
 def visible_answer(events) -> str:
     """Join the text a person should see, once.
 
@@ -195,19 +294,80 @@ def visible_answer(events) -> str:
     DeepSeek 0.1.5 sends only the committed message, which has to count too.
     """
     parts: list[str] = []
-    for event in events:
+    segment: list[str] = []
+
+    def flush_segment() -> None:
+        if not segment:
+            return
+        joined = "".join(segment)
+        segment.clear()
+        if tool_protocol_leak(joined):
+            return
+        cleaned = strip_tool_protocol_leaks(joined)
+        if not cleaned or tool_protocol_leak(cleaned):
+            return
+        if parts and not "".join(parts).endswith("\n\n") and paragraph_break_pending[0]:
+            parts.append("\n\n")
+        paragraph_break_pending[0] = False
+        parts.append(cleaned)
+
+    # Older ACP workers recorded replay deltas before announcing the session.
+    acp_start = next(
+        (
+            i
+            for i, event in enumerate(events)
+            if (event.get("data") or {}).get("event") == "acp_session"
+        ),
+        -1,
+    )
+    paragraph_break_pending = [False]
+    seen_edits: set[str] = set()
+    for index, event in enumerate(events):
         data = event.get("data") or {}
+        if acp_start >= 0 and event.get("type") == "approval":
+            flush_segment()
+            paragraph_break_pending[0] = True
         if event.get("type") == "answer":
-            parts.append(str(data.get("text") or ""))
+            flush_segment()
+            text = str(data.get("text") or "")
+            if not tool_protocol_leak(text):
+                cleaned = strip_tool_protocol_leaks(text)
+                if cleaned:
+                    parts.append(cleaned)
             continue
         if event.get("type") != "harness_event":
             continue
         payload = data.get("payload") or {}
-        text = str(payload.get("text") or payload.get("content") or "")
+        raw_content = payload.get("content")
+        text = str(
+            payload.get("text") or (raw_content if isinstance(raw_content, str) else "") or ""
+        )
         name = data.get("event")
-        if name in {"delta", "model_delta", "message.delta"}:
-            parts.append(text)
+        if name == "delta" and index < acp_start:
+            continue
+        if name == "tool_update" and (acp_start < 0 or index >= acp_start):
+            flush_segment()
+            diff = edit_diff_markdown(payload)
+            tool_id = str(payload.get("toolCallId") or payload.get("tool_call_id") or diff)
+            if diff and tool_id not in seen_edits:
+                seen_edits.add(tool_id)
+                _append_paragraph(parts, diff)
+                paragraph_break_pending[0] = True
+        elif name in {"tool_call", "tool_update", "tool_result"}:
+            flush_segment()
+            if acp_start >= 0 and index >= acp_start and name in {"tool_call", "tool_update"}:
+                paragraph_break_pending[0] = True
+        if name == "acp_message":
+            segment.clear()
+            parts = [str(payload.get("text") or "")]
+        elif name in {"delta", "model_delta", "message.delta"}:
+            if tool_protocol_leak(text):
+                continue
+            segment.append(text)
         elif name == "message" and text:
+            flush_segment()
+            if tool_protocol_leak(text):
+                continue
             joined = "".join(parts)
             if not joined:
                 parts.append(text)
@@ -215,6 +375,7 @@ def visible_answer(events) -> str:
                 parts[:] = [text]
             elif not joined.startswith(text):
                 parts.append(text)
+    flush_segment()
     return "".join(parts)
 
 
@@ -263,8 +424,9 @@ def history(service, identity, before=None):
     }
 
 
-def route_key(request):
-    return tuple(request.get(field) for field in ("harness", "provider", "model")) + (
+def route_key(request, *, include_model=True):
+    fields = ("harness", "provider", "model") if include_model else ("harness", "provider")
+    return tuple(request.get(field) for field in fields) + (
         request.get("interaction_mode", "code"),
     )
 
@@ -285,10 +447,35 @@ def prepare_continuation(service, params, project, root):
 
         digest = resolve_harness(params.get("harness") or "core", root=root).digest
     binding = None
+    protocol_switched = False
+    include_model = not (
+        route and route.get("runtime") in {"codex-cli", "antigravity-cli", "grok-cli"}
+    )
     for node in reversed(nodes):
         result = node["result"]
-        if route_key(node["request"]) != route_key(params):
+        if route_key(node["request"], include_model=include_model) != route_key(
+            params, include_model=include_model
+        ):
             continue
+        if route and route.get("desktop_kind") == "acp":
+            from superqode.acp.protocol import protocol_policy
+
+            old_options = node["request"].get("acp_options") or {}
+            new_options = params.get("acp_options") or {}
+            old_policy, _ = protocol_policy(
+                old_options.get("protocol_policy"), old_options.get("protocol_version")
+            )
+            new_policy, target_version = protocol_policy(
+                new_options.get("protocol_policy"), new_options.get("protocol_version")
+            )
+            actual_version = result.get("protocol_version", 1)
+            if (
+                old_policy != new_policy
+                or new_policy != "auto"
+                and actual_version != target_version
+            ):
+                protocol_switched = True
+                break
         # Do not go behind a failed turn on the same native session: its state
         # may already contain partially executed work unknown to the transcript.
         if node["status"] != "completed":
@@ -312,6 +499,8 @@ def prepare_continuation(service, params, project, root):
         result = binding["result"]
         params["session_id"] = result["session_id"]
         params["expected_digest"] = digest
+        if route and route.get("desktop_kind") == "acp":
+            params["_acp_resume_protocol_version"] = result.get("protocol_version", 1)
         if result.get("remote_continuity"):
             params["_remote_previous"] = result["remote_state"]
         if result.get("interaction_mode") == "chat":
@@ -321,7 +510,16 @@ def prepare_continuation(service, params, project, root):
         "mode": "resume" if binding else "handoff",
         "resumed_from": binding["id"] if binding else "",
         "conversation_id": nodes[0]["id"],
+        **({"protocol_switch": True} if protocol_switched else {}),
     }
+    if (
+        route
+        and route.get("runtime") == "codex-cli"
+        and binding
+        and binding["request"].get("model")
+        and not params.get("model")
+    ):
+        params["_continuity"]["use_configured_model"] = True
     if not intervening:
         return
     messages = []

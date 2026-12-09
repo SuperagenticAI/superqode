@@ -22,12 +22,11 @@ import Foundation
       guard let content = NSApp.windows.first(where: { $0.title == "SuperQode" })?.contentView else { return nil }
       return find(in: content)
     }
-    /// The Models page keeps its workspace switcher mounted while hidden; the
-    /// Local AI content itself mounts only when the page is active.
+    /// The switcher stays mounted; in-memory drafts outlive hidden content.
     @MainActor func mountedModelsSwitcher() -> NSSegmentedControl? {
       @MainActor func find(in view: NSView) -> NSSegmentedControl? {
         if let control = view as? NSSegmentedControl,
-          (0..<control.segmentCount).contains(where: { control.label(forSegment: $0) == "Quick Start" }) {
+          (0..<control.segmentCount).contains(where: { control.label(forSegment: $0) == "Start" }) {
           return control
         }
         return view.subviews.lazy.compactMap { find(in: $0) }.first
@@ -35,10 +34,82 @@ import Foundation
       guard let content = NSApp.windows.first(where: { $0.title == "SuperQode" })?.contentView else { return nil }
       return find(in: content)
     }
+    @MainActor func mountedRuntimeEndpoint() -> NSTextField? {
+      @MainActor func find(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField,
+          field.identifier?.rawValue == "local.runtime.endpoint" { return field }
+        return view.subviews.lazy.compactMap { find(in: $0) }.first
+      }
+      guard let content = NSApp.windows.first(where: { $0.title == "SuperQode" })?.contentView else { return nil }
+      return find(in: content)
+    }
+    @MainActor func editEndpoint(_ field: NSTextField, value: String) {
+      field.stringValue = value
+      field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+    }
+    @MainActor func checkRuntimeDraft() async throws -> Bool {
+      @MainActor func runtimeButton(_ id: String, in view: NSView) -> NSButton? {
+        if let button = view as? NSButton, button.identifier?.rawValue == id { return button }
+        return view.subviews.lazy.compactMap { runtimeButton(id, in: $0) }.first
+      }
+      @MainActor func pressStartButton(_ id: String) async throws {
+        localAITab = "start"
+        for _ in 0..<100 {
+          try await Task.sleep(for: .milliseconds(30))
+          if let content = NSApp.windows.first(where: { $0.title == "SuperQode" })?.contentView,
+            let button = runtimeButton(id, in: content), button.isEnabled {
+            button.performClick(nil)
+            for _ in 0..<100 {
+              try await Task.sleep(for: .milliseconds(30))
+              if localAITab == "advanced" { return }
+            }
+            throw EngineError(message: "Local AI Start button did not navigate: " + id)
+          }
+        }
+        throw EngineError(message: "Local AI Start button did not become available: " + id)
+      }
+      @MainActor func openForm(_ id: String = "local.runtimes.show") async throws -> NSTextField {
+        try await pressStartButton(id)
+        var endpoint: NSTextField?
+        for _ in 0..<100 {
+          try await Task.sleep(for: .milliseconds(30))
+          if let field = mountedRuntimeEndpoint(), field.isEnabled { endpoint = field; break }
+        }
+        guard let endpoint else { throw EngineError(message: "Local runtime endpoint did not appear after opening its form") }
+        return endpoint
+      }
+      let previous = section
+      section = "Models"
+      defer { section = previous }
+      try await pressStartButton("local.start.swiftMLX")
+      guard localAIAdvancedTab == "swift-mlx" else {
+        throw EngineError(message: "Swift MLX shortcut did not open its page")
+      }
+      let exo = try await openForm("local.start.exo")
+      guard localAIAdvancedTab == "exo", exo.stringValue == "http://127.0.0.1:52415/v1" else {
+        throw EngineError(message: "exo shortcut did not open a prefilled exo profile")
+      }
+      let endpoint = try await openForm()
+      let original = endpoint.stringValue
+      let unsaved = "http://127.0.0.1:49321/v1"
+      editEndpoint(endpoint, value: unsaved)
+      try await Task.sleep(for: .milliseconds(30))
+      section = "Workspace"
+      try await Task.sleep(for: .milliseconds(30))
+      section = "Models"
+      let restored = try await openForm()
+      let preserved = restored.stringValue == unsaved
+      editEndpoint(restored, value: original)
+      if let scroll = restored.enclosingScrollView {
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+      }
+      return preserved
+    }
     @MainActor func measure(passes: Int) async throws -> [String: Any] {
       let sections = [
         "Workspace", "Files", "Review", "Terminal", "Checkpoints", "Workspace",
-        "Harness Hub", "Harness Studio", "Super Agent", "Evaluations", "Optimization",
+        "Harness Hub", "Harness Studio", "Factory Studio", "Super Agent", "Evaluations", "Optimization",
         "Models", "Tools", "Threads", "Workspace", "Harness Studio", "Workspace",
       ]
       var worstTick = 0.0
@@ -103,7 +174,10 @@ import Foundation
     let firstOpen = try await measure(passes: 1)
     var result = try await measure(passes: 3)
     result["first_open"] = firstOpen
-    guard (result["worst_ui_heartbeat_ms"] as? Double ?? 0) >= 250,
+    result["local_runtime_form_preserved"] = try await checkRuntimeDraft()
+    let slowestUnprofiled = max(result["worst_ui_heartbeat_ms"] as? Double ?? 0,
+      firstOpen["worst_ui_heartbeat_ms"] as? Double ?? 0)
+    guard slowestUnprofiled >= 250,
       ProcessInfo.processInfo.environment["SUPERQODE_NAV_PROFILE"] == "1" else { return result }
     let arguments = ProcessInfo.processInfo.arguments
     guard let index = arguments.firstIndex(of: "--snapshot-dir"), arguments.count > index + 1 else { return result }
@@ -127,6 +201,9 @@ import Foundation
 @MainActor func requireResponsiveNavigation(_ result: [String: Any]) throws {
   if let firstOpen = result["first_open"] as? [String: Any] {
     try requireResponsiveNavigation(firstOpen)
+  }
+  if result["local_runtime_form_preserved"] as? Bool == false {
+    throw EngineError(message: "Navigation discarded the unsaved Local AI runtime endpoint")
   }
   guard result["models_page_preserved"] as? Bool == true,
     result["models_page_disabled_while_hidden"] as? Bool == true else {

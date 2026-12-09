@@ -144,7 +144,7 @@ def resolve_mcp_config(
         raise ValueError("mcp_config requires a path or boolean")
     resolved = MCPConfigResolution()
 
-    def merge(data, source, base):
+    def merge(data, source, base, *, resolve_env: bool = True):
         if not isinstance(data, dict):
             resolved.errors.append(f"{source}: MCP servers must be an object")
             return
@@ -154,7 +154,7 @@ def resolve_mcp_config(
             try:
                 if not isinstance(declaration, dict):
                     raise ValueError("server declaration must be an object")
-                server = _parse_server_config(sid, declaration)
+                server = _parse_server_config(sid, declaration, resolve_env=resolve_env)
                 if isinstance(server.config, MCPStdioConfig):
                     path = Path(server.config.cwd).expanduser() if server.config.cwd else root
                     server.config.cwd = str(path if path.is_absolute() else base / path)
@@ -174,6 +174,8 @@ def resolve_mcp_config(
             resolved.errors.append(f"Invalid MCP configuration file: {path}")
     if "mcp_servers" in runtime or "mcp" in runtime:
         merge(runtime.get("mcp_servers", runtime.get("mcp")), "runtime.config", root)
+    if "acp_mcp_servers" in runtime:
+        merge(runtime.get("acp_mcp_servers"), "acp.mcpServers", root, resolve_env=False)
     return resolved
 
 
@@ -267,7 +269,9 @@ def get_acp_mcp_servers(config_path: Path | None = None) -> list[dict[str, Any]]
     return acp_servers
 
 
-def _parse_server_config(server_id: str, data: dict[str, Any]) -> MCPServerConfig:
+def _parse_server_config(
+    server_id: str, data: dict[str, Any], *, resolve_env: bool = True
+) -> MCPServerConfig:
     """Parse a single server configuration from JSON data."""
     if not isinstance(data, dict) or not isinstance(server_id, str) or not server_id:
         raise ValueError("Invalid server declaration")
@@ -291,26 +295,28 @@ def _parse_server_config(server_id: str, data: dict[str, Any]) -> MCPServerConfi
         if key in data and (not isinstance(data[key], (int, float)) or data[key] <= 0):
             raise ValueError(f"{key} must be positive")
 
+    map_values = _resolve_env_vars if resolve_env else _validate_string_map
+
     # Parse transport-specific config
     if transport == "stdio":
         config = MCPStdioConfig(
             command=data.get("command", ""),
             args=data.get("args", []),
-            env=_resolve_env_vars(data.get("env", {})),
+            env=map_values(data.get("env", {})),
             cwd=data.get("cwd"),
             timeout=data.get("timeout", 30.0),
         )
     elif transport == "sse":
         config = MCPSSEConfig(
             url=data.get("url", ""),
-            headers=_resolve_env_vars(data.get("headers", {})),
+            headers=map_values(data.get("headers", {})),
             timeout=data.get("timeout", 5.0),
             sse_read_timeout=data.get("sse_read_timeout", 300.0),
         )
     else:  # http (streamable)
         config = MCPHttpConfig(
             url=data.get("url", ""),
-            headers=_resolve_env_vars(data.get("headers", {})),
+            headers=map_values(data.get("headers", {})),
             timeout=data.get("timeout", 30.0),
             sse_read_timeout=data.get("sse_read_timeout", 300.0),
         )
@@ -323,6 +329,18 @@ def _parse_server_config(server_id: str, data: dict[str, Any]) -> MCPServerConfi
         auto_connect=data.get("autoConnect", data.get("auto_connect", True)),
         config=config,
     )
+
+
+def _validate_string_map(mapping: dict[str, str]) -> dict[str, str]:
+    """Validate an env/header mapping without expanding environment variables."""
+    if not isinstance(mapping, dict):
+        raise ValueError("Environment and headers require an object")
+    validated = {}
+    for key, value in mapping.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise ValueError("Environment and header values must be strings")
+        validated[key] = value
+    return validated
 
 
 def _resolve_env_vars(env: dict[str, str]) -> dict[str, str]:

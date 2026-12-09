@@ -42,10 +42,12 @@ result.ok
 Start child RLM sessions from the same Python environment:
 
 ```python
-children = rlm.run_batch([
-    "Inspect the implementation and identify the likely defect",
-    "Inspect the tests and reproduce the failure",
-])
+children = rlm.run_batch(
+    [
+        "Inspect the implementation and identify the likely defect",
+        "Inspect the tests and reproduce the failure",
+    ]
+)
 
 children[0].send("Pay particular attention to session recovery")
 results = rlm.wait_all(children)
@@ -100,12 +102,12 @@ The repository is available as an object the model can measure and narrow before
 deciding how to read it:
 
 ```python
-len(context)                      # bytes, from metadata, without reading files
-context.files()                   # in-scope paths
-context.select("src/**/*.py")     # a narrowed view, leaving the original intact
-context.search("authenticate")    # path:line:text, bounded
+len(context)  # bytes, from metadata, without reading files
+context.files()  # in-scope paths
+context.select("src/**/*.py")  # a narrowed view, leaving the original intact
+context.search("authenticate")  # path:line:text, bounded
 context.read("src/auth.py")
-context.chunk(size=20_000)        # slices that remember where they came from
+context.chunk(size=20_000)  # slices that remember where they came from
 ```
 
 Discovery respects `.gitignore` when git can answer, falls back to a filtered
@@ -153,10 +155,10 @@ RLMResponse(id='query-3', chars=4821, preview='The refresh path never revokes...
 ```
 
 ```python
-finding.text            # the full answer
-finding.search("token") # matching lines
-finding.chunk(0, 500)   # a slice
-len(finding)            # characters
+finding.text  # the full answer
+finding.search("token")  # matching lines
+finding.chunk(0, 500)  # a slice
+len(finding)  # characters
 ```
 
 This is not `rlm.run`. A subcall asks a model one question about text you

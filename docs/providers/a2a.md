@@ -79,46 +79,55 @@ curl -sS https://superqode.dev/.well-known/agent-card.json \
 
 A checked-in publication artifact lives at `examples/a2a/agent-card.json`. Regenerate it with `--export-agent-card` when version, public interface URL, capabilities, or auth policy change (see below).
 
-### Operational pilot
+### Public trial status
+
+Design your Software Factory over A2A. Get a free, keyless blueprint, check its governance, and open it in SuperQode Factory Studio. Run protected SuperGauge verification in your own environment. For help implementing a Software Factory or setting up deeper verification, contact `hello@super-agentic.ai`.
 
 | Surface | Status |
 | --- | --- |
 | Public Agent Card | **Published** at `https://superqode.dev/.well-known/agent-card.json` (also served from the operational host) |
-| A2A operations | `https://a2a.superqode.dev` (public pilot, shortlist skill only, anonymous access permitted) |
-| Path `https://superqode.dev/a2a` | Marketing page, not an A2A endpoint |
-| Local `superqode serve a2a` | Fully usable for development |
+| A2A operations | `https://a2a.superqode.dev` (free keyless trial: `factory-blueprint`, `factory-validate`, `supergauge-audit`, `harness-shortlist`; anonymous access at 10 req/min) |
+| Path `https://superqode.dev/a2a` | Product page, not an A2A endpoint |
+| Local `superqode serve a2a` | Full local serving, including `superqode-harness` on loopback |
 
-Treat the public pilot as experimental. The host may cold-start, and this is not a multi-tenant production deployment. Tokens and provider keys never belong in the Agent Card.
+Treat the public endpoint as a **stateless, single-turn, per-process trial** suited for synthetic or redacted inputs (256 KB max request body, bounded in-memory task retention, zero repository access, zero code execution, zero model spend). Protected repository verification and signed release approval always happen locally in SuperQode Factory Studio or CI. Tokens and provider keys never belong in the Agent Card.
 
 ## Official A2A CLI
 
-The A2A project publishes an official command-line client, [`a2a`](https://github.com/a2aproject/a2a-cli) (`a2aproject/a2a-cli`). Use it when you want a standardized third-party or CI client against any A2A agent, including the public SuperQode pilot. SuperQode's own `superqode connect a2a`, TUI `:connect a2a`, and `superqode serve a2a` remain the product surfaces for harness work, OAuth, and local serving. The Go CLI is not vendored into SuperQode.
+The A2A project publishes an official command-line client, [`a2a`](https://github.com/a2aproject/a2a-cli) (`a2aproject/a2a-cli`). Use it when you want a standardized third-party or CI client against any A2A agent, including the public SuperQode endpoint. SuperQode's own `superqode connect a2a`, TUI `:connect a2a`, macOS A2A tab, and `superqode serve a2a` remain the product surfaces for Factory Studio handoff, OAuth, and local serving. The Go CLI is not vendored into SuperQode.
 
-Install from the [a2a-cli releases](https://github.com/a2aproject/a2a-cli/releases) (Homebrew, WinGet, or a prebuilt binary). Then:
+Install from the [a2a-cli releases](https://github.com/a2aproject/a2a-cli/releases) (Homebrew, WinGet, or a prebuilt binary). Then try with no account or key:
 
 ```bash
 # Discover the public Agent Card
 a2a card get -a https://a2a.superqode.dev
 
-# Call the harness-shortlist skill
+# 1. Design an Issue-to-PR Software Factory blueprint (with human spec gate & separate reviewer)
 a2a send -a https://a2a.superqode.dev \
-  "Which harness should we shortlist for a Python monorepo?"
+  "Design an Issue-to-PR software factory for a Python FastAPI repo with a human spec gate and a separate review harness."
+
+# 2. Audit a synthetic unified git diff or SuperGauge AQR (non-authorizing static check)
+a2a send -a https://a2a.superqode.dev "$(cat examples/a2a/fixtures/sample-tampered.diff)"
 ```
 
-Add `-o json` for protocol-native JSON suitable for scripts. The remote pilot exposes `harness-shortlist` only unless you opt in to the harness skill on your own bind.
+Add `-o json` for protocol-native JSON suitable for scripts. Programmatic callers can also send native A2A JSON data parts (`application/json`, e.g., `{"diff": "..."}`, `{"record": {...}}`, `{"yaml": "..."}`, or `examples/a2a/fixtures/sample-blueprint-request.json`) and read both the Markdown artifact and the versioned JSON artifact (`resultSchemaVersion: "1.0"`).
 
-Machine-readable card fetch and a shortlist send against `https://a2a.superqode.dev` were verified with `a2a` v0.2.0. The CLI specification is still in Review; treat command details as evolving with upstream releases.
+Machine-readable card fetch and task send against `https://a2a.superqode.dev` were verified with `a2a` v0.2.0. The CLI specification is still in Review; treat command details as evolving with upstream releases.
 
 ## Skills
 
 The Agent Card advertises the skills a deployment actually serves. A loopback
-bind serves both. A remote bind serves `harness-shortlist` only, unless the
-operator opts in as described under Remote binds below.
+bind serves the local harness skill alongside the stateless skills. A remote
+bind serves the four stateless Software Factory, SuperGauge, and Hub skills
+only, unless the operator opts in to `--expose-harness` as described below.
 
-| Skill | Behaviour | Cost |
+| Skill | Behaviour | Cost / Scope |
 | --- | --- | --- |
-| `superqode-harness` | Runs the bound HarnessSpec against the server working directory | Model tokens and sandbox time |
-| `harness-shortlist` | Searches the curated Harness Hub and returns ranked third-party candidates | Free for anonymous callers; one short model call for keyed callers |
+| `factory-blueprint` | Designs a 7-layer, schema-validated `.superqode/factory.yaml` blueprint (Issue-to-PR default, Amp Ship-to-Main, Parallel Security + QA, or 7-Stage Full Loop) with local setup checklist and template evaluator scaffold | Free, stateless, deterministic, no repo access |
+| `factory-validate` | Statically validates a `.superqode/factory.yaml` across the 7 factory layers for schema errors, DAG cycles, permission leaks, missing pinned evaluators, and release-authority gaps | Free, stateless, deterministic, non-authorizing |
+| `supergauge-audit` | Audits a submitted SuperGauge `checker-v0.2.0` Agent Quality Record (`L1-L4` + RFC 0005) or a unified git diff for test tampering, CI bypasses, credential leaks, migration hazards, and sensitive paths | Free, stateless, deterministic; emits `noFindings` / `reviewRequired` / `findingsDetected` / `insufficientInput` with `authorizationGranted: false` |
+| `harness-shortlist` | Searches the curated Harness Hub for third-party coding harnesses to bind into `inference.harnesses` | Free, deterministic (`SUPERQODE_A2A_UNDERSTAND_REQUESTS=0` disables model parsing on the public host) |
+| `superqode-harness` | Runs the bound HarnessSpec against the server working directory (loopback or explicit `--expose-harness`) | Local/BYOK model tokens and sandbox time |
 
 ### harness-shortlist
 
@@ -278,8 +287,9 @@ falls back to the keyword parser. The reply metadata carries
 Watch that field in production: a missing provider key produces a silent
 downgrade, not an error.
 
-Set `understand_requests=False` in `A2AServerConfig` to keep every tier on the
-keyword parser.
+Pass `--no-understand` to `superqode serve a2a`, set
+`SUPERQODE_A2A_UNDERSTAND_REQUESTS=0`, or set `understand_requests=False`
+in `A2AServerConfig` to keep every tier on the keyword parser.
 
 ### Request limits
 
@@ -301,6 +311,11 @@ it.
 A caller over its window receives `429` with `Retry-After`. Discovery and
 health are exempt, so a host platform polling the Agent Card cannot be
 throttled into a failed registration.
+
+The server enforces a separate 262,144-byte request body limit before parsing.
+It returns HTTP `413` as soon as the limit is exceeded, including for streamed
+uploads. Set `--max-request-bytes` or `SUPERQODE_A2A_MAX_REQUEST_BYTES` to
+change the limit. Zero disables the body limit.
 
 The operator token skips its per-caller window but still counts toward the
 daily total. The global ceiling exists to bound the total when per-caller
@@ -484,7 +499,7 @@ Notes:
 - Skill text on the card is product-facing; a remote bind serves `harness-shortlist` unless `--expose-harness` is set.
 - Avoid leading or trailing whitespace in interface URLs; clients may reject a spaced URL as invalid.
 - Regenerate and republish when the public interface URL, capabilities, auth policy, or skills change.
-- The public pilot may take about a minute to answer the first call after idle. Open calls use keyword matching. A signed key reads the sentence. Email hello@super-agentic.ai for a key.
+- Try all four stateless skills anonymously with no key (10 requests/min, single-turn, 256 KB max body). Contact `hello@super-agentic.ai` for help implementing a governed Software Factory, protected repository verification, or dedicated limits.
 
 ### The card version is not the package version
 
@@ -573,18 +588,34 @@ host serves the card and nothing else. The SuperQode agent serves an identical
 card at both hosts, so Foundry can resolve the default card path under the
 operational URL.
 
-Anonymous callers are limited to ten requests per minute. That is enough to
-evaluate the connection and too little for regular use, so request a key before
-wiring the connection into anything that runs on a schedule.
+Anonymous callers are limited to ten requests per minute, which is enough to try blueprints, spec validation, and sample diff/AQR audits with zero setup. Foundry executes each A2A call as a single text turn (ignoring streaming) and reads the Markdown artifact automatically.
 
-The operational pilot runs on a suspending free tier. A first request after an
-idle period can take about a minute to return, which is long enough for a
-connection test to look like a failure. Send a request to `/health` and wait for
-it to answer before creating the connection.
+If the Cloud Run host has scaled down after an idle period, the first request can cold-start; hit `GET https://a2a.superqode.dev/health` before running a portal connection test if needed.
 
 Registration is scoped to the project that creates it. Foundry has no public
 catalogue of third-party agents, so registering SuperQode makes it available
 inside that project and does not list it for other Foundry customers.
+
+### Gemini Enterprise (direct registration pilot)
+
+Gemini Enterprise registers one remote A2A endpoint per tenant and does not
+support static `apiKey` headers. Because the public SuperQode card requires no
+`Authorization` header, use the keyless flow:
+
+1. Open your Gemini Enterprise admin console and select **Register A2A Agent**.
+2. Point the agent endpoint at `https://a2a.superqode.dev` (card at `/.well-known/agent-card.json`).
+3. On the authentication step, choose **Skip & Finish**.
+4. Test with a synthetic Issue-to-PR blueprint request or `examples/a2a/fixtures/sample-tampered.diff`.
+
+> **Pilot note:** Verify the exact transport binding against your live Gemini Enterprise tenant before treating it as production. Google's documented ADK REST path uses HTTP+JSON 0.3 while SuperQode advertises JSON-RPC 1.0, JSON-RPC 0.3, and HTTP+JSON 1.0.
+
+### AWS Agent Registry (follow-on discovery)
+
+Once the deployed Agent Card is verified, the same `https://a2a.superqode.dev/.well-known/agent-card.json` document can be published as a public AWS Agent Registry record after domain verification, letting AWS-authenticated callers discover the card without AWS proxying or hosting the service.
+
+### Running locally & getting deeper verification
+
+Protected repository checks, BYOK/local model execution, and signed release decisions run in your own environment using **SuperQode Factory Studio** (`sq factory studio`) or CI. For help implementing a governed Software Factory or setting up deeper verification, contact `hello@super-agentic.ai`.
 
 ## Python server API
 

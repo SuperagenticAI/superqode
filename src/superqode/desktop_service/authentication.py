@@ -5,6 +5,14 @@ import threading
 import uuid
 
 
+# Sign-ins, vendor CLI management actions, quota lookups and probes share this
+# pool so ``connect.auth.poll`` / ``connect.auth.cancel`` keep one id space.
+MAX_RUNNING_ACTIONS = 4
+BUSY_MESSAGE = (
+    "Too many background actions are running. Wait for one to finish or cancel it, then try again."
+)
+
+
 class AuthenticationActions:
     def __init__(self):
         self.actions = {}
@@ -23,8 +31,8 @@ class AuthenticationActions:
                         del self.actions[key]
                     if len(self.actions) <= 60:
                         break
-            if sum(r["state"] == "running" for r in self.actions.values()) >= 4:
-                raise ValueError("Finish or cancel another sign-in first")
+            if sum(r["state"] == "running" for r in self.actions.values()) >= MAX_RUNNING_ACTIONS:
+                raise ValueError(BUSY_MESSAGE)
             self.actions[identity] = record
 
         def status(message):
@@ -52,7 +60,7 @@ class AuthenticationActions:
         with self.lock:
             record = self.actions.get(identity)
             if not record:
-                raise ValueError("This sign-in operation no longer exists")
+                raise ValueError("This background action no longer exists")
             return {key: record[key] for key in ("state", "messages", "result")}
 
     def cancel(self, identity):

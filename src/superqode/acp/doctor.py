@@ -53,22 +53,42 @@ async def _run_live_protocol_check(
     *,
     project_root: Path,
     timeout: float,
+    protocol_version: int | None = None,
+    protocol_policy: str | None = None,
 ) -> dict[str, Any]:
     from superqode.acp.client import ACPClient
 
-    client = ACPClient(project_root=project_root, command=command)
+    client = ACPClient(
+        project_root=project_root,
+        command=command,
+        protocol_version=protocol_version,
+        protocol_policy=protocol_policy,
+        allow_host_tools=False,
+    )
     payload: dict[str, Any] = {
         "started": False,
         "initialized": False,
         "session": False,
         "models": [],
         "modes": [],
+        "requested_protocol_version": client.protocol_version,
     }
     try:
         started = await asyncio.wait_for(client.start(), timeout=timeout)
         payload["started"] = bool(started)
         payload["initialized"] = bool(started)
         payload["session"] = bool(client.get_session_id())
+        if not started:
+            payload["error"] = client.last_startup_error
+        negotiated = client.get_initialization_info().get("negotiated_protocol_version")
+        payload["protocol_policy"] = client.protocol_policy
+        payload["fallback_reason"] = client.get_initialization_info().get("fallback_reason")
+        payload["requested_protocol_version"] = client.protocol_version
+        payload["negotiated_protocol_version"] = negotiated
+        payload["protocol_compatible"] = bool(started) and negotiated == client.protocol_version
+        payload["fallback"] = (
+            bool(started) and negotiated is not None and negotiated != client.protocol_version
+        )
         if started:
             try:
                 payload["models"] = await asyncio.wait_for(
@@ -96,6 +116,8 @@ async def acp_doctor(
     live: bool = False,
     timeout: float = 10.0,
     project_root: Path | None = None,
+    protocol_version: int | None = None,
+    protocol_policy: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return structured diagnostics for ACP agents."""
     from superqode.agents.registry import get_all_acp_agents
@@ -139,10 +161,21 @@ async def acp_doctor(
             elif not installed:
                 result["live"] = {"started": False, "error": f"Command not found: {command_name}"}
             else:
+                from superqode.acp.terminal import effective_policy
+
+                selected_policy = protocol_policy
+                if protocol_version is None:
+                    selected_policy = effective_policy(
+                        project_root or Path.cwd(),
+                        agent.get("short_name") or identity,
+                        protocol_policy,
+                    )
                 result["live"] = await _run_live_protocol_check(
                     command,
                     project_root=project_root or Path.cwd(),
                     timeout=timeout,
+                    protocol_version=protocol_version,
+                    protocol_policy=selected_policy,
                 )
 
         results.append(result)

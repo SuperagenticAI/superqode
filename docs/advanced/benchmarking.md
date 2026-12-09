@@ -1,16 +1,17 @@
 ---
 title: Benchmarking SuperQode
-description: How to run HarnessBench and Terminal-Bench 4.0.
+description: How to run HarnessBench and Harbor on Terminal-Bench 2.1.
 ---
 
 # Benchmarking SuperQode
 
-[HarnessBench](harnessbench.md) compares SuperQode harnesses on a fixed task set and model. It runs on the host and does not use ACP. Terminal-Bench 4.0 scores SuperQode as an agent on Harbor's 66-task suite. Harbor talks to SuperQode over ACP. Keep the two reports separate; they measure different things.
+[HarnessBench](harnessbench.md) compares SuperQode harnesses on a fixed task set and model. It runs on the host and does not use ACP. Harbor scores SuperQode as an ACP agent. The harness leaderboard datasets are Terminal-Bench 2.1 and DeepSWE v1.1. Keep the two reports separate. They measure different things.
 
 | Harness | Role | Headless |
 | --- | --- | --- |
 | `core` | Native loop: `read`, `write`, `edit`, `bash` | Start here. Default approvals are `balanced`; set `yolo` for unattended runs |
-| `benchmark-coding` | Coding loop that applies a change and verifies it (`yolo`) | Use on Terminal-Bench 4.0 |
+| `workbench` | Full native tool set, with web search | Harbor leaderboard row. Set ACP `permission_mode=allow` |
+| `benchmark-coding` | Coding loop that applies a change and verifies it (`yolo`) | Headless HarnessBench cell |
 | `pipy` | Event-first loop, parallel tools, host permissions | `SUPERQODE_PURE_PERMISSIONS_HEADLESS=1` |
 | `rlm` | One persistent `python` tool and child agents | Same env var. Lower `max_depth` and `max_children` on the first live run |
 
@@ -125,9 +126,22 @@ sq harness bench --manifest examples/bench/dspy-comprehension.manifest.yaml \
 sq harness bench-verify results/dspy-comprehension
 ```
 
-## How to run Terminal-Bench 4.0
+## Install Harbor
 
-Dataset: `terminal-bench/terminal-bench@4.0.0` ([release notes](https://www.tbench.ai/news/terminal-bench-4-0)). Sixty-six tasks, an eight-hour agent timeout, five trials on the public board. Earlier Terminal-Bench versions use a different task set.
+Harbor 0.23 needs `litellm` 1.92 or newer. SuperQode pins `litellm` below 1.92, so the two packages do not resolve in one environment. Install Harbor as its own tool, and install the trajectory checker with the optional extra:
+
+```bash
+uv tool install "harbor==0.23.0"
+pip install "superqode[bench]"
+```
+
+`superqode[bench]` installs `atif`, which checks ATIF-v1.8 files. `atif-scan` reads those files. Harbor stays the `uv tool install` command above.
+
+Harbor 0.23's runner imports `text_block` from `agent-client-protocol`. Release 0.9.0 still exports that helper. SuperQode depends on `agent-client-protocol==1.1.0`, and 1.1.0 no longer exports `text_block`. Harbor installs the runner package unpinned, so a current install pulls 1.1.0 and the runner exits at import. Pin that one install to `agent-client-protocol==0.9.0` in Harbor's ACP setup command (`harbor/agents/installed/acp.py`). The agent process keeps 1.1.0. A container-wide `UV_CONSTRAINT` of 0.9.0 also applies to `uvx` and makes the SuperQode package uninstallable.
+
+SuperQode's ACP `session/new` result includes a model config option with `category: model` and `type: select`. Harbor 0.23 looks for that option when `--model` is set, then calls `session/set_config_option` before the prompt.
+
+## How to run Harbor
 
 Harbor has no built-in SuperQode agent (`-a superqode` is not a Harbor name). The path SuperQode ships is ACP: Harbor installs SuperQode from `install/acp-registry/superqode/agent.json` and runs `superqode serve acp` in the task container. Other Harbor `-a` values (`claude-code`, `codex`, `terminus-2`, `pi`) are those products.
 
@@ -135,81 +149,69 @@ Harbor has no built-in SuperQode agent (`-a superqode` is not a Harbor name). Th
 
 A Harbor job that skips ACP would need a custom Harbor installed agent wrapping `superqode -p`. SuperQode does not ship that adapter.
 
-Harbor starts SuperQode inside each task container. Docker must be running on the host. Use `template:benchmark-coding` for the first job.
+The harness leaderboard datasets are:
+
+| Dataset | Harbor id | Tasks | Network |
+| --- | --- | --- | --- |
+| Terminal-Bench 2.1 | `terminal-bench/terminal-bench-2-1` | 89 | Internet on |
+| DeepSWE v1.1 | `datacurve/deep-swe-1-1` | 113 | Offline |
+
+The board serves the model through its own meter. A local preview of the same open weight uses provider `openai` and points `OPENAI_BASE_URL` at the host you are spending. The harness to send is `template:workbench`. Docker must be running on the host.
 
 ```bash
-uv tool install harbor
-
-export DEEPSEEK_API_KEY=...
-export SUPERQODE_PROVIDER=deepseek
-export SUPERQODE_MODEL=deepseek-v3
+export OPENAI_BASE_URL=https://api.doubleword.ai/v1
+export OPENAI_API_KEY=...
+export SUPERQODE_ACP_SPEC=template:workbench
+export SUPERQODE_ACP_PROVIDER=openai
+export SUPERQODE_ACP_MODEL=deepseek-ai/DeepSeek-V4.1-Flash
+export HLB_CONTEXT_WINDOW=1048576
+export HLB_MAX_OUTPUT_TOKENS=65536
+export HLB_REASONING_EFFORT=low
 ```
 
-One trial (`-k 1`) from a SuperQode checkout:
+One trial (`-k 1`) from a SuperQode checkout. Harbor 0.23 takes `--ae KEY=VALUE`. Pass secrets by shell expansion so the value stays out of the command text you commit:
 
 ```bash
-harbor run -d terminal-bench/terminal-bench@4.0.0 \
+harbor run -d terminal-bench/terminal-bench-2-1 \
   -a acp \
   --ak registry_entry_path=install/acp-registry/superqode/agent.json \
   --ak auth_policy=disabled \
-  -m deepseek/deepseek-v3 \
-  --ae SUPERQODE_ACP_SPEC=template:benchmark-coding \
-  --ae SUPERQODE_PROVIDER=deepseek \
-  --ae SUPERQODE_MODEL=deepseek-v3 \
-  --ae DEEPSEEK_API_KEY \
+  --ak permission_mode=allow \
+  -m openai/deepseek-ai/DeepSeek-V4.1-Flash \
+  --ae SUPERQODE_ACP_SPEC="$SUPERQODE_ACP_SPEC" \
+  --ae SUPERQODE_ACP_PROVIDER="$SUPERQODE_ACP_PROVIDER" \
+  --ae SUPERQODE_ACP_MODEL="$SUPERQODE_ACP_MODEL" \
+  --ae OPENAI_BASE_URL="$OPENAI_BASE_URL" \
+  --ae OPENAI_API_KEY="$OPENAI_API_KEY" \
+  --ae HLB_CONTEXT_WINDOW="$HLB_CONTEXT_WINDOW" \
+  --ae HLB_MAX_OUTPUT_TOKENS="$HLB_MAX_OUTPUT_TOKENS" \
+  --ae HLB_REASONING_EFFORT="$HLB_REASONING_EFFORT" \
+  --allow-agent-host api.doubleword.ai \
   -k 1 \
   -n 1 \
-  -o jobs/tb4-k1
+  -o jobs/tb21-workbench
 ```
 
 | Flag | Meaning |
 | --- | --- |
-| `-d` | Dataset. Use `terminal-bench/terminal-bench@4.0.0` |
+| `-d` | Dataset. Use `terminal-bench/terminal-bench-2-1` or `datacurve/deep-swe-1-1` |
 | `-a acp` | SuperQode via the registry manifest |
 | `--ak registry_entry_path=...` | Local `install/acp-registry/superqode/agent.json` |
+| `--ak permission_mode=allow` | Harbor answers ACP approval prompts |
 | `-m` | Model id Harbor forwards as `HARBOR_ACP_REQUESTED_MODEL` |
-| `--ae` | Environment variable copied into the task container. Repeat per secret |
-| `-k` | Trials per task. Start at `1`; the public board uses `5` |
+| `--ae` | `KEY=VALUE` copied into the task container. Repeat per variable |
+| `--allow-agent-host` | Model host allowed while the agent runs |
+| `-k` | Trials per task. Start at `1`. The public board uses `5` |
 | `-n` | Concurrent trials. Start at `1` |
 | `-o` | Job directory |
 
+`SUPERQODE_ACP_PROVIDER` and `SUPERQODE_ACP_MODEL` win over `-m`. Set both so a Harbor model prefix cannot retarget the call. For a DeepSWE task, add `--ae HLB_OFFLINE=1`. That discards `web_search`, `web_fetch`, `fetch`, and `download`. Keep `--allow-agent-host` so the model call still leaves the sandbox.
+
+The published manifest installs `superqode` from PyPI at the version in `agent.json`. A checkout that has not been released is a different tree. Build a wheel and point a copy of the manifest at that wheel when the job must exercise unreleased code.
+
 After SuperQode is listed in the agent registry, `-a acp:superqode` replaces the `registry_entry_path` and `auth_policy` flags.
 
-Inspect `jobs/tb4-k1` for failed tasks and timeouts. When that job finishes cleanly:
-
-```bash
-harbor run -d terminal-bench/terminal-bench@4.0.0 \
-  -a acp \
-  --ak registry_entry_path=install/acp-registry/superqode/agent.json \
-  --ak auth_policy=disabled \
-  -m deepseek/deepseek-v3 \
-  --ae SUPERQODE_ACP_SPEC=template:benchmark-coding \
-  --ae SUPERQODE_PROVIDER=deepseek \
-  --ae SUPERQODE_MODEL=deepseek-v3 \
-  --ae DEEPSEEK_API_KEY \
-  -k 5 \
-  -n 4 \
-  -o jobs/tb4-k5
-```
-
-Same model, different SuperQode harness (keep `-m` fixed):
-
-```bash
-for t in core benchmark-coding pipy rlm; do
-  harbor run -d terminal-bench/terminal-bench@4.0.0 \
-    -a acp \
-    --ak registry_entry_path=install/acp-registry/superqode/agent.json \
-    --ak auth_policy=disabled \
-    -m deepseek/deepseek-v3 \
-    --ae SUPERQODE_ACP_SPEC=template:$t \
-    --ae SUPERQODE_PURE_PERMISSIONS_HEADLESS=1 \
-    --ae DEEPSEEK_API_KEY \
-    -k 1 \
-    -o jobs/tb4-$t
-done
-```
-
-`core` pauses on approvals unless the spec uses `yolo`. Prefer `benchmark-coding` for the first full job. PiPy and RLM need `SUPERQODE_PURE_PERMISSIONS_HEADLESS=1` in the container.
+Inspect `jobs/tb21-workbench` for failed tasks and timeouts. When that job finishes cleanly, raise `-k` to `5`.
 
 Task containers cannot reach host loopback. For Ollama pass `--ae OLLAMA_HOST=http://host.docker.internal:11434`.
 
@@ -221,8 +223,8 @@ Record SuperQode version, template, provider, model, dataset id, trial count, an
 2. Copy templates to YAML. HarnessBench `--dry-run`, then live `core.yaml` vs `benchmark-coding.yaml` with `repetitions: 3`.
 3. `sq harness bench-verify`.
 4. Optional second manifest that adds `pipy.yaml` and a capped `rlm.yaml`.
-5. Harbor Terminal-Bench 4.0 with `-k 1` and `template:benchmark-coding`.
-6. `-k 5` after that job finishes cleanly.
+5. Harbor Terminal-Bench 2.1 with `-k 1` and `template:workbench`.
+6. `-k 5` after that job finishes cleanly. One DeepSWE v1.1 task with `HLB_OFFLINE=1`.
 
 ## See also
 
@@ -231,4 +233,4 @@ Record SuperQode version, template, provider, model, dataset id, trial count, an
 - [ACP agent server](acp-agent-server.md)
 - [PiPy](pipy.md)
 - [Native RLM](rlm.md)
-- [Harbor Hub](https://hub.harborframework.com/datasets/terminal-bench/terminal-bench/4)
+- [Harbor Hub, Terminal-Bench 2.1](https://hub.harborframework.com/datasets/terminal-bench/terminal-bench-2-1)

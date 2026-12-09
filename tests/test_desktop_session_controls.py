@@ -31,6 +31,53 @@ def test_ask_requires_approval_for_writes_and_keeps_network_closed():
     assert profile.permissions.get_permission("write") is Permission.ASK
     assert profile.permissions.get_permission("bash") is Permission.ASK
     assert profile.permissions.groups[ToolGroup.NETWORK] is Permission.DENY
+    from superqode.tools.permissions import PermissionManager
+
+    manager = PermissionManager(profile.permissions)
+    assert manager.check_permission("web_search", {"query": "superqode"}) is Permission.ALLOW
+    assert manager.check_permission("web_fetch", {"url": "https://example.com"}) is Permission.ALLOW
+    assert manager.check_permission("fetch", {"url": "https://example.com"}) is Permission.DENY
+
+
+def test_plan_mode_does_not_auto_allow_web_search():
+    spec = apply_controls(
+        core_template(), {"interaction_mode": "plan", "permission_mode": "auto-edit"}
+    )
+    profile = compile_to_headless_profile(spec)
+    from superqode.tools.permissions import PermissionManager
+
+    manager = PermissionManager(profile.permissions)
+    assert manager.check_permission("web_search", {"query": "superqode"}) is Permission.ASK
+    assert "web_search" not in spec.agents[0].tools
+    assert "web_search" not in (spec.execution_policy.config.get("allow_patterns") or [])
+
+
+def test_full_runs_shell_and_ungrouped_tools_without_asking():
+    spec = apply_controls(core_template(), {"interaction_mode": "code", "permission_mode": "full"})
+    profile = compile_to_headless_profile(spec)
+    assert profile.permissions.get_permission("bash") is Permission.ALLOW
+    assert profile.permissions.get_permission("edit") is Permission.ALLOW
+    assert profile.permissions.get_permission("todo_write") is Permission.ALLOW
+    assert profile.permissions.groups[ToolGroup.NETWORK] is Permission.DENY
+
+    opened = replace(
+        core_template(),
+        execution_policy=replace(core_template().execution_policy, allow_network=True),
+    )
+    networked = compile_to_headless_profile(
+        apply_controls(opened, {"interaction_mode": "code", "permission_mode": "full"})
+    )
+    assert networked.permissions.groups[ToolGroup.NETWORK] is Permission.ALLOW
+
+    from superqode.tools.permissions import PermissionManager
+
+    manager = PermissionManager(profile.permissions)
+    manager.config.groups[ToolGroup.SHELL] = Permission.ASK
+    manager.config.default = Permission.ASK
+    assert manager.check_permission("bash", {"command": "mkdir build"}) is Permission.ASK
+    manager.allow_asks()
+    assert manager.check_permission("bash", {"command": "mkdir build"}) is Permission.ALLOW
+    assert manager.check_permission("todo_write", {"todos": []}) is Permission.ALLOW
 
 
 def test_auto_edit_allows_writes_and_still_asks_for_shell():
@@ -127,3 +174,56 @@ def test_group_permissions_do_not_change_a_spec_that_never_set_them():
     assert profile.permissions.groups[ToolGroup.SHELL] is Permission.DENY
     assert profile.permissions.groups[ToolGroup.NETWORK] is Permission.DENY
     assert ToolGroup.READ not in profile.permissions.groups
+
+
+def test_reasoning_effort_is_validated_and_applied_for_codegem_and_core():
+    from superqode.desktop_service.session_controls import accept, apply_controls
+    from superqode.harness.templates import codegem_template, core_template
+
+    params = {"interaction_mode": "code", "reasoning_effort": "MEDIUM"}
+    accept(params)
+    assert params["reasoning_effort"] == "medium"
+
+    auto_params = {"interaction_mode": "code", "reasoning_effort": "auto"}
+    accept(auto_params)
+    assert "reasoning_effort" not in auto_params
+
+    with pytest.raises(ValueError, match="reasoning effort"):
+        accept({"interaction_mode": "code", "reasoning_effort": "ludicrous"})
+
+    codegem_spec = apply_controls(codegem_template(), {"reasoning_effort": "medium"})
+    assert codegem_spec.model_policy.reasoning == "medium"
+
+    core_spec = apply_controls(core_template(), {"reasoning_effort": "low"})
+    assert core_spec.model_policy.reasoning == "low"
+
+
+def test_desktop_settings_persists_and_validates_reasoning_effort(tmp_path):
+    from superqode.desktop_service.service import DesktopService
+
+    service = DesktopService(tmp_path / "state")
+    try:
+        service.dispatch("settings.set", {"key": "reasoning_effort", "value": "MEDIUM"})
+        assert service.dispatch("settings.get", {})["reasoning_effort"] == "medium"
+
+        service.dispatch("settings.set", {"key": "reasoning_effort", "value": "auto"})
+        assert service.dispatch("settings.get", {})["reasoning_effort"] == ""
+
+        with pytest.raises(ValueError, match="Unsupported reasoning effort"):
+            service.dispatch("settings.set", {"key": "reasoning_effort", "value": "turbo"})
+    finally:
+        service.close()
+
+
+def test_no_network_sandbox_keeps_web_tools_denied_in_ask():
+    from superqode.harness.sandbox import apply_backend_permissions
+    from superqode.harness.templates import workbench_template
+    from superqode.tools.permissions import PermissionManager
+
+    spec = apply_controls(
+        workbench_template(), {"interaction_mode": "code", "permission_mode": "ask"}
+    )
+    permissions = apply_backend_permissions(compile_to_headless_profile(spec).permissions, "docker")
+    manager = PermissionManager(permissions)
+    assert manager.check_permission("web_search", {"query": "superqode"}) is Permission.DENY
+    assert manager.check_permission("web_fetch", {"url": "https://example.com"}) is Permission.DENY

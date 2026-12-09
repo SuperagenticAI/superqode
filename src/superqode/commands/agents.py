@@ -77,18 +77,60 @@ def agents_show(agent):
 @click.option("--live", is_flag=True, help="Start the ACP agent and check protocol support")
 @click.option("--timeout", default=10.0, type=float, help="Live protocol check timeout")
 @click.option("--json", "json_output", is_flag=True, help="Emit JSON")
-def agents_doctor(agent, live, timeout, json_output):
+@click.option(
+    "--protocol-version",
+    type=click.IntRange(1, 2),
+    default=None,
+    help="Request ACP 1 or opt-in Preview 2; report any v1 fallback",
+)
+@click.option(
+    "--protocol",
+    type=click.Choice(["auto", "v1", "v2"]),
+    default=None,
+    help="Connection policy; v2 verifies Preview without v1 fallback.",
+)
+def agents_doctor(agent, live, timeout, json_output, protocol_version=None, protocol=None):
     """Check ACP agent install, setup, and optional protocol health."""
     import asyncio
 
     from superqode.acp.doctor import acp_doctor
+    from superqode.acp.protocol import protocol_policy as resolve_policy
 
-    results = asyncio.run(acp_doctor(agent, live=live, timeout=timeout))
+    if protocol is not None:
+        try:
+            resolve_policy(protocol, protocol_version)
+        except ValueError as exc:
+            raise click.UsageError(str(exc)) from exc
+
+    results = asyncio.run(
+        acp_doctor(
+            agent,
+            live=live,
+            timeout=timeout,
+            protocol_version=protocol_version,
+            protocol_policy=protocol,
+        )
+    )
     if agent and not results:
         raise click.ClickException(f"ACP agent not found: {agent}")
 
+    failed_policy_check = (
+        live
+        and protocol is not None
+        and any(
+            not (result.get("live") or {}).get("started")
+            or (
+                protocol == "v2"
+                and (result.get("live") or {}).get("negotiated_protocol_version") != 2
+            )
+            for result in results
+        )
+    )
+
     if json_output:
         click.echo(json.dumps(results, indent=2))
+        if failed_policy_check:
+            raise click.exceptions.Exit(1)
         return
 
     for result in results:
@@ -96,6 +138,16 @@ def agents_doctor(agent, live, timeout, json_output):
         click.echo(f"{result['short_name']} ({result['name']}): {status}")
         if result.get("command"):
             click.echo(f"  command: {result['command']}")
+        if isinstance(result.get("live"), dict) and "negotiated_protocol_version" in result["live"]:
+            check = result["live"]
+            negotiated = check["negotiated_protocol_version"]
+            negotiated_label = (
+                f"negotiated {negotiated}" if negotiated is not None else "not negotiated"
+            )
+            click.echo(
+                f"  ACP: requested {check['requested_protocol_version']}, {negotiated_label}"
+                + (" (fallback; v2 not verified)" if check.get("fallback") else "")
+            )
         if result.get("missing_env_vars"):
             click.echo(f"  env: set one of {', '.join(result['missing_env_vars'])}")
         if not result["installed"] and result.get("install_command"):
@@ -112,12 +164,20 @@ def agents_doctor(agent, live, timeout, json_output):
                 click.echo(f"  modes: {len(live_result['modes'])}")
             if live_result.get("error"):
                 click.echo(f"  error: {live_result['error']}")
+    if failed_policy_check:
+        raise click.exceptions.Exit(1)
 
 
 @agents.command("connect")
 @click.argument("agent", metavar="AGENT")
 @click.option("--project-dir", "-d", metavar="DIR", help="Project directory to work in")
-def agents_connect(agent, project_dir):
+@click.option(
+    "--protocol",
+    type=click.Choice(["auto", "v1", "v2"]),
+    default=None,
+    help="ACP connection policy; v2 requires Preview without fallback.",
+)
+def agents_connect(agent, project_dir, protocol=None):
     """Connect to an ACP coding agent. (Deprecated: use 'superqode connect acp' instead)"""
     import warnings
 
@@ -128,7 +188,7 @@ def agents_connect(agent, project_dir):
     )
     from superqode.commands.acp import connect_agent
 
-    exit(connect_agent(agent, project_dir))
+    exit(connect_agent(agent, project_dir, protocol_policy=protocol))
 
 
 @agents.command("install")

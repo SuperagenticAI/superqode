@@ -961,6 +961,18 @@ class FormattingMixin:
 
             live_result = result.get("live")
             if live_result:
+                if "negotiated_protocol_version" in live_result:
+                    from superqode.acp.terminal import protocol_label
+
+                    t.append(
+                        f"    {protocol_label(live_result)} · requested {live_result.get('requested_protocol_version', '?')}\n",
+                        style=THEME["cyan"],
+                    )
+                    if live_result.get("fallback"):
+                        t.append(
+                            f"    {live_result.get('fallback_reason') or 'Fallback to v1; v2 not verified.'}\n",
+                            style=THEME["warning"],
+                        )
                 started = bool(live_result.get("started"))
                 t.append("    protocol:", style=THEME["muted"])
                 t.append(

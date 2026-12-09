@@ -252,6 +252,24 @@ class ToolRegistry:
             return True
         return False
 
+    def discard(self, *names: str) -> int:
+        """Remove named tools so they cannot be advertised or activated.
+
+        ``defer`` only hides a schema. ``tool_search`` can still activate a
+        deferred tool. Offline runs need the tool gone from the registry.
+        """
+        count = 0
+        for name in names:
+            if name not in self._tools:
+                continue
+            self._tools.pop(name, None)
+            self._deferred.discard(name)
+            self._activation_origins.pop(name, None)
+            count += 1
+        if count:
+            self.version += 1
+        return count
+
     def set_activation_origin(self, name: str, origin: Dict[str, Any]) -> None:
         """Link a visible tool to the discovery event that activated it."""
         if name in self._tools:
@@ -339,8 +357,10 @@ class ToolRegistry:
     def coding(cls) -> "ToolRegistry":
         """Create a lean registry for normal interactive coding sessions.
 
-        This keeps the model focused on local code work and avoids sending
-        web, network, sub-agent, A2A, skill, and LSP tools on every turn.
+        This keeps the model focused on code work and avoids sending
+        sub-agent, A2A, skill, and LSP tools on every turn. It includes
+        ``web_search`` and ``web_fetch``; harnesses that should not search
+        filter them out with their agent tool list.
         """
         from .file_tools import ReadFileTool, WriteFileTool, CreateFileTool, ListDirectoryTool
         from .edit_tools import EditFileTool, InsertTextTool, PatchTool, MultiEditTool
@@ -481,6 +501,13 @@ class ToolRegistry:
     def for_profile(cls, profile: str = "coding") -> "ToolRegistry":
         """Create a registry for a named tool profile."""
         normalized = (profile or "coding").strip().lower()
+        if normalized == "silicon":
+            from .silicon import SiliconExecute, SiliconSearch
+
+            registry = cls.core()
+            registry.register(SiliconSearch())
+            registry.register(SiliconExecute())
+            return registry
         if normalized == "apple-local":
             return cls.core().filtered(["read", "write", "edit"])
         if normalized in ("core", "minimal-core", "minimal_core"):

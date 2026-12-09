@@ -32,13 +32,19 @@ class TestMCPProtocolVersion:
     """Test MCP protocol version support."""
 
     def test_latest_protocol_version(self):
-        """Verify latest protocol version is set."""
-        assert LATEST_PROTOCOL_VERSION == "2025-03-26"
+        """The client follows the installed SDK instead of a copied date."""
+        import mcp.types as mcp_types
+
+        assert LATEST_PROTOCOL_VERSION == mcp_types.LATEST_PROTOCOL_VERSION
 
     def test_supported_versions(self):
-        """Verify supported protocol versions."""
+        """Supported versions are the SDK list, including the older handshake."""
+        from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS as sdk_versions
+
+        assert SUPPORTED_PROTOCOL_VERSIONS == sdk_versions
         assert "2025-03-26" in SUPPORTED_PROTOCOL_VERSIONS
         assert "2024-11-05" in SUPPORTED_PROTOCOL_VERSIONS
+        assert LATEST_PROTOCOL_VERSION in SUPPORTED_PROTOCOL_VERSIONS
 
 
 class TestMCPClientManagerFeatures:

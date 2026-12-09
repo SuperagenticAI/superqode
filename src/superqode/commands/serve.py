@@ -7,10 +7,13 @@ Start various SuperQode servers:
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Optional
 
 import click
+
+from superqode.systemone.cli import decision_options, apply_selection, credential_status
 from rich.console import Console
 
 from superqode.enterprise import require_enterprise
@@ -20,9 +23,20 @@ console = Console()
 
 @click.group()
 @click.pass_context
-def serve(ctx: click.Context):
+@decision_options
+def serve(ctx: click.Context, decision_provider, decision_model, reviewed_policy):
     """Server commands for IDE and web integration."""
-    if ctx.invoked_subcommand in {"api", "harness", "acp", "a2a", "uhp", "optimize", "jev"}:
+    apply_selection(decision_provider, decision_model, reviewed_policy)
+    if ctx.invoked_subcommand in {
+        "api",
+        "harness",
+        "acp",
+        "a2a",
+        "uhp",
+        "optimize",
+        "jev",
+        "decisions",
+    }:
         return
     if not require_enterprise("Server integrations"):
         raise SystemExit(1)
@@ -101,7 +115,7 @@ def serve_optimize(
     )
     if request_router is None:
         console.print(
-            "[yellow]TYPESAFE_API_KEY is not set; starting in transparent passthrough mode.[/yellow]"
+            f"[yellow]{credential_status()[0].api_key_env} is not set; starting in transparent passthrough mode.[/yellow]"
         )
     api_key = os.environ.get(upstream_key_env, "").strip() if upstream_key_env else ""
     try:
@@ -116,7 +130,7 @@ def serve_optimize(
     except (RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
 
-    console.print(f"[cyan]SuperQode Jev Tool Routing: http://{host}:{port}/v1[/cyan]")
+    console.print(f"[cyan]SuperQode SystemOne Tool Routing: http://{host}:{port}/v1[/cyan]")
     console.print(f"[dim]Upstream: {upstream} · routing: {mode if router else 'passthrough'}[/dim]")
     if allow_remote:
         console.print(
@@ -141,8 +155,8 @@ def serve_jev(host: str, port: int, jev_timeout_ms: int, allow_remote: bool) -> 
     is_loopback = host in {"127.0.0.1", "localhost", "::1"}
     if not is_loopback and not allow_remote:
         raise click.ClickException("Use --allow-remote to bind outside localhost.")
-    if not os.getenv("TYPESAFE_API_KEY", "").strip():
-        raise click.ClickException("TYPESAFE_API_KEY is required")
+    if not credential_status()[1]:
+        raise click.ClickException(f"{credential_status()[0].api_key_env} is required")
     token = os.getenv("SUPERQODE_JEV_SERVICE_TOKEN", "").strip()
     if not is_loopback and not token:
         raise click.ClickException("SUPERQODE_JEV_SERVICE_TOKEN is required for a remote bind")
@@ -156,8 +170,8 @@ def serve_jev(host: str, port: int, jev_timeout_ms: int, allow_remote: bool) -> 
         app = create_jev_service_app(coordinator=coordinator, token=token)
     except (RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
-    console.print(f"[cyan]Jev Tool Routing API: http://{host}:{port}/v1/route-tools[/cyan]")
-    console.print(f"[cyan]Jev Tool Routing MCP: http://{host}:{port}/mcp[/cyan]")
+    console.print(f"[cyan]SystemOne Tool Routing API: http://{host}:{port}/v1/route-tools[/cyan]")
+    console.print(f"[cyan]SystemOne Tool Routing MCP: http://{host}:{port}/mcp[/cyan]")
     uvicorn.run(app, host=host, port=port, log_level="info")
 
 
@@ -257,19 +271,36 @@ def serve_harness(
 )
 @click.option("--provider", default="", envvar="SUPERQODE_ACP_PROVIDER")
 @click.option("--model", default="", envvar="SUPERQODE_ACP_MODEL")
+@click.option(
+    "--protocol-version",
+    type=click.Choice(["auto", "1", "2"]),
+    default="auto",
+    show_default=True,
+    help="Serve both ACP versions, or restrict new connections to one version",
+)
+@click.option(
+    "--mode",
+    "approval_mode",
+    type=click.Choice(["auto", "ask"]),
+    default="auto",
+    envvar="SUPERQODE_ACP_MODE",
+    show_default=True,
+    help="Approval mode: 'auto' runs Workbench without prompts except for destructive actions; 'ask' prompts for all approvals.",
+)
 def serve_acp(
     spec_path: Optional[Path],
     harness_dir: Optional[Path],
     provider: str,
     model: str,
     harness_ref: str,
+    protocol_version: str = "auto",
+    approval_mode: str = "auto",
 ):
-    """Run SuperQode as an ACP agent on stdio (Zed, JetBrains, Neovim, ...).
+    """Run SuperQode's Workbench harness as an ACP agent on stdio (Zed, JetBrains, Neovim, ...).
 
-    The agent loop is a HarnessSpec: --harness pins a catalog entry, --spec
-    pins one file, otherwise each
-    session resolves superqode.local.yaml / harness.yaml in its working
-    directory, then the conventional harness dirs, then the coding template.
+    Defaults to the Workbench harness in ``auto`` mode (no permission prompts
+    unless a command or write is destructive). Pass ``--mode ask`` to prompt
+    for all tool approvals, or ``--spec`` / ``--harness`` to override.
     """
     import asyncio
 
@@ -285,7 +316,10 @@ def serve_acp(
         except (ValueError, FileNotFoundError) as exc:
             raise click.ClickException(str(exc)) from exc
     # stdout carries JSON-RPC, so any human-facing output must go to stderr.
-    click.echo("SuperQode ACP agent listening on stdio", err=True)
+    click.echo(
+        f"SuperQode ACP agent listening on stdio (harness={harness_ref or 'workbench'}, mode={approval_mode})",
+        err=True,
+    )
     try:
         asyncio.run(
             run_acp_server(
@@ -294,6 +328,8 @@ def serve_acp(
                 harness=harness_ref,
                 provider=provider,
                 model=model,
+                protocol_version=protocol_version,
+                approval_mode=approval_mode,
             )
         )
     except KeyboardInterrupt:
@@ -394,6 +430,18 @@ def serve_acp(
     type=click.IntRange(min=1),
     help="Bounded hosted task credit tariff",
 )
+@click.option(
+    "--no-understand",
+    is_flag=True,
+    help="Disable model-backed shortlist query interpretation (keeps public host strictly zero-LLM).",
+)
+@click.option(
+    "--max-request-bytes",
+    type=click.IntRange(min=0, max=16_000_000),
+    default=None,
+    envvar="SUPERQODE_A2A_MAX_REQUEST_BYTES",
+    help="Pre-parse HTTP request body size cap in bytes (default 262144; 0 disables).",
+)
 def serve_a2a(
     spec_path: Optional[Path],
     provider: str,
@@ -415,6 +463,8 @@ def serve_a2a(
     credit_store: Optional[Path],
     paid_harness: bool,
     task_credits: int,
+    no_understand: bool,
+    max_request_bytes: Optional[int],
 ):
     """Expose a HarnessSpec as an A2A 1.0 HTTP+JSON agent."""
     import asyncio
@@ -454,7 +504,7 @@ def serve_a2a(
             )
         if not harness_skill_enabled:
             console.print(
-                "[yellow]Remote bind: serving the harness shortlist skill only. "
+                "[yellow]Remote bind: serving public Factory, SuperGauge, and shortlist skills only. "
                 "Pass --expose-harness with --spec to also run harnesses.[/yellow]"
             )
             if not token and not key_secret:
@@ -472,6 +522,9 @@ def serve_a2a(
         console.print(
             "[yellow]No --public-url supplied; the Agent Card advertises a loopback URL.[/yellow]"
         )
+
+    understand_env = os.environ.get("SUPERQODE_A2A_UNDERSTAND_REQUESTS", "").strip().lower()
+    understand_requests = not no_understand and understand_env not in {"0", "false", "no", "off"}
 
     try:
         server = asyncio.run(
@@ -492,6 +545,8 @@ def serve_a2a(
                 credit_store_path=credit_store,
                 require_harness_entitlement=paid_harness,
                 harness_credit_cost=task_credits,
+                understand_requests=understand_requests,
+                max_request_bytes=max_request_bytes,
             )
         )
     except (RuntimeError, ValueError) as exc:
@@ -676,3 +731,6 @@ def serve_status(project: str):
         console.print(f"[dim]Web Server:[/dim] Not running")
 
     console.print()
+
+
+serve.add_command(serve_jev, name="decisions")

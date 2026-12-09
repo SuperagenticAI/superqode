@@ -8,6 +8,7 @@ This is the primary interface for all ACP agent communication.
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from datetime import datetime
 import json
 import os
@@ -42,6 +43,8 @@ from superqode.acp.types import (
 )
 
 from superqode.herdr import child_env
+from superqode.acp.client_v2 import ACPv2ClientMixin, V1FallbackRequired
+from superqode.acp.protocol import ProtocolError, capability, redact_protocol, validate_envelope
 
 
 async def cancel_prompt_with_grace(
@@ -157,7 +160,7 @@ def _format_jsonrpc_error(error: Any) -> str:
 
 
 @dataclass
-class ACPClient:
+class ACPClient(ACPv2ClientMixin):
     """
     ACP (Agent Client Protocol) client for communicating with coding agents.
 
@@ -172,6 +175,18 @@ class ACPClient:
     initialize_only: bool = field(default=False, kw_only=True)
     terminal_auth_supported: bool = field(default=False, kw_only=True)
     allow_host_tools: bool = field(default=True, kw_only=True)
+    protocol_version: Optional[int] = field(default=None, kw_only=True)
+    protocol_policy: Optional[str] = field(default=None, kw_only=True)
+    session_protocol_version: Optional[int] = field(default=None, kw_only=True)
+    pending_submission_path: Optional[Path] = field(default=None, kw_only=True)
+    on_session_update: Optional[Callable[[dict], Awaitable[None]]] = field(
+        default=None, kw_only=True
+    )
+    on_message_update: Optional[Callable[[dict], Awaitable[None]]] = field(
+        default=None, kw_only=True
+    )
+    on_v2_ready: Optional[Callable[[Any], Awaitable[None]]] = field(default=None, kw_only=True)
+    host_mcp_servers: List[dict] = field(default_factory=list, kw_only=True)
     model: Optional[str] = None
     startup_timeout: float = 30.0
     prompt_timeout: float = 180.0
@@ -185,6 +200,7 @@ class ACPClient:
     # Per-connection overrides for agents whose settings are environment-only
     # (Prime Agent's ``RLM_MAX_DEPTH``). Never applied to SuperQode's own env.
     extra_env: Optional[Dict[str, str]] = None
+    additional_directories: List[str] = field(default_factory=list)
 
     # Callbacks for handling agent events
     on_message: Optional[Callable[[str], Awaitable[None]]] = None
@@ -254,6 +270,7 @@ class ACPClient:
     _available_models: List[dict] = field(default_factory=list, repr=False)
     _config_options: List[dict] = field(default_factory=list, repr=False)
     _available_commands: List[dict] = field(default_factory=list, repr=False)
+    _last_activity_at: float = field(default_factory=monotonic, repr=False)
     _usage: Dict[str, Any] = field(default_factory=dict, repr=False)
     _session_info_updates: List[dict] = field(default_factory=list, repr=False)
     _last_stop_reason: str = field(default="", repr=False)
@@ -266,6 +283,10 @@ class ACPClient:
     # silently on the wire. Default ``{}`` so attribute access via
     # ``.get()`` always works even before initialize completes.
     _agent_capabilities: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    def __post_init__(self) -> None:
+        self.project_root = Path(self.project_root).expanduser().resolve()
+        self._setup_v2()
 
     def reset_stats(self) -> None:
         """Reset tracking stats for a new prompt."""
@@ -316,12 +337,28 @@ class ACPClient:
     async def start(self) -> bool:
         """Start the ACP agent subprocess."""
         self.last_startup_error = ""
+        if not self._fallback_attempt:
+            self._v1_fallback = False
+            self._fallback_reason = ""
+            self._initialization_info = {}
+            self.protocol_version = self._preferred_protocol_version
+            if self.resume_session_id and self.session_protocol_version is not None:
+                self.protocol_version = self.session_protocol_version
+        self._v2_disconnected = False
         try:
             await self._initialize_traffic_log()
 
             # Use command as-is - model selection is handled via ACP protocol
             # Don't add -m flag as not all agents support it (e.g., opencode acp)
             cmd = self.command
+
+            # This connector ships with the engine, including native app bundles
+            # that do not put console scripts on PATH. Launch this exact package.
+            from superqode.pydantic_coder import COMMAND, launcher_argv
+
+            if self.launch_argv is None and cmd == COMMAND:
+                self.launch_argv = launcher_argv()
+                self.own_process_group = True
 
             env = os.environ.copy()
             env["PYTHONUNBUFFERED"] = "1"
@@ -375,14 +412,32 @@ class ACPClient:
 
             # Initialize the protocol
             await self._initialize()
+            if self.protocol_version == 2:
+                self._initialization_info["requested_protocol_version"] = 2
 
             if self.initialize_only:
                 return True
+            if self.negotiated_version == 2 and self.on_v2_ready:
+                await self.on_v2_ready(self)
             if not await self._restore_or_create_session():
                 return False
 
             return True
 
+        except V1FallbackRequired as exc:
+            # Legacy agents may reject repeated initialization. Reopen once,
+            # restoring the v1 host-tool and terminal-auth capability exchange.
+            await self.stop()
+            if self._v1_fallback:
+                self.last_startup_error = "ACP version fallback failed"
+                return False
+            self._v1_fallback = True
+            self._fallback_reason = str(exc)
+            self._fallback_attempt = True
+            try:
+                return await self.start()
+            finally:
+                self._fallback_attempt = False
         except Exception as e:
             self.last_startup_error = str(e) or type(e).__name__
             if self.on_thinking:
@@ -517,16 +572,20 @@ class ACPClient:
             {
                 "ts": datetime.now().isoformat(timespec="milliseconds"),
                 "direction": direction,
-                "payload": payload,
+                "payload": redact_protocol(payload),
             }
         )
 
-    async def send_prompt(self, prompt: str, *, images=None) -> Optional[str]:
+    async def send_prompt(self, prompt: str, *, images=None, idempotency_key=None) -> Optional[str]:
         """
         Send a prompt to the agent and wait for completion.
 
         Returns the stop reason.
         """
+        if self.negotiated_version == 2:
+            return await self._send_prompt_v2(
+                prompt, images=images, idempotency_key=idempotency_key
+            )
         # Reset stats for this prompt
         self.reset_stats()
 
@@ -541,6 +600,7 @@ class ACPClient:
         response = await self._call_method(
             "session/prompt",
             timeout=self.prompt_timeout,
+            idle_timeout=True,
             prompt=content_blocks,
             sessionId=self._session_id,
         )
@@ -562,12 +622,15 @@ class ACPClient:
 
         return stop_reason
 
-    async def cancel(self) -> bool:
+    async def cancel(self, session_id: Optional[str] = None) -> bool:
         """Cancel the current operation."""
         try:
+            target = session_id or self._session_id
+            if self.negotiated_version == 2:
+                self.sessions.check_child_method(target, "session/cancel")
             await self._send_notification(
                 "session/cancel",
-                sessionId=self._session_id,
+                sessionId=target,
                 _meta={},
             )
             return True
@@ -658,6 +721,8 @@ class ACPClient:
         Useful for CLIs that want to grey out a resume menu rather than
         attempt and fail.
         """
+        if self.negotiated_version == 2:
+            return capability(self._agent_capabilities, "session")
         return bool(self._agent_capabilities.get("loadSession"))
 
     async def _restore_or_create_session(self) -> bool:
@@ -694,9 +759,20 @@ class ACPClient:
         return dict(self._agent_capabilities)
 
     def get_auth_methods(self) -> list[dict]:
-        return json.loads(json.dumps(self._auth_methods))
+        methods = json.loads(json.dumps(self._auth_methods))
+        if self.negotiated_version == 2:
+            for method in methods:
+                method["id"] = method.get("methodId", "")
+                if isinstance(method.get("env"), list):
+                    method["env"] = {entry["name"]: entry["value"] for entry in method["env"]}
+        return methods
 
     async def authenticate(self, method_id: str):
+        if self.negotiated_version == 2:
+            method = next((m for m in self._auth_methods if m.get("methodId") == method_id), None)
+            if not method or method.get("type") != "agent":
+                raise ValueError("Choose an advertised agent authentication method")
+            return await self._call_method("auth/login", methodId=method_id, timeout=300)
         method = next((m for m in self._auth_methods if m.get("id") == method_id), None)
         if not method or method.get("type", "agent") != "agent":
             raise ValueError("Choose an advertised agent authentication method")
@@ -706,6 +782,13 @@ class ACPClient:
         """Only public protocol/agent identity; never account or authentication payloads."""
         return {
             **self._initialization_info,
+            "protocol_policy": self.protocol_policy,
+            "requested_protocol_version": self.protocol_version,
+            "preferred_protocol_version": self._preferred_protocol_version,
+            "negotiated_protocol_version": self._initialization_info.get("protocol_version"),
+            "fallback": self._v1_fallback,
+            "fallback_reason": self._fallback_reason,
+            "resumed_protocol": self.session_protocol_version if self.resume_session_id else None,
             "agent": dict(self._initialization_info.get("agent") or {}),
         }
 
@@ -735,6 +818,15 @@ class ACPClient:
         """Return the latest token / context usage payload."""
         return dict(self._usage)
 
+    def _supports_session_capability(self, name: str) -> bool:
+        """Check v1/v2 ``sessionCapabilities`` / ``session_capabilities`` flags."""
+        caps = self._agent_capabilities or {}
+        for key in ("sessionCapabilities", "session_capabilities"):
+            section = caps.get(key)
+            if isinstance(section, dict) and section.get(name) is not None:
+                return True
+        return False
+
     async def list_persisted_sessions(
         self, *, cwd_only: bool = True, limit: int = 50
     ) -> List["StoredSession"]:
@@ -743,11 +835,52 @@ class ACPClient:
         ``cwd_only=True`` (the default) scopes the listing to the
         current project root — typically what a user wants. Pass
         ``cwd_only=False`` for the global cross-project view.
+        Falls back to live ACP ``session/list`` when the agent advertises
+        ``sessionCapabilities.list`` (for example ``agy acp``).
         """
-        if self.session_store is None or not self.agent_identity:
-            return []
         cwd = str(self.project_root) if cwd_only else None
-        return await self.session_store.list_for_agent(self.agent_identity, cwd=cwd, limit=limit)
+        if self.session_store is not None and self.agent_identity:
+            stored = await self.session_store.list_for_agent(
+                self.agent_identity, cwd=cwd, limit=limit
+            )
+            if stored:
+                return stored
+        if self._supports_session_capability("list"):
+            try:
+                params: Dict[str, Any] = {}
+                if cwd:
+                    params["cwd"] = cwd
+                response = await self.list_sessions(**params)
+                rows = response.get("sessions", []) if isinstance(response, dict) else []
+                results: List[StoredSession] = []
+                for index, row in enumerate(rows[:limit], start=1):
+                    if not isinstance(row, dict) or not row.get("sessionId"):
+                        continue
+                    ts = 0.0
+                    updated_raw = row.get("updatedAt")
+                    if isinstance(updated_raw, str) and updated_raw:
+                        try:
+                            ts = datetime.fromisoformat(
+                                updated_raw.replace("Z", "+00:00")
+                            ).timestamp()
+                        except ValueError:
+                            ts = 0.0
+                    results.append(
+                        StoredSession(
+                            id=index,
+                            agent_identity=self.agent_identity or "acp",
+                            session_id=str(row["sessionId"]),
+                            name=str(row.get("title") or ""),
+                            cwd=str(row.get("cwd") or self.project_root),
+                            created_at=ts,
+                            last_used_at=ts,
+                            metadata={"source": "acp-session-list"},
+                        )
+                    )
+                return results
+            except Exception:
+                pass
+        return []
 
     # ========================================================================
     # Internal Methods
@@ -755,6 +888,9 @@ class ACPClient:
 
     async def _initialize(self) -> InitializeResponse:
         """Initialize the ACP protocol."""
+        if self.protocol_version == 2 and not self._v1_fallback:
+            return await self._initialize_v2()
+        self.negotiated_version = 1
         response = await self._call_method(
             "initialize",
             timeout=self.startup_timeout,
@@ -809,6 +945,8 @@ class ACPClient:
 
     async def _new_session(self) -> NewSessionResponse:
         """Create a new session and persist it if a store is configured."""
+        if self.negotiated_version == 2:
+            return await self._new_session_v2()
         from superqode.mcp.config import get_acp_mcp_servers
 
         params: Dict[str, Any] = {
@@ -817,6 +955,10 @@ class ACPClient:
         }
         if self.model:
             params["model"] = self.model
+        if self.additional_directories and self._supports_session_capability(
+            "additionalDirectories"
+        ):
+            params["additionalDirectories"] = list(self.additional_directories)
 
         response = await self._call_method(
             "session/new",
@@ -895,6 +1037,8 @@ class ACPClient:
         on the agent) so the client can rebuild any cached UI state. We
         persist the touch on success so the resume bumps last_used_at.
         """
+        if self.negotiated_version == 2:
+            return await self._resume_session_v2(session_id)
         from superqode.mcp.config import get_acp_mcp_servers
 
         params: Dict[str, Any] = {
@@ -914,8 +1058,6 @@ class ACPClient:
 
     def _apply_session_state_from_response(self, response: Dict[str, Any]) -> None:
         """Capture session state returned by ``session/new`` or ``session/load``."""
-        self._apply_config_options_from_response(response)
-
         modes = response.get("modes")
         if isinstance(modes, dict):
             available = modes.get("availableModes")
@@ -925,16 +1067,35 @@ class ACPClient:
             if isinstance(current, str):
                 self._current_mode_id = current
 
+        legacy_models: List[dict] = []
+        legacy_current: Optional[str] = None
         models = response.get("models")
         if isinstance(models, dict):
             available = models.get("availableModels")
             if isinstance(available, list):
+                legacy_models = [item for item in available if isinstance(item, dict)]
                 self._available_models = available
             current = models.get("currentModelId")
             if isinstance(current, str):
+                legacy_current = current
                 self._current_model_id = current
 
-    def _apply_config_options_from_response(self, response: Dict[str, Any]) -> None:
+        # ACP v2 configOptions take precedence over legacy session/models when a
+        # model option is advertised so exposed IDs match what
+        # session/set_config_option accepts (e.g. agy acp advertises base IDs
+        # like "gemini-4-neon" + a separate "thought_level" option in
+        # configOptions while legacy models lists effort-suffixed IDs).
+        self._apply_config_options_from_response(
+            response, legacy_models=legacy_models, legacy_current=legacy_current
+        )
+
+    def _apply_config_options_from_response(
+        self,
+        response: Dict[str, Any],
+        *,
+        legacy_models: Optional[List[dict]] = None,
+        legacy_current: Optional[str] = None,
+    ) -> None:
         """Capture generic ACP config options and derive model state from them."""
         options = response.get("configOptions")
         if not isinstance(options, list):
@@ -949,7 +1110,67 @@ class ACPClient:
             self._current_model_id = current
         models = self._models_from_config_option(model_option)
         if models:
+            self._attach_reasoning_efforts(
+                models, legacy_models or [], legacy_current=legacy_current
+            )
             self._available_models = models
+
+    def _effort_config_option(self) -> Optional[dict]:
+        """Return the generic config option that represents thinking/effort level."""
+        for option in self._config_options:
+            if not isinstance(option, dict):
+                continue
+            if option.get("category") == "thought_level" or option.get("id") in {
+                "thought_level",
+                "effort",
+            }:
+                return option
+        return None
+
+    def _attach_reasoning_efforts(
+        self,
+        models: List[dict],
+        legacy_models: List[dict],
+        *,
+        legacy_current: Optional[str] = None,
+    ) -> None:
+        """Infer per-model supported thinking levels from legacy effort-suffixed IDs."""
+        effort_option = self._effort_config_option()
+        if not effort_option or not legacy_models:
+            return
+        levels: List[str] = []
+        for item in effort_option.get("options") or []:
+            if not isinstance(item, dict):
+                continue
+            nested = item.get("options") if isinstance(item.get("options"), list) else [item]
+            for entry in nested:
+                if isinstance(entry, dict):
+                    val = str(entry.get("value") or entry.get("id") or "").strip().lower()
+                    if val and val not in levels:
+                        levels.append(val)
+        if not levels:
+            return
+        legacy_ids = {mid.lower() for item in legacy_models if (mid := self._model_id(item))}
+        any_suffixed = any(
+            f"{str(row['modelId']).lower()}-{level}" in legacy_ids
+            for row in models
+            for level in levels
+        )
+        if not any_suffixed:
+            return
+        current_effort = str(effort_option.get("currentValue") or "").strip().lower()
+        for row in models:
+            base = str(row["modelId"]).lower()
+            supported = [level for level in levels if f"{base}-{level}" in legacy_ids]
+            row["reasoning_efforts"] = supported
+            if supported:
+                if legacy_current and legacy_current.lower().startswith(base + "-"):
+                    suffix = legacy_current.lower()[len(base) + 1 :]
+                    if suffix in supported:
+                        row["current_reasoning_effort"] = suffix
+                        continue
+                if current_effort in supported:
+                    row["current_reasoning_effort"] = current_effort
 
     @staticmethod
     def _model_id(model: Any) -> Optional[str]:
@@ -1047,9 +1268,16 @@ class ACPClient:
         method: str,
         *,
         timeout: Optional[float] = None,
+        idle_timeout: bool = False,
         **params,
     ) -> Dict[str, Any]:
-        """Call a JSON-RPC method and wait for response."""
+        """Call a JSON-RPC method and wait for response.
+
+        When ``idle_timeout`` is True (used for ``session/prompt``), the timeout
+        measures silence since the last incoming agent message rather than total
+        wall-clock duration so long-running loops (``/goal``, ``/swarm``,
+        ``/schedule``) remain alive while streaming activity.
+        """
         self._request_id += 1
         request_id = self._request_id
 
@@ -1065,10 +1293,34 @@ class ACPClient:
         self._pending_requests[request_id] = future
 
         try:
+            self._last_activity_at = monotonic()
             await self._send_json(request)
-            response = await asyncio.wait_for(future, timeout=timeout or self.request_timeout)
+            effective_timeout = self.request_timeout if timeout is None else timeout
+            if not idle_timeout:
+                response = await asyncio.wait_for(future, timeout=effective_timeout)
+            elif effective_timeout <= 0:
+                response = await future
+            else:
+                while True:
+                    remaining = effective_timeout - (monotonic() - self._last_activity_at)
+                    if remaining <= 0:
+                        raise asyncio.TimeoutError
+                    try:
+                        response = await asyncio.wait_for(asyncio.shield(future), timeout=remaining)
+                        break
+                    except asyncio.TimeoutError:
+                        if monotonic() - self._last_activity_at >= effective_timeout:
+                            raise
             return response
+        except asyncio.CancelledError:
+            if self.negotiated_version == 2:
+                with suppress(ConnectionError, BrokenPipeError):
+                    await self._send_notification("$/cancel_request", requestId=request_id)
+            raise
         except asyncio.TimeoutError:
+            if self.negotiated_version == 2:
+                with suppress(ConnectionError, BrokenPipeError):
+                    await self._send_notification("$/cancel_request", requestId=request_id)
             raise TimeoutError(f"{method}: timed out waiting for the ACP agent") from None
         except Exception as exc:
             failure = RuntimeError(f"{method}: {exc}")
@@ -1093,8 +1345,9 @@ class ACPClient:
         if self._process and self._process.stdin:
             await self._log_traffic("client->agent", data)
             json_bytes = json.dumps(data).encode("utf-8") + b"\n"
-            self._process.stdin.write(json_bytes)
-            await self._process.stdin.drain()
+            async with self._v2_send_lock:
+                self._process.stdin.write(json_bytes)
+                await self._process.stdin.drain()
 
     async def _read_loop(self) -> None:
         """Read and process output from the agent."""
@@ -1113,7 +1366,32 @@ class ACPClient:
 
                 try:
                     data = json.loads(line_str)
+                    self._last_activity_at = monotonic()
                     await self._log_traffic("agent->client", data)
+                    if self.negotiated_version == 2:
+                        try:
+                            validate_envelope(data)
+                        except ProtocolError as exc:
+                            notification = (
+                                isinstance(data, dict)
+                                and "id" not in data
+                                and isinstance(data.get("method"), str)
+                                and exc.code == -32602
+                            )
+                            if not notification and (
+                                not isinstance(data, dict) or "method" in data
+                            ):
+                                await self._send_json(
+                                    {
+                                        "jsonrpc": "2.0",
+                                        "id": data.get("id")
+                                        if isinstance(data, dict)
+                                        and type(data.get("id")) in (str, int)
+                                        else None,
+                                        "error": exc.wire(),
+                                    }
+                                )
+                            continue
                     if self._is_jsonrpc_response(data):
                         await self._handle_message(data)
                     elif data.get("id") is None:
@@ -1128,6 +1406,12 @@ class ACPClient:
                         task = asyncio.create_task(self._handle_message(data))
                         self._inbound_tasks.add(task)
                         task.add_done_callback(self._inbound_tasks.discard)
+                        if self.negotiated_version == 2:
+                            identity = data["id"]
+                            self._v2_active_requests[identity] = task
+                            task.add_done_callback(
+                                lambda done, key=identity: self._v2_active_requests.pop(key, None)
+                            )
                 except json.JSONDecodeError:
                     # Not JSON - might be debug output, log it
                     if self.on_thinking and line_str:
@@ -1139,6 +1423,9 @@ class ACPClient:
             if self.on_thinking:
                 await self.on_thinking(f"[error] {e}")
         finally:
+            self._v2_disconnected = True
+            for session in self.sessions.sessions.values():
+                session.changed.set()
             # EOF must release requests immediately, including long-running
             # prompts. Replaying a prompt after a disconnect could repeat edits.
             pending = list(self._pending_requests.values())
@@ -1200,8 +1487,13 @@ class ACPClient:
                 error_response = {
                     "jsonrpc": "2.0",
                     "error": {
-                        "code": -32603,
+                        "code": getattr(e, "acp_code", -32603),
                         "message": str(e),
+                        **(
+                            {"data": e.data}
+                            if isinstance(e, ProtocolError) and e.data is not None
+                            else {}
+                        ),
                     },
                     "id": request_id,
                 }
@@ -1209,6 +1501,17 @@ class ACPClient:
 
     async def _handle_agent_request(self, method: str, params: dict) -> Any:
         """Handle a request from the agent."""
+
+        if self.negotiated_version == 2:
+            if method == "$/cancel_request":
+                task = self._v2_active_requests.get(params.get("requestId"))
+                if task:
+                    task.cancel()
+                return {}
+            if method == "session/request_permission":
+                return await self._permission_v2(params)
+            if method != "session/update":
+                raise ProtocolError(-32601, "Unsupported ACP v2 client method")
 
         if method == "session/update":
             await self._handle_session_update(params)
@@ -1243,6 +1546,8 @@ class ACPClient:
 
     async def _handle_session_update(self, params: dict) -> None:
         """Handle session update notifications."""
+        if self.negotiated_version == 2:
+            return await self._handle_v2_update(params)
         # The params dict IS the update - sessionUpdate is a direct key
         update = params
         update_type = update.get("sessionUpdate", "")
@@ -1469,7 +1774,12 @@ class ACPClient:
 
         # Step 2: user callback. If they pick an ``always`` option, save it.
         if self.on_permission_request:
-            option_id = await self.on_permission_request(options, tool_call)
+            tool_payload = (
+                {**tool_call, "acp_permission": True}
+                if isinstance(tool_call, dict)
+                else {"acp_permission": True}
+            )
+            option_id = await self.on_permission_request(options, tool_payload)
             if self.permission_store is not None and self.permission_scope and option_id:
                 picked = next(
                     (o for o in options if o.get("optionId") == option_id),
@@ -1558,6 +1868,8 @@ class ACPClient:
 
     async def get_available_modes(self) -> List[AvailableMode]:
         """Get list of available modes from the agent."""
+        if self.negotiated_version == 2:
+            return list(self._available_modes)
         if self._available_modes:
             return self._available_modes
         try:
@@ -1583,6 +1895,8 @@ class ACPClient:
 
     async def get_available_models(self) -> List[AvailableModel]:
         """Get list of available models from the agent."""
+        if self.negotiated_version == 2:
+            return list(self._available_models)
         if self._available_models:
             return self._available_models
         try:
@@ -1611,6 +1925,9 @@ class ACPClient:
 
     async def set_mode(self, mode_id: str) -> bool:
         """Set the current mode for the session."""
+        if self.negotiated_version == 2:
+            option = next((o for o in self._config_options if o.get("category") == "mode"), None)
+            return bool(option) and await self.set_config_option(option["configId"], mode_id)
         try:
             await self._call_method(
                 "session/set_mode",
@@ -1624,6 +1941,9 @@ class ACPClient:
 
     async def set_model(self, model_id: str) -> bool:
         """Set the current model for the session."""
+        if self.negotiated_version == 2:
+            option = self._model_config_option()
+            return bool(option) and await self.set_config_option(option["configId"], model_id)
         try:
             await self._call_method(
                 "session/set_model",
@@ -1635,16 +1955,28 @@ class ACPClient:
         except Exception:
             return False
 
-    async def set_config_option(self, config_id: str, value: str) -> bool:
+    async def set_config_option(self, config_id: str, value: Any) -> bool:
         """Set a generic ACP session config option."""
         try:
+            if self.negotiated_version == 2:
+                self.sessions.check_child_method(self._session_id, "session/set_config_option")
             response = await self._call_method(
                 "session/set_config_option",
                 sessionId=self._session_id,
                 configId=config_id,
                 value=value,
+                **(
+                    {"type": "boolean" if isinstance(value, bool) else "id"}
+                    if self.negotiated_version == 2
+                    else {}
+                ),
             )
-            self._apply_session_state_from_response(response)
+            if self.negotiated_version == 2:
+                session = self.sessions.get(self._session_id)
+                session.config_options = response.get("configOptions", [])
+                self._apply_v2_configuration(session)
+            else:
+                self._apply_session_state_from_response(response)
             if config_id == "model":
                 self._current_model_id = value
             return True
@@ -1653,6 +1985,8 @@ class ACPClient:
 
     async def get_current_mode(self) -> Optional[str]:
         """Get the current mode."""
+        if self.negotiated_version == 2:
+            return self._current_mode_id
         if self._current_mode_id:
             return self._current_mode_id
         try:
@@ -1676,6 +2010,8 @@ class ACPClient:
 
     async def get_current_model(self) -> Optional[str]:
         """Get the current model."""
+        if self.negotiated_version == 2:
+            return self._current_model_id
         if self._current_model_id:
             return self._current_model_id
         try:

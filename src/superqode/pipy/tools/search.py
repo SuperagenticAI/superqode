@@ -91,11 +91,22 @@ async def _candidate_files(directory: Path) -> list[Path]:
         if code == 0:
             return [directory / line for line in output.splitlines() if line.strip()]
 
+    from superqode.file_explorer import PathFilter
+
+    path_filter = PathFilter.from_git_root(directory)
     results: list[Path] = []
     for root, dirs, files in os.walk(directory):
-        dirs[:] = [name for name in dirs if name not in DEFAULT_IGNORED_DIRS]
+        root_path = Path(root)
+        dirs[:] = [
+            name
+            for name in dirs
+            if name not in DEFAULT_IGNORED_DIRS
+            and not path_filter.match((root_path / name).relative_to(directory))
+        ]
         for name in files:
-            results.append(Path(root) / name)
+            candidate = root_path / name
+            if not path_filter.match(candidate.relative_to(directory)):
+                results.append(candidate)
     return results
 
 

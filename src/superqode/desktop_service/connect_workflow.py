@@ -260,6 +260,8 @@ def connection_menu(root: Path, menu: str):
             "next": MENU_CONNECTORS.get(p.connector, ""),
             "menu": menu,
         }
+        if guidance := p.setup_guidance:
+            row["setup_guidance"] = guidance
         if p.connector == "language-harness-picker":
             row["next"] = "by-language:" + p.label
         if p.connector == "key-harness":
@@ -481,16 +483,21 @@ def attachment_route(root: Path, entry_id: str):
     }
 
 
-def attachment_environment(route: dict, provider: str, credentials: dict):
-    from superqode.providers.registry import PROVIDERS, ProviderTier
+def attachment_environment(
+    route: dict,
+    provider: str,
+    credentials: dict,
+    endpoints: dict[str, str] | None = None,
+):
+    from superqode.providers.registry import ProviderTier
     from superqode.providers.harness_catalog import get_entry
     from superqode.providers.credentials import provider_api_key
-    from superqode.providers.dynamic import resolve_base_url
+    from superqode.providers.dynamic import resolve_base_url, resolve_provider_def
 
-    definition = PROVIDERS.get(provider)
+    definition = resolve_provider_def(provider)
     if not definition:
         raise ValueError("Unknown model provider")
-    local = definition.tier == ProviderTier.LOCAL
+    local = definition.tier == ProviderTier.LOCAL and definition.deployment_mode != "cloud"
     allowed = route["local_providers" if local else "byok_providers"]
     if allowed is not None and provider not in allowed:
         raise ValueError("This harness does not declare support for the selected model provider")
@@ -501,7 +508,9 @@ def attachment_environment(route: dict, provider: str, credentials: dict):
         raise ValueError("Configure this model provider's API key first")
     environment = {name: key for name in (auth.env_vars or definition.env_vars) if key}
     if auth.base_url_env:
-        endpoint = resolve_base_url(definition) or auth.default_base_url
+        endpoint = (
+            (endpoints or {}).get(provider) or resolve_base_url(definition) or auth.default_base_url
+        )
         if endpoint:
             environment[auth.base_url_env] = endpoint
     return environment

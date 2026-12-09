@@ -24,7 +24,9 @@ from ..providers.models import get_model_info
 DEFAULT_TERMINAL_OUTPUT_BYTE_LIMIT = 8192
 
 #: Hard ceiling regardless of model size - one bash call shouldn't drown the chat.
-MAX_TERMINAL_OUTPUT_BYTE_LIMIT = 100_000
+#: Kept at 32 KB (~10K tokens) so large-window models don't carry 30K-token dumps
+#: across dozens of tool-calling turns.
+MAX_TERMINAL_OUTPUT_BYTE_LIMIT = 32_768
 
 #: Fraction of ``max_output_tokens`` we're willing to spend on terminal output.
 TERMINAL_OUTPUT_TOKEN_RATIO = 0.83

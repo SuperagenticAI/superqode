@@ -62,7 +62,14 @@ class HarnessDefinition:
         if self.source == "built-in" and self.runtime == "builtin" and profile:
             from ..tools.base import ToolRegistry
 
-            return tuple(tool.name for tool in ToolRegistry.for_profile(profile).list())
+            names = tuple(tool.name for tool in ToolRegistry.for_profile(profile).list())
+            selected = self.spec.agents[0].tools if self.spec.agents else ()
+            if selected and selected != ("full",):
+                # The runtime filters the profile by the agent's tool list, so
+                # the catalogue must not advertise tools the run will not have.
+                allowed = set(selected)
+                return tuple(name for name in names if name in allowed)
+            return names
         return self.spec.agents[0].tools if self.spec.agents else ()
 
     @property
@@ -147,6 +154,7 @@ class HarnessDefinition:
             "tools": list(self.tools),
             "tool_count": len(self.tools),
             "digest": self.digest,
+            "recommended_start": bool(self.spec.metadata.get("recommended_start")),
         }
 
 
@@ -279,14 +287,14 @@ def builtin_harnesses() -> tuple[HarnessDefinition, ...]:
         presets.append(
             HarnessDefinition(
                 id=template_id,
-                display_name=template_id,
+                display_name="Silicon Harness" if template_id == "silicon" else template_id,
                 description=spec.description,
                 runtime=spec.runtime.backend,
                 source="built-in-template",
                 spec=spec,
                 loop_policy=(
                     core_loop_policy()
-                    if spec.flavor.value == "no_tool"
+                    if spec.flavor.value == "no_tool" or template_id == "silicon"
                     else workbench_loop_policy()
                 ),
                 aliases=(template_id.replace("-", "_"),),

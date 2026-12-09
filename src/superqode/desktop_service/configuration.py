@@ -4,6 +4,7 @@ from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
+import shlex
 
 
 def options():
@@ -75,6 +76,22 @@ def configured_spec(root: Path, params):
 
 
 def vendor_key_route(root: Path, entry_id: str):
+    if entry_id == "antigravity-managed":
+        route = {
+            "id": "vendor-key:antigravity-managed",
+            "entry_id": entry_id,
+            "name": "Antigravity Managed Agent",
+            "description": "Run Google's agent in a hosted sandbox using a Gemini API key.",
+            "kind": "runtime",
+            "desktop_kind": "connection",
+            "runtime": entry_id,
+            "available": True,
+            "subscription_vendor": None,
+            "auth": "byok",
+            "env_vars": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+        }
+        route["digest"] = hashlib.sha256(json.dumps(route, sort_keys=True).encode()).hexdigest()
+        return route
     from superqode.providers.harness_catalog import get_entry
     from .routes import acp_routes
 
@@ -115,9 +132,17 @@ def installer_requirements(argv):
     """Identify the local package manager required by a reviewed install plan."""
     import shutil
 
+    if argv[1:3] == ["-m", "superqode.pydantic_coder.setup"]:
+        import os
+
+        if os.environ.get("SUPERQODE_APP") == "1" and os.environ.get("SUPERQODE_STATE_DIR"):
+            return []  # Explicit setup prepares the app's managed uv.
+        argv = ["uv"]
+
     binary = argv[0]
     name = Path(binary).name
     docs = {
+        "brew": ("Homebrew", "https://brew.sh/"),
         "npm": ("Node.js and npm", "https://nodejs.org/en/download"),
         "uv": ("uv", "https://docs.astral.sh/uv/getting-started/installation/"),
         "bun": ("Bun", "https://bun.sh/docs/installation"),
@@ -134,7 +159,53 @@ def installer_requirements(argv):
     ]
 
 
-def install_plan(root: Path, reference: str):
+class InstallRecipeUnavailable(ValueError):
+    """The bundled catalog has no reviewed installer for this reference."""
+
+
+def bind_app_install(argv: list[str]) -> list[str]:
+    """Point a reviewed uv install at the uv and Python shipped with the Mac app."""
+    import os
+    import sys
+
+    if os.environ.get("SUPERQODE_APP") != "1" or not argv or Path(argv[0]).name != "uv":
+        return list(argv)
+    state = os.environ.get("SUPERQODE_STATE_DIR", "")
+    if not state:
+        return list(argv)
+    from .app_setup import ensure_uv
+
+    uv = ensure_uv(Path(state) / "bin")
+    if not uv:
+        raise ValueError(
+            "SuperQode could not prepare the uv included with the app. Check the network, then choose Check installation again."
+        )
+    bound = [uv]
+    skip = False
+    saw_python = False
+    for token in argv[1:]:
+        if skip:
+            bound.append(sys.executable)
+            skip = False
+            saw_python = True
+            continue
+        if token == "--python":
+            bound.append(token)
+            skip = True
+            continue
+        if token.startswith("--python="):
+            bound.append("--python")
+            bound.append(sys.executable)
+            saw_python = True
+            continue
+        bound.append(token)
+    if not saw_python:
+        insert_at = 3 if bound[1:3] == ["tool", "install"] else 1
+        bound[insert_at:insert_at] = ["--python", sys.executable]
+    return bound
+
+
+def _agent_recipe(reference: str):
     from superqode.providers.connection_profiles import get_connection_profile
     from superqode.providers.acp_registry import get_bundled_acp_catalog
     from superqode.agents.install_commands import managed_agent_install
@@ -144,23 +215,58 @@ def install_plan(root: Path, reference: str):
     agent = next((a for a in get_bundled_acp_catalog() if a.get("short_name") == target), None)
     plan = managed_agent_install(agent) if agent else None
     if not plan or not plan.runnable or not plan.managed:
-        raise ValueError(
+        raise InstallRecipeUnavailable(
             "This agent has no reviewed native install recipe. Use the vendor's setup instructions."
         )
-    return {
+    return target, plan
+
+
+def install_plan(root: Path, reference: str, version: str = ""):
+    from .managed_toolchains import for_agent
+
+    target, recipe = _agent_recipe(reference)
+    toolchain = for_agent(root, target, recipe)
+    argv = list(recipe.argv)
+    plan = {
         "reference": reference,
-        "command": plan.command,
-        "argv": plan.argv,
-        "requirements": installer_requirements(plan.argv),
+        "command": shlex.join(argv),
+        "argv": argv,
+        "requirements": [] if toolchain else installer_requirements(argv),
     }
+    if toolchain:
+        review = toolchain.review(version)
+        plan["toolchain"] = review
+        packages = shlex.join(review["packages"])
+        plan["command"] = (
+            f"{packages} · Official Goose release"
+            if review["language"] == "Goose CLI"
+            else f"{packages} · SuperQode {review['language']} {review['version']}"
+        )
+    elif target == "pydantic-coder":
+        plan["command"] = "Pydantic AI Harness 0.75.0 · separate Python 3.13 environment"
+    plan["digest"] = install_digest(plan)
+    return plan
 
 
-async def install_agent(root: Path, reference: str, status):
-    plan = install_plan(root, reference)
+def install_digest(plan) -> str:
+    return hashlib.sha256(
+        json.dumps([plan["argv"], plan.get("toolchain")], sort_keys=True).encode()
+    ).hexdigest()
+
+
+async def install_agent(root: Path, reference: str, status, *, version="", expected_digest=None):
+    from .managed_toolchains import for_agent, install
+
+    plan = install_plan(root, reference, version)
+    if expected_digest is not None and plan["digest"] != expected_digest:
+        raise ValueError("The installation plan changed. Review it again before installing.")
+    if plan.get("toolchain"):
+        target, recipe = _agent_recipe(reference)
+        return await install(for_agent(root, target, recipe), plan["toolchain"], status)
     return await run_install_command(plan["argv"], status)
 
 
-async def run_install_command(argv, status):
+async def run_install_command(argv, status, *, env=None, cwd=None):
     import asyncio
     import os
     import signal
@@ -170,6 +276,8 @@ async def run_install_command(argv, status):
         raise ValueError(" ".join(r["instruction"] + " " + r["docs_url"] for r in missing))
     process = await asyncio.create_subprocess_exec(
         *argv,
+        env=env,
+        cwd=cwd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
         start_new_session=True,

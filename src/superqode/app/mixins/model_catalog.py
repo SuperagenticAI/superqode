@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 import asyncio
-import shutil
+import shutil  # noqa: F401 (tests patch module.shutil.which)
 from typing import Any, Dict, List, Optional
 from rich.text import Text
 from superqode.providers.model_specs import (
@@ -25,12 +25,15 @@ from superqode.providers.models import (
     LATEST_GOOGLE_ARGON_MODEL,
     LATEST_GOOGLE_FLASH_3_6_MODEL,
     LATEST_GOOGLE_FLASH_MODEL,
+    LATEST_GOOGLE_HYDROGEN_MODEL,
+    LATEST_GOOGLE_NEON_MODEL,
     LATEST_GOOGLE_PRO_MODEL,
 )
 
 # --- helpers extracted from app_main (A1) ---
 from superqode.app.recipes import PromptCompletionCandidate
 from superqode.app.session_state import get_session
+from superqode.runtime.cli_binaries import grok_binary
 
 
 class ModelCatalogMixin:
@@ -140,6 +143,20 @@ class ModelCatalogMixin:
         """Get Gemini models list - synced with providers/models.py."""
         return [
             {
+                "id": LATEST_GOOGLE_HYDROGEN_MODEL,
+                "name": "Gemini 4 Hydrogen",
+                "context": 1_048_576,
+                "desc": "Fast Gemini 4 model for everyday coding and agentic workflows",
+                "recommended": True,
+            },
+            {
+                "id": LATEST_GOOGLE_NEON_MODEL,
+                "name": "Gemini 4 Neon",
+                "context": 1_048_576,
+                "desc": "Gemini 4 Neon for complex coding and agentic work - paid tier",
+                "recommended": True,
+            },
+            {
                 "id": LATEST_GOOGLE_ARGON_MODEL,
                 "name": "Gemini 4 Argon",
                 "context": 1048576,
@@ -245,6 +262,11 @@ class ModelCatalogMixin:
                 "context": 1000000,
             },
             {
+                "id": LATEST_GOOGLE_NEON_MODEL,
+                "name": "Gemini 4 Neon",
+                "context": 1_048_576,
+            },
+            {
                 "id": LATEST_GOOGLE_ARGON_MODEL,
                 "name": "Gemini 4 Argon",
                 "context": 1048576,
@@ -288,6 +310,14 @@ class ModelCatalogMixin:
 
     def _start_models_dev_refresh(self) -> None:
         """Refresh the models.dev catalog without blocking the TUI."""
+        # Provider model lists and Doubleword prices load on daemon threads in
+        # parallel. SUPERQODE_MODEL_PREFETCH=on-demand skips this.
+        try:
+            from superqode.providers.prefetch import prefetch_provider_catalogs
+
+            prefetch_provider_catalogs()
+        except Exception:  # noqa: BLE001 - prefetch is never load-bearing
+            pass
         self.run_worker(
             self._load_models_dev_data,
             name="models-dev-refresh",
@@ -1050,6 +1080,14 @@ class ModelCatalogMixin:
             # A new ACP connection supersedes any prior local or BYOK display.
             status.update_byok_status()
             status.active_runtime = "acp"
+            from superqode.acp.terminal import protocol_label
+
+            client = getattr(self, "_acp_client", None)
+            status.acp_protocol = (
+                protocol_label(client.get_initialization_info(), compact=True)
+                if client and client.is_running()
+                else "ACP?"
+            )
             status.connection_auth = getattr(self, "_connection_auth_for_status", lambda: "")()
             status.active_model = model or ""
             # The agent owns its loop, tools and prompt, so it is the active
@@ -1103,7 +1141,7 @@ class ModelCatalogMixin:
         models = get_models_for_provider("grok-cli")
         if not models:
             log.add_error("No Grok subscription models available.")
-            if shutil.which("grok") is None:
+            if grok_binary() is None:
                 log.add_info("  Install: curl -fsSL https://x.ai/cli/install.sh | bash")
             else:
                 log.add_info("  Log in first: run `grok login`, then :grok models.")
@@ -1112,7 +1150,7 @@ class ModelCatalogMixin:
         entries = [(info.id, self._grok_model_label(info)) for info in models.values()]
         title = "Select Grok Subscription Model"
         if not live:
-            if shutil.which("grok") is None:
+            if grok_binary() is None:
                 title += "  (builtin; install Grok CLI)"
             else:
                 title += "  (builtin; run grok login)"
@@ -1127,7 +1165,9 @@ class ModelCatalogMixin:
             log,
             title=title,
             entries=entries,
-            on_choose=lambda chosen: self._grok_api_cmd(chosen, log),
+            on_choose=lambda chosen: (
+                getattr(self, "_grok_select_model", None) or self._grok_api_cmd
+            )(chosen, log),
             current=current,
             retry_hint="Run :grok models to choose again.",
         )
@@ -1135,16 +1175,26 @@ class ModelCatalogMixin:
             log.add_error("No Grok subscription models to choose from.")
 
     def _show_grok_model_picker(self, log) -> None:
-        """Interactive picker over the subscription catalog; Enter connects.
+        """Interactive picker over the Grok subscription catalog.
 
-        Requires a usable Grok CLI session first (same as ``:grok api``), then
-        opens the shared vendor picker so arrows, Enter, and typed numbers work.
-        Selecting a model connects grok-cli/<model> on the subscription.
+        Checks for an existing ``grok login`` session without copying tokens
+        into SuperQode's auth store (token import stays on explicit ``:grok api``).
         """
-        if not self._import_grok_token(
-            log, on_login_success=lambda: self._show_grok_model_picker(log)
-        ):
-            return
+        from superqode.providers import grok_cli_auth
+
+        if grok_cli_auth.read_cli_token() is None:
+            if grok_binary() is None:
+                log.add_error("Grok CLI is not installed.")
+                log.add_info("  Install: curl -fsSL https://x.ai/cli/install.sh | bash")
+                return
+            started = self._begin_subscription_login(
+                "grok",
+                log,
+                on_success=lambda: self._show_grok_model_picker(log),
+                reason="Sign in to Grok CLI first so SuperQode can list your subscription models.",
+            )
+            if started:
+                return
         self.run_worker(self._show_grok_model_picker_async(log), exclusive=False)
 
     async def _show_grok_model_picker_async(self, log) -> None:
@@ -1518,8 +1568,10 @@ class ModelCatalogMixin:
                 self._show_connect_picker(log)
                 return
 
+        from superqode.providers.credentials import provider_api_key
         from superqode.providers.registry import ProviderCategory
-        from superqode.providers.dynamic import resolve_provider_def
+        from superqode.providers.dynamic import resolve_base_url, resolve_provider_def
+        from superqode.providers.model_studio import STUDIO_PROVIDERS, TOKEN_PLAN_PROVIDER
         from superqode.providers.models import (
             get_models_for_provider,
             get_data_source,
@@ -1547,25 +1599,14 @@ class ModelCatalogMixin:
         t.append(f"\n  ◈ ", style=f"bold {THEME['purple']}")
         t.append(f"{provider_def.name} Models\n", style=f"bold {THEME['text']}")
 
-        # Check configuration status
-        configured = False
-        missing_keys = []
-        if provider_def.env_vars:
-            for env_var in provider_def.env_vars:
-                if os.environ.get(env_var):
-                    configured = True
-                    break
-                else:
-                    missing_keys.append(env_var)
-        else:
-            configured = True  # No API key needed
+        # Check configuration status (env var or ~/.superqode/auth.json)
+        configured = bool(provider_api_key(provider_def)) or not provider_def.env_vars
 
         if not configured:
             t.append(f"\n  ⚠️  ", style=THEME["warning"])
             t.append("API Key Required\n", style=f"bold {THEME['warning']}")
             t.append(
-                "    'Free' below means $0 per token — the provider still requires\n"
-                "    an account + API key. SuperQode never stores keys.\n",
+                "    Set an environment variable or save a local credential via `superqode auth login`.\n",
                 style=THEME["muted"],
             )
             t.append(f"    Set: ", style=THEME["muted"])
@@ -1573,8 +1614,10 @@ class ModelCatalogMixin:
                 f"export {'='.join(provider_def.env_vars[:1])}='your-api-key'\n",
                 style=THEME["cyan"],
             )
+            t.append(f"    Or:  ", style=THEME["muted"])
+            t.append(f"superqode auth login {provider_id}\n", style=THEME["cyan"])
             if len(provider_def.env_vars) > 1:
-                t.append(f"    Or: ", style=THEME["muted"])
+                t.append(f"    Alt: ", style=THEME["muted"])
                 t.append(
                     f"export {'='.join(provider_def.env_vars[1:2])}='your-api-key'\n",
                     style=THEME["cyan"],
@@ -1600,14 +1643,28 @@ class ModelCatalogMixin:
             self.run_worker(self._show_local_provider_models(provider_id, log))
             return
 
-        t.append(f"  📊 Source: {get_data_source()}\n", style=THEME["dim"])
+        model_studio = provider_id in STUDIO_PROVIDERS
+        source = (
+            "Alibaba Token Plan examples"
+            if provider_id == TOKEN_PLAN_PROVIDER
+            else ("Model Studio examples" if model_studio else get_data_source())
+        )
+        t.append(f"  📊 Source: {source}\n", style=THEME["dim"])
+        if model_studio:
+            active_endpoint = resolve_base_url(provider_def)
+            if active_endpoint:
+                t.append(f"  🌐 Endpoint: {active_endpoint}\n", style=THEME["dim"])
+            t.append(
+                f"  Check your live models: :models provider {provider_id} live\n",
+                style=THEME["dim"],
+            )
         t.append(
             "  Labels: 🔧 tools  👁️ vision  🧠 reasoning  💻 coding  ctx=context  price=$/1M\n\n",
             style=THEME["dim"],
         )
 
         # Get models from database
-        db_models = get_models_for_provider(provider_id)
+        db_models = {} if model_studio else get_models_for_provider(provider_id)
         pure = getattr(self, "_pure_mode", None)
         spec = getattr(pure, "_harness_spec", None)
         if getattr(getattr(spec, "runtime", None), "backend", "") == "codegem":
@@ -2031,20 +2088,36 @@ class ModelCatalogMixin:
                     pass
 
             if not model_list:
+                _LATEST_MARKERS = (
+                    "qwen4",
+                    "3.8",
+                    "3.7",
+                    "5.4",
+                    "5.3",
+                    "4.7",
+                    "5.2",
+                    "5.1",
+                    "3.2",
+                    "3.3",
+                    "k2",
+                    "k3",
+                    "6.5",
+                    "v4",
+                )
+
                 # Sort example models to show latest first
                 def sort_example_models(model_id: str) -> int:
                     """Sort example models - latest first."""
                     model_lower = model_id.lower()
                     # Latest models get higher priority (lower number)
-                    if any(
-                        x in model_lower
-                        for x in ["5.4", "4.7", "5.2", "5.1", "3.2", "3.3", "k2", "6.5"]
-                    ):
+                    if "qwen4" in model_lower:
                         return 0
-                    elif any(x in model_lower for x in ["4.5", "4-plus", "4-air", "2.5"]):
+                    if any(x in model_lower for x in _LATEST_MARKERS):
                         return 1
-                    else:
+                    elif any(x in model_lower for x in ["4.5", "4-plus", "4-air", "2.5"]):
                         return 2
+                    else:
+                        return 3
 
                 sorted_models = sorted(provider_def.example_models, key=sort_example_models)
 
@@ -2058,10 +2131,7 @@ class ModelCatalogMixin:
                             style=self._picker_link_style(f"bold {THEME['success']}", idx),
                         )
                         # Highlight latest models
-                        is_latest = any(
-                            x in model.lower()
-                            for x in ["5.4", "4.7", "5.2", "5.1", "3.2", "3.3", "k2", "6.5"]
-                        )
+                        is_latest = any(x in model.lower() for x in _LATEST_MARKERS)
                         name_style = (
                             f"bold {THEME['success']}" if is_latest else f"bold {THEME['success']}"
                         )
@@ -2073,10 +2143,7 @@ class ModelCatalogMixin:
                             style=self._picker_link_style(THEME["dim"], idx),
                         )
                         # Highlight latest models
-                        is_latest = any(
-                            x in model.lower()
-                            for x in ["5.4", "4.7", "5.2", "5.1", "3.2", "3.3", "k2", "6.5"]
-                        )
+                        is_latest = any(x in model.lower() for x in _LATEST_MARKERS)
                         name_style = f"bold {THEME['success']}" if is_latest else THEME["text"]
                         t.append(f"{model}\n", style=name_style)
                     model_list.append(model)
@@ -2150,6 +2217,7 @@ class ModelCatalogMixin:
         """Show interactive model picker widget with keyboard navigation."""
         from superqode.providers.dynamic import resolve_provider_def
         from superqode.providers.models import get_models_for_provider
+        from superqode.providers.model_studio import STUDIO_PROVIDERS
         from superqode.widgets.model_picker import ModelPickerWidget, ModelOption
 
         provider_def = resolve_provider_def(provider_id)
@@ -2158,7 +2226,7 @@ class ModelCatalogMixin:
             return
 
         # Get models
-        db_models = get_models_for_provider(provider_id)
+        db_models = {} if provider_id in STUDIO_PROVIDERS else get_models_for_provider(provider_id)
 
         if not db_models:
             # Fall back to numbered list
@@ -3634,6 +3702,7 @@ class ModelCatalogMixin:
         note = {
             "live": f"live from {result.endpoint}",
             "models.dev": "models.dev catalog (live endpoint unavailable)",
+            "examples": f"unverified Model Studio examples. {result.error or ''}",
             "none": "no models found (set the API key / base URL, or check the endpoint)",
         }.get(result.source, result.source)
         header = f"# {provider}: {note}\n\n"

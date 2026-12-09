@@ -10,10 +10,12 @@ Performance features:
 """
 
 import asyncio
+import base64
 import concurrent.futures
 import json
 import logging
 import os
+import re
 import threading
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
@@ -35,6 +37,19 @@ from .base import (
     Usage,
 )
 from ..credentials import provider_api_key, sync_provider_env
+from ..model_studio import (
+    METERED_PROVIDERS,
+    STUDIO_PROVIDERS,
+    TOKEN_PLAN_PROVIDER,
+    explain_failure,
+    is_plan_model,
+    is_qwen4,
+    mark_explicit_cache,
+    output_limit,
+    thinking_options,
+    validate_metered_route,
+    validate_token_plan_route,
+)
 from ..model_specs import (
     normalize_model_for_provider,
     normalize_provider_id,
@@ -42,6 +57,12 @@ from ..model_specs import (
     split_provider_model_ref,
 )
 from ..registry import PROVIDERS, ProviderCategory, ProviderDef
+from ..zai import (
+    ZAI_PROVIDER,
+    explain_zai_failure,
+    is_forced_thinking_model,
+    zai_reasoning_options,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +73,115 @@ _LOCAL_DUMMY_API_KEYS = {
     "ds4": "sk-local-ds4-dummy",
     "sglang": "sk-local-sglang-dummy",
 }
+
+
+# LiteLLM 1.91 treats a Gemini model as Gemini 3 or newer only when its name
+# contains "gemini-3". Gemini 4 and later then miss the thinking-level mapping,
+# the 1.0 default temperature and the thought-signature fallback, so the
+# gateway applies those itself for later generations on the Gemini API. The
+# gateway also sends thinking levels for Gemini 3, which the generic
+# reasoning mapping drops for Google.
+_GEMINI_GENERATION = re.compile(r"^gemini-(\d+)(?:[.-]|$)")
+_GEMINI_THINKING_ORDER = ("minimal", "low", "medium", "high", "xhigh")
+# Google's documented placeholder for a function call without a signature,
+# the same value LiteLLM sends for Gemini 3.
+_GEMINI_DUMMY_THOUGHT_SIGNATURE = base64.b64encode(b"skip_thought_signature_validator").decode()
+
+
+def _gemini_generation(provider: str, model: str) -> int:
+    """Gemini model generation on the Gemini API, or 0 for anything else."""
+    if (provider or "").lower() not in {"google", "gemini"}:
+        return 0
+    match = _GEMINI_GENERATION.match((model or "").lower().split("/")[-1])
+    return int(match[1]) if match else 0
+
+
+def _gemini_thinking_level(model: str, level: Optional[str]) -> Optional[str]:
+    """Map a provider-neutral reasoning level to a level the Gemini model accepts.
+
+    ``off`` becomes the lowest supported level (Gemini 4 cannot turn thinking
+    off) and ``max`` the highest. A level the model does not document moves to
+    the nearest one it does, so ``minimal`` becomes ``low`` on Neon.
+    """
+    if not level:
+        return None
+    value = str(level).strip().lower()
+    from superqode.codegem.profiles import resolve_profile
+
+    try:
+        profile = resolve_profile(model, "google")
+    except ValueError:
+        return None
+    allowed = [item for item in _GEMINI_THINKING_ORDER if item in (profile.thinking_levels or ())]
+    if not allowed:
+        allowed = ["low", "medium", "high"]
+    if value in {"off", "none", "disable", "disabled"}:
+        return allowed[0]
+    if value == "max":
+        return allowed[-1]
+    if value not in _GEMINI_THINKING_ORDER:
+        return None
+    if value in allowed:
+        return value
+    wanted = _GEMINI_THINKING_ORDER.index(value)
+    return min(allowed, key=lambda item: abs(_GEMINI_THINKING_ORDER.index(item) - wanted))
+
+
+def _has_thought_signature(call: Dict[str, Any]) -> bool:
+    if "__thought__" in str(call.get("id") or ""):
+        return True
+    for owner in (call, call.get("function")):
+        fields = owner.get("provider_specific_fields") if isinstance(owner, dict) else None
+        if isinstance(fields, dict) and fields.get("thought_signature"):
+            return True
+    return False
+
+
+def apply_gemini_next_request_shaping(
+    provider: str,
+    model: str,
+    request_kwargs: Dict[str, Any],
+    reasoning_effort: Optional[str],
+) -> None:
+    """Send the chosen thinking level to Gemini 3 and newer on the Gemini API.
+
+    Without a level, Google's default applies (``high`` for Gemini 4 Neon).
+    Gemini 4 and newer also get the request handling LiteLLM gives Gemini 3.
+    """
+    generation = _gemini_generation(provider, model)
+    if generation < 3:
+        return
+    level = _gemini_thinking_level(model, reasoning_effort)
+    has_config = any(
+        key in request_kwargs for key in ("thinkingConfig", "thinking_config", "thinking")
+    )
+    if level and not has_config:
+        request_kwargs.pop("reasoning_effort", None)
+        # "off" keeps the lowest level and hides thought summaries.
+        show = str(reasoning_effort).strip().lower() not in {"off", "none", "disable", "disabled"}
+        request_kwargs["thinkingConfig"] = {"thinkingLevel": level, "includeThoughts": show}
+    elif generation >= 4 and not has_config and request_kwargs.get("stream") is True:
+        # Gemini 4 defaults to deep thinking (high on Neon). Request thought
+        # summaries on streaming calls so the UI shows live progress instead of
+        # waiting silently until thinking finishes.
+        request_kwargs["thinkingConfig"] = {"includeThoughts": True}
+    if generation < 4:
+        return
+    # Google recommends keeping the default temperature of 1.0.
+    if request_kwargs.get("temperature") is None:
+        request_kwargs["temperature"] = 1.0
+    for message in request_kwargs.get("messages") or []:
+        calls = message.get("tool_calls") if isinstance(message, dict) else None
+        if not calls:
+            continue
+        signed = []
+        for call in calls:
+            if isinstance(call, dict) and not _has_thought_signature(call):
+                fields = dict(call.get("provider_specific_fields") or {})
+                fields["thought_signature"] = _GEMINI_DUMMY_THOUGHT_SIGNATURE
+                call = {**call, "provider_specific_fields": fields}
+            signed.append(call)
+        message["tool_calls"] = signed
 
 
 def _local_dummy_api_key(provider: str) -> str:
@@ -96,6 +226,8 @@ def _load_litellm():
     global _litellm_module
     with _litellm_lock:
         if _litellm_module is None:
+            # Avoid a blocking GitHub HTTP fetch on every fresh worker process.
+            os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
             import litellm
 
             litellm.drop_params = True  # Drop unsupported params
@@ -104,6 +236,29 @@ def _load_litellm():
             _litellm_module = litellm
             _prewarm_complete.set()
     return _litellm_module
+
+
+def _extract_cached_tokens(usage_obj: Any) -> int:
+    """Extract prompt-cache hit token count from provider usage dicts or objects."""
+    if usage_obj is None:
+        return 0
+
+    def _get(obj: Any, key: str) -> Any:
+        if isinstance(obj, dict):
+            return obj.get(key)
+        return getattr(obj, key, None)
+
+    for key in ("cached_tokens", "cache_read_input_tokens", "cache_read", "cacheRead"):
+        raw = _get(usage_obj, key)
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+            return int(raw)
+    for details_key in ("prompt_tokens_details", "input_tokens_details"):
+        details = _get(usage_obj, details_key)
+        if details is not None:
+            raw = _get(details, "cached_tokens")
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+                return int(raw)
+    return 0
 
 
 class LiteLLMGateway(GatewayInterface):
@@ -456,7 +611,12 @@ class LiteLLMGateway(GatewayInterface):
             if any(info.get(key) != value for key, value in capabilities.items()):
                 info.update(capabilities)
                 litellm.register_model({model_key: info})
-        retries = self._rate_limit_retries()
+        from superqode.evaluation.usage_scope import current_usage_scope
+
+        metered = current_usage_scope() is not None
+        if metered:
+            request_kwargs["num_retries"] = 0
+        retries = 0 if metered else self._rate_limit_retries()
         attempt = 0
         while True:
             try:
@@ -627,6 +787,79 @@ class LiteLLMGateway(GatewayInterface):
                 resolved[name] = out
             request_kwargs["extra_headers"] = resolved
 
+    def _studio_failure(self, provider: str, error_text: str) -> str | None:
+        if provider == ZAI_PROVIDER:
+            definition = PROVIDERS.get(provider)
+            from ..dynamic import resolve_base_url
+
+            base = resolve_base_url(definition) if definition else ""
+            return explain_zai_failure(provider, error_text, base or "")
+        if provider not in STUDIO_PROVIDERS:
+            return None
+        definition = PROVIDERS.get(provider)
+        key = provider_api_key(definition) if definition else ""
+        from ..dynamic import resolve_base_url
+
+        base = resolve_base_url(definition) if definition else ""
+        return explain_failure(provider, error_text, key or "", base or "")
+
+    def _apply_model_studio_options(
+        self, provider: str, model: str, level: Optional[str], request_kwargs: Dict[str, Any]
+    ) -> None:
+        if provider not in STUDIO_PROVIDERS:
+            return
+        if provider in METERED_PROVIDERS and is_plan_model(model.removeprefix("openai/")):
+            raise ValueError(f"{model} is available through Token Plan, not metered Model Studio.")
+        key = request_kwargs.get("api_key")
+        base_url = request_kwargs.get("api_base")
+        if not key or not base_url:
+            variable = PROVIDERS[provider].env_vars[0]
+            raise AuthenticationError(
+                f"Set {variable} and use its Model Studio endpoint.",
+                provider=provider,
+                model=model,
+                error_type="authentication",
+            )
+        if provider == TOKEN_PLAN_PROVIDER:
+            validate_token_plan_route(base_url, key)
+        else:
+            validate_metered_route(base_url, key)
+        options = thinking_options(model, level)
+        if options:
+            extra = dict(request_kwargs.get("extra_body") or {})
+            # Explicit provider-specific tuning overrides the generic effort setting.
+            if not {"reasoning_effort", "thinking_budget", "enable_thinking"}.intersection(extra):
+                extra.update(options)
+                request_kwargs["extra_body"] = extra
+        effective_extra = request_kwargs.get("extra_body") or {}
+        if "enable_thinking" in effective_extra:
+            thinking = bool(effective_extra["enable_thinking"])
+        elif effective_extra.get("reasoning_effort") or effective_extra.get("thinking_budget"):
+            thinking = True
+        else:
+            thinking = bool(options.get("enable_thinking", True)) if options else False
+        requested_max = request_kwargs.get("max_tokens")
+        if requested_max is None:
+            requested_max = request_kwargs.get("max_completion_tokens")
+        limit = output_limit(model, thinking, requested_max)
+        if limit is not None:
+            request_kwargs.pop("max_tokens", None)
+            request_kwargs["max_completion_tokens"] = limit
+        cache_off = os.environ.get("SUPERQODE_DISABLE_PROMPT_CACHE", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        if is_qwen4(model) and not cache_off:
+            messages = request_kwargs.get("messages")
+            if isinstance(messages, list) and mark_explicit_cache(messages):
+                extra = dict(request_kwargs.get("extra_body") or {})
+                extra.setdefault("prompt_cache_options", {"mode": "explicit", "ttl": "5m"})
+                request_kwargs["extra_body"] = extra
+        if request_kwargs.get("stream"):
+            request_kwargs.setdefault("stream_options", {"include_usage": True})
+
     def _convert_messages(self, messages: List[Message]) -> List[Dict[str, Any]]:
         """Convert Message objects to LiteLLM format."""
         result = []
@@ -643,20 +876,130 @@ class LiteLLMGateway(GatewayInterface):
             result.append(m)
         return result
 
+    async def _load_doubleword_tariffs(self, provider: str) -> None:
+        """Start a background price refresh. Never delays the request."""
+        if provider != "doubleword":
+            return
+        from superqode.providers.doubleword import warm_tariffs
+
+        definition = _resolve_provider_def(provider)
+        if definition is None:
+            return
+        from ..dynamic import resolve_base_url
+
+        key = _request_api_key(provider, definition) or ""
+        warm_tariffs(key, resolve_base_url(definition) or definition.default_base_url or "")
+
+    @staticmethod
+    def _apply_doubleword_request(
+        provider: str,
+        model: str,
+        request_kwargs: Dict[str, Any],
+        reasoning_effort: Optional[str],
+    ) -> None:
+        if provider != "doubleword":
+            return
+        from superqode.providers.doubleword import shape_request
+
+        shape_request(request_kwargs, model, reasoning_effort)
+
+    @staticmethod
+    def _apply_amazon_request(
+        provider: str,
+        model: str,
+        request_kwargs: Dict[str, Any],
+        reasoning_effort: Optional[str],
+    ) -> None:
+        if provider != "amazon":
+            return
+        from superqode.providers.amazon import shape_request
+
+        shape_request(request_kwargs, model, reasoning_effort)
+
+    # Providers whose standard chat/completions endpoint is OpenAI-compatible
+    # even when their registry entry does not set dynamic=True.
+    _DIRECT_OPENAI_BASE_URLS: Dict[str, tuple[tuple[str, ...], str]] = {
+        "openai": (("OPENAI_API_BASE", "OPENAI_BASE_URL"), "https://api.openai.com/v1"),
+        "openrouter": (("OPENROUTER_API_BASE",), "https://openrouter.ai/api/v1"),
+        "deepseek": (("DEEPSEEK_API_BASE",), "https://api.deepseek.com/v1"),
+    }
+
+    def _resolve_fast_openai_base(
+        self, provider: str, request_kwargs: Dict[str, Any]
+    ) -> Optional[str]:
+        api_base = request_kwargs.get("api_base")
+        if isinstance(api_base, str) and api_base.startswith(("http://", "https://")):
+            return api_base
+        direct = self._DIRECT_OPENAI_BASE_URLS.get(provider)
+        if direct is not None:
+            env_names, default_url = direct
+            for name in env_names:
+                val = (os.environ.get(name) or "").strip()
+                if val.startswith(("http://", "https://")):
+                    return val
+            return default_url
+        return None
+
+    def _can_use_fast_openai_http(
+        self, provider: str, model: str, request_kwargs: Dict[str, Any]
+    ) -> bool:
+        """True when a direct persistent HTTPX call can bypass LiteLLM import/middleware."""
+        from .openai_fast import fast_http_enabled
+
+        if not fast_http_enabled():
+            return False
+        # Preserve unit tests that monkeypatch the gateway's LiteLLM hooks.
+        if "_acompletion_with_retry" in self.__dict__ or "_get_litellm" in self.__dict__:
+            return False
+        if provider in self._LOCAL_SHAPED_PROVIDERS:
+            return False
+        if self._requires_openai_responses(provider, model):
+            return False
+        resolved_base = self._resolve_fast_openai_base(provider, request_kwargs)
+        if not resolved_base:
+            return False
+        if provider in self._DIRECT_OPENAI_BASE_URLS:
+            request_kwargs.setdefault("api_base", resolved_base)
+            if provider == "openrouter":
+                headers = dict(request_kwargs.get("extra_headers") or {})
+                headers.setdefault("HTTP-Referer", "https://superqode.dev")
+                headers.setdefault("X-Title", "SuperQode")
+                request_kwargs["extra_headers"] = headers
+            return True
+        provider_def = _resolve_provider_def(provider)
+        if provider_def is None or provider_def.litellm_prefix != "openai/":
+            return False
+        return True
+
+    def _can_use_fast_anthropic_http(self, provider: str) -> bool:
+        """True when ``anthropic`` can post directly to /v1/messages without LiteLLM."""
+        from .openai_fast import fast_http_enabled
+
+        if provider != "anthropic" or not fast_http_enabled():
+            return False
+        if "_acompletion_with_retry" in self.__dict__ or "_get_litellm" in self.__dict__:
+            return False
+        return True
+
     # Providers whose backends honor explicit prompt-cache markers.
     # The dict value is the field name to attach to a content block.
     # OpenAI native auto-caches without explicit markers, so it's not listed.
     _CACHE_PROVIDERS: Dict[str, str] = {
         "anthropic": "cache_control",
         "openrouter": "cache_control",
+        "amazon": "cache_control",
         "amazon-bedrock": "cache_control",
         "bedrock": "cache_control",
         "vertex": "cache_control",
         "github-copilot": "copilot_cache_control",
+        "doubleword": "cache_control",
     }
 
     def _apply_prompt_caching(
-        self, message_dicts: List[Dict[str, Any]], provider: Optional[str]
+        self,
+        message_dicts: List[Dict[str, Any]],
+        provider: Optional[str],
+        model: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Mark cache-eligible messages with provider-specific cache hints.
 
@@ -685,12 +1028,28 @@ class LiteLLMGateway(GatewayInterface):
         field = self._CACHE_PROVIDERS.get(provider)
         if not field:
             return message_dicts
+        if provider == "doubleword":
+            from superqode.providers.doubleword import cache_control_marker
 
-        marker = {field: {"type": "ephemeral"}}
+            marker_value = cache_control_marker(model or "", message_dicts)
+            if marker_value is None:
+                return message_dicts
+        else:
+            marker_value = {"type": "ephemeral"}
+
+        marker = {field: marker_value}
 
         system_idx = [i for i, m in enumerate(message_dicts) if m.get("role") == "system"][:2]
-        non_system_idx = [i for i, m in enumerate(message_dicts) if m.get("role") != "system"][-2:]
-        targets = set(system_idx + non_system_idx)
+        # Doubleword bills explicit cache writes at 1.25x (5m) or 2.0x (1h).
+        # Marking only the stable system prefix avoids paying a cache-write tax
+        # on the changing tail every turn.
+        if provider == "doubleword":
+            targets = set(system_idx)
+        else:
+            non_system_idx = [i for i, m in enumerate(message_dicts) if m.get("role") != "system"][
+                -2:
+            ]
+            targets = set(system_idx + non_system_idx)
 
         out: List[Dict[str, Any]] = []
         for i, m in enumerate(message_dicts):
@@ -788,11 +1147,7 @@ class LiteLLMGateway(GatewayInterface):
             return hf_glm52
 
         if provider == "zai":
-            thinking_type = "disabled" if level == "off" else "enabled"
-            result: Dict[str, Any] = {"extra_body": {"thinking": {"type": thinking_type}}}
-            if (model or "").lower().split("/")[-1] == "glm-5.2":
-                result["reasoning_effort"] = "none" if level == "off" else level
-            return result
+            return zai_reasoning_options(model, level)
 
         if provider == "ollama":
             # Keep the caller's level. LiteLLM turns "off" into think=false and
@@ -805,6 +1160,11 @@ class LiteLLMGateway(GatewayInterface):
             # always has thinking enabled. Collapse the provider-neutral
             # effort vocabulary to the one value the endpoint accepts.
             return {"reasoning_effort": "max"}
+
+        if provider in {"doubleword", "amazon"}:
+            # Ergo treats every level except none as its one fixed reasoning mode.
+            # none is the only value that turns thinking off.
+            return {"reasoning_effort": "none" if level == "off" else level}
 
         model_lower = (model or "").lower()
         if self._requires_openai_responses(provider, model):
@@ -827,6 +1187,27 @@ class LiteLLMGateway(GatewayInterface):
             # o-series/GPT-5 doesn't expose a "max" tier on this field.
             return {"reasoning_effort": "high" if level == "max" else level}
         return {}
+
+    @staticmethod
+    def _apply_zai_request_shaping(
+        provider: str,
+        model: str,
+        request_kwargs: Dict[str, Any],
+    ) -> None:
+        """Enable preserved thinking by default for GLM-5.3 family models on Z.AI."""
+        if provider != ZAI_PROVIDER or not is_forced_thinking_model(model):
+            return
+        extra_body = dict(request_kwargs.get("extra_body") or {})
+        thinking = extra_body.get("thinking")
+        if not isinstance(thinking, dict):
+            extra_body["thinking"] = {"type": "enabled", "clear_thinking": False}
+        else:
+            updated = dict(thinking)
+            if updated.get("type") == "disabled":
+                updated["type"] = "enabled"
+            updated.setdefault("clear_thinking", False)
+            extra_body["thinking"] = updated
+        request_kwargs["extra_body"] = extra_body
 
     @staticmethod
     def _apply_zai_stream_shaping(
@@ -1234,18 +1615,36 @@ class LiteLLMGateway(GatewayInterface):
 
         # Check for specific error types
         if isinstance(e, litellm.AuthenticationError):
+            explained = self._studio_failure(provider, error_msg)
             env_hint = f"Set {' or '.join(env_vars)}" if env_vars else ""
             raise AuthenticationError(
-                f"Invalid API key for provider '{provider}'. {env_hint}. "
-                f"Get your key at: {docs_url}",
+                explained
+                or (
+                    f"Invalid API key for provider '{provider}'. {env_hint}. "
+                    f"Get your key at: {docs_url}"
+                ),
                 provider=provider,
                 model=model,
                 error_type="authentication",
             ) from e
 
+        permission_denied = getattr(litellm, "PermissionDeniedError", None)
+        if permission_denied is not None and isinstance(e, permission_denied):
+            explained = self._studio_failure(provider, error_msg)
+            raise AuthenticationError(
+                explained or f"Access denied for '{provider}/{model}': {error_msg}",
+                provider=provider,
+                model=model,
+                error_type="permission_denied",
+                status_code=403,
+            ) from e
+
         if isinstance(e, litellm.RateLimitError):
+            explained = self._studio_failure(provider, error_msg)
             quota_code = self._quota_error_code(e)
-            if quota_code:
+            if explained:
+                message = explained
+            elif quota_code:
                 message = (
                     f"API quota blocked '{provider}' ({quota_code}). "
                     f"{self._QUOTA_ERROR_HINTS[quota_code]} Retrying will not restore access."
@@ -1276,8 +1675,9 @@ class LiteLLMGateway(GatewayInterface):
             ) from e
 
         if isinstance(e, litellm.BadRequestError):
+            explained = self._studio_failure(provider, error_msg)
             raise InvalidRequestError(
-                f"Invalid request to '{provider}': {error_msg}",
+                explained or f"Invalid request to '{provider}': {error_msg}",
                 provider=provider,
                 model=model,
                 error_type="invalid_request",
@@ -1451,6 +1851,7 @@ class LiteLLMGateway(GatewayInterface):
                     prompt_tokens=usage_data.get("prompt_tokens", 0),
                     completion_tokens=usage_data.get("completion_tokens", 0),
                     total_tokens=usage_data.get("total_tokens", 0),
+                    cached_tokens=_extract_cached_tokens(usage_data),
                 )
                 if budget_for_credit is not None:
                     budget_for_credit.credit(usage.total_tokens)
@@ -1909,6 +2310,7 @@ class LiteLLMGateway(GatewayInterface):
                     prompt_tokens=usage_data.get("prompt_tokens", 0),
                     completion_tokens=usage_data.get("completion_tokens", 0),
                     total_tokens=usage_data.get("total_tokens", 0),
+                    cached_tokens=_extract_cached_tokens(usage_data),
                 )
 
             return GatewayResponse(
@@ -2387,6 +2789,37 @@ class LiteLLMGateway(GatewayInterface):
         tool_choice=None,
         **kwargs,
     ):
+        from superqode.evaluation.usage_scope import current_usage_scope
+
+        scope = current_usage_scope()
+
+        async def call():
+            return await self._local_chat_completion(
+                messages, model, provider, temperature, max_tokens, tools, tool_choice, **kwargs
+            )
+
+        return (
+            await scope.request(
+                call,
+                provider or split_provider_model_ref(model).provider,
+                model,
+                kwargs.get("api_base") or kwargs.get("base_url"),
+            )
+            if scope
+            else await call()
+        )
+
+    async def _local_chat_completion(
+        self,
+        messages,
+        model,
+        provider=None,
+        temperature=None,
+        max_tokens=None,
+        tools=None,
+        tool_choice=None,
+        **kwargs,
+    ):
         from superqode.local.execution import LocalTurn, is_local
 
         route = provider or split_provider_model_ref(model).provider
@@ -2420,6 +2853,21 @@ class LiteLLMGateway(GatewayInterface):
         tool_choice=None,
         **kwargs,
     ):
+        from superqode.evaluation.usage_scope import current_usage_scope
+
+        if current_usage_scope() is not None:
+            response = await self.chat_completion(
+                messages, model, provider, temperature, max_tokens, tools, tool_choice, **kwargs
+            )
+            yield StreamChunk(
+                content=response.content,
+                thinking_content=response.thinking_content,
+                tool_calls=response.tool_calls,
+                usage=response.usage,
+                cost=response.cost,
+                finish_reason=response.finish_reason,
+            )
+            return
         from contextlib import aclosing
         from superqode.local.execution import LocalTurn, is_local
 
@@ -2483,6 +2931,24 @@ class LiteLLMGateway(GatewayInterface):
                     temperature=temperature,
                     response_format=kwargs.get("response_format"),
                     session_id=session_id,
+                    requested_context=kwargs.get("apple_context_limit"),
+                )
+            elif provider == "swift-mlx":
+                from superqode.local.swift_mlx import stream as source
+
+                if kwargs.get("reasoning_effort") not in (None, "off", "none"):
+                    raise InvalidRequestError(
+                        "Swift MLX runs the supported models with thinking disabled",
+                        provider=provider,
+                    )
+                chunks = source(
+                    messages,
+                    model,
+                    tools=tools,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    response_format=kwargs.get("response_format"),
+                    requested_context=kwargs.get("swift_mlx_context_limit"),
                 )
             else:
                 from superqode.local.runtimes import selected_runtime, stream as source
@@ -2565,7 +3031,7 @@ class LiteLLMGateway(GatewayInterface):
         if task_budget is not None:
             task_budget.check()
 
-        if provider in {"local-openai", "apple-foundation"}:
+        if provider in {"local-openai", "apple-foundation", "swift-mlx"}:
             content, thinking, calls, usage, finish = [], [], None, None, None
             async for chunk in self._native_local_stream(
                 messages, model, provider, temperature, max_tokens, tools, tool_choice, **kwargs
@@ -2615,14 +3081,16 @@ class LiteLLMGateway(GatewayInterface):
                 error_type="authentication",
             )
 
-        litellm = self._get_litellm()
-
-        # Set up provider environment
+        # Set up provider environment (skip eager LiteLLM import so the direct
+        # OpenAI-compatible HTTPX fast path pays ~45ms instead of ~810-1300ms).
         self._setup_provider_env(provider)
+        await self._load_doubleword_tariffs(provider)
 
         # Build request
         request_kwargs = {
-            "messages": self._apply_prompt_caching(self._convert_messages(messages), provider),
+            "messages": self._apply_prompt_caching(
+                self._convert_messages(messages), provider, model
+            ),
             "timeout": self.timeout,
         }
 
@@ -2652,7 +3120,7 @@ class LiteLLMGateway(GatewayInterface):
         reasoning_effort = kwargs.pop("reasoning_effort", None)
         structured_output_mode = kwargs.pop("structured_output_mode", None)
         response_schema = kwargs.get("response_schema")
-        if reasoning_effort:
+        if reasoning_effort and provider not in STUDIO_PROVIDERS:
             request_kwargs.update(self._resolve_reasoning_effort(provider, model, reasoning_effort))
         if structured_output_mode:
             request_kwargs.update(
@@ -2669,15 +3137,83 @@ class LiteLLMGateway(GatewayInterface):
 
         # Add any remaining extra kwargs
         request_kwargs.update(kwargs)
+        self._apply_model_studio_options(provider, model, reasoning_effort, request_kwargs)
 
         # Local-model tuning (Ollama num_ctx, keep_alive, tool-temp clamp).
         # Applied after kwargs merge so user overrides via extra kwargs win.
         self._apply_local_request_shaping(provider, model, request_kwargs, bool(tools))
+        self._apply_zai_request_shaping(provider, model, request_kwargs)
         self._apply_kimi_k3_request_shaping(provider, model, request_kwargs)
+        apply_gemini_next_request_shaping(provider, model, request_kwargs, reasoning_effort)
         self._apply_openai_responses_shaping(provider, model, request_kwargs)
+        self._apply_doubleword_request(provider, model, request_kwargs, reasoning_effort)
+        self._apply_amazon_request(provider, model, request_kwargs, reasoning_effort)
 
         try:
             model_candidates = self._get_model_candidates(provider, model)
+            if self._can_use_fast_anthropic_http(provider):
+                from superqode.evaluation.usage_scope import current_usage_scope
+                from .anthropic_fast import fast_anthropic_completion
+
+                fast_retries = (
+                    0 if current_usage_scope() is not None else self._rate_limit_retries()
+                )
+                last_fast_error = None
+                for i, candidate in enumerate(model_candidates):
+                    try:
+                        return await fast_anthropic_completion(
+                            model=model,
+                            candidate_model=candidate,
+                            request_kwargs=request_kwargs,
+                            track_costs=self.track_costs,
+                            budget_for_credit=budget_for_credit,
+                            retries=fast_retries,
+                        )
+                    except Exception as e:
+                        if current_usage_scope() is not None:
+                            raise
+                        last_fast_error = e
+                        is_last = i == len(model_candidates) - 1
+                        retryable = self._is_model_not_found_error(
+                            e
+                        ) or self._is_retryable_provider_transport_error(e)
+                        if is_last or not retryable:
+                            raise
+                if last_fast_error is not None:
+                    raise last_fast_error
+
+            if self._can_use_fast_openai_http(provider, model, request_kwargs):
+                from superqode.evaluation.usage_scope import current_usage_scope
+                from .openai_fast import fast_chat_completion
+
+                fast_retries = (
+                    0 if current_usage_scope() is not None else self._rate_limit_retries()
+                )
+                last_fast_error = None
+                for i, candidate in enumerate(model_candidates):
+                    try:
+                        return await fast_chat_completion(
+                            provider=provider,
+                            model=model,
+                            candidate_model=candidate,
+                            request_kwargs=request_kwargs,
+                            track_costs=self.track_costs,
+                            budget_for_credit=budget_for_credit,
+                            retries=fast_retries,
+                        )
+                    except Exception as e:
+                        if current_usage_scope() is not None:
+                            raise
+                        last_fast_error = e
+                        is_last = i == len(model_candidates) - 1
+                        retryable = self._is_model_not_found_error(
+                            e
+                        ) or self._is_retryable_provider_transport_error(e)
+                        if is_last or not retryable:
+                            raise
+                if last_fast_error is not None:
+                    raise last_fast_error
+
             response = None
             last_error = None
             for i, candidate in enumerate(model_candidates):
@@ -2686,6 +3222,10 @@ class LiteLLMGateway(GatewayInterface):
                     response = await self._acompletion_with_retry(request_kwargs)
                     break
                 except Exception as e:
+                    from superqode.evaluation.usage_scope import current_usage_scope
+
+                    if current_usage_scope() is not None:
+                        raise
                     last_error = e
                     is_last = i == len(model_candidates) - 1
                     retryable = self._is_model_not_found_error(
@@ -2746,6 +3286,7 @@ class LiteLLMGateway(GatewayInterface):
                     prompt_tokens=response.usage.prompt_tokens or 0,
                     completion_tokens=response.usage.completion_tokens or 0,
                     total_tokens=response.usage.total_tokens or 0,
+                    cached_tokens=_extract_cached_tokens(response.usage),
                 )
                 if budget_for_credit is not None:
                     budget_for_credit.credit(usage.total_tokens)
@@ -2756,6 +3297,23 @@ class LiteLLMGateway(GatewayInterface):
                 hidden = response._hidden_params or {}
                 if "response_cost" in hidden:
                     cost = Cost(total_cost=hidden["response_cost"])
+            if self.track_costs and provider == "doubleword" and usage is not None:
+                from superqode.providers.doubleword import price_usage
+
+                priced = price_usage(model, response.usage)
+                if priced is not None:
+                    cost = priced
+            elif (
+                self.track_costs
+                and provider == "amazon"
+                and usage is not None
+                and (cost is None or cost.total_cost is None)
+            ):
+                from superqode.providers.amazon import price_usage as price_amazon_usage
+
+                priced = price_amazon_usage(model, response.usage)
+                if priced is not None:
+                    cost = priced
 
             # Extract thinking/reasoning content from response
             thinking_content = None
@@ -2838,6 +3396,8 @@ class LiteLLMGateway(GatewayInterface):
                 thinking_tokens=thinking_tokens,
             )
 
+        except GatewayError:
+            raise
         except Exception as e:
             self._handle_litellm_error(e, provider, model)
 
@@ -2872,11 +3432,16 @@ class LiteLLMGateway(GatewayInterface):
         if task_budget is not None:
             task_budget.check()
 
-        if provider in {"local-openai", "apple-foundation"}:
-            async for chunk in self._native_local_stream(
-                messages, model, provider, temperature, max_tokens, tools, tool_choice, **kwargs
-            ):
-                yield chunk
+        if provider in {"local-openai", "apple-foundation", "swift-mlx"}:
+            from contextlib import aclosing
+
+            async with aclosing(
+                self._native_local_stream(
+                    messages, model, provider, temperature, max_tokens, tools, tool_choice, **kwargs
+                )
+            ) as stream:
+                async for chunk in stream:
+                    yield chunk
             return
 
         # Special handling for MLX - use direct client instead of LiteLLM
@@ -2909,14 +3474,16 @@ class LiteLLMGateway(GatewayInterface):
                 error_type="authentication",
             )
 
-        litellm = self._get_litellm()
-
-        # Set up provider environment
+        # Set up provider environment (skip eager LiteLLM import so the direct
+        # OpenAI-compatible HTTPX fast path pays ~45ms instead of ~810-1300ms).
         self._setup_provider_env(provider)
+        await self._load_doubleword_tariffs(provider)
 
         # Build request
         request_kwargs = {
-            "messages": self._apply_prompt_caching(self._convert_messages(messages), provider),
+            "messages": self._apply_prompt_caching(
+                self._convert_messages(messages), provider, model
+            ),
             "stream": True,
             "timeout": self.timeout,
         }
@@ -2951,7 +3518,7 @@ class LiteLLMGateway(GatewayInterface):
         reasoning_effort = kwargs.pop("reasoning_effort", None)
         structured_output_mode = kwargs.pop("structured_output_mode", None)
         response_schema = kwargs.get("response_schema")
-        if reasoning_effort:
+        if reasoning_effort and provider not in STUDIO_PROVIDERS:
             request_kwargs.update(self._resolve_reasoning_effort(provider, model, reasoning_effort))
         if structured_output_mode:
             request_kwargs.update(
@@ -2971,14 +3538,90 @@ class LiteLLMGateway(GatewayInterface):
         budget_for_credit: Optional[TaskTokenBudget] = kwargs.pop("task_budget", None)
 
         request_kwargs.update(kwargs)
+        self._apply_model_studio_options(provider, model, reasoning_effort, request_kwargs)
 
         # Local-model tuning. Same rationale as in chat_completion.
         self._apply_local_request_shaping(provider, model, request_kwargs, bool(tools))
+        self._apply_zai_request_shaping(provider, model, request_kwargs)
         self._apply_kimi_k3_request_shaping(provider, model, request_kwargs)
+        apply_gemini_next_request_shaping(provider, model, request_kwargs, reasoning_effort)
         self._apply_openai_responses_shaping(provider, model, request_kwargs)
+        self._apply_doubleword_request(provider, model, request_kwargs, reasoning_effort)
+        self._apply_amazon_request(provider, model, request_kwargs, reasoning_effort)
 
         try:
             model_candidates = self._get_model_candidates(provider, model)
+            if self._can_use_fast_anthropic_http(provider):
+                from superqode.evaluation.usage_scope import current_usage_scope
+                from .anthropic_fast import fast_anthropic_stream
+
+                fast_retries = (
+                    0 if current_usage_scope() is not None else self._rate_limit_retries()
+                )
+                last_fast_error = None
+                for i, candidate in enumerate(model_candidates):
+                    yielded_any = False
+                    try:
+                        async for chunk in fast_anthropic_stream(
+                            model=model,
+                            candidate_model=candidate,
+                            request_kwargs=request_kwargs,
+                            track_costs=self.track_costs,
+                            budget_for_credit=budget_for_credit,
+                            retries=fast_retries,
+                        ):
+                            yielded_any = True
+                            yield chunk
+                        return
+                    except Exception as e:
+                        if yielded_any or current_usage_scope() is not None:
+                            raise
+                        last_fast_error = e
+                        is_last = i == len(model_candidates) - 1
+                        retryable = self._is_model_not_found_error(
+                            e
+                        ) or self._is_retryable_provider_transport_error(e)
+                        if is_last or not retryable:
+                            raise
+                if last_fast_error is not None:
+                    raise last_fast_error
+
+            if self._can_use_fast_openai_http(provider, model, request_kwargs):
+                from superqode.evaluation.usage_scope import current_usage_scope
+                from .openai_fast import fast_stream_completion
+
+                fast_retries = (
+                    0 if current_usage_scope() is not None else self._rate_limit_retries()
+                )
+                last_fast_error = None
+                for i, candidate in enumerate(model_candidates):
+                    yielded_any = False
+                    try:
+                        async for chunk in fast_stream_completion(
+                            provider=provider,
+                            model=model,
+                            candidate_model=candidate,
+                            request_kwargs=request_kwargs,
+                            track_costs=self.track_costs,
+                            budget_for_credit=budget_for_credit,
+                            retries=fast_retries,
+                        ):
+                            yielded_any = True
+                            yield chunk
+                        return
+                    except Exception as e:
+                        if yielded_any or current_usage_scope() is not None:
+                            raise
+                        last_fast_error = e
+                        is_last = i == len(model_candidates) - 1
+                        retryable = self._is_model_not_found_error(
+                            e
+                        ) or self._is_retryable_provider_transport_error(e)
+                        if is_last or not retryable:
+                            raise
+                if last_fast_error is not None:
+                    raise last_fast_error
+
             response = None
             last_error = None
             for i, candidate in enumerate(model_candidates):
@@ -2987,6 +3630,10 @@ class LiteLLMGateway(GatewayInterface):
                     response = await self._acompletion_with_retry(request_kwargs)
                     break
                 except Exception as e:
+                    from superqode.evaluation.usage_scope import current_usage_scope
+
+                    if current_usage_scope() is not None:
+                        raise
                     last_error = e
                     is_last = i == len(model_candidates) - 1
                     retryable = self._is_model_not_found_error(
@@ -3037,14 +3684,24 @@ class LiteLLMGateway(GatewayInterface):
                         prompt_tokens=prompt_tokens,
                         completion_tokens=completion_tokens,
                         total_tokens=total_tokens,
+                        cached_tokens=_extract_cached_tokens(chunk_usage),
                     )
+                cost_obj = None
+                if self.track_costs and provider == "doubleword" and chunk_usage is not None:
+                    from superqode.providers.doubleword import price_usage
+
+                    cost_obj = price_usage(model, chunk_usage)
+                elif self.track_costs and provider == "amazon" and chunk_usage is not None:
+                    from superqode.providers.amazon import price_usage as price_amazon_usage
+
+                    cost_obj = price_amazon_usage(model, chunk_usage)
 
                 # OpenAI-compatible APIs commonly send usage in a final chunk
                 # with no choices. Do not discard it just because it has no
                 # text delta.
                 if not chunk.choices:
-                    if usage_obj is not None:
-                        yield StreamChunk(usage=usage_obj)
+                    if usage_obj is not None or cost_obj is not None:
+                        yield StreamChunk(usage=usage_obj, cost=cost_obj)
                     continue
 
                 choice = chunk.choices[0]
@@ -3106,6 +3763,7 @@ class LiteLLMGateway(GatewayInterface):
                     role=delta.role if delta and hasattr(delta, "role") else None,
                     finish_reason=choice.finish_reason,
                     usage=usage_obj,
+                    cost=cost_obj,
                     thinking_content=thinking_content,
                 )
 

@@ -53,11 +53,15 @@ struct ThreadStatusIndicator: View {
   }
   private static let attentionColor = adaptive(dark: (1, 0.64, 0.20), light: (0.62, 0.31, 0))
   private static let failureColor = adaptive(dark: (1, 0.38, 0.38), light: (0.74, 0.12, 0.18))
+  private static let runningColor = adaptive(dark: (0.68, 0.42, 1.0), light: (0.48, 0.14, 0.86))
+  private static let queuedColor = adaptive(dark: (0.50, 0.62, 1.0), light: (0.24, 0.36, 0.78))
+  private static let doneColor = adaptive(dark: (0.24, 0.78, 0.52), light: (0.10, 0.54, 0.34))
   static func color(_ status: String) -> Color {
     switch status {
     case "needs_approval": return attentionColor
-    case "running", "queued", "cancelling": return .secondary
-    case "completed": return .secondary
+    case "running", "cancelling": return runningColor
+    case "queued": return queuedColor
+    case "completed": return doneColor
     case "failed", "interrupted": return failureColor
     default: return .secondary
     }
@@ -70,9 +74,14 @@ struct ThreadStatusIndicator: View {
   }
   var body: some View {
     Group {
-      if status == "needs_approval" { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)) }
-      else { Circle().frame(width: 5, height: 5) }
-    }.foregroundStyle(Self.color(status)).help(Self.title(status)).accessibilityLabel(Self.title(status))
+      if status == "needs_approval" {
+        FactoryStatusDot(status: .waitingHuman, size: 5.5)
+      } else if status == "running" || status == "cancelling" {
+        FactoryStatusDot(status: .running, size: 5.5)
+      } else {
+        Circle().frame(width: 5.5, height: 5.5).foregroundStyle(Self.color(status))
+      }
+    }.help(Self.title(status)).accessibilityLabel(Self.title(status))
   }
 }
 
@@ -87,23 +96,58 @@ struct SidebarView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 14) {
-        BrandWordmark().padding(.top, 8)
-        HStack(spacing: 8) {
-          Menu {
-            Button("Open project…", action: app.chooseProject)
-            Divider()
-            ForEach(app.projects, id: \.projectRowID) { row in
-              Button(string(row, "name", URL(fileURLWithPath: string(row, "path")).lastPathComponent)) {
-                app.perform { try await app.open(string(row, "path")) }
-              }
+        HStack(alignment: .center, spacing: 8) {
+          BrandWordmark()
+          Spacer(minLength: 4)
+          Button(action: app.toggleThreadsSidebar) {
+            HStack(spacing: 4) {
+              Image(systemName: "sidebar.left").font(.system(size: 11, weight: .semibold))
+              Text("Hide").font(.system(size: 11, weight: .medium))
             }
-          } label: {
-            Label(string(app.project, "name", "Open project"), systemImage: "folder")
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(
+              RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                .allowsHitTesting(false)
+            )
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .help("Hide threads sidebar (⌃⌘S) for more workspace")
+          .accessibilityLabel("Hide threads sidebar")
+          .accessibilityIdentifier("sidebar.hide")
+        }.padding(.top, 8)
+        if app.project.isEmpty {
+          Button(action: app.chooseProject) {
+            Label("Open project", systemImage: "folder")
               .font(.system(size: 12, weight: .semibold)).lineLimit(1)
-          }.menuStyle(.borderlessButton)
-          Spacer(minLength: 0)
-          Button(action: app.chooseProject) { Image(systemName: "folder.badge.plus") }
-            .buttonStyle(.plain).help("Open another project").accessibilityLabel("Open another project")
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .disabled(!app.connected || app.openingProject)
+          .accessibilityIdentifier("sidebar.openProject")
+          .accessibilityLabel("Open project")
+        } else {
+          HStack(spacing: 8) {
+            Menu {
+              Button("Open project…", action: app.chooseProject)
+              Divider()
+              ForEach(app.projects, id: \.projectRowID) { row in
+                Button(string(row, "name", URL(fileURLWithPath: string(row, "path")).lastPathComponent)) {
+                  app.openProjectInAgentSpace(string(row, "path"))
+                }
+              }
+            } label: {
+              Label(string(app.project, "name", "Open project"), systemImage: "folder")
+                .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            }.menuStyle(.borderlessButton)
+            Spacer(minLength: 0)
+            Button(action: app.chooseProject) { Image(systemName: "folder.badge.plus") }
+              .buttonStyle(.plain).help("Open another project").accessibilityLabel("Open another project")
+          }
         }
         HStack {
           Text("THREADS").font(.system(size: 10, weight: .bold)).tracking(1.4).foregroundStyle(.secondary)
@@ -111,8 +155,8 @@ struct SidebarView: View {
           Spacer()
           Button { app.section = "Threads" } label: { Image(systemName: "list.bullet") }
             .buttonStyle(.plain).help("Open the full thread library").accessibilityLabel("All threads")
-          Button { app.selectJob("", targetSection: "Workspace") } label: { Image(systemName: "square.and.pencil") }
-            .buttonStyle(.plain).disabled(app.busy).help("New conversation").accessibilityLabel("New conversation")
+          Button { app.runWorkspaceCommand(.newTask) } label: { Image(systemName: "square.and.pencil") }
+            .buttonStyle(.plain).disabled(app.workspaceCommand(.newTask)?.isEnabled != true).help("New thread (⌘N)").accessibilityLabel("New thread")
         }
         HStack(spacing: 6) {
           Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -128,11 +172,24 @@ struct SidebarView: View {
         }.padding(8).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
         HStack(spacing: 3) {
           ForEach(ThreadListFilter.allCases, id: \.self) { item in
+            let count = (item == .working || item == .needsYou)
+              ? app.recentConversations.filter { item.matches($0) }.count
+              : 0
             Button { filter = item } label: {
-              Text(item.rawValue).font(.system(size: 10, weight: filter == item ? .semibold : .regular))
-                .padding(.horizontal, 8).padding(.vertical, 6)
+              HStack(spacing: 4) {
+                Text(item.rawValue).font(.system(size: 10, weight: filter == item ? .semibold : .regular))
+                if count > 0 {
+                  Text("\(count)")
+                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4.5)
+                    .padding(.vertical, 1)
+                    .background(item == .needsYou ? Brand.orange : Brand.purple, in: Capsule())
+                }
+              }
+                .padding(.horizontal, 7).padding(.vertical, 5.5)
                 .foregroundStyle(filter == item ? Color.primary : .secondary)
-                .background(filter == item ? Color.primary.opacity(0.07) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                .background(filter == item ? Color.primary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
             }.buttonStyle(.plain).accessibilityAddTraits(filter == item ? .isSelected : [])
           }
         }
@@ -164,10 +221,11 @@ struct SidebarView: View {
         }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.vertical, 12)
       }.buttonStyle(.plain)
       HStack(spacing: 7) {
-        Circle().fill(app.connected ? Color.green : Color.orange).frame(width: 5, height: 5)
+        Circle().fill(app.connected ? Color(red: 0.14, green: 0.64, blue: 0.42) : Brand.orange).frame(width: 6, height: 6)
         Text(app.connected ? "Local engine ready" : "Engine offline").font(.system(size: 10)).foregroundStyle(.secondary)
         Spacer()
-      }.padding(.horizontal, 18).padding(.bottom, 15)
+        FactorySoundToggleButton()
+      }.padding(.horizontal, 18).padding(.bottom, 12)
     }.frame(maxHeight: .infinity).background(Color.qPanel)
       .onChange(of: app.projectID) { _, _ in search = ""; filter = .all }
   }
@@ -276,26 +334,50 @@ struct ThreadSidebarRow: View {
   }
 }
 
-/// Header button that shows or hides the threads column. While hidden, a dot
-/// keeps approvals, unread updates and running agents noticeable.
+/// Header button that shows or hides the threads column. Clearly labeled and
+/// highlighted so users can collapse or restore the sidebar at a glance.
 struct ThreadsSidebarToggle: View {
   @EnvironmentObject var app: Workspace
   var body: some View {
-    let attention = app.threadsSidebarCollapsed ? app.threadsAttention : .none
+    let collapsed = app.threadsSidebarCollapsed
+    let attention = collapsed ? app.threadsAttention : .none
     Button(action: app.toggleThreadsSidebar) {
-      Image(systemName: "sidebar.left")
-        .overlay(alignment: .topTrailing) {
-          if attention != .none {
-            Circle().fill(color(attention)).frame(width: 7, height: 7)
-              .overlay(Circle().stroke(Color.qPanel, lineWidth: 1))
-              .offset(x: 4, y: -3)
+      HStack(spacing: 5) {
+        Image(systemName: "sidebar.left")
+          .font(.system(size: 11.5, weight: .semibold))
+          .overlay(alignment: .topTrailing) {
+            if attention != .none {
+              Circle().fill(color(attention)).frame(width: 7, height: 7)
+                .overlay(Circle().stroke(Color.qPanel, lineWidth: 1))
+                .offset(x: 4, y: -3)
+            }
           }
-        }
+        Text(collapsed ? "Show threads" : "Hide threads")
+          .font(.system(size: 11.5, weight: .semibold))
+          .lineLimit(1)
+      }
+      .foregroundStyle(collapsed ? Color.qAccent : Color.primary)
+      .padding(.horizontal, 9).padding(.vertical, 4)
+      .background(
+        collapsed ? Color.qAccent.opacity(0.13) : Color.primary.opacity(0.07),
+        in: RoundedRectangle(cornerRadius: 7)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 7)
+          .strokeBorder(
+            collapsed ? Color.qAccent.opacity(0.45) : Color.primary.opacity(0.18),
+            lineWidth: 1
+          )
+          .allowsHitTesting(false)
+      )
+      .contentShape(Rectangle())
     }
-    .help((app.threadsSidebarCollapsed ? "Show Threads (⌃⌘S)" : "Hide Threads (⌃⌘S)")
+    .buttonStyle(.plain)
+    .help((collapsed ? "Show Threads sidebar (⌃⌘S)" : "Hide Threads sidebar (⌃⌘S)")
       + (attention == .none ? "" : "\n" + attention.label))
-    .accessibilityLabel(app.threadsSidebarCollapsed ? "Show threads" : "Hide threads")
+    .accessibilityLabel(collapsed ? "Show threads" : "Hide threads")
     .accessibilityValue(attention.label)
+    .accessibilityIdentifier("toolbar.toggleThreadsSidebar")
   }
   private func color(_ attention: ThreadsAttention) -> Color {
     switch attention {

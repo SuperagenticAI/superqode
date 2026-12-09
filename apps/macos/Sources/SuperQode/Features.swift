@@ -8,28 +8,72 @@ struct HubView: View {
   @State private var filter = "All"
   @State private var selected: [String: Any]?
   @State private var spec: [String: Any] = [:]
-  var rows: [[String: Any]] {
-    app.hub.filter { row in
-      (search.isEmpty
-        || ["name", "description", "runtime", "category"].map { string(row, $0) }.joined(
-          separator: " "
-        ).localizedCaseInsensitiveContains(search))
-        && (filter == "All"
-          || (filter == "Native"
-            && ["native", "preset"].contains(string(row, "integration_level")))
-          || (filter == "Ready" && string(row, "readiness") == "ready")
-          || (filter == "Needs setup" && string(row, "readiness") == "setup-required"))
+  @State private var pendingACPSetup: String?
+  private func harnessIndex() -> (byID: [String: [String: Any]], byPath: [String: [String: Any]]) {
+    var byID: [String: [String: Any]] = [:]
+    var byPath: [String: [String: Any]] = [:]
+    byID.reserveCapacity(app.harnesses.count)
+    for item in app.harnesses {
+      let id = string(item, "id")
+      if !id.isEmpty, byID[id] == nil { byID[id] = item }
+      let path = string(item, "path")
+      if !path.isEmpty, byPath[path] == nil { byPath[path] = item }
     }
+    return (byID, byPath)
+  }
+  private func definition(
+    _ row: [String: Any], index: (byID: [String: [String: Any]], byPath: [String: [String: Any]])
+  ) -> [String: Any]? {
+    let id = string(row, "id")
+    if let match = index.byID[id] ?? index.byID["connection:" + id] ?? index.byID["attach:" + id] {
+      return match
+    }
+    let path = string(row, "project_path")
+    return path.isEmpty ? nil : index.byPath[path]
   }
   func definition(_ row: [String: Any]) -> [String: Any]? {
-    app.harnesses.first {
-      [string(row, "id"), "connection:" + string(row, "id"), "attach:" + string(row, "id")]
-        .contains(string($0, "id"))
-        || (!string(row, "project_path").isEmpty
-          && string($0, "path") == string(row, "project_path"))
+    definition(row, index: harnessIndex())
+  }
+  private func filteredRows(
+    index: (byID: [String: [String: Any]], byPath: [String: [String: Any]])
+  ) -> [[String: Any]] {
+    if search.isEmpty && filter == "All" { return app.hub }
+    return app.hub.filter { row in
+      if !search.isEmpty {
+        let matched =
+          string(row, "name").localizedCaseInsensitiveContains(search)
+          || string(row, "description").localizedCaseInsensitiveContains(search)
+          || string(row, "runtime").localizedCaseInsensitiveContains(search)
+          || string(row, "category").localizedCaseInsensitiveContains(search)
+        if !matched { return false }
+      }
+      switch filter {
+      case "All": return true
+      case "Native": return ["native", "preset"].contains(string(row, "integration_level"))
+      case "Ready":
+        return ["ready", "Session ready"].contains(readiness(row, definition: definition(row, index: index)).0)
+      case "Needs setup":
+        return ["setup-required", "Setup required"].contains(readiness(row, definition: definition(row, index: index)).0)
+      default: return true
+      }
     }
   }
+  private func readiness(_ row: [String: Any], definition: [String: Any]?) -> (String, Color) {
+    if let definition, string(definition, "desktop_kind") == "acp" {
+      if verifiedACPConnection(
+        route: definition, metadata: app.connectionMetadata[string(definition, "id")] ?? [:])
+      {
+        return ("Session ready", .green)
+      }
+      return definition["available"] as? Bool == true
+        ? ("Launcher detected", .secondary) : ("Setup required", .orange)
+    }
+    let value = string(row, "readiness", "catalog")
+    return (value, value == "ready" ? .green : .secondary)
+  }
   var body: some View {
+    let index = harnessIndex()
+    let displayedRows = filteredRows(index: index)
     VStack(alignment: .leading, spacing: 24) {
       PageTitle(
         eyebrow: "One Agent Space. Many ways to build.", title: "Harness Hub",
@@ -41,6 +85,8 @@ struct HubView: View {
         Button("Build a harness…", systemImage: "hammer") { app.openConnections("builder") }
         Button("Agent runtimes…", systemImage: "cpu") { app.openConnections("runtimes") }
         Button("ACP agents…", systemImage: "link") { app.openConnections("acp") }
+        Button("Protocols…", systemImage: "network") { app.openConnections("menu:protocols") }
+          .help("Connect over ACP, A2A, or Unified Harness Protocol")
       }.disabled(app.project.isEmpty || app.busy || app.active)
       Button("Advanced: Harnesses on local models", systemImage: "cpu.fill") {
         app.section = "Local harnesses"
@@ -53,15 +99,17 @@ struct HubView: View {
         Picker("Filter", selection: $filter) {
           ForEach(["All", "Native", "Ready", "Needs setup"], id: \.self) { Text($0) }
         }.frame(width: 170)
-        Pill(title: "\(rows.count) HARNESSES", color: .qAccent)
+        Pill(title: "\(displayedRows.count) HARNESSES", color: .qAccent)
       }
       ScrollView {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 255), spacing: 16)], spacing: 16) {
-          ForEach(rows, id: \.projectRowID) { row in
+          ForEach(displayedRows, id: \.projectRowID) { row in
+            let def = definition(row, index: index)
+            let (status, tint) = readiness(row, definition: def)
             Button {
               selected = row
               spec = [:]
-              if let def = definition(row) {
+              if let def, string(def, "desktop_kind") != "acp" {
                 app.perform {
                   spec =
                     try await app.engine.call(
@@ -75,9 +123,7 @@ struct HubView: View {
                 HStack {
                   HarnessIcon(identity: HarnessIdentity(row), size: 42)
                   Spacer()
-                  Pill(
-                    title: string(row, "readiness", "catalog"),
-                    color: string(row, "readiness") == "ready" ? .green : .secondary)
+                  Pill(title: status, color: tint)
                 }
                 Text(string(row, "name")).font(.system(size: 16, weight: .semibold)).lineLimit(1)
                 Text(string(row, "description")).font(.system(size: 12)).foregroundStyle(.secondary)
@@ -88,7 +134,7 @@ struct HubView: View {
                     .system(size: 11, design: .monospaced)
                   ).foregroundStyle(.secondary)
                   Spacer()
-                  Text(definition(row) == nil ? "CONNECTION" : "INSPECT →").font(
+                  Text(def == nil ? "CONNECTION" : "INSPECT →").font(
                     .system(size: 11, weight: .semibold, design: .monospaced)
                   ).foregroundStyle(Color.qAccent)
                 }
@@ -99,9 +145,17 @@ struct HubView: View {
         }.padding(.bottom, 20)
       }
     }.padding(30).centeredDialog(
-      isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })
+      isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
+      onDismiss: {
+        if let reference = pendingACPSetup {
+          pendingACPSetup = nil
+          app.openConnections("acp-detail:" + reference)
+        }
+      }
     ) {
       if let row = selected {
+        let def = definition(row)
+        let (status, tint) = readiness(row, definition: def)
         VStack(alignment: .leading, spacing: 18) {
           HStack {
             HarnessIcon(identity: HarnessIdentity(row), size: 42)
@@ -112,10 +166,20 @@ struct HubView: View {
           Text(string(row, "description")).foregroundStyle(.secondary)
           HStack {
             Pill(title: string(row, "runtime", "catalog"))
-            Pill(title: string(row, "readiness", "setup required"))
+            Pill(title: status, color: tint)
             Pill(title: string(row, "openness", "unknown"))
           }
-          if let def = definition(row) {
+          if let def, string(def, "desktop_kind") == "acp" {
+            if !string(def, "issue").isEmpty {
+              Text(string(def, "issue")).font(.callout).foregroundStyle(.secondary)
+            }
+            nativeButton("hub.acp.setup", action: {
+              pendingACPSetup = string(def, "id")
+              selected = nil
+            }, title: "Open agent setup") { Text("Open agent setup…") }
+              .disabled(app.projectID.isEmpty || app.busy || app.active)
+            Spacer(minLength: 0)
+          } else if let def {
             CodeBlock(text: pretty(spec))
             HStack {
               Button(string(def, "desktop_kind").isEmpty ? "Use harness" : "Use connection") {
@@ -1037,56 +1101,84 @@ struct FilesView: View {
 struct SettingsView: View {
   @AppStorage("animatedInterface") private var animatedInterface = true
   @AppStorage("colourfulAgentResponses") private var colourfulResponses = true
+  @AppStorage(FactorySoundEngine.preferenceKey) private var soundFeedback = true
   @AppStorage(RunSleepGuard.settingKey) private var keepAwakeDuringRuns = true
   @EnvironmentObject var app: Workspace
+
   var body: some View {
-    ScrollView {
-      Form {
-        Section("SuperQode Pro") {
-          ProPreviewView()
+    TabView {
+      generalTab
+        .tabItem { Label("General", systemImage: "gearshape") }
+      WebSearchSettingsView()
+        .tabItem { Label("Web Search", systemImage: "magnifyingglass") }
+      remoteTab
+        .tabItem { Label("Remote & Pro", systemImage: "iphone.and.arrow.forward") }
+    }
+    .background(Color.qPanel)
+  }
+
+  private var generalTab: some View {
+    Form {
+      Section("Appearance") {
+        Picker("Theme", selection: $app.theme) {
+          Text("Dark").tag("dark")
+          Text("Light").tag("light")
+          Text("System").tag("system")
         }
-        Section("Appearance") {
-          Toggle("Animate navigation and active agent indicators", isOn: $animatedInterface)
-          Text("Animations respect macOS Reduce Motion.").font(.caption).foregroundStyle(.secondary)
-          Toggle("SuperQode gradient in agent responses", isOn: $colourfulResponses)
-          Text(
-            "Code blocks keep readable syntax colours. Increase Contrast uses plain, high-contrast code."
-          ).font(.caption).foregroundStyle(.secondary)
-          Picker("Theme", selection: $app.theme) {
-            Text("Dark").tag("dark")
-            Text("Light").tag("light")
-            Text("System").tag("system")
-          }
-          NativeAccentSettings()
-        }
-        Section("Local engine") {
-          LabeledContent("Status", value: app.connected ? (app.backgroundEngineMode ? "Connected to background engine" : "Connected over private pipes") : "Offline")
-          BackgroundEngineControls()
-          Toggle("Keep Mac awake during runs", isOn: $keepAwakeDuringRuns)
-            .onChange(of: keepAwakeDuringRuns) { _, _ in app.updateRunSleepGuard() }
-          Text("Stops idle system sleep while an agent is working. The display can still sleep.")
-            .font(.caption).foregroundStyle(.secondary)
-          LabeledContent("Execution", value: "This Mac")
-          Text(
-            "Provider requests go directly from the local engine to your configured provider. The app does not upload project data to a SuperQode service."
-          ).font(.caption).foregroundStyle(.secondary)
-          Text(
-            "Connect model stores optional provider keys in macOS Keychain. Desktop preferences contain provider IDs, not secrets. Existing terminal credentials remain supported."
-          ).font(.caption).foregroundStyle(.secondary)
-        }
-        Section("Private remote access") {
-          PrivateRemoteAccessControls()
-        }
-        Section {
+        NativeAccentSettings()
+        Toggle("Animate navigation and active agent indicators", isOn: $animatedInterface)
+        Text("Animations respect macOS Reduce Motion.")
+          .font(.caption).foregroundStyle(.secondary)
+        Toggle("Subtle sounds and Trackpad haptics for status changes", isOn: $soundFeedback)
+        Text("Plays quiet system cues when tasks start, complete, fail or pause for approval.")
+          .font(.caption).foregroundStyle(.secondary)
+        Toggle("SuperQode gradient in agent responses", isOn: $colourfulResponses)
+        Text("Code blocks keep readable syntax colours. Increase Contrast uses plain, high-contrast code.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      Section("Local engine") {
+        LabeledContent("Status", value: app.connected ? (app.backgroundEngineMode ? "Connected to background engine" : "Connected over private pipes") : "Offline")
+        LabeledContent("Execution", value: "This Mac")
+        BackgroundEngineControls()
+        Toggle("Keep Mac awake during runs", isOn: $keepAwakeDuringRuns)
+          .onChange(of: keepAwakeDuringRuns) { _, _ in app.updateRunSleepGuard() }
+        Text("Stops idle system sleep while an agent is working. The display can still sleep.")
+          .font(.caption).foregroundStyle(.secondary)
+        Text(
+          "Provider requests go directly from the local engine to your configured provider. Optional keys stay in macOS Keychain; existing terminal credentials remain supported."
+        )
+        .font(.caption).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      }
+      Section {
+        HStack(spacing: 10) {
           Button("Connect…") { app.openConnections() }.disabled(app.project.isEmpty)
           Button("Save preferences", action: app.savePreferences)
+          Spacer()
           Button("Open application data") {
             NSWorkspace.shared.open(
               FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("SuperQode"))
           }
         }
-      }.formStyle(.columns).scrollContentBackground(.hidden).padding(12)
-    }.background(Color.qPanel)
+      }
+    }
+    .formStyle(.grouped)
+    .scrollContentBackground(.hidden)
+    .background(Color.qPanel)
+  }
+
+  private var remoteTab: some View {
+    Form {
+      Section("Private remote access") {
+        PrivateRemoteAccessControls()
+      }
+      Section("SuperQode Pro") {
+        ProPreviewView()
+      }
+    }
+    .formStyle(.grouped)
+    .scrollContentBackground(.hidden)
+    .background(Color.qPanel)
   }
 }

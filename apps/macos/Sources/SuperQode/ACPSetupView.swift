@@ -1,10 +1,70 @@
 import AppKit
 import SwiftUI
 
-func verifiedACPConnection(route: [String: Any], metadata: [String: Any]) -> Bool {
+func verifiedACPConnection(route: [String: Any], metadata: [String: Any], policy: ACPProtocolPolicy? = nil,
+  project: String? = nil) -> Bool {
   let digest = string(route, "digest")
   return route["available"] as? Bool == true && !digest.isEmpty && metadata["connected"] as? Bool == true
     && string(metadata, "last_check_error").isEmpty && string(metadata, "route_digest") == digest
+    && (policy == nil || string(metadata, "protocol_policy") == policy?.rawValue)
+    && (project == nil || string(metadata, "project_id") == project)
+}
+
+/// Detect when the selected ACP connection is already active and healthy in the
+/// current workspace, so the user does not have to re-run Check connection just
+/// to confirm or keep using it.
+func acpConnectionAlreadyActive(
+  route: [String: Any],
+  metadata: [String: Any],
+  policy: ACPProtocolPolicy,
+  project: String,
+  activeHarness: String,
+  disconnected: Bool,
+  routeStatus: [String: Any],
+  activeProject: String
+) -> Bool {
+  let id = string(route, "id")
+  guard route["available"] as? Bool == true,
+    !id.isEmpty,
+    !disconnected,
+    activeHarness == id,
+    activeProject == project,
+    string(metadata, "last_check_error").isEmpty
+  else { return false }
+  let state = string(routeStatus, "state")
+  if ["check-required", "connection-failed", "authentication-required", "check-cancelled"].contains(state) {
+    return false
+  }
+  if routeStatus["ready"] as? Bool == false { return false }
+  let recordedPolicy = string(metadata, "protocol_policy")
+  if !recordedPolicy.isEmpty && recordedPolicy != policy.rawValue { return false }
+  let recordedDigest = string(metadata, "route_digest")
+  let digest = string(route, "digest")
+  if !recordedDigest.isEmpty && !digest.isEmpty && recordedDigest != digest { return false }
+  return state == "connected" || metadata["connected"] as? Bool == true
+}
+
+func canUseACPConnection(
+  route: [String: Any],
+  metadata: [String: Any],
+  policy: ACPProtocolPolicy,
+  project: String,
+  activeHarness: String,
+  disconnected: Bool,
+  routeStatus: [String: Any],
+  activeProject: String
+) -> Bool {
+  verifiedACPConnection(route: route, metadata: metadata, policy: policy, project: project)
+    || acpConnectionAlreadyActive(
+      route: route,
+      metadata: metadata,
+      policy: policy,
+      project: project,
+      activeHarness: activeHarness,
+      disconnected: disconnected,
+      routeStatus: routeStatus,
+      activeProject: activeProject
+    )
 }
 
 struct ACPSetupView: View {
@@ -13,6 +73,7 @@ struct ACPSetupView: View {
   let project: String
   let use: ([String: Any], [String: Any]) -> Void
   var edit: () -> Void = {}
+  var setupGuidance = ""
   @State private var metadata: [String: Any] = [:]
   @State private var install: [String: Any] = [:]
   @State private var knownLogin: [String: Any] = [:]
@@ -21,12 +82,45 @@ struct ACPSetupView: View {
   @State private var terminalPlan: [String: Any]?
   @State private var pendingTerminal: [String: Any]?
   @State private var recheck = false
+  @State private var reviewingVersion = false
+  @State private var installFailure = ""
   @State private var failure = ""
   private var route: [String: Any] {
     app.harnesses.first { string($0, "id") == string(initialRoute, "id") } ?? initialRoute
   }
   private var identity: String { string(route, "id") }
-  private var ready: Bool { verifiedACPConnection(route: route, metadata: metadata) }
+  private var policy: ACPProtocolPolicy { app.acpPolicy(for: identity, project: project) }
+  private var ready: Bool { verifiedACPConnection(route: route, metadata: metadata, policy: policy, project: project) }
+  private var alreadyActive: Bool {
+    acpConnectionAlreadyActive(
+      route: route,
+      metadata: metadata,
+      policy: policy,
+      project: project,
+      activeHarness: app.harness,
+      disconnected: app.connectionDisconnected,
+      routeStatus: app.routeStatus,
+      activeProject: app.projectID
+    )
+  }
+  private var canUseConnection: Bool { ready || alreadyActive }
+  private var credentialGuidance: String {
+    if !setupGuidance.isEmpty { return setupGuidance }
+    if string(route, "agent_id") == "pydantic-coder" {
+      return "Uses your OpenAI, Anthropic or Google API key configured in SuperQode, or your existing environment. Choose a model in Agent controls after connecting. Writes, commands and MCP tools ask for permission."
+    }
+    if string(route, "agent_id") == "amp" {
+      return "Uses your Amp CLI sign-in. Run amp login in Terminal if needed."
+    }
+    if !string(knownLogin, "instructions").isEmpty { return "Configure your provider or plan in the agent’s Terminal setup." }
+    return "The agent uses its own sign-in or model credentials."
+  }
+  private var vendorSetupTitle: String {
+    if string(knownLogin, "purpose") == "configure" { return string(knownLogin, "name") + "…" }
+    if string(knownLogin, "vendor") == "qwen-code" { return "Configure Qwen Code…" }
+    if knownLogin["interactive"] as? Bool == true { return "Configure in Terminal…" }
+    return "Sign in to " + string(knownLogin, "name")
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
@@ -34,13 +128,14 @@ struct ACPSetupView: View {
         HarnessIcon(identity: HarnessIdentity(route), size: 44)
         VStack(alignment: .leading, spacing: 3) {
           Text(string(route, "name")).font(.headline)
-          Text("ACP agent · local connection").font(.caption).foregroundStyle(.secondary)
+          Text("Runs over ACP").font(.caption).foregroundStyle(.secondary)
         }
       }
-      HStack {
-        step("1", "Install", done: route["available"] as? Bool == true)
-        step("2", "Sign in", done: ready)
-        step("3", "Verify", done: ready)
+      Text(credentialGuidance).font(.callout).foregroundStyle(.secondary)
+      ACPProtocolPicker(reference: identity, project: project)
+        .disabled(operation != nil)
+      if ready {
+        ACPProtocolStatusView(status: ACPProtocolStatus(metadata["initialization"] as? [String: Any] ?? [:]))
       }
       if !string(route, "registry_source").isEmpty {
         Text(string(route, "registry_source") + (string(route, "registry_version").isEmpty ? "" : " · " + string(route, "registry_version")))
@@ -48,6 +143,10 @@ struct ACPSetupView: View {
       }
       Text("Launch command").font(.headline)
       Text(string(route, "command")).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+      if let toolchain = route["toolchain"] as? [String: Any] {
+        Text("SuperQode " + string(toolchain, "language") + " " + string(toolchain, "version"))
+          .font(.caption).foregroundStyle(.secondary)
+      }
       if let url = URL(string: string(route, "website")), url.scheme == "https", url.user == nil, url.password == nil {
         Link("Vendor setup documentation", destination: url)
       }
@@ -62,58 +161,128 @@ struct ACPSetupView: View {
       }
       if route["custom"] as? Bool == true { Button("Edit configuration…", action: edit) }
       if !install.isEmpty && route["available"] as? Bool != true {
-        DisclosureGroup("Review installation") {
-          VStack(alignment: .leading, spacing: 12) {
-            Text(string(install, "command")).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-            Text("This package-manager command installs third-party software on your Mac. Review the named package before continuing.")
-              .font(.caption).foregroundStyle(.secondary)
-            if let requirements = install["requirements"] as? [[String: Any]], !requirements.isEmpty {
-              ConnectionRequirementsView(requirements: requirements)
-            }
-            Button("Install agent…") {
-              if app.confirm("Install this coding agent?", string(install, "command"), button: "Install") {
-                begin("acp-install", extra: ["expected_digest": string(install, "digest")])
-              }
-            }.disabled((install["requirements"] as? [[String: Any]] ?? []).contains(where: { $0["installed"] as? Bool != true }) || app.busy || app.anyActive)
-          }.padding(.top, 10)
-        }
-      } else if !string(route, "setup_note").isEmpty {
+        installReview
+      } else if !install.isEmpty {
+        DisclosureGroup("Manage installation") { installReview }
+      } else if reviewingVersion {
+        ProgressView("Checking install options…")
+      } else if !installFailure.isEmpty && route["available"] as? Bool != true {
+        Text(installFailure).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+      }
+      if install.isEmpty && !string(route, "setup_note").isEmpty {
         DisclosureGroup("Vendor setup instructions") {
           Text(string(route, "setup_note")).font(.callout).textSelection(.enabled).padding(.top, 8)
         }
       }
-      Button(ready ? "Check again" : "Check connection") { begin("probe") }
-        .disabled(route["available"] as? Bool != true || app.hasActiveWork(project: project) || app.busy)
-      Text("Checks start the agent without sending a coding prompt or granting project tools.")
-        .font(.caption).foregroundStyle(.secondary)
-      if !string(metadata, "message").isEmpty {
-        Label(string(metadata, "message"), systemImage: ready ? "checkmark.circle" : "person.crop.circle.badge.questionmark")
-          .font(.callout).foregroundStyle(ready ? Color.primary : .secondary).textSelection(.enabled)
-      }
-      ForEach(metadata["auth_methods"] as? [[String: Any]] ?? [], id: \.projectRowID) { method in
-        if ["agent", "terminal"].contains(string(method, "type", "agent")) {
-          Button("Sign in · " + string(method, "name", string(method, "id"))) {
-            begin(string(method, "type") == "terminal" ? "acp-terminal" : "acp-auth",
-              extra: ["method": string(method, "id"), "expected_digest": string(route, "digest")])
-          }.disabled(route["available"] as? Bool != true || app.anyActive || app.busy)
+      let available = route["available"] as? Bool == true
+      let checkDisabled = !available || app.hasActiveWork(project: project) || app.busy
+      let useDisabled = !available || !canUseConnection || app.active || app.busy || app.projectID != project
+      VStack(alignment: .leading, spacing: 12) {
+        if canUseConnection {
+          HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(alreadyActive && !ready
+                ? "Active connection detected"
+                : (string(route, "agent_id") == "amp" ? "Adapter ready" : "ACP session ready"))
+                .font(.callout.weight(.semibold))
+              Text(alreadyActive && !ready
+                ? "This connection is already active in this project. You can use it right away or check it again."
+                : "Verified and ready to use. Account and model access are confirmed when you send a task.")
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }
+        } else if available {
+          HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "bolt.horizontal.circle.fill").foregroundStyle(Brand.orange).font(.body)
+            VStack(alignment: .leading, spacing: 3) {
+              Text("Step 1: Check connection before using").font(.callout.weight(.semibold))
+              Text("Press Check connection to verify this agent can start a session. Once verified, Use this connection will be enabled.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }
+          if !string(metadata, "message").isEmpty {
+            Label(string(metadata, "message"), systemImage: "person.crop.circle.badge.questionmark")
+              .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+          }
+        }
+        HStack(spacing: 12) {
+          if canUseConnection {
+            nativeButton("connect.use", action: { use(route, metadata) }, title: "Use this connection", highlighted: !useDisabled) {
+              Label("Use this connection", systemImage: "checkmark.circle.fill")
+            }
+            .disabled(useDisabled)
+            Button("Check again") { begin("probe") }
+              .disabled(checkDisabled)
+              .accessibilityIdentifier("connect.acp.check")
+          } else {
+            Button {
+              begin("probe")
+            } label: {
+              Label("Check connection", systemImage: "bolt.horizontal.circle")
+            }
+            .buttonStyle(BrandButtonStyle())
+            .disabled(checkDisabled)
+            .accessibilityIdentifier("connect.acp.check")
+            nativeButton("connect.use", action: { use(route, metadata) }, title: "Use this connection") {
+              Text("Use this connection")
+            }
+            .disabled(useDisabled)
+            .help("Press Check connection first to verify this agent before using it.")
+            if available {
+              Text("Check connection first")
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }
         }
       }
-      if !ready && !knownLogin.isEmpty {
-        Button("Vendor sign-in · " + string(knownLogin, "name")) {
+      .padding(14)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(
+        canUseConnection
+          ? Color.green.opacity(0.08)
+          : (available ? Brand.orange.opacity(0.08) : Color.qPanel),
+        in: RoundedRectangle(cornerRadius: 10)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 10)
+          .strokeBorder(
+            canUseConnection
+              ? Color.green.opacity(0.35)
+              : (available ? Brand.orange.opacity(0.45) : Color.primary.opacity(0.12)),
+            lineWidth: 1
+          )
+          .allowsHitTesting(false)
+      )
+      ForEach(metadata["auth_methods"] as? [[String: Any]] ?? [], id: \.projectRowID) { method in
+        let manualFastAgent = string(route, "agent_id") == "fast-agent"
+          && string(method, "id") == "fast-agent-ai-secrets"
+        if !manualFastAgent || knownLogin.isEmpty {
+          VStack(alignment: .leading, spacing: 4) {
+            if !manualFastAgent && ["agent", "terminal"].contains(string(method, "type", "agent")) {
+              Button(string(method, "name", "Continue with agent")) {
+                begin(string(method, "type") == "terminal" ? "acp-terminal" : "acp-auth",
+                  extra: ["method": string(method, "id"), "expected_digest": string(route, "digest")])
+              }.disabled(route["available"] as? Bool != true || app.anyActive || app.busy)
+            }
+            if !string(method, "description").isEmpty {
+              Text(string(method, "description")).font(.caption).foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            }
+          }
+        }
+      }
+      if !knownLogin.isEmpty {
+        Button(vendorSetupTitle) {
           if knownLogin["interactive"] as? Bool == true { terminalPlan = knownLogin }
           else { begin("subscription", extra: ["vendor": string(knownLogin, "vendor")]) }
         }.disabled(route["available"] as? Bool != true || app.anyActive || app.busy)
       }
       if !failure.isEmpty { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
-      nativeButton("connect.use", action: { use(route, metadata) }, title: "Use this connection") {
-        Text(ready ? "Use verified connection" : "Use this connection")
-      }.disabled(route["available"] as? Bool != true || !ready || app.active || app.busy || app.projectID != project)
-      if ready {
-        Text("Startup and session creation succeeded. Model entitlement, billing and task execution remain owned by the agent.")
-          .font(.caption).foregroundStyle(.secondary)
-      }
     }
     .task(id: identity) { metadata = app.connectionMetadata[identity] ?? [:]; await loadInstall() }
+    .onChange(of: policy) { _, _ in metadata = app.connectionMetadata[identity] ?? [:] }
     .centeredDialog(isPresented: Binding(get: { operation != nil }, set: { if !$0 { operation = nil } }), title: "Agent setup", onDismiss: {
       if let pending = pendingTerminal { pendingTerminal = nil; terminalPlan = pending }
       else if operationResult?["signed_in"] as? Bool == true { begin("probe") }
@@ -125,10 +294,16 @@ struct ACPSetupView: View {
           operation = nil
           if result["argv"] != nil { pendingTerminal = result }
           else if result["installed"] as? Bool == true {
-            Task { try? await app.refreshDefinitions(); await loadInstall() }
+            Task {
+              do { try await app.refreshDefinitions(); await loadInstall() }
+              catch { failure = "Agent installed. Could not refresh its status: " + error.localizedDescription }
+            }
           } else {
+            guard app.projectID == project,
+              string(request, "reference") == identity,
+              string(request, "protocol_policy", policy.rawValue) == policy.rawValue else { return }
             metadata = result
-            if result["connected"] != nil && app.projectID == project {
+            if result["connected"] != nil {
               app.connectionMetadata[identity] = result
             }
           }
@@ -144,10 +319,48 @@ struct ACPSetupView: View {
     }
   }
 
-  private func step(_ number: String, _ name: String, done: Bool) -> some View {
-    Label(name, systemImage: done ? "checkmark.circle.fill" : number + ".circle")
-      .font(.callout).padding(10).frame(maxWidth: .infinity).brandSurface()
+  private var installReview: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Install dependencies").font(.headline)
+      Text(string(install, "command")).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+      if let toolchain = install["toolchain"] as? [String: Any],
+        let versions = toolchain["versions"] as? [String]
+      {
+        Picker(string(toolchain, "language") + " version", selection: Binding(
+          get: { string(toolchain, "version") },
+          set: { version in Task { await loadInstallPlan(version: version) } }
+        )) {
+          ForEach(versions, id: \.self) { Text($0).tag($0) }
+        }.disabled(reviewingVersion || app.busy || app.anyActive)
+        Text(toolchainDownloadGuidance(string(toolchain, "language")))
+          .font(.caption).foregroundStyle(.secondary)
+      } else {
+        Text("This runs the reviewed package-manager command on your Mac.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      if let requirements = install["requirements"] as? [[String: Any]], !requirements.isEmpty {
+        ConnectionRequirementsView(requirements: requirements)
+      }
+      Button("Install agent…") {
+        if app.confirm("Install this coding agent?", string(install, "command"), button: "Install") {
+          let toolchain = install["toolchain"] as? [String: Any] ?? [:]
+          begin("acp-install", extra: ["expected_digest": string(install, "digest"), "version": string(toolchain, "version")])
+        }
+      }.buttonStyle(BrandButtonStyle()).disabled((install["requirements"] as? [[String: Any]] ?? []).contains(where: { $0["installed"] as? Bool != true }) || reviewingVersion || app.busy || app.anyActive)
+    }.padding(16).brandSurface()
   }
+
+  private func toolchainDownloadGuidance(_ language: String) -> String {
+    switch language {
+    case "Python":
+      return "uv downloads Python from Astral’s python-build-standalone. SuperQode installs the agent’s packages for this project."
+    case "Goose CLI":
+      return "SuperQode downloads and verifies the official Goose CLI for this project."
+    default:
+      return "SuperQode downloads Node.js from nodejs.org and installs the agent’s packages for this project."
+    }
+  }
+
   private func begin(_ action: String, extra: [String: Any] = [:]) {
     guard app.projectID == project else { failure = "Return to the original project before setting up this agent."; return }
     failure = ""
@@ -156,13 +369,23 @@ struct ACPSetupView: View {
       app.connectionMetadata[identity] = metadata
     }
     operationResult = nil
-    operation = ["action": action, "project": project, "reference": identity].merging(extra) { _, value in value }
+    operation = ["action": action, "project": project, "reference": identity,
+      "protocol_policy": policy.rawValue].merging(extra) { _, value in value }
   }
   private func loadInstall() async {
     knownLogin = (try? await app.engine.call("connect.acp.login.plan", ["project": project, "reference": identity])) as? [String: Any] ?? [:]
+    await loadInstallPlan()
+  }
+  private func loadInstallPlan(version: String = "") async {
+    reviewingVersion = true
+    installFailure = ""
+    defer { reviewingVersion = false }
     do {
-      install = try await app.engine.call("connect.acp.install.plan", ["project": project, "reference": identity]) as? [String: Any] ?? [:]
-    } catch { install = [:] }
+      install = try await app.engine.call("connect.acp.install.plan", ["project": project, "reference": identity, "version": version]) as? [String: Any] ?? [:]
+    } catch {
+      if version.isEmpty { install = [:]; installFailure = error.localizedDescription }
+      else { failure = error.localizedDescription }
+    }
   }
 }
 
@@ -171,19 +394,22 @@ private struct ACPInteractiveSignIn: View {
   let plan: [String: Any]
   let complete: () -> Void
   @State private var started = false
+  private var configuring: Bool { string(plan, "purpose") == "configure" }
   var body: some View {
     if started {
       TerminalLoginView(terminals: app.terminals, arguments: plan["argv"] as? [String] ?? [],
-        environment: plan["env"] as? [String: String] ?? [:], unsetEnvironment: plan["unset_env"] as? [String] ?? [], complete: complete)
+        environment: plan["env"] as? [String: String] ?? [:], unsetEnvironment: plan["unset_env"] as? [String] ?? [],
+        setupTitle: configuring ? string(plan, "name") : nil, complete: complete)
     } else {
       VStack(alignment: .leading, spacing: 18) {
-        Text("Review terminal sign-in").font(.title2)
+        Text(configuring ? string(plan, "name") : "Review terminal sign-in").font(.title2)
         Text(string(plan, "instructions").isEmpty ? "The agent advertised these arguments and environment values. The configured agent executable owns this login process." : "Review the vendor setup command. The vendor CLI owns authentication and model access.").foregroundStyle(.secondary)
         if !string(plan, "instructions").isEmpty {
           Text(string(plan, "instructions")).font(.callout).textSelection(.enabled)
         }
         CodeBlock(text: pretty(["arguments": plan["argv"] ?? [], "environment": plan["env"] ?? [:]])).frame(height: 230)
-        Button("Start sign-in", action: { started = true }).buttonStyle(BrandButtonStyle())
+        Button(configuring ? "Open setup terminal" : "Start sign-in", action: { started = true })
+          .buttonStyle(BrandButtonStyle())
       }.padding(24).frame(width: 700)
     }
   }

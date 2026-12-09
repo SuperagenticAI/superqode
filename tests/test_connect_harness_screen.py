@@ -106,7 +106,7 @@ def test_root_offers_the_ways_to_get_a_harness():
     """Three owners you name, plus the loop that lives behind a protocol."""
     assert [(p.id, p.label) for p in list_connection_profiles(CONNECT_MENU_ROOT)] == [
         ("agents", "Connect to an existing harness"),
-        ("models", "Connect a harness with your model (Recommended)"),
+        ("models", "Connect models to SuperQode harnesses"),
         ("build", "Build your own harness (Advanced)"),
         ("systemone-models", "Connect with SystemOne models"),
         ("protocols", "Reach a remote agent with protocols"),
@@ -119,7 +119,7 @@ def test_root_names_native_superqode_harnesses_in_the_model_route():
     model_route = next(p for p in profiles if p.id == "models")
     assert (
         model_route.description
-        == "Core, RLM, PiPy, CodeGem for Gemini and Gemma, Workbench or Build Your own"
+        == "Workbench, Core, RLM, PiPy, CodeGem for Gemini and Gemma, or build your own"
     )
     copy = " ".join(f"{p.label} {p.description}" for p in profiles if p.id != "models").lower()
 
@@ -129,22 +129,22 @@ def test_root_names_native_superqode_harnesses_in_the_model_route():
 # --- step one: the harness ----------------------------------------------------
 
 
-def test_harness_step_lists_the_built_in_harnesses_with_core_first():
+def test_harness_step_lists_workbench_first_as_the_recommended_start():
     profiles = list_connection_profiles(CONNECT_MENU_HARNESS)
 
     assert [p.id for p in profiles] == [
+        "harness-workbench",
         "harness-core",
         "harness-rlm",
         "harness-pipy",
         "harness-codegem",
-        "harness-workbench",
         "harness-systemone",
-        "harness-presets",
         "harness-repo",
     ]
-    # Core is the right default, and the row says so rather than leaving the
-    # user to infer it from position alone.
-    assert profiles[0].label == "Core (recommended)"
+    # Workbench is the recommended start, and the row says why.
+    assert profiles[0].label == "Workbench (recommended)"
+    assert "Web search and MCP are enabled" in profiles[0].description
+    assert profiles[1].label == "Core"
 
 
 def test_the_second_root_choice_opens_the_harness_step():
@@ -257,7 +257,7 @@ def test_the_harness_catalog_never_offers_vendor_or_acp_agents(tmp_path, monkeyp
         def _show_harness_picker(self, log, **kwargs):
             self.kwargs = kwargs
 
-    for profile_id in ("harness-presets", "harness-repo"):
+    for profile_id in ("harness-repo",):
         stub = CatalogStub()
         stub._dispatch_connection_profile(get_connection_profile(profile_id), FakeLog())
         entries = stub.kwargs["catalog_entries"]
@@ -519,6 +519,7 @@ def test_the_subscriptions_category_holds_every_plan_alphabetically():
 
     assert [p.id for p in list_connection_profiles(CONNECT_MENU_VENDORS)] == [
         "amp",
+        "antigravity-acp",
         "antigravity",
         "codex",
         "codex-sdk",
@@ -658,7 +659,7 @@ def test_model_step_offers_local_key_and_experimental_subscriptions():
     assert [(p.id, p.label) for p in list_connection_profiles(CONNECT_MENU_MODELS)] == [
         ("local", "Local"),
         ("byok", "BYOK (use your own API key)"),
-        ("plan", "Use your subscription (Experimental)"),
+        ("plan", "Use your subscription (Alibaba Token Plan & more)"),
     ]
 
 
@@ -1335,7 +1336,6 @@ def test_new_harness_rows_are_addressable_by_name():
         "harness-pipy",
         "harness-codegem",
         "harness-systemone",
-        "harness-presets",
         "harness-repo",
     ):
         assert profile_id in ids
@@ -1358,30 +1358,30 @@ def test_subscription_is_a_real_menu_not_a_printed_list():
     assert CONNECT_MENU_PLAN in CONNECT_MENUS
     for profile in profiles:
         assert profile.menu == CONNECT_MENU_PLAN
-        # Every row has to lead somewhere the dispatcher understands.
-        assert profile.connector == "plan-guidance"
-        assert "Partner integration in progress" in profile.label
-        assert "Partner integration in progress" in profile.unavailable_hint
-        assert "Subscription connection is not available yet." in profile.unavailable_hint
-        assert "adapter" not in profile.unavailable_hint
-        assert "credentials" not in profile.unavailable_hint
-        assert not profile.available
         assert "claude" not in profile.label.casefold()
         assert "anthropic" not in profile.label.casefold()
         assert profile.auth_mode == "subscription"
-        if profile.connector == "byok":
-            assert profile.byok_provider
-        if profile.connector == "copilot":
-            # The vendor route asks the account what it may use. BYOK would
-            # list the whole catalogue, which is not plan specific.
-            assert profile.runtime
-            assert not profile.byok_provider
+        if profile.id == "plan-alibaba-models":
+            assert profile.connector == "byok"
+            assert profile.byok_provider == "alibaba-token-plan"
+            assert profile.label == "Alibaba Token Plan"
+            assert "sk-sp-" in profile.unavailable_hint
+            continue
+        # Every remaining row stays on plan-guidance until its provider graduates.
+        assert profile.connector == "plan-guidance"
+        assert profile.label.endswith(" — Coming soon")
+        assert profile.unavailable_hint == "Subscription model access is coming soon."
+        assert "adapter" not in profile.unavailable_hint
+        assert "credentials" not in profile.unavailable_hint
+        assert not profile.available
 
 
 def test_experimental_subscription_cards_preserve_connection_state():
     from superqode.app_main import SuperQodeApp
 
     for profile in list_connection_profiles(CONNECT_MENU_PLAN):
+        if profile.connector != "plan-guidance":
+            continue
         stub = DispatchStub()
         session = object()
         stub._key_harness_session = session
@@ -1393,7 +1393,7 @@ def test_experimental_subscription_cards_preserve_connection_state():
         assert stub._connection_attempt_state == "Connected"
         assert stub._connection_retry_target == ("existing", ())
         assert not stub.harness_commands
-        assert any("Partner integration in progress" in item for item in log.items)
+        assert any("Subscription model access is coming soon." in item for item in log.items)
 
 
 def test_choosing_a_plan_connects_that_provider():
@@ -1438,6 +1438,14 @@ def test_choosing_a_plan_connects_that_provider():
     assert stub.byok == ["minimax-token-plan"]
     assert stub._next_direct_auth_mode == "subscription"
     assert stub._direct_connection_profile_id == "plan-minimax"
+
+    stub = PlanStub()
+    SuperQodeApp._dispatch_connection_profile(
+        stub, get_connection_profile("plan-alibaba-models"), FakeLog()
+    )
+    assert stub.byok == ["alibaba-token-plan"]
+    assert stub._next_direct_auth_mode == "subscription"
+    assert stub._direct_connection_profile_id == "plan-alibaba-models"
 
 
 def test_direct_plan_connection_persists_as_subscription(tmp_path, monkeypatch):
@@ -1944,12 +1952,16 @@ def test_prime_only_offers_local_engines_it_can_be_pointed_at():
         assert resolve_base_url(resolve_provider_def(provider_id)), provider_id
 
 
-def test_systemone_picker_opens_jev_menu():
+def test_systemone_picker_opens_decision_provider_menu():
     from superqode.providers.connection_profiles import CONNECT_MENU_SYSTEMONE
 
     stub = dispatch("systemone-models")
     assert stub.menus == [CONNECT_MENU_SYSTEMONE]
-    assert [p.id for p in list_connection_profiles(CONNECT_MENU_SYSTEMONE)] == ["jev"]
+    assert [p.id for p in list_connection_profiles(CONNECT_MENU_SYSTEMONE)] == [
+        "jev",
+        "systemone-google",
+        "systemone-openai",
+    ]
 
 
 def test_jev_missing_key_shows_setup_without_connecting(monkeypatch):
@@ -1960,8 +1972,8 @@ def test_jev_missing_key_shows_setup_without_connecting(monkeypatch):
     log = FakeLog()
     SuperQodeApp._dispatch_connection_profile(stub, get_connection_profile("jev"), log)
     rendered = " ".join(log.items)
-    assert "https://console.typesafe.ai" in rendered
-    assert "export TYPESAFE_API_KEY" in rendered
+    assert "https://docs.typesafe.ai/models" in rendered
+    assert "TYPESAFE_API_KEY" in rendered
     assert "restart SuperQode" in rendered
 
 
@@ -1971,8 +1983,9 @@ def test_jev_key_connects_existing_decision_session_without_exposing_key(monkeyp
     monkeypatch.setenv("TYPESAFE_API_KEY", "test-private-key")
 
     class Pure:
-        def connect_decision(self, pack):
+        def connect_decision(self, pack, *, decision_provider):
             self.pack = pack
+            self.provider = decision_provider
 
     class Stub(DispatchStub):
         pure = Pure()
@@ -1988,6 +2001,7 @@ def test_jev_key_connects_existing_decision_session_without_exposing_key(monkeyp
     SuperQodeApp._dispatch_connection_profile(stub, get_connection_profile("jev"), log)
     assert stub.activated is stub.pure
     assert stub.pure.pack == "factory_route"
+    assert stub.pure.provider == "typesafe"
     assert "test-private-key" not in " ".join(log.items)
 
 
@@ -1997,7 +2011,7 @@ def test_jev_connection_error_is_visible(monkeypatch):
     monkeypatch.setenv("TYPESAFE_API_KEY", "test-private-key")
 
     class Pure:
-        def connect_decision(self, pack):
+        def connect_decision(self, pack, *, decision_provider):
             raise ValueError("Decision client is disabled")
 
     class Stub(DispatchStub):

@@ -200,6 +200,7 @@ class ColorfulStatusBar(Static):
     # Active runtime + model (e.g. self-contained runtimes like codex-sdk). Shown
     # in full (no shortening) so the user can see exactly what's selected.
     active_runtime: reactive[str] = reactive("")
+    acp_protocol: reactive[str] = reactive("")
     active_model: reactive[str] = reactive("")
     # Empty on a fresh launch and after a disconnect. `_refresh_harness_panel`
     # can set "core", which `_disconnect_everything` clears again, so "core" and
@@ -210,7 +211,7 @@ class ColorfulStatusBar(Static):
     can_go_back: reactive[bool] = reactive(False)
     sidebar_open: reactive[bool] = reactive(False)
     interaction_mode: reactive[str] = reactive("build")
-    approval_mode: reactive[str] = reactive("ask")
+    approval_mode: reactive[str] = reactive("auto")
     plan_state: reactive[str] = reactive("")
     vim_state: reactive[str] = reactive("off")
     #: Non-empty while a catalogue refresh is in flight, so the first
@@ -353,7 +354,12 @@ class ColorfulStatusBar(Static):
             result.append("● ", style=THEME["success"])
             append_auth()
             result.append(
-                self._truncate_status_value(self.active_runtime, model_limit),
+                self._truncate_status_value(
+                    self.acp_protocol
+                    if self.active_runtime == "acp" and self.acp_protocol
+                    else self.active_runtime,
+                    model_limit,
+                ),
                 style=f"bold {THEME['success']}",
             )
         else:
@@ -362,11 +368,14 @@ class ColorfulStatusBar(Static):
             conn_action = "connect"
             result.append("Model: not connected", style=THEME["muted"])
         conn_end = cell_len(result.plain)
+        optional_start: int | None = None
 
         if not decision_session:
             # A specialized runtime is useful when a model is also named. The
             # default built-in runtime is intentionally omitted as visual noise.
             runtime = (self.active_runtime or "").strip()
+            if runtime == "acp" and self.acp_protocol:
+                runtime = self.acp_protocol
             if runtime and self.active_model:
                 separator()
                 result.append("rt ", style=THEME["dim"])
@@ -381,6 +390,8 @@ class ColorfulStatusBar(Static):
             if harness:
                 if harness.casefold() == "codegem":
                     harness = "CodeGem"
+                if optional_start is None:
+                    optional_start = cell_len(result.plain)
                 separator()
                 result.append("harness " if wide else "h ", style=THEME["dim"])
                 harness_limit = 18 if wide else 10 if medium else 6
@@ -391,6 +402,8 @@ class ColorfulStatusBar(Static):
 
             session_label = (self.active_session or "").strip()
             if session_label and medium:
+                if optional_start is None:
+                    optional_start = cell_len(result.plain)
                 separator()
                 result.append("sess " if wide else "s ", style=THEME["dim"])
                 session_limit = 22 if wide else 14
@@ -640,9 +653,24 @@ class ColorfulStatusBar(Static):
                     right_width, overflow="crop" if right_width <= priority_width else "ellipsis"
                 )
                 connection_width = max(0, state_width - right_width - (2 if right_width else 0))
-                state.truncate(
-                    connection_width, overflow="ellipsis" if connection_width else "crop"
-                )
+                full_state_width = cell_len(state.plain)
+                if (
+                    connection_width < full_state_width
+                    and optional_start is not None
+                    and optional_start <= connection_width
+                ):
+                    # Keep the connection identity intact and shorten the
+                    # optional harness/session tail first. Truncating the whole
+                    # row would turn a complete runtime name into "codex-sd…"
+                    # even when only the optional tail needed to go.
+                    if connection_width > optional_start:
+                        state.truncate(connection_width, overflow="ellipsis")
+                    else:
+                        state.truncate(optional_start, overflow="crop")
+                else:
+                    state.truncate(
+                        connection_width, overflow="ellipsis" if connection_width else "crop"
+                    )
                 line.append(state)
                 visible_connection_end = min(conn_end, cell_len(state.plain))
                 if conn_action and conn_start < visible_connection_end:
@@ -2625,6 +2653,51 @@ class ConversationLog(RichLog):
                 self._rendered_response_text += flushed
                 self.write(self._render_answer_block(block))
 
+    def set_response_snapshot(self, text: str) -> None:
+        """Apply an ACP message replacement while retaining interleaved tool rows."""
+        previous = getattr(self, "_streaming_response", "")
+        strips = getattr(self, "_acp_response_strips", [])
+        if not text.startswith(previous):
+            obsolete = {id(strip) for strip in strips}
+            self.lines = [strip for strip in self.lines if id(strip) not in obsolete]
+            self._line_cache.clear()
+            from textual.geometry import Size
+
+            self.virtual_size = Size(self._widest_line_width, len(self.lines))
+            agent = getattr(self, "_active_response_agent", "Assistant")
+            self.reset_response_stream(agent)
+            strips = []
+            previous = ""
+            self.refresh(layout=True)
+        before = len(self.lines)
+        self.add_response_chunk(text[len(previous) :])
+        strips.extend(self.lines[before:])
+        self._acp_response_strips = strips
+
+    def set_acp_entity_snapshot(self, key: tuple, text: str) -> None:
+        """Replace a child message or display entity without replaying its old rows."""
+        entities = getattr(self, "_acp_entity_rows", {})
+        previous, strips, recorded = entities.get(key, (None, [], None))
+        if text == previous:
+            return
+        obsolete = {id(strip) for strip in strips}
+        self.lines = [strip for strip in self.lines if id(strip) not in obsolete]
+        if recorded is not None:
+            self._messages = [item for item in self._messages if item is not recorded]
+        self._line_cache.clear()
+        from textual.geometry import Size
+
+        self.virtual_size = Size(self._widest_line_width, len(self.lines))
+        before = len(self.lines)
+        recorded = None
+        if text:
+            recorded = ("meta", text, "")
+            self._messages.append(recorded)
+            self._write_feedback(Text(f"  ↳ {text}", style=THEME["dim"]))
+        entities[key] = (text, self.lines[before:], recorded)
+        self._acp_entity_rows = entities
+        self.refresh(layout=True)
+
     def reset_conversation(self) -> None:
         """Switch transcripts without leaking copy, search, or tool history."""
         self._restored_history = []
@@ -2633,6 +2706,7 @@ class ConversationLog(RichLog):
         self._bounded_history_view = False
         self._navigation_view = None
         self.clear()
+        self._acp_entity_rows = {}
         self._messages.clear()
         self._last_response = ""
         self._last_error = ""
@@ -2895,6 +2969,7 @@ class ConversationLog(RichLog):
     def reset_response_stream(self, agent: str = "Assistant") -> None:
         """Reset per-response streaming buffers before a new streamed answer."""
         self._streaming_response = ""
+        self._acp_response_strips = []
         self._streaming_notice_shown = False
         self._streamed_offset = 0
         self._markdown_scan_offset = 0

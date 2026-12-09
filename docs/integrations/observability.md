@@ -5,6 +5,12 @@ description: Export SuperQode runs to OpenTelemetry, MLflow, LangSmith, Logfire,
 
 # Observability
 
+Use [SuperTrace](../advanced/supertrace.md) in the macOS app to inspect Factory
+runs or opt in to viewing existing coding and harness-check activity. Preview
+and send a trace to an OTLP-compatible receiver, or save it locally as JSON.
+For a saved CLI harness run, `sq harness observability export RUN_ID --otlp-json`
+prints metadata-only OTLP JSON without starting a sink.
+
 Local JSONL events, run graphs, and export artifacts are included. Install the
 external sink bundle when traces must also be sent to another system:
 

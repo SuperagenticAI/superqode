@@ -46,6 +46,7 @@ Resolves active runtime with precedence: CLI > YAML > env var > default (builtin
 
 ```python
 from superqode.runtime import resolve_runtime_name
+
 name = resolve_runtime_name(cli="codex-sdk", env_var="SUPERQODE_RUNTIME")
 ```
 

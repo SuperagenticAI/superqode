@@ -96,11 +96,13 @@ def color_role(value: str, property_name: str = "color") -> str:
 
 def theme_css(css: str) -> str:
     return DECLARATION.sub(
-        lambda declaration: declaration[1]
-        + ": "
-        + HEX.sub(lambda color: "$sq-" + color_role(color[0], declaration[1]), declaration[2])
-        if declaration[1] in COLOR_PROPERTIES and HEX.search(declaration[2])
-        else declaration[0],
+        lambda declaration: (
+            declaration[1]
+            + ": "
+            + HEX.sub(lambda color: "$sq-" + color_role(color[0], declaration[1]), declaration[2])
+            if declaration[1] in COLOR_PROPERTIES and HEX.search(declaration[2])
+            else declaration[0]
+        ),
         css,
     )
 

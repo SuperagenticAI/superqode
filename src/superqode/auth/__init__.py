@@ -36,17 +36,28 @@ class AuthType(Enum):
 
 @dataclass
 class ApiAuth:
-    """Simple API key authentication."""
+    """Simple API key authentication with optional saved endpoint URL."""
 
     type: str = "api"
     key: str = ""
+    base_url: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {"type": self.type, "key": self.key}
+        result: Dict[str, Any] = {"type": self.type, "key": self.key}
+        if self.base_url:
+            result["base_url"] = self.base_url
+        return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "ApiAuth":
-        return cls(type=data.get("type", "api"), key=data.get("key", ""))
+        base_url = data.get("base_url")
+        return cls(
+            type=data.get("type", "api"),
+            key=data.get("key", ""),
+            base_url=str(base_url).strip()
+            if isinstance(base_url, str) and base_url.strip()
+            else None,
+        )
 
 
 @dataclass

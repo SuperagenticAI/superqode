@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from acp import PROTOCOL_VERSION, text_block
+from acp import PROTOCOL_VERSION
+from superqode.acp.server import text_block
 from acp.schema import (
     AgentMessageChunk,
     AgentThoughtChunk,
@@ -26,6 +27,7 @@ from superqode.acp.server import (
     _tool_locations,
     _tool_title,
     discover_session_spec,
+    model_config_option,
     resolve_provider_model,
 )
 from superqode.harness.events import HarnessEvent
@@ -208,11 +210,45 @@ async def test_set_session_model_unknown_session_raises():
         await agent.set_session_model(model_id="x/y", session_id="nope")
 
 
+def test_model_config_option_keeps_type_for_harbor():
+    option = model_config_option("openai", "deepseek-ai/DeepSeek-V4.1-Flash")
+    dumped = option.model_dump(mode="json", by_alias=True, exclude_none=True, exclude_unset=True)
+    assert dumped["type"] == "select"
+    assert dumped["category"] == "model"
+    assert dumped["currentValue"] == "openai/deepseek-ai/DeepSeek-V4.1-Flash"
+    assert {item["value"] for item in dumped["options"]} == {
+        "openai/deepseek-ai/DeepSeek-V4.1-Flash",
+        "deepseek-ai/DeepSeek-V4.1-Flash",
+    }
+
+
+async def test_set_config_option_updates_provider_and_model():
+    session = FakeSession()
+    agent, _ = make_agent_with_session(session)
+    response = await agent.set_config_option(
+        config_id="model",
+        session_id="sess-1",
+        value="openai/deepseek-ai/DeepSeek-V4.1-Flash",
+    )
+    state = agent._sessions["sess-1"]
+    assert state.provider == "openai"
+    assert state.model == "deepseek-ai/DeepSeek-V4.1-Flash"
+    option = response["configOptions"][0]
+    assert option["type"] == "select"
+    assert option["currentValue"] == "openai/deepseek-ai/DeepSeek-V4.1-Flash"
+
+
+async def test_set_config_option_unknown_session_raises():
+    agent = SuperQodeAcpAgent()
+    with pytest.raises(Exception):
+        await agent.set_config_option(config_id="model", session_id="nope", value="openai/gpt")
+
+
 def test_load_spec_template_name_from_env(monkeypatch, tmp_path):
-    monkeypatch.setenv("SUPERQODE_ACP_SPEC", "template:qwen-coding")
+    monkeypatch.setenv("SUPERQODE_ACP_SPEC", "template:workbench")
     agent = SuperQodeAcpAgent()
     spec = agent._load_spec(tmp_path)
-    assert "qwen" in spec.name.lower()
+    assert spec.name.lower() == "workbench"
 
 
 def test_load_spec_unknown_template_raises(monkeypatch, tmp_path):
@@ -247,6 +283,40 @@ def test_load_spec_benchmark_template_via_env(monkeypatch, tmp_path):
     agent = SuperQodeAcpAgent()
     spec = agent._load_spec(tmp_path)
     assert spec.name == "benchmark-coding"
+
+
+async def test_new_session_passes_mcp_servers_into_harness_spec(tmp_path):
+    import sys
+    import yaml
+    from superqode.harness.loader import harness_spec_to_dict
+    from superqode.harness.templates import coding_template
+
+    spec_dict = harness_spec_to_dict(coding_template())
+    spec_dict["runtime"] = {"backend": "builtin", "fallback_backends": []}
+    spec_dict["model_policy"]["primary"] = "synthetic/passthrough"
+    spec_path = tmp_path / "harness.yaml"
+    spec_path.write_text(yaml.safe_dump(spec_dict))
+
+    agent = SuperQodeAcpAgent(spec_path=spec_path)
+    resp = await agent.new_session(
+        cwd=str(tmp_path),
+        mcp_servers=[
+            {
+                "name": "editor-tool",
+                "command": sys.executable,
+                "args": ["-c", "print('ok')"],
+                "env": [{"name": "TOKEN", "value": "val"}],
+            }
+        ],
+    )
+    state = agent._sessions[resp.session_id]
+    assert "editor-tool" in state.spec.runtime.config["acp_mcp_servers"]
+    assert "acp_mcp_servers" not in state.base_spec.runtime.config
+    dumped = resp.model_dump(mode="json", by_alias=True, exclude_none=True, exclude_unset=True)
+    model_option = next(item for item in dumped["configOptions"] if item["id"] == "model")
+    assert model_option["type"] == "select"
+    assert model_option["category"] == "model"
+    assert model_option["currentValue"] == "synthetic/passthrough"
 
 
 async def test_prompt_streams_events_as_session_updates():
@@ -334,7 +404,7 @@ async def test_tool_call_start_carries_title_and_location():
     await agent.prompt(prompt=[text_block("go")], session_id="sess-1")
     start = next(u for u in client.updates if isinstance(u, ToolCallStart))
     assert start.title == "Read a.py"
-    assert start.locations and start.locations[0].path == "a.py"
+    assert start.locations and start.locations[0].path == str(Path.cwd() / "a.py")
 
 
 async def test_tool_result_without_start_is_not_dropped():
@@ -387,6 +457,51 @@ async def test_cancel_stops_streaming_turn():
     assert response.stop_reason == "cancelled"
 
 
+async def test_default_acp_loads_workbench_in_auto_mode(tmp_path):
+    agent = SuperQodeAcpAgent()
+    spec = agent._load_spec(tmp_path)
+    assert spec.name.lower() == "workbench"
+    assert spec.execution_policy.approval_profile == "auto"
+
+
+async def test_auto_mode_approves_safe_tools_without_prompting():
+    session = FakeSession(
+        events=[HarnessEvent(type="delta", data={"text": "running tests"})],
+        pending=[
+            {
+                "index": 0,
+                "tool_name": "bash",
+                "arguments": {"command": "pytest -q"},
+                "tool_call_id": "tc-safe",
+            }
+        ],
+    )
+    agent, client = make_agent_with_session(session)
+    response = await agent.prompt(prompt=[text_block("go")], session_id="sess-1")
+    assert response.stop_reason == "end_turn"
+    assert client.permission_requests == []
+    assert session.approved == [{"index": 0, "always": True}]
+
+
+async def test_auto_mode_prompts_for_destructive_command():
+    session = FakeSession(
+        events=[HarnessEvent(type="delta", data={"text": "pushing"})],
+        pending=[
+            {
+                "index": 0,
+                "tool_name": "bash",
+                "arguments": {"command": "git push --force origin main"},
+                "tool_call_id": "tc-danger",
+            }
+        ],
+    )
+    agent, client = make_agent_with_session(session)
+    response = await agent.prompt(prompt=[text_block("go")], session_id="sess-1")
+    assert response.stop_reason == "end_turn"
+    assert len(client.permission_requests) == 1
+    assert client.permission_requests[0].tool_call_id == "tc-danger"
+
+
 async def test_approval_flow_requests_permission_and_resumes():
     session = FakeSession(
         events=[HarnessEvent(type="delta", data={"text": "needs a tool"})],
@@ -400,6 +515,7 @@ async def test_approval_flow_requests_permission_and_resumes():
         ],
     )
     agent, client = make_agent_with_session(session)
+    agent._approval_mode = "ask"
     response = await agent.prompt(prompt=[text_block("go")], session_id="sess-1")
     assert response.stop_reason == "end_turn"
     assert len(client.permission_requests) == 1
@@ -418,6 +534,7 @@ async def test_approval_flow_always_allow():
         pending=[{"index": 0, "tool_name": "bash", "arguments": {}, "tool_call_id": "tc-1"}],
     )
     agent, client = make_agent_with_session(session)
+    agent._approval_mode = "ask"
     client.permission_option = "allow_always"
     await agent.prompt(prompt=[text_block("go")], session_id="sess-1")
     assert session.approved == [{"index": 0, "always": True}]
@@ -428,6 +545,7 @@ async def test_approval_flow_reject():
         pending=[{"index": 0, "tool_name": "bash", "arguments": {}, "tool_call_id": "tc-1"}],
     )
     agent, client = make_agent_with_session(session)
+    agent._approval_mode = "ask"
     client.permission_option = "reject_once"
     response = await agent.prompt(prompt=[text_block("go")], session_id="sess-1")
     assert response.stop_reason == "end_turn"

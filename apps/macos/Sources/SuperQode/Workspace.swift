@@ -135,7 +135,10 @@ func phoneConnection(fromJobRequest request: [String: Any]) -> PhoneConnectionSe
     mode: string(request, "interaction_mode"),
     agentModel: string(options, "model"),
     agentMode: string(options, "mode"),
-    agentConfig: options["config"] as? [String: String] ?? [:]
+    agentConfig: (options["config"] as? [String: Any] ?? [:]).reduce(into: [:]) { result, entry in
+      if let value = entry.value as? String { result[entry.key] = value }
+      else if let value = entry.value as? Bool { result[entry.key] = value ? "true" : "false" }
+    }
   )
 }
 
@@ -249,7 +252,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   }
   func resetWorkbenchPanels() {
     var next = navigationState
-    next.drawer = ""; next.expanded = false; next.inspector = false; next.filesMounted = false; next.studioMounted = false; next.modelsMounted = false; next.toolsMounted = false
+    next.drawer = ""; next.expanded = false; next.inspector = false; next.filesMounted = false; next.studioMounted = false; next.factoryMounted = false; next.modelsMounted = false; next.toolsMounted = false
     if next != navigationState { navigationState = next }
   }
   func toggleWorkbenchInspector() {
@@ -265,7 +268,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
 
   init(recoveryStore: WorkspaceRecoveryStore? = nil, preferences: UserDefaults = .standard, engine: Engine? = nil) {
     let smokeRecovery = ProcessInfo.processInfo.environment["SUPERQODE_SMOKE_RECOVERY_DIRECTORY"].map { URL(fileURLWithPath: $0) }
-    let store = recoveryStore ?? (ProcessInfo.processInfo.arguments.contains("--smoke-test")
+    let store = recoveryStore ?? ((ProcessInfo.processInfo.arguments.contains("--smoke-test") || ProcessInfo.processInfo.arguments.contains("--factory-smoke-test") || ProcessInfo.processInfo.arguments.contains("--factory-demo-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-suite-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-feedback-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-optimization-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-operations-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-navigation-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-guided-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-acceptance-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-export-inspect"))
       ? WorkspaceRecoveryStore(directory: smokeRecovery) : .applicationStore())
     self.recoveryStore = store
     self.preferences = preferences
@@ -276,13 +279,25 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     self.accentChoice = (NativeAccent(rawValue: preferences.string(forKey: NativeAccent.preferenceKey) ?? "") ?? .graphite).rawValue
     self.customAccentHex = preferences.string(forKey: NativeAccent.customKey) ?? "#777777"
     self.threadTabsByProject = preferences.dictionary(forKey: "nativeOpenThreadTabs") as? [String: [String]] ?? [:]
+    PermissionMemory.migrateDefault(defaults: preferences)
   }
   let engine: Engine
   let harnessStudio = HarnessStudioLibrary()
+  let factoryStudio = FactoryStudioLibrary()
   let terminals = ProjectTerminals()
   let credentialStore = CredentialStore()
   @Published var providers: [[String: Any]] = []
+  /// Result of this launch's models.dev check: downloaded, fresh, offline, or empty.
+  @Published private(set) var modelCatalogStatus = ""
+  @Published private(set) var modelCatalogRevision = 0
+  private var modelCatalogTask: Task<Void, Never>?
+  private var welcomeProviderRoute: (provider: String, model: String)?
   @Published var savedCredentialProviders: [String] = []
+  var needsSavedProviderKey: Bool {
+    !isManaged && savedCredentialProviders.contains(provider) && providers.contains {
+      string($0, "id") == provider && $0["credential_configured"] as? Bool != true
+    }
+  }
   @Published var routeStatus: [String: Any] = [:]
   @Published var openingProject = false
   @Published var showWelcome = true { didSet { persistDestination() } }
@@ -296,16 +311,67 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   private var pendingPaletteAction: WorkspaceCommandAction?
   @Published var learningTopic = "Start coding"
   @Published var sendToThreadRequest: SendToThreadRequest?
+  /// The reviewed handoff opened from a Send to… menu.
+  @Published var handoffRequest: HandoffRequest?
+  /// Send to… targets, shared by the composer and run header menus.
+  let handoffTargets = HandoffTargetStore()
   @Published var showConnection = false
   @Published var showConnectionInspector = false
   @Published var connectionStartPage = "menu:root"
+  /// The Connect sheet was opened from the composer's Switch harness… button.
+  @Published var connectionSwitchesHarness = false
+  /// Screen to restore after Connect chooses a harness and model.
+  /// Empty means the coding workspace, where a new thread starts.
+  @Published var connectionReturnSection = ""
 
-  func openConnections(_ page: String = "menu:root") {
+  func openConnections(_ page: String = "menu:root", returningTo section: String = "") {
     connectionStartPage = page
+    connectionSwitchesHarness = false
+    connectionReturnSection = section
     showConnection = true
+  }
+  /// Open the existing harness chooser for the current conversation.
+  /// A harness that fits the current model returns straight to this thread.
+  func openHarnessSwitcher() {
+    connectionStartPage = "menu:harness"
+    connectionSwitchesHarness = true
+    connectionReturnSection = ""
+    showConnection = true
+  }
+  /// Land on the screen that opened Connect. A coding start still opens the workspace.
+  @discardableResult
+  func finishConnectionSelection() -> Bool {
+    let returning = connectionReturnSection
+    connectionReturnSection = ""
+    if !returning.isEmpty {
+      section = returning
+      showWelcome = false
+      return true
+    }
+    section = "Workspace"
+    return false
+  }
+  /// Local AI keeps a simple Start tab and a separate Advanced tab.
+  @Published var localAITab = "start"
+  @Published var localAIAdvancedTab = "apple"
+  /// Open an Advanced Local AI page from any entry point, including the Connect sheet.
+  func openLocalAIAdvanced(_ tab: String = "runtimes") {
+    localAIAdvancedTab = tab
+    localAITab = "advanced"
+    section = "Models"
   }
   @Published var agentModel = ""
   @Published var agentMode = ""
+  @Published var acpProtocolChoices: [String: String] = [:]
+  var acpPolicyCache: [String: String] = [:]
+  var acpProtocolPolicy: ACPProtocolPolicy {
+    get { acpPolicy(for: harness) }
+    set { setACPPolicy(newValue, for: harness) }
+  }
+  var acpProtocolVersion: Int {
+    get { acpProtocolPolicy.requestedVersion }
+    set { acpProtocolPolicy = newValue == 1 ? .v1 : .automatic }
+  }
   @Published var agentConfig: [String: String] = [:]
   @Published var connectionMetadata: [String: [String: Any]] = [:]
   @Published var forkWorkspaces: [[String: Any]] = []
@@ -317,8 +383,14 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       string($0, "type") == "harness_event"
         && string($0["data"] as? [String: Any] ?? [:], "event") == "acp_session"
     }
-    var session = (event?["data"] as? [String: Any])?["payload"] as? [String: Any]
-      ?? connectionMetadata[harness]?["session"] as? [String: Any] ?? [:]
+    let cached = connectionMetadata[harness] ?? [:]
+    let live = (event?["data"] as? [String: Any])?["payload"] as? [String: Any]
+    let checkedAt = cached["checked_at"] as? Double ?? 0
+    var session = live ?? [:]
+    if let refreshed = cached["session"] as? [String: Any],
+       live == nil || checkedAt > (live?["observed_at"] as? Double ?? 0) {
+      session = refreshed
+    }
     if harness.hasPrefix("local-harness:") {
       // This thread's reviewed model/config is fixed. Keep diagnostic capabilities,
       // but do not offer settings the engine deliberately refuses to override.
@@ -373,7 +445,51 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   }
   var selectedAgentModel: String {
     get { isACP ? agentModel : model }
-    set { if isACP { agentModel = newValue } else { model = newValue } }
+    set {
+      if isACP { agentModel = newValue } else { model = newValue }
+      if let option = agentEffortOption, selectedAgentEffort.isEmpty {
+        agentConfig.removeValue(forKey: string(option, "id"))
+      }
+    }
+  }
+  var agentEffortOption: [String: Any]? {
+    guard var option = (agentSession["config_options"] as? [[String: Any]] ?? []).first(where: {
+      string($0, "type") == "select" &&
+        (string($0, "id") == "effort" || string($0, "category") == "thought_level")
+    }) else { return nil }
+    let models = agentSession["models"] as? [String: Any] ?? [:]
+    let selected = selectedAgentModel.isEmpty ? string(models, "currentModelId") : selectedAgentModel
+    let modelSettings = selected.isEmpty
+      ? models["defaultModelSettings"] as? [String: Any]
+      : agentModels.first(where: { $0.agentModelID == selected })
+    if let model = modelSettings,
+       let efforts = model["reasoning_efforts"] as? [String] {
+      option["options"] = agentOptionValues(option).filter { efforts.contains(string($0, "value")) }
+      if let current = model["current_reasoning_effort"] { option["currentValue"] = current }
+    }
+    return option
+  }
+  var agentConfigForTurn: [String: String] {
+    var config = agentConfig.filter { !$0.value.isEmpty }
+    if let option = agentEffortOption {
+      let id = string(option, "id")
+      if let value = config[id], !agentOptionValues(option).contains(where: { string($0, "value") == value }) {
+        config.removeValue(forKey: id)
+      }
+    }
+    return config
+  }
+  var selectedAgentEffort: String {
+    guard let option = agentEffortOption else { return "" }
+    return agentConfigForTurn[string(option, "id")] ?? ""
+  }
+  var acpConfigPayload: [String: Any] {
+    var payload: [String: Any] = agentConfigForTurn
+    for option in agentSession["config_options"] as? [[String: Any]] ?? [] where string(option, "type") == "boolean" {
+      let id = string(option, "configId", string(option, "id"))
+      if let value = agentConfig[id] { payload[id] = value == "true" }
+    }
+    return payload
   }
   var allowsManualAgentModel: Bool {
     isManaged && !isACP && !harness.hasPrefix("local-harness:")
@@ -388,6 +504,11 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         && string($0["data"] as? [String: Any] ?? [:], "event") == "commands"
     }
     let data = (event?["data"] as? [String: Any])?["payload"] as? [String: Any] ?? [:]
+    let cached = connectionMetadata[harness] ?? [:]
+    if let commands = (cached["session"] as? [String: Any])?["commands"] as? [[String: Any]],
+       (cached["checked_at"] as? Double ?? 0) > (data["observed_at"] as? Double ?? 0) {
+      return commands
+    }
     return data["commands"] as? [[String: Any]]
       ?? agentSession["commands"] as? [[String: Any]] ?? []
   }
@@ -501,7 +622,62 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   @Published var capabilities: [String: Any] = [:]
   @Published var provider = "openai"
   @Published var model = ""
+  struct NativeReasoningOption: Identifiable, Hashable {
+    let value: String
+    let label: String
+    var id: String { value }
+  }
+  @Published var reasoningEffort = ""
   @Published var harness = "superqode"
+  /// Last `connect.websearch.status` report. Empty until the composer or Settings loads it.
+  @Published var webSearchStatus: [String: Any] = [:]
+  var nativeReasoningOptions: [NativeReasoningOption] {
+    guard !isManaged else { return [] }
+    let normalizedProvider = provider.lowercased()
+    guard normalizedProvider == "google" || normalizedProvider == "gemini" else { return [] }
+    let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
+    guard name.hasPrefix("gemini-3") || name.hasPrefix("gemini-4") else { return [] }
+    if name.hasPrefix("gemini-4-neon") || name.hasPrefix("gemini-4-hydrogen") {
+      return [
+        NativeReasoningOption(value: "", label: "Thinking: Default (High)"),
+        NativeReasoningOption(value: "low", label: "Thinking: Low"),
+        NativeReasoningOption(value: "medium", label: "Thinking: Medium"),
+        NativeReasoningOption(value: "high", label: "Thinking: High"),
+        NativeReasoningOption(value: "xhigh", label: "Thinking: XHigh"),
+      ]
+    }
+    if name.hasPrefix("gemini-4-argon") || name.hasPrefix("gemini-3.8-flash")
+      || name.hasPrefix("gemini-3.1-pro")
+    {
+      return [
+        NativeReasoningOption(value: "", label: "Thinking: Default"),
+        NativeReasoningOption(value: "low", label: "Thinking: Low"),
+        NativeReasoningOption(value: "medium", label: "Thinking: Medium"),
+        NativeReasoningOption(value: "high", label: "Thinking: High"),
+      ]
+    }
+    if name.hasPrefix("gemini-3.6-flash") || name.hasPrefix("gemini-3.5-flash-lite")
+      || name.hasPrefix("gemini-3-flash")
+    {
+      return [
+        NativeReasoningOption(value: "", label: "Thinking: Default"),
+        NativeReasoningOption(value: "minimal", label: "Thinking: Minimal"),
+        NativeReasoningOption(value: "low", label: "Thinking: Low"),
+        NativeReasoningOption(value: "medium", label: "Thinking: Medium"),
+        NativeReasoningOption(value: "high", label: "Thinking: High"),
+      ]
+    }
+    return [
+      NativeReasoningOption(value: "", label: "Thinking: Default"),
+      NativeReasoningOption(value: "low", label: "Thinking: Low"),
+      NativeReasoningOption(value: "medium", label: "Thinking: Medium"),
+      NativeReasoningOption(value: "high", label: "Thinking: High"),
+    ]
+  }
+  var effectiveNativeReasoningEffort: String {
+    guard nativeReasoningOptions.contains(where: { $0.value == reasoningEffort }) else { return "" }
+    return reasoningEffort
+  }
   let draftStore = DraftStore()
   let reviewCommentStore = ReviewCommentStore()
   /// Review comments waiting to be sent, per thread.
@@ -517,14 +693,16 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
   }
   @Published var interactionMode = "code" { didSet { scheduleDraftSave() } }
-  @Published var permissionMode = "ask" {
+  @Published var permissionMode = PermissionMemory.fallback {
     didSet {
       guard !restoringComposer, !projectID.isEmpty else { return }
       guard PermissionMemory.modes.contains(permissionMode) else {
-        permissionMode = "ask"
+        permissionMode = PermissionMemory.fallback
         return
       }
+      guard permissionMode != oldValue else { return }
       PermissionMemory.store(permissionMode, composerKey: composerKey, defaults: preferences)
+      pushACPSessionPermission()
     }
   }
   @Published var repositoryPanels: [String] = []
@@ -607,6 +785,9 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         restoreSessionDestination()
       }
       let turns = result["turns"] as? [[String: Any]] ?? []
+      // A follow-up already has the previous turns on screen. An empty page
+      // must not replace them, or the conversation disappears until the next load.
+      if !earlier && turns.isEmpty && !conversationHistory.isEmpty { return }
       conversationHistory = earlier ? turns + conversationHistory : turns
       earlierHistory = string(result, "earlier")
     } catch {
@@ -646,6 +827,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   var connectionDisconnected: Bool { harness == "disconnected" }
   /// Detach the selected route without logging out of vendor-owned accounts or deleting history.
   func disconnectConnection() {
+    welcomeProviderRoute = nil
     guard !anyActive, !busy else { return }
     chooseHarness("disconnected")
     provider = ""
@@ -667,8 +849,9 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
     chooseHarness(id)
     interactionMode = "code"
-    section = "Workspace"
-    if let verified, verifiedACPConnection(route: route, metadata: verified) {
+    finishConnectionSelection()
+    if let verified, verifiedACPConnection(route: route, metadata: verified,
+      policy: string(route, "desktop_kind") == "acp" ? acpPolicy(for: id) : nil, project: projectID) {
       connectionMetadata[id] = verified
       routeStatus = ["state": "connected", "message": string(verified, "message")]
     } else { perform { await self.checkManagedConnection() } }
@@ -681,6 +864,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
     let reference = harness
     let checkedProject = projectID
+    let checkedPolicy = acpPolicy(for: reference)
     connectionGeneration += 1
     let generation = connectionGeneration
     checkingConnection = true
@@ -690,16 +874,18 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     do {
       let response = try await engine.call("connect.auth.start", [
         "action": "probe", "project": projectID, "reference": reference,
+        "protocol_policy": checkedPolicy.rawValue,
       ]) as? [String: Any] ?? [:]
       operation = string(response, "id")
       guard !operation.isEmpty else { throw EngineError(message: "Connection check could not start.") }
       for _ in 0..<200 {
-        guard generation == connectionGeneration, reference == harness else {
+        guard generation == connectionGeneration, reference == harness, checkedPolicy == acpPolicy(for: reference) else {
           _ = try? await engine.call("connect.auth.cancel", ["id": operation])
           return
         }
         let result = try await engine.call("connect.auth.poll", ["id": operation]) as? [String: Any] ?? [:]
-        guard generation == connectionGeneration, reference == harness, checkedProject == projectID else {
+        guard generation == connectionGeneration, reference == harness, checkedProject == projectID,
+          checkedPolicy == acpPolicy(for: reference) else {
           _ = try? await engine.call("connect.auth.cancel", ["id": operation])
           return
         }
@@ -752,6 +938,16 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     if string(row, "kind") == "local" { return false }
     return live.contains(string(row, "status"))
   }
+  /// The agent has sent its final answer. The worker is only sealing the
+  /// checkpoint and exiting, so it still holds the workspace, but nothing is
+  /// working for the person any more.
+  var turnAnswered: Bool {
+    guard string(detail, "kind") == "task", activityStatus == "running" else { return false }
+    if detail["answered"] as? Bool == true { return true }
+    return events.suffix(8).contains { string($0, "type") == "result" }
+  }
+  /// Working indicators and Stop follow the answer, not the worker process.
+  var showsWorking: Bool { active && !turnAnswered && !acpForegroundIdle }
   /// Detail loads after the jobs list. The working bar uses the list status until then.
   var activityStatus: String {
     let detailStatus = string(detail, "status")
@@ -786,46 +982,28 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       // A fresh blank thread always starts without a remembered account.
       resetThreadConnection()
       theme = string(settings, "theme", "dark")
+      reasoningEffort = string(settings, "reasoning_effort")
       savedCredentialProviders = settings["credential_providers"] as? [String] ?? []
-      for provider in savedCredentialProviders {
-        do {
-          let store = credentialStore
-          if let key = try await Task.detached(operation: { try store.read(provider) }).value {
-            _ = try await engine.call(
-              "providers.credentials.set", ["provider": provider, "key": key])
-          }
-        } catch {
-          notice =
-            "A saved provider key could not be loaded. Open Connect model to reconnect. "
-            + error.localizedDescription
-        }
-      }
-      // Only explicitly remembered, app-owned local keys are restored. This
-      // metadata lookup does not probe servers, scan folders or load models.
-      if let runtimes = try await engine.call("local.runtimes.catalog") as? [String: Any] {
-        for row in runtimes["profiles"] as? [[String: Any]] ?? [] where row["remember_key"] as? Bool == true {
-          let identity = string(row, "id"); let account = "local-runtime:" + identity; let store = credentialStore
-          do {
-            if let key = try await Task.detached(operation: { try store.read(account) }).value {
-              _ = try await engine.call("local.runtimes.key", ["id": identity, "key": key, "restore": true])
-            }
-          } catch { notice = "A saved local runtime key could not be loaded. Reconnect it in Local AI. " + error.localizedDescription }
-        }
-      }
+      // Load only the list of saved providers at launch. Reading a legacy
+      // login-keychain item can show an access dialog even with a silent LAContext.
       await refreshProviders()
       projects = try await engine.call("projects.list") as? [[String: Any]] ?? []
       packs = try await engine.call("evals.packs") as? [[String: Any]] ?? []
       let args = ProcessInfo.processInfo.arguments
       try await openStartupProject(arguments: args)
-      // Welcome must not inventory model caches or probe a remembered account.
-      // Local AI / connection setup performs discovery on explicit navigation.
+      // Welcome must not inventory local model caches or probe a remembered account.
+      // Local AI / connection setup performs that discovery on explicit navigation.
+      // Hosted model lists other than Doubleword start in the background.
+      // Doubleword waits until the person opens it.
+      prepareModelCatalog()
       await refreshJobs()
       await refreshRemoteAccessState()
       poller = Task { [weak self] in
         var nextJobs = ContinuousClock.now
         while !Task.isCancelled {
           guard let self, self.connected else { return }
-          do { try await Task.sleep(for: self.active ? .milliseconds(100) : .seconds(1)) }
+          // 30ms (~33fps) while streaming so tokens feel immediate instead of choppy.
+          do { try await Task.sleep(for: self.active ? .milliseconds(30) : .seconds(1)) }
           catch { return }
           guard !Task.isCancelled else { return }
           if ContinuousClock.now >= nextJobs {
@@ -840,7 +1018,16 @@ private func jobStamp(_ row: [String: Any]) -> Double {
           }
         }
       }
-      if args.contains("--smoke-test") {
+      if args.contains("--factory-smoke-test") { await smokeFactoryStudio() }
+      else if args.contains("--factory-demo-inspect") { await inspectFactoryDemo() }
+      else if args.contains("--factory-suite-inspect") { await inspectFactorySuite() }
+      else if args.contains("--factory-feedback-inspect") { await inspectFactoryFeedback() }
+      else if args.contains("--factory-export-inspect") { await inspectFactoryExport() }
+      else if args.contains("--factory-acceptance-inspect") { await inspectFactoryAcceptance() }
+      else if args.contains("--factory-navigation-inspect") || args.contains("--factory-guided-inspect") { await inspectFactoryNavigation() }
+      else if args.contains("--factory-operations-inspect") { await inspectFactoryOperations() }
+      else if args.contains("--factory-optimization-inspect") { await inspectFactoryOptimization() }
+      else if args.contains("--smoke-test") {
         if args.contains("--welcome-only") { await smokeWelcomeStartup() }
         else { await smokeTest() }
       }
@@ -853,7 +1040,16 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       !arguments[index + 1].hasPrefix("--"), !arguments[index + 1].isEmpty else { return }
     try await open(arguments[index + 1])
   }
-  func chooseProject() {
+  func chooseProject() { chooseProject(openFolder: openProjectInAgentSpace) }
+
+  func openProjectInAgentSpace(_ path: String) {
+    perform { try await self.open(path, landing: .agentSpace) }
+  }
+  func openProjectInFactory(_ path: String) {
+    perform { try await self.open(path, landing: .factory) }
+  }
+
+  func chooseProject(openFolder: (String) -> Void) {
     guard !openingProject, !restoringNavigation else { return }
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
@@ -870,9 +1066,16 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     {
       return
     }
-    perform { try await self.open(url.path) }
+    openFolder(url.path)
   }
-  func open(_ path: String, recordHistory: Bool = true, expectedProjectID: String? = nil) async throws {
+  enum ProjectLanding {
+    case workspace
+    case agentSpace
+    case factory
+  }
+
+  func open(_ path: String, recordHistory: Bool = true, expectedProjectID: String? = nil,
+    landing: ProjectLanding = .workspace) async throws {
     guard !openingProject else { throw EngineError(message: "Wait for the current project to finish opening.") }
     saveDraft(flush: false)
     let previous = currentDestination
@@ -906,15 +1109,23 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     let nextForks = try await engine.call("threads.fork.list", params) as? [[String: Any]] ?? []
     var nextHarnesses = definitions + routes
     for entry in UserDefaults.standard.stringArray(forKey: "nativeVendorKeys") ?? [] {
-      if let key = try? credentialStore.read("vendor:" + entry),
+      if let key = try? credentialStore.read("vendor:" + entry, prompt: false),
         let route = try? await engine.call("connect.vendor.key", ["project": openedID, "entry": entry, "key": key]) as? [String: Any] {
         nextHarnesses.append(route)
       }
     }
     if UserDefaults.standard.bool(forKey: "nativeSystemOneKey"),
-      let key = try? credentialStore.read("systemone") {
+      let key = try? credentialStore.read("systemone", prompt: false) {
       _ = try? await engine.call("connect.systemone.key", ["key": key])
     }
+    for provider in UserDefaults.standard.stringArray(forKey: "nativeSystemOneProviders") ?? [] {
+      guard ["typesafe", "google", "openai"].contains(provider) else { continue }
+      let identity = provider == "typesafe" ? "systemone" : "systemone:" + provider
+      if let key = try? credentialStore.read(identity, prompt: false) {
+        _ = try? await engine.call("connect.systemone.key", ["provider": provider, "key": key])
+      }
+    }
+    await restoreWebSearchKeys()
     let settings = try await engine.call("settings.get") as? [String: Any] ?? [:]
     guard generation == projectGeneration else { return }
     if recordHistory { recordNavigation(previous) }
@@ -962,12 +1173,19 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     migrateLegacyDraft(settings: settings)
     restoreComposer(conversationID: "")
     section = "Workspace"
-    if recordHistory, let saved = savedDestinations[projectID] { applyDestination(saved) }
-    // Explicit project opens must enter the workspace, even when its saved
-    // destination was Welcome. History/restart restoration can apply Welcome
-    // separately after open returns.
+    if recordHistory, landing == .workspace, let saved = savedDestinations[projectID] {
+      applyDestination(saved)
+    }
+    if landing == .factory { section = "Factory Studio" }
     showWelcome = false
-    if selectedJob.isEmpty { resetThreadConnection() }
+    if selectedJob.isEmpty {
+      resetThreadConnection()
+      if let route = welcomeProviderRoute {
+        welcomeProviderRoute = nil
+        chooseModelRoute(route.provider, route.model)
+        perform { await self.checkRoute() }
+      }
+    }
     perform {
       await self.refreshGit()
       await self.loadRepositoryLayout()
@@ -1008,6 +1226,11 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       provider = string(local, "local_provider", provider)
       model = string(local, "local_model", model)
     }
+    // Apple on-device always uses the system model, even when a remembered route names another provider.
+    if id == "apple-local" {
+      provider = "apple-foundation"
+      model = "system-on-device"
+    }
     savePreferences()
   }
   /// Load a just-connected local model so the first prompt does not wait on a cold start.
@@ -1030,10 +1253,39 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
     throw EngineError(message: "The model is still warming up. Your first question may take longer.")
   }
-  func chooseModelRoute(_ provider: String, _ model: String) {
-    if provider == "apple-foundation" {
+  func supportsCodeGem(provider: String, model: String) -> Bool {
+    let normalizedProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let name = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      .split(separator: "/").last.map(String.init) ?? ""
+    guard !name.isEmpty else { return false }
+    if normalizedProvider == "google" || normalizedProvider == "gemini" {
+      return name.hasPrefix("gemini") || name.hasPrefix("gemma-4-")
+    }
+    if ["ollama", "lmstudio", "llamacpp", "vllm"].contains(normalizedProvider) {
+      return name.hasPrefix("gemma") || name.hasPrefix("codegemma")
+    }
+    return false
+  }
+  func chooseModelRoute(_ provider: String, _ model: String, preserveHarness: Bool = false) {
+    // A Silicon-based coding harness, such as a project harness that inherits silicon, keeps Apple.
+    let keepsAppleHarness = provider == "apple-foundation" && interactionMode != "chat"
+      && harnessIsAppleCompatible(harness)
+    let codeGemAvailable = harnesses.contains { string($0, "id") == "codegem" }
+    let defaultSwitchableHarness = isManaged || connectionDisconnected
+      || harness.hasPrefix("local-harness:")
+      || ["core", "superqode", "codegem", "apple-local", "no-tool"].contains(harness)
+    if !preserveHarness && provider == "apple-foundation" && !keepsAppleHarness {
       chooseHarness(interactionMode == "chat" ? "no-tool" : "apple-local", restoreRemembered: false)
-    } else if isManaged || connectionDisconnected || harness.hasPrefix("local-harness:") {
+    } else if !preserveHarness && interactionMode != "chat" && codeGemAvailable
+      && defaultSwitchableHarness && supportsCodeGem(provider: provider, model: model)
+    {
+      // Make CodeGem the de facto native harness for Google Gemini and Gemma models.
+      chooseHarness("codegem", restoreRemembered: false)
+    } else if !preserveHarness && (
+      isManaged || connectionDisconnected || harness.hasPrefix("local-harness:")
+        || (harness == "apple-local" && provider != "apple-foundation")
+        || (harness == "codegem" && !supportsCodeGem(provider: provider, model: model))
+    ) {
       chooseHarness(
         harnesses.first(where: { string($0, "id") == "core" })?.projectRowID
           ?? harnesses.first(where: { string($0, "desktop_kind").isEmpty })?.projectRowID ?? "core")
@@ -1042,10 +1294,13 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     self.model = model
     savePreferences()
   }
-  func chooseAppleModel(development: Bool) {
+  func chooseAppleModel(development: Bool, codingHarness: String = "apple-local") {
     interactionMode = development ? "code" : "chat"
-    chooseModelRoute("apple-foundation", "system-on-device")
-    section = "Workspace"
+    chooseHarness(development ? codingHarness : "no-tool", restoreRemembered: false)
+    provider = "apple-foundation"
+    model = "system-on-device"
+    savePreferences()
+    finishConnectionSelection()
   }
   func clearLocalModelBinding() async throws {
     _ = try await engine.call("local.models.clear_binding", ["project": projectID, "provider": provider, "model": model])
@@ -1151,6 +1406,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     choices[harness] = [
       "provider": provider, "model": model,
       "agentModel": agentModel, "agentMode": agentMode, "agentConfig": agentConfig,
+      "acpProtocolPolicy": acpProtocolPolicy.rawValue,
     ]
     preferences.set(choices, forKey: key)
   }
@@ -1167,7 +1423,13 @@ private func jobStamp(_ row: [String: Any]) -> Double {
 
   func savePreferences() {
     pendingPreferences = PreferenceWrite(
-      values: [("provider", provider), ("model", model), ("harness", harness), ("theme", theme)],
+      values: [
+        ("provider", provider),
+        ("model", model),
+        ("harness", harness),
+        ("reasoning_effort", reasoningEffort),
+        ("theme", theme),
+      ],
       // A phone selection must not be saved back over the shared project as the Mac's choice.
       syncConnection: !applyingPhoneConnection)
     guard !writingPreferences else { return }
@@ -1332,7 +1594,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   }
   /// Mark threads unread when a run finishes or needs approval out of view.
   func noteUnreadThreads(_ alerts: [String: Any]) {
-    let viewing = NSApp.isActive && !showWelcome && WorkspaceNavigationGroup.usesCodingWorkspace(section)
+    let viewing = (NSApp?.isActive == true) && !showWelcome && WorkspaceNavigationGroup.usesCodingWorkspace(section)
     var next = unreadThreads
     if viewing { next.remove(selectedConversationID) }
     for item in alerts["items"] as? [[String: Any]] ?? [] {
@@ -1400,13 +1662,23 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     detailGeneration += 1
     restoreSelectedConnection = restoreConnection && !adoptPhone
     adoptPhoneConnection = adoptPhone
-    conversationHistory = []
-    earlierHistory = ""
-    loadingHistory = false
-    selectedJob = id
-    followConversationTip = openedConversationTip(id)
     let summary = projectJobs.first { string($0, "id") == id }
     let identity = conversationID ?? summary.map { string($0, "conversation_id", id) }
+    // A follow-up is a new turn in the conversation already on screen. Parking
+    // the visible turn keeps the transcript mounted while the new turn loads.
+    let continuingConversation = !id.isEmpty && id != selectedJob
+      && identity == composerConversationID && !composerConversationID.isEmpty
+      && !loadingConversationDraft
+    if continuingConversation {
+      retainVisibleTurn()
+      conversationHistory.removeAll { string($0, "id") == id }
+    } else {
+      conversationHistory = []
+      earlierHistory = ""
+      loadingHistory = false
+    }
+    selectedJob = id
+    followConversationTip = openedConversationTip(id)
     markThreadRead(identity ?? id)
     let wasLoadingDraft = loadingConversationDraft
     loadingConversationDraft = !id.isEmpty && identity == nil
@@ -1431,6 +1703,46 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
     if !id.isEmpty && connected { perform { await self.refreshDetail() } }
   }
+
+  /// Keep the turn that is on screen when a later turn in the same conversation opens.
+  private func retainVisibleTurn() {
+    let id = selectedJob
+    guard !id.isEmpty, !conversationHistory.contains(where: { string($0, "id") == id }) else { return }
+    let request = detail["request"] as? [String: Any] ?? [:]
+    let prompt = string(request, "prompt")
+    let response = RunStats.responseText(events)
+    guard !prompt.isEmpty || !response.isEmpty else { return }
+    var turn: [String: Any] = [
+      "id": id,
+      "prompt": prompt,
+      "response": response,
+      "harness": string(request, "harness", harness),
+      "status": string(detail, "status"),
+      "model": RunStats.model(request),
+    ]
+    if let started = detail["started_at"] ?? detail["created"] { turn["started_at"] = started }
+    if let finished = detail["finished_at"] { turn["finished_at"] = finished }
+    if let usage = (detail["result"] as? [String: Any])?["usage_summary"] { turn["usage"] = usage }
+    conversationHistory.append(turn)
+  }
+
+  /// Show the message that was just accepted before its run record arrives.
+  func stageFollowUpTurn(id: String, prompt: String) {
+    guard selectedJob == id, detail.isEmpty, !prompt.isEmpty else { return }
+    detail = [
+      "id": id,
+      "kind": "task",
+      "status": "running",
+      "project": projectID,
+      "request": [
+        "prompt": prompt,
+        "harness": harness,
+        "provider": provider,
+        "model": model,
+      ],
+    ]
+  }
+
   func refreshDetail() async {
     guard !selectedJob.isEmpty else { return }
     let id = selectedJob
@@ -1476,7 +1788,12 @@ private func jobStamp(_ row: [String: Any]) -> Double {
           let options = request["acp_options"] as? [String: Any] ?? [:]
           agentModel = string(options, "model")
           agentMode = string(options, "mode")
-          agentConfig = options["config"] as? [String: String] ?? [:]
+          // The saved per-project/agent preference selects the next session.
+          // Historical requests keep their recorded protocol without changing it.
+          agentConfig = (options["config"] as? [String: Any] ?? [:]).reduce(into: [:]) { result, entry in
+            if let value = entry.value as? String { result[entry.key] = value }
+            else if let value = entry.value as? Bool { result[entry.key] = value ? "true" : "false" }
+          }
           savePreferences()
         }
         let previousStatus = string(detail, "status")
@@ -1545,8 +1862,22 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     harnesses = definitions + routes
   }
   func refreshProviders() async {
-    do { providers = try await engine.call("providers.list") as? [[String: Any]] ?? [] } catch {
+    do { providers = try await engine.call("providers.list", ["compact": true]) as? [[String: Any]] ?? [] } catch {
       self.error = error.localizedDescription
+    }
+  }
+  /// Check models.dev once this launch. The provider list keeps using the saved catalog until this finishes.
+  func prepareModelCatalog() {
+    guard modelCatalogTask == nil else { return }
+    modelCatalogTask = Task { [weak self] in
+      guard let self else { return }
+      let result = (try? await engine.call("providers.catalog.refresh")) as? [String: Any] ?? [:]
+      let status = string(result, "status", "offline")
+      if status == "downloaded" {
+        await refreshProviders()
+        modelCatalogRevision += 1
+      }
+      modelCatalogStatus = status
     }
   }
   func checkRoute() async {
@@ -1590,13 +1921,22 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
   }
   func configureConnection(
-    provider selectedProvider: String, model selectedModel: String, key: String, remember: Bool
+    provider selectedProvider: String, model selectedModel: String, key: String, remember: Bool,
+    workspaceEndpoint: String? = nil
   ) async throws {
+    if let workspaceEndpoint {
+      var params = ["provider": selectedProvider, "endpoint": workspaceEndpoint]
+      if !key.isEmpty { params["key"] = key }
+      _ = try await engine.call("providers.endpoint.set", params)
+      verifiedRoute = ""
+      credentialGeneration += 1
+    }
     if !key.isEmpty {
       try await storeProviderCredential(selectedProvider, key: key, remember: remember)
     }
-    chooseModelRoute(
-      selectedProvider, selectedModel.trimmingCharacters(in: .whitespacesAndNewlines))
+    let model = selectedModel.trimmingCharacters(in: .whitespacesAndNewlines)
+    chooseModelRoute(selectedProvider, model)
+    if projectID.isEmpty { welcomeProviderRoute = (selectedProvider, model) }
     await refreshProviders()
     await checkRoute()
   }
@@ -1631,6 +1971,25 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         _ = try await engine.call("settings.set", ["key": "credential_providers", "value": savedCredentialProviders])
       }
     await refreshProviders()
+  }
+  /// Reads a remembered key and installs it for this session. This is the point
+  /// where Keychain may ask, because the person chose that provider.
+  func restoreSavedProviderKey(_ provider: String) async -> Bool {
+    let store = credentialStore
+    do {
+      guard let key = try await Task.detached(operation: { try store.read(provider) }).value,
+        !key.isEmpty
+      else { return false }
+      _ = try await engine.call("providers.credentials.set", ["provider": provider, "key": key])
+      credentialGeneration += 1
+      if self.provider == provider { verifiedRoute = "" }
+      await refreshProviders()
+      if self.provider == provider { await checkRoute() }
+      return true
+    } catch {
+      notice = error.localizedDescription
+      return false
+    }
   }
   func forgetCredential(_ provider: String) async throws {
     let store = credentialStore
@@ -1692,7 +2051,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
   }
   var canSubmitDraft: Bool {
-    connected && !loadingConversationDraft && !connectionDisconnected && !busy && !active
+    connected && !loadingConversationDraft && !connectionDisconnected && !busy && !showsWorking && !acpForegroundIdle
       && !checkingConnection && !projectID.isEmpty && (isManaged || !model.isEmpty)
       && detail["archived"] as? Bool != true
       && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1701,9 +2060,15 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   /// called when send declines before starting (check `busy` afterwards).
   func send(continueSession: Bool, onSettled: (@MainActor (Bool) -> Void)? = nil) {
     guard connected else { notice = "The local engine is offline. Your draft is kept; reconnect before sending."; return }
+    guard !acpForegroundIdle else {
+      notice = acpBackgroundPending
+        ? "Background work is still attached. Stop the remaining tasks or close the agent session before sending another turn. Your draft is kept."
+        : "The current turn is finishing. Your draft is kept."
+      return
+    }
 
     guard detail["archived"] as? Bool != true else { notice = "Restore this archived thread before continuing."; return }
-    guard !loadingConversationDraft, !connectionDisconnected, !busy, !active, !checkingConnection, !projectID.isEmpty,
+    guard !loadingConversationDraft, !connectionDisconnected, !busy, !showsWorking, !checkingConnection, !projectID.isEmpty,
       (isManaged || !model.isEmpty), !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     if interactionMode == "plan" && !enforcesSessionControls {
       notice = "Plan mode applies to a SuperQode harness that can enforce it. This agent uses its own tools and permissions."
@@ -1723,10 +2088,11 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       "image_ids": submittedImages,
     ]
     if enforcesSessionControls { extra["permission_mode"] = submittedPermission }
+    if !isManaged, !effectiveNativeReasoningEffort.isEmpty {
+      extra["reasoning_effort"] = effectiveNativeReasoningEffort
+    }
     if isManaged {
-      extra["acp_options"] = [
-        "model": agentModel, "mode": agentMode, "config": agentConfig.filter { !$0.value.isEmpty },
-      ]
+      extra["acp_options"] = sessionACPOptions(permission: submittedPermission)
     }
     if continueSession {
       extra["parent_id"] =
@@ -1746,6 +2112,8 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         self.busy = false
         onSettled?(accepted)
       }
+      // An answered turn releases the workspace once its worker exits.
+      await self.waitForAnsweredTurn()
       let result = try await self.engine.call("tasks.start", params) as? [String: Any] ?? [:]
       let id = string(result, "id")
       guard !id.isEmpty else { throw EngineError(message: "The engine did not accept this message.") }
@@ -1779,15 +2147,27 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       let keptNewerDraft = !continueSession && !self.draft.isEmpty && self.draft != submittedDraft
       // Keep a newer new-task draft visible if the user typed while acceptance was pending.
       if keptNewerDraft {
-        self.permissionMode = "ask"
+        self.permissionMode = PermissionMemory.fallback
         self.notice = "Task started. Your newer draft is still in New conversation."
         await self.refreshJobs()
         return
       }
       self.selectJob(id, restoreConnection: false, conversationID: continueSession ? submittedConversation : id)
+      if continueSession { self.stageFollowUpTurn(id: id, prompt: submittedDraft) }
       await self.refreshDetail()
+      // The staged prompt keeps this from looking like the first load, so pull
+      // the settled earlier turns without clearing what is already on screen.
+      if continueSession && self.selectedJob == id { await self.loadConversationHistory() }
       await self.refreshJobs()
       self.savePreferences()
+    }
+  }
+  /// Waits briefly for an answered turn's worker to finish sealing its checkpoint.
+  func waitForAnsweredTurn() async {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+    while active && turnAnswered && ContinuousClock.now < deadline {
+      do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+      await refreshDetail()
     }
   }
   func queueAction(_ method: String, extra: [String: Any] = [:]) {
@@ -1811,9 +2191,12 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       "context_files": contextFiles, "image_ids": imageAttachments.map { string($0, "id") },
       "context_window": contextWindow.isEmpty ? 0 : Int(contextWindow) ?? -1,
       "enable_summarization": summarizeContext,
-      "acp_options": ["model": agentModel, "mode": agentMode, "config": agentConfig],
+      "acp_options": sessionACPOptions(permission: permissionMode),
     ]
     if enforcesSessionControls { extra["permission_mode"] = permissionMode }
+    if !isManaged, !effectiveNativeReasoningEffort.isEmpty {
+      extra["reasoning_effort"] = effectiveNativeReasoningEffort
+    }
     queueAction("queue.add", extra: extra)
     notice = "Adding task to the project queue"
   }
@@ -1931,19 +2314,69 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       self.notice = "Steering instruction sent. Check the stream for runtime acknowledgement."
     }
   }
-  func approve(_ requestID: String, allow: Bool, always: Bool = false) {
+  /// Options sent with an ACP or managed task. `session_permission` is how an
+  /// ACP agent gets Ask, Auto-edit, or Full; the server rejects a top-level
+  /// `permission_mode` for agents that enforce their own policy.
+  func sessionACPOptions(permission: String) -> [String: Any] {
+    var options: [String: Any] = [
+      "model": agentModel, "mode": agentMode, "config": acpConfigPayload,
+      "protocol_version": acpProtocolVersion,
+      "protocol_policy": acpProtocolPolicy.rawValue,
+    ]
+    if isACP {
+      options["session_permission"] = permission
+      options["auto_edit_project_files"] = permission == "auto-edit" || permission == "full"
+    }
+    return options
+  }
+  /// Tell a live ACP turn about a picker change. The next tool in that turn
+  /// uses the new mode. A card that is already on screen stays until it is answered.
+  func pushACPSessionPermission() {
+    guard isACP else { return }
     let id = selectedJob
+    guard !id.isEmpty, string(detail, "id") == id else { return }
+    let status = string(detail, "status")
+    guard status == "running" || status == "needs_approval" else { return }
+    let conversation = string(detail, "conversation_id")
+    guard !conversation.isEmpty, conversation == composerConversationID else { return }
+    let mode = permissionMode
+    perform {
+      do {
+        _ = try await self.engine.call("jobs.session_permission", ["id": id, "mode": mode])
+      } catch {
+        let message = error.localizedDescription
+        if message.contains("not waiting") || message.contains("already stopped") { return }
+        throw error
+      }
+    }
+  }
+  func approve(_ requestID: String, allow: Bool, always: Bool = false, conversation: Bool = false) {
+    let id = selectedJob
+    let scope = conversation ? "conversation" : (always ? "always" : "once")
+    if conversation && allow && permissionMode != "full" { permissionMode = "full" }
     perform {
       _ = try await self.engine.call(
         "jobs.approve",
-        ["id": id, "request_id": requestID, "allow": allow, "scope": always ? "always" : "once"])
+        ["id": id, "request_id": requestID, "allow": allow, "scope": scope])
       await self.refreshDetail()
     }
   }
   func cancel() {
+    let snapshot = ACPActivitySnapshot(events)
+    if active, acpProtocolStatus.negotiated == 2, !snapshot.root.isEmpty {
+      acpControl(snapshot.foreground == "idle" ? "close" : "cancel", session: snapshot.root)
+      return
+    }
     let id = selectedJob
     perform {
       _ = try await self.engine.call("jobs.cancel", ["id": id])
+      await self.refreshDetail()
+    }
+  }
+  func acpControl(_ action: String, session: String, item: String = "") {
+    let id = selectedJob
+    perform {
+      _ = try await self.engine.call("jobs.acp.control", ["id": id, "action": action, "session_id": session, "item_id": item])
       await self.refreshDetail()
     }
   }
@@ -2047,15 +2480,39 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
     return matches
   }
+  var slashCommandQuery: String? {
+    guard isManaged, !agentCommands.isEmpty else { return nil }
+    return ComposerSlashCommands.query(in: mentionPrefix)
+  }
+  var slashCommandMatches: [[String: Any]] {
+    guard let query = slashCommandQuery else { return [] }
+    return ComposerSlashCommands.matches(query: query, commands: agentCommands, limit: 10)
+  }
   func noteComposerCursor(_ prefix: String) {
     guard prefix != mentionPrefix else { return }
     mentionPrefix = prefix
   }
   func acceptTopMentionIfNeeded() -> Bool {
+    if let query = slashCommandQuery,
+       !ComposerSlashCommands.isExactMatch(text: draft, prefix: mentionPrefix, commands: agentCommands),
+       let top = slashCommandMatches.first {
+      let name = string(top, "name")
+      if !name.isEmpty {
+        acceptSlashCommand(name)
+        return true
+      }
+      let _ = query
+    }
     guard !ComposerMentions.isComplete(text: draft, prefix: mentionPrefix, paths: files),
       let path = mentionMatches.first else { return false }
     acceptMention(path)
     return true
+  }
+  func acceptSlashCommand(_ name: String) {
+    let next = ComposerSlashCommands.insert(text: draft, prefix: mentionPrefix, command: name)
+    guard next != draft else { return }
+    draft = next
+    mentionPrefix = ""
   }
   func acceptMention(_ path: String) {
     let next = ComposerMentions.insert(text: draft, prefix: mentionPrefix, path: path)
@@ -2230,11 +2687,13 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       guard showWelcome, draft == existingDraft else {
         throw EngineError(message: "Loading startup recovery navigated away from Welcome")
       }
-      try await open(string(project, "path"))
-      guard !showWelcome, draft == existingDraft else {
-        throw EngineError(message: "Reopening a project from Welcome did not enter its workspace with its draft")
+      recoverySnapshot.projectDestinations[projectID] = WorkspaceDestination(
+        projectID: projectID, projectPath: string(project, "path"), section: "Models")
+      try await open(string(project, "path"), landing: .agentSpace)
+      guard !showWelcome, section == "Workspace", draft == existingDraft else {
+        throw EngineError(message: "Opening a recent project did not enter Agent Space with its draft")
       }
-      report["welcome_navigation"] = "passed; startup navigation stays on Welcome until an explicit project open, which enters the workspace and preserves its draft"
+      report["welcome_navigation"] = "passed; opening a recent project with Local AI saved enters Agent Space and preserves its draft"
       let visible = conversationEvents(
         [
           ["type": "stage"], ["type": "approval"], ["type": "error"],
@@ -2243,10 +2702,10 @@ private func jobStamp(_ row: [String: Any]) -> Double {
           ["type": "future_event"],
           ["type": "output", "data": ["text": "command stdout"]],
         ], includeDetails: false)
-      guard visible.map({ string($0, "type") }) == ["approval", "error", "activity_group"],
+      guard visible.map({ string($0, "type") }) == ["error", "activity_group"],
         let activity = (visible.last?["data"] as? [String: Any])?["events"] as? [[String: Any]],
-        activity.count == 5
-      else { throw EngineError(message: "Conversation activity grouping lost events or hid an approval/error") }
+        activity.count == 6, activity.contains(where: { string($0, "type") == "approval" })
+      else { throw EngineError(message: "Conversation activity grouping lost events or showed permission history inline") }
       let coloured = NSAttributedString(highlightedSource("def greet():\n    return 'hello' # note", language: "python", dark: true, highContrast: false))
       var syntaxColours = Set<String>()
       coloured.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: coloured.length)) { value, _, _ in
@@ -2312,6 +2771,17 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         for dark in [false, true] {
           let host = NSHostingView(rootView: VStack(alignment: .leading, spacing: 14) {
             AgentResponseView(text: sample)
+            if dark {
+              Text("Simulated SystemOne response").font(.caption).foregroundStyle(.secondary)
+              AgentActivityView(events: [toolEvent("systemone.decision", [
+                "tool": "read_file", "mode": "shadow", "provider": "google", "action": "allow",
+                "evaluation": [
+                  "status": "success", "http_status": 200, "requested_model": "gemini-decision-1",
+                  "latency_ms": 241, "question_count": 6, "usage": ["input_tokens": 128],
+                  "request_id": "fixture-request",
+                ],
+              ])], active: false, expanded: true)
+            }
             AgentWorkingCard(status: "running", activity: currentAgentActivity([toolEvent("tool_call", ["tool_name": "bash", "args": ["command": "uv run pytest -q tests/test_desktop_studio_execution.py --disable-warnings"]])]))
           }.padding(24)
             .background(Color.qPanel).environment(\.colorScheme, dark ? .dark : .light))
@@ -2357,7 +2827,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       {
         let destination = URL(fileURLWithPath: ProcessInfo.processInfo.arguments[index + 1])
         for page in [
-          "menu:root", "menu:vendors", "menu:protocols", "source:key", "configure:wizard",
+          "menu:root", "menu:vendors", "menu:protocols", "source:key", "source:local", "configure:wizard",
           "configure:rlm", "configure:rlm-routing", "systemone",
           "runtimes", "acp", "acp-clients", "custom-acp", "acp-setup-preview", "thread-identities-preview", "thread-identities-preview-light",
         ] {
@@ -2828,6 +3298,25 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     guard preview.agentModels.first?.agentModelID == "free" else {
       throw EngineError(message: "Agent model picker lost free models or their ordering")
     }
+    let codex = Workspace()
+    codex.harness = "connection:codex"
+    codex.connectionMetadata[codex.harness] = ["session": [
+      "models": ["currentModelId": "wide", "availableModels": [
+        ["id": "wide", "reasoning_efforts": ["low", "ultra"]],
+        ["id": "small", "reasoning_efforts": ["low"]],
+      ]],
+      "config_options": [["id": "effort", "type": "select",
+        "options": [["value": "low"], ["value": "ultra"]]]],
+    ]]
+    codex.agentConfig["effort"] = "ultra"
+    guard codex.selectedAgentEffort == "ultra" else {
+      throw EngineError(message: "The default Codex model lost its advertised reasoning effort")
+    }
+    codex.selectedAgentModel = "small"
+    guard codex.agentEffortOption.map(agentOptionValues)?.count == 1,
+      codex.agentConfigForTurn["effort"] == nil else {
+      throw EngineError(message: "Switching Codex models retained an unsupported reasoning effort")
+    }
     preview.selectedJob = "local-conversation"
     preview.detail = ["kind": "task", "status": "completed", "request": ["harness": "acp:opencode"]]
     preview.draft = "Keep this unsent draft"
@@ -2872,8 +3361,10 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     let previousHarness = harness
     let previousProvider = provider
     let previousModel = model
+    let previousConnectionPage = connectionStartPage
     defer {
       showConnection = false
+      connectionStartPage = previousConnectionPage
       chooseHarness(previousHarness)
       provider = previousProvider
       model = previousModel
@@ -2961,6 +3452,19 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     try await press("connect.back")
     try await press("connect.acp")
     try await press("connect.back")
+    try await press("connect.models")
+    try await press("connect.row.harness-core")
+    try await press("connect.row.byok")
+    try await press("connect.back")
+    try await press("connect.row.local")
+    guard let content = main.attachedSheet?.contentView,
+      control("local.runtimes.show", in: content) != nil else {
+      // The shared Local AI Start view carries the Advanced Local AI link in every entry point.
+      throw EngineError(message: "Local model did not open the Local AI Start view")
+    }
+    try await press("connect.back")
+    try await press("connect.back")
+    try await press("connect.back")
     try await press("connect.close")
     try await assertClosed()
 
@@ -2972,7 +3476,10 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       "desktop_kind": "acp", "available": true, "description": "UI-only connection check",
       "digest": "ui-fixture", "command": "ui-only-not-an-executable",
     ])
-    connectionMetadata["acp:desktop-ui-check"] = ["connected": true, "route_digest": "ui-fixture", "message": "Verified UI fixture"]
+    connectionMetadata["acp:desktop-ui-check"] = [
+      "connected": true, "route_digest": "ui-fixture", "message": "Verified UI fixture",
+      "protocol_policy": acpPolicy(for: "acp:desktop-ui-check").rawValue, "project_id": projectID,
+    ]
     showConnection = true
     _ = try await waitForSheet()
     try await press("connect.acp")
@@ -2999,6 +3506,19 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     sheet.cancelOperation(nil)
     dismissalPhase = "Connect Escape"
     try await assertClosed()
+    // Disconnect intentionally cleared cached verification earlier in this smoke test.
+    connectionMetadata["acp:desktop-ui-check"] = [
+      "connected": true, "route_digest": "ui-fixture", "message": "Verified UI fixture",
+      "protocol_policy": acpPolicy(for: "acp:desktop-ui-check").rawValue, "project_id": projectID,
+    ]
+    openConnections("acp-detail:acp:desktop-ui-check")
+    _ = try await waitForSheet()
+    try await press("connect.use")
+    dismissalPhase = "Hub ACP setup link"
+    try await assertClosed()
+    guard harness == "acp:desktop-ui-check" else {
+      throw EngineError(message: "The direct ACP setup link did not open the selected agent")
+    }
     // Exercise the shared X against actual product dialog contents, not only Connect.
     let audit = DialogAuditState()
     let host = NSHostingView(rootView: DialogAuditHost(state: audit))
@@ -3072,7 +3592,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     guard contextFiles == ["fixture-b.txt"], imageAttachments.isEmpty else {
       throw EngineError(message: "Attachment removal was overwritten after layout")
     }
-    return "passed; Connect Back/Close, ACP Use, Escape, Done/Cancel and X in seven product sheets, nested X ownership, notification X, attachment X and reopen"
+    return "passed; subscription, harness, API key and local model navigation, Connect Back/Close, ACP Use, Escape, Done/Cancel and X in seven product sheets, nested X ownership, notification X, attachment X and reopen"
 
 
   }

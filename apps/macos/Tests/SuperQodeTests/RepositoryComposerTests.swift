@@ -150,7 +150,7 @@ final class RepositoryComposerTests: XCTestCase {
     XCTAssertEqual(fallback.accentChoice, "graphite")
   }
 
-  func testSendingFullReturnsTheNextNewConversationToAsk() {
+  func testSendingFullReturnsTheNextNewConversationToFull() {
     let suite = "superqode.permission.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
@@ -160,7 +160,7 @@ final class RepositoryComposerTests: XCTestCase {
     PermissionMemory.commitNewConversation(
       "full", project: "project", conversation: "job-1", defaults: defaults)
     XCTAssertEqual(PermissionMemory.mode(for: created, defaults: defaults), "full")
-    XCTAssertEqual(PermissionMemory.mode(for: draft, defaults: defaults), "ask")
+    XCTAssertEqual(PermissionMemory.mode(for: draft, defaults: defaults), "full")
     defaults.removePersistentDomain(forName: suite)
   }
 
@@ -172,15 +172,43 @@ final class RepositoryComposerTests: XCTestCase {
     XCTAssertEqual(moved.dropped, ["notes.txt", "/tmp/outside", "../escape"])
   }
 
-  func testPermissionMemoryStaysAskUntilAConversationChoosesOtherwise() {
+  func testACPPermissionCopyNamesTheThreeConversationModes() {
+    XCTAssertTrue(ACPPermissionCopy.caption("ask").contains("Ask confirms"))
+    XCTAssertTrue(ACPPermissionCopy.caption("auto-edit").contains("Commands still ask"))
+    XCTAssertTrue(ACPPermissionCopy.caption("full").contains("without a prompt"))
+    XCTAssertFalse(ACPPermissionCopy.caption("full").contains("Destructive commands still ask"))
+    XCTAssertEqual(ACPPermissionCopy.caption("anything-else"), ACPPermissionCopy.caption("ask"))
+  }
+
+  func testPermissionMemoryStartsOnFullUntilAConversationChoosesOtherwise() {
     let suite = "superqode.permission.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
-    XCTAssertEqual(PermissionMemory.mode(for: "draft", defaults: defaults), "ask")
-    PermissionMemory.store("full", composerKey: "draft", defaults: defaults)
-    PermissionMemory.store("host", composerKey: "draft", defaults: defaults)
     XCTAssertEqual(PermissionMemory.mode(for: "draft", defaults: defaults), "full")
-    XCTAssertEqual(PermissionMemory.mode(for: "other", defaults: defaults), "ask")
+    PermissionMemory.store("ask", composerKey: "draft", defaults: defaults)
+    PermissionMemory.store("host", composerKey: "draft", defaults: defaults)
+    XCTAssertEqual(PermissionMemory.mode(for: "draft", defaults: defaults), "ask")
+    XCTAssertEqual(PermissionMemory.mode(for: "other", defaults: defaults), "full")
+    PermissionMemory.store("auto-edit", composerKey: "other", defaults: defaults)
+    XCTAssertEqual(PermissionMemory.mode(for: "other", defaults: defaults), "auto-edit")
+    defaults.removePersistentDomain(forName: suite)
+  }
+
+  func testPermissionMemoryMigratesAskAndAutoEditToFullOnce() {
+    let suite = "superqode.permission.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    PermissionMemory.store("ask", composerKey: "one", defaults: defaults)
+    PermissionMemory.store("auto-edit", composerKey: "two", defaults: defaults)
+    PermissionMemory.store("full", composerKey: "three", defaults: defaults)
+    defaults.set(2, forKey: PermissionMemory.defaultVersionKey)
+    PermissionMemory.migrateDefault(defaults: defaults)
+    XCTAssertEqual(PermissionMemory.mode(for: "one", defaults: defaults), "full")
+    XCTAssertEqual(PermissionMemory.mode(for: "two", defaults: defaults), "full")
+    XCTAssertEqual(PermissionMemory.mode(for: "three", defaults: defaults), "full")
+    PermissionMemory.store("ask", composerKey: "later", defaults: defaults)
+    PermissionMemory.migrateDefault(defaults: defaults)
+    XCTAssertEqual(PermissionMemory.mode(for: "later", defaults: defaults), "ask")
     defaults.removePersistentDomain(forName: suite)
   }
 
@@ -255,7 +283,7 @@ final class RepositoryComposerTests: XCTestCase {
   }
 
   @MainActor func testCreatorStaysInTheCatalogAndPermissionIsNotRecoveryState() throws {
-    XCTAssertEqual(Sections.names.last, "Recursive agents")
+    XCTAssertTrue(Sections.names.contains("Recursive agents"))
     XCTAssertTrue(Sections.names.contains("Local harnesses"))
     XCTAssertEqual(WorkspaceNavigationGroup.containing("Recursive agents").id, "recursive")
     XCTAssertFalse(WorkspaceNavigationGroup.usesCodingWorkspace("Recursive agents"))
@@ -273,13 +301,40 @@ final class RepositoryComposerTests: XCTestCase {
     let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil), preferences: defaults)
     app.project = ["id": "project"]
     app.restoreComposer(conversationID: "")
-    XCTAssertEqual(app.permissionMode, "ask")
-    app.permissionMode = "auto-edit"
+    XCTAssertEqual(app.permissionMode, "full")
+    app.permissionMode = "ask"
     app.restoreComposer(conversationID: "other")
-    XCTAssertEqual(app.permissionMode, "ask")
+    XCTAssertEqual(app.permissionMode, "full")
     app.restoreComposer(conversationID: "")
-    XCTAssertEqual(app.permissionMode, "auto-edit")
+    XCTAssertEqual(app.permissionMode, "ask")
     XCTAssertFalse(app.inspectorVisible)
     defaults.removePersistentDomain(forName: suite)
+  }
+
+  func testSlashCommandAutocompleteMatchesAndIgnoresFilesystemPaths() {
+    let commands: [[String: Any]] = [
+      ["name": "goal", "description": "Run autonomously until complete", "category": "Loops"],
+      ["name": "swarm", "description": "Coordinate parallel worker agents", "category": "Loops"],
+      ["name": "schedule", "description": "Schedule a recurring cron job", "category": "Loops"],
+      ["name": "compact", "description": "Compact conversation context", "category": "Session"],
+    ]
+    XCTAssertEqual(ComposerSlashCommands.query(in: "/"), "")
+    XCTAssertEqual(ComposerSlashCommands.query(in: "/go"), "go")
+    XCTAssertEqual(ComposerSlashCommands.query(in: "  /sw"), "sw")
+    XCTAssertNil(ComposerSlashCommands.query(in: "/goal ship it"))
+    XCTAssertNil(ComposerSlashCommands.query(in: "/Users/shashi/file.txt"))
+    XCTAssertNil(ComposerSlashCommands.query(in: "hello /goal"))
+
+    let matched = ComposerSlashCommands.matches(query: "sw", commands: commands)
+    XCTAssertEqual(matched.first?["name"] as? String, "swarm")
+
+    let byDescription = ComposerSlashCommands.matches(query: "cron", commands: commands)
+    XCTAssertEqual(byDescription.first?["name"] as? String, "schedule")
+
+    XCTAssertFalse(ComposerSlashCommands.isExactMatch(text: "/go", prefix: "/go", commands: commands))
+    XCTAssertTrue(ComposerSlashCommands.isExactMatch(text: "/goal", prefix: "/goal", commands: commands))
+
+    let inserted = ComposerSlashCommands.insert(text: "/go", prefix: "/go", command: "goal")
+    XCTAssertEqual(inserted, "/goal ")
   }
 }

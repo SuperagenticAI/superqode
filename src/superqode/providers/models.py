@@ -16,10 +16,14 @@ Usage:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from enum import Enum, auto
 from typing import Any, Dict, List, Optional, Tuple
 
+LATEST_GOOGLE_HYDROGEN_MODEL = "gemini-4-hydrogen"
+LATEST_GOOGLE_NEON_MODEL = "gemini-4-neon"
 LATEST_GOOGLE_ARGON_MODEL = "gemini-4-argon"
 LATEST_GOOGLE_FLASH_MODEL = "gemini-3.8-flash"
 LATEST_GOOGLE_FLASH_3_6_MODEL = "gemini-3.6-flash"
@@ -38,6 +42,8 @@ GOOGLE_GEMMA_MODELS = ("gemma-4-31b-it", "gemma-4-26b-a4b-it")
 # endpoint retains superseded and even shut-down entries, so this tuple is the
 # lifecycle-reviewed BYOK chat/coding catalog and its display order.
 LATEST_GOOGLE_MODEL_IDS = (
+    LATEST_GOOGLE_HYDROGEN_MODEL,
+    LATEST_GOOGLE_NEON_MODEL,
     LATEST_GOOGLE_ARGON_MODEL,
     LATEST_GOOGLE_FLASH_MODEL,
     LATEST_GOOGLE_FLASH_3_6_MODEL,
@@ -74,6 +80,21 @@ NON_CHAT_MODEL_MARKERS = (
     "video",
     "vision-preview",
 )
+
+
+def is_non_chat_text(text: str) -> bool:
+    """True when a model id or name is not a chat model.
+
+    ``ocr`` is matched as its own word or as the end of one (``LightOnOCR``),
+    so a chat model named ``socratic`` stays selectable.
+    """
+    lowered = text.strip().lower()
+    if not lowered:
+        return True
+    if any(marker in lowered for marker in NON_CHAT_MODEL_MARKERS):
+        return True
+    parts = [part for part in re.split(r"[^a-z0-9]+", lowered) if part]
+    return any(part == "ocr" or part.endswith("ocr") for part in parts)
 
 
 # ============================================================================
@@ -653,6 +674,50 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
     # GOOGLE
     # =========================================================================
     "google": {
+        LATEST_GOOGLE_HYDROGEN_MODEL: ModelInfo(
+            id=LATEST_GOOGLE_HYDROGEN_MODEL,
+            name="Gemini 4 Hydrogen",
+            provider="google",
+            input_price=1.50,
+            output_price=7.50,
+            cached_input_price=0.075,
+            context_window=1_048_576,
+            max_output=65_536,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.VISION,
+                ModelCapability.STREAMING,
+                ModelCapability.JSON_MODE,
+                ModelCapability.REASONING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            description="Fast Gemini 4 model for everyday coding and agentic workflows",
+            recommended_for=["coding", "agentic workflows"],
+            released="2026-11-12",
+        ),
+        LATEST_GOOGLE_NEON_MODEL: ModelInfo(
+            id=LATEST_GOOGLE_NEON_MODEL,
+            name="Gemini 4 Neon",
+            provider="google",
+            input_price=3.0,
+            output_price=15.0,
+            cached_input_price=0.15,
+            context_window=1_048_576,
+            max_output=65_536,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.VISION,
+                ModelCapability.STREAMING,
+                ModelCapability.JSON_MODE,
+                ModelCapability.REASONING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            description="Gemini 4 Neon for complex coding and agentic work; paid tier only",
+            recommended_for=["coding", "complex reasoning", "agentic workflows"],
+            released="2026-11-18",
+        ),
         "gemini-4-argon": ModelInfo(
             id=LATEST_GOOGLE_ARGON_MODEL,
             name="Gemini 4 Argon",
@@ -879,6 +944,47 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
             description="Current Z.AI flagship for complex software engineering and agent tasks",
             recommended_for=["long-horizon coding", "large codebases", "agent workflows"],
             released="2026-08",
+        ),
+        "glm-5.3-flash": ModelInfo(
+            id="glm-5.3-flash",
+            name="GLM-5.3 Flash",
+            provider="zai",
+            input_price=0.15,
+            output_price=0.50,
+            context_window=1_000_000,
+            max_output=131_072,
+            capabilities=[
+                ModelCapability.VISION,
+                ModelCapability.TOOLS,
+                ModelCapability.STREAMING,
+                ModelCapability.JSON_MODE,
+                ModelCapability.REASONING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            description="Fast multimodal GLM-5.3 MoE (1M context) for interactive visual and agentic coding",
+            recommended_for=["fast coding", "multimodal UI debugging", "long context"],
+            released="2026-09",
+        ),
+        "glm-5.3-flashx": ModelInfo(
+            id="glm-5.3-flashx",
+            name="GLM-5.3 FlashX",
+            provider="zai",
+            pricing_known=False,
+            context_window=1_000_000,
+            max_output=131_072,
+            capabilities=[
+                ModelCapability.VISION,
+                ModelCapability.TOOLS,
+                ModelCapability.STREAMING,
+                ModelCapability.JSON_MODE,
+                ModelCapability.REASONING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            description="High-speed multimodal GLM-5.3 FlashX tier for low-latency coding loops",
+            recommended_for=["fast coding", "agent workflows"],
+            released="2026-09",
         ),
         "glm-5.2": ModelInfo(
             id="glm-5.2",
@@ -1140,9 +1246,43 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
         ),
     },
     # =========================================================================
-    # GROK CLI SUBSCRIPTION (direct API via the local `grok login` session)
+    # GROK CLI SUBSCRIPTION (fallback catalog; live `grok models` wins when signed in)
     # =========================================================================
     "grok-cli": {
+        "grok-4.7": ModelInfo(
+            id="grok-4.7",
+            name="Grok 4.7",
+            provider="grok-cli",
+            context_window=500000,
+            max_output=500000,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.STREAMING,
+                ModelCapability.REASONING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            description="Current Grok subscription default (fallback when offline/logged out).",
+            recommended_for=["coding", "agentic coding", "complex reasoning"],
+            released="2026-10-01",
+        ),
+        "grok-4.7-build-fast": ModelInfo(
+            id="grok-4.7-build-fast",
+            name="Grok 4.7 Build Fast",
+            provider="grok-cli",
+            context_window=500000,
+            max_output=500000,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.STREAMING,
+                ModelCapability.REASONING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            description="Fast Grok 4.7 coding model tuned for interactive agent loops.",
+            recommended_for=["coding", "fast agentic loops"],
+            released="2026-10-01",
+        ),
         "grok-4.6": ModelInfo(
             id="grok-4.6",
             name="Grok 4.6",
@@ -1156,26 +1296,9 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
                 ModelCapability.CODE,
                 ModelCapability.LONG_CONTEXT,
             ],
-            description="Current Grok subscription default (eligibility decided by xAI).",
+            description="Grok 4.6 on your subscription (eligibility decided by xAI).",
             recommended_for=["coding", "agentic coding"],
             released="2026-08-01",
-        ),
-        "grok-build": ModelInfo(
-            id="grok-build",
-            name="Grok Build (alias)",
-            provider="grok-cli",
-            context_window=500000,
-            max_output=500000,
-            capabilities=[
-                ModelCapability.TOOLS,
-                ModelCapability.STREAMING,
-                ModelCapability.REASONING,
-                ModelCapability.CODE,
-                ModelCapability.LONG_CONTEXT,
-            ],
-            description="CLI default-model alias; the signed-in account's live default is reported by `grok models`.",
-            recommended_for=["coding", "agentic coding"],
-            released="2026-07-08",
         ),
         "grok-4.5": ModelInfo(
             id="grok-4.5",
@@ -1190,43 +1313,9 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
                 ModelCapability.CODE,
                 ModelCapability.LONG_CONTEXT,
             ],
-            description="Flagship Grok on your subscription (eligibility decided by xAI).",
+            description="Grok 4.5 on your subscription (eligibility decided by xAI).",
             recommended_for=["agentic coding", "complex reasoning"],
             released="2026-07-08",
-        ),
-        "grok-4.3": ModelInfo(
-            id="grok-4.3",
-            name="Grok 4.3",
-            provider="grok-cli",
-            context_window=1000000,
-            max_output=30000,
-            capabilities=[
-                ModelCapability.TOOLS,
-                ModelCapability.STREAMING,
-                ModelCapability.REASONING,
-                ModelCapability.CODE,
-                ModelCapability.LONG_CONTEXT,
-            ],
-            description="1M-context Grok on your subscription.",
-            recommended_for=["long context", "document analysis"],
-            released="2026-04-17",
-        ),
-        "grok-build-0.1": ModelInfo(
-            id="grok-build-0.1",
-            name="Grok Build 0.1",
-            provider="grok-cli",
-            context_window=256000,
-            max_output=256000,
-            capabilities=[
-                ModelCapability.TOOLS,
-                ModelCapability.STREAMING,
-                ModelCapability.REASONING,
-                ModelCapability.CODE,
-                ModelCapability.LONG_CONTEXT,
-            ],
-            description="Fast coding model on your subscription.",
-            recommended_for=["coding", "fast agentic loops"],
-            released="2026-04-16",
         ),
     },
     # =========================================================================
@@ -1366,9 +1455,232 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
         ),
     },
     # =========================================================================
+    # AMAZON (US Lab — Frontier Model Research / Bedrock OpenAI-Compatible API)
+    # =========================================================================
+    "amazon": {
+        "global.amazon.ergo-1.0": ModelInfo(
+            id="global.amazon.ergo-1.0",
+            name="Amazon Ergo 1.0 (Global)",
+            provider="amazon",
+            input_price=1.0,
+            output_price=3.0,
+            context_window=1048576,
+            max_output=131072,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            released="2026-12-01",
+            description="Amazon FMR open-weights 1.1T MoE (55B active) agentic reasoning model on Trainium3 (400+ tok/s, 1M context).",
+            recommended_for=["coding", "agents", "reasoning", "long context"],
+        ),
+        "us.amazon.ergo-1.0": ModelInfo(
+            id="us.amazon.ergo-1.0",
+            name="Amazon Ergo 1.0 (US)",
+            provider="amazon",
+            input_price=1.0,
+            output_price=3.0,
+            context_window=1048576,
+            max_output=131072,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            released="2026-12-01",
+            description="Amazon Ergo 1.0 US cross-region inference profile on Amazon Bedrock.",
+            recommended_for=["coding", "agents", "reasoning"],
+        ),
+        "amazon.ergo-1.0": ModelInfo(
+            id="amazon.ergo-1.0",
+            name="Amazon Ergo 1.0",
+            provider="amazon",
+            input_price=1.0,
+            output_price=3.0,
+            context_window=1048576,
+            max_output=131072,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            released="2026-12-01",
+            description="Amazon Ergo 1.0 direct Bedrock model ID.",
+            recommended_for=["coding", "agents", "reasoning"],
+        ),
+    },
+    # =========================================================================
+    # DOUBLEWORD (UK Sovereign AI — His Majesty's Token Service)
+    # =========================================================================
+    "doubleword": {
+        # Fallback prices. A Doubleword key replaces these with include=pricing.
+        "Amazon-FMR/Ergo": ModelInfo(
+            id="Amazon-FMR/Ergo",
+            name="Amazon Ergo (Doubleword UK)",
+            provider="doubleword",
+            input_price=1.0,
+            output_price=3.0,
+            cached_input_price=0.30,
+            context_window=1_000_000,
+            max_output=65536,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            released="2026-12-04",
+            description="Amazon Ergo on Doubleword. 1M context. Realtime list price until a key loads tariffs.",
+            recommended_for=["coding", "agents", "reasoning"],
+        ),
+        "moonshotai/Kimi-K3.1-Pro": ModelInfo(
+            id="moonshotai/Kimi-K3.1-Pro",
+            name="Kimi K3.1 Pro (Doubleword UK)",
+            provider="doubleword",
+            input_price=2.0,
+            output_price=10.0,
+            cached_input_price=0.20,
+            context_window=262144,
+            max_output=65536,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            released="2026-11-15",
+            description="Flagship open-weight agentic coding model hosted on Doubleword UK infrastructure.",
+            recommended_for=["coding", "agents", "reasoning"],
+        ),
+        "zai-org/GLM-5.3": ModelInfo(
+            id="zai-org/GLM-5.3",
+            name="GLM 5.3 (Doubleword UK)",
+            provider="doubleword",
+            input_price=1.40,
+            output_price=4.40,
+            cached_input_price=0.28,
+            context_window=1048576,
+            max_output=65536,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            released="2026-08-25",
+            description="1M-context open-weight reasoning and coding model via Doubleword UK.",
+            recommended_for=["coding", "long context", "agents"],
+        ),
+        "zai-org/GLM-5.3-Flash": ModelInfo(
+            id="zai-org/GLM-5.3-Flash",
+            name="GLM 5.3 Flash (Doubleword UK)",
+            provider="doubleword",
+            input_price=0.15,
+            output_price=0.50,
+            cached_input_price=0.03,
+            context_window=1048576,
+            max_output=65536,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            released="2026-09-10",
+            description="Fast 1M-context GLM 5.3 tier via Doubleword UK.",
+            recommended_for=["fast coding", "long context"],
+        ),
+        "deepseek-ai/DeepSeek-V4.1-Flash": ModelInfo(
+            id="deepseek-ai/DeepSeek-V4.1-Flash",
+            name="DeepSeek V4.1 Flash (Doubleword UK)",
+            provider="doubleword",
+            input_price=0.15,
+            output_price=0.60,
+            cached_input_price=0.003,
+            context_window=1048576,
+            max_output=65536,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            released="2026-10-17",
+            description="High-throughput 1M-context DeepSeek V4.1 Flash on Doubleword UK.",
+            recommended_for=["coding", "high throughput"],
+        ),
+        "meta/muse-spark-open": ModelInfo(
+            id="meta/muse-spark-open",
+            name="Muse Spark Open (Doubleword UK)",
+            provider="doubleword",
+            input_price=1.25,
+            output_price=4.25,
+            cached_input_price=0.15,
+            context_window=262144,
+            max_output=32768,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+            ],
+            released="2026-10-01",
+            description="Meta Muse Spark Open hosted on Doubleword UK.",
+            recommended_for=["coding", "general"],
+        ),
+        "Qwen/Qwen3.8-27B-FP8": ModelInfo(
+            id="Qwen/Qwen3.8-27B-FP8",
+            name="Qwen3.8 27B FP8 (Doubleword UK)",
+            provider="doubleword",
+            input_price=0.45,
+            output_price=3.00,
+            cached_input_price=0.04,
+            context_window=262144,
+            max_output=32768,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+            ],
+            released="2026-09-20",
+            description="Fast FP8 Qwen3.8 27B model hosted on Doubleword UK.",
+            recommended_for=["fast coding", "tool use"],
+        ),
+    },
+    # =========================================================================
     # OPENROUTER
     # =========================================================================
     "openrouter": {
+        "amazon/ergo-1.0": ModelInfo(
+            id="amazon/ergo-1.0",
+            name="Amazon Ergo 1.0 (via OpenRouter)",
+            provider="openrouter",
+            input_price=1.0,
+            output_price=3.0,
+            context_window=1048576,
+            max_output=131072,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            released="2026-12-01",
+            description="Amazon Ergo 1.0 (1.1T MoE, 1M context) via OpenRouter.",
+            recommended_for=["coding", "agents", "reasoning"],
+        ),
         "anthropic/claude-sonnet-4": ModelInfo(
             id="anthropic/claude-sonnet-4",
             name="Claude Sonnet 4 (via OpenRouter)",
@@ -1628,16 +1940,127 @@ def _build_effective_models() -> Dict[str, Dict[str, ModelInfo]]:
 # ============================================================================
 
 
+# Alibaba documents this context for qwen4-max and qwen4-max-preview.
+# https://www.alibabacloud.com/help/en/model-studio/qwen4-max
+_QWEN4_PUBLISHED_CONTEXT = 1_000_000
+_QWEN4_PUBLISHED_OUTPUT = {
+    "qwen4-max": 131_072,
+    "qwen4-max-preview": 393_216,
+}
+_QWEN4_CONTEXT_PROVIDERS = frozenset({"qwen-intl", "qwen-cn", "alibaba", "alibaba-token-plan"})
+
+
+def _bare_model_id(model_id: str) -> str:
+    text = (model_id or "").strip()
+    if text.lower().startswith("openai/"):
+        text = text.split("/", 1)[1]
+    return text.rsplit("/", 1)[-1]
+
+
+def _published_qwen4_model(provider_id: str, model_id: str) -> Optional[ModelInfo]:
+    """Context published by Model Studio when the catalog has no usable row."""
+    bare = _bare_model_id(model_id)
+    max_output = _QWEN4_PUBLISHED_OUTPUT.get(bare)
+    if provider_id not in _QWEN4_CONTEXT_PROVIDERS or max_output is None:
+        return None
+    return ModelInfo(
+        id=bare,
+        name="Qwen4-Max" if bare == "qwen4-max" else "Qwen4-Max Preview",
+        provider=provider_id,
+        context_window=_QWEN4_PUBLISHED_CONTEXT,
+        max_output=max_output,
+        pricing_known=False,
+        capabilities=[
+            ModelCapability.TOOLS,
+            ModelCapability.VISION,
+            ModelCapability.STREAMING,
+            ModelCapability.JSON_MODE,
+            ModelCapability.REASONING,
+            ModelCapability.CODE,
+            ModelCapability.LONG_CONTEXT,
+        ],
+        description="Model Studio published context. Prices stay in the console.",
+        released="2026-11-16" if bare == "qwen4-max" else "2026-11-11",
+    )
+
+
+def _with_ergo_context(
+    provider_id: str, model_id: str, chosen: Optional[ModelInfo]
+) -> Optional[ModelInfo]:
+    """Keep Amazon Ergo on the published 1M window when the catalog is short or absent."""
+    from .doubleword import ERGO_CONTEXT, ERGO_MODEL_ID, is_ergo
+
+    if provider_id != "doubleword" or not is_ergo(model_id):
+        return chosen
+    if chosen is None:
+        return ModelInfo(
+            id=ERGO_MODEL_ID,
+            name="Amazon Ergo (Doubleword UK)",
+            provider="doubleword",
+            input_price=1.0,
+            output_price=3.0,
+            cached_input_price=0.30,
+            context_window=ERGO_CONTEXT,
+            max_output=65536,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            description="Amazon Ergo on Doubleword. Published 1M context.",
+            released="2026-12-04",
+        )
+    if int(chosen.context_window or 0) < ERGO_CONTEXT:
+        return replace(chosen, context_window=ERGO_CONTEXT)
+    return chosen
+
+
+def _with_doubleword_tariff(
+    provider_id: str, model_id: str, chosen: Optional[ModelInfo]
+) -> Optional[ModelInfo]:
+    """Replace fallback prices with the tariffs this process already loaded."""
+    if provider_id != "doubleword" or chosen is None:
+        return chosen
+    from .doubleword import realtime_prices
+
+    prices = realtime_prices(model_id)
+    if prices is None:
+        return chosen
+    input_price, output_price, cache_read = prices
+    return replace(
+        chosen,
+        input_price=input_price,
+        output_price=output_price,
+        cached_input_price=cache_read,
+        pricing_known=True,
+    )
+
+
 def get_model_info(provider_id: str, model_id: str) -> Optional[ModelInfo]:
     """Get model info by provider and model ID."""
     models = get_effective_models()
+    bare = _bare_model_id(model_id)
+    catalog_hit = None
+    for source in _CATALOG_SOURCE_IDS.get(provider_id, (provider_id,)):
+        provider_models = models.get(source, {})
+        catalog_hit = provider_models.get(model_id) or provider_models.get(bare)
+        if catalog_hit is not None:
+            break
+
+    published = _published_qwen4_model(provider_id, model_id)
+    # A missing or short catalog row must not compact qwen4-max at about 8K.
+    if published is not None and (
+        catalog_hit is None or int(catalog_hit.context_window or 0) < published.context_window
+    ):
+        return published
+    chosen = _with_ergo_context(provider_id, model_id, catalog_hit)
+    chosen = _with_doubleword_tariff(provider_id, model_id, chosen)
+    if chosen is not None:
+        return chosen
+
     provider_models = models.get(provider_id, {})
-
-    # Try exact match first
-    if model_id in provider_models:
-        return provider_models[model_id]
-
-    # Try fuzzy match (partial ID match)
     for mid, info in provider_models.items():
         if model_id in mid or mid in model_id:
             return info
@@ -1738,8 +2161,81 @@ def price_schedule(
     return prices
 
 
+# New Gemini launches from models.dev join the reviewed Google list when they
+# were released no more than this many days before the newest reviewed model
+# (or any time after it). At most this many are added, newest first.
+GOOGLE_NEW_MODEL_WINDOW_DAYS = 60
+GOOGLE_NEW_MODEL_LIMIT = 4
+# Gemini API inventory that is not a coding chat model, even when models.dev
+# marks it as tool capable.
+_GOOGLE_NON_CODING_MARKERS = (
+    "latest",
+    "live",
+    "banana",
+    "omni",
+    "lyria",
+    "deep-research",
+    "computer-use",
+    "customtools",
+    "translate",
+    "robotics",
+)
+_GOOGLE_GEMINI_ID = re.compile(r"^gemini-(\d+)(?:[.-]|$)")
+
+
+def _new_google_models(models: Dict[str, ModelInfo]) -> list[ModelInfo]:
+    """Recent Gemini chat models from models.dev that the reviewed list lacks.
+
+    The window is anchored to the newest reviewed release date rather than
+    today, so the result only changes when the catalog does. Gemini 1.x and
+    2.x, rolling ``-latest`` aliases, retired ids, models without tool calling
+    and specialty endpoints (embedding, image, speech, live, video, music,
+    research and computer use) are left out.
+    """
+    reviewed = set(LATEST_GOOGLE_MODEL_IDS)
+    reviewed_dates = [
+        (getattr(models.get(model_id), "released", "") or "")[:10]
+        for model_id in LATEST_GOOGLE_MODEL_IDS
+    ] + [
+        (getattr(MODELS["google"].get(model_id), "released", "") or "")[:10]
+        for model_id in LATEST_GOOGLE_MODEL_IDS
+    ]
+    reviewed_dates = [text for text in reviewed_dates if text]
+    if not reviewed_dates:
+        return []
+    try:
+        anchor = datetime.strptime(max(reviewed_dates), "%Y-%m-%d").date()
+    except ValueError:
+        return []
+    cutoff = (anchor - timedelta(days=GOOGLE_NEW_MODEL_WINDOW_DAYS)).isoformat()
+
+    candidates = []
+    for model_id, info in models.items():
+        if not model_id or model_id in reviewed or model_id in RETIRED_GOOGLE_MODELS:
+            continue
+        match = _GOOGLE_GEMINI_ID.match(model_id.lower())
+        if match is None or int(match.group(1)) < 3:
+            continue
+        text = f"{model_id} {info.name}".lower()
+        if not _is_chat_model(info) or any(m in text for m in _GOOGLE_NON_CODING_MARKERS):
+            continue
+        if not info.supports_tools:
+            continue
+        released = (info.released or "")[:10]
+        if not released or released < cutoff:
+            continue
+        candidates.append(info)
+    candidates.sort(key=_hosted_model_sort_key, reverse=True)
+    return candidates[:GOOGLE_NEW_MODEL_LIMIT]
+
+
 def _latest_google_models(models: Dict[str, ModelInfo]) -> Dict[str, ModelInfo]:
-    """Return Google's lifecycle-reviewed BYOK chat/coding models newest-first."""
+    """Return Google's reviewed BYOK chat/coding models, then recent launches.
+
+    The reviewed ids lead in their fixed order, so the default stays the same.
+    Gemini chat models that models.dev lists and the reviewed list lacks follow,
+    newest first (see ``_new_google_models``).
+    """
     result = {}
     for model_id in LATEST_GOOGLE_MODEL_IDS:
         # Keep reviewed additions visible when a refreshed third-party cache
@@ -1748,6 +2244,8 @@ def _latest_google_models(models: Dict[str, ModelInfo]) -> Dict[str, ModelInfo]:
         info = models.get(model_id) or MODELS["google"].get(model_id)
         if info is not None:
             result[model_id] = info
+    for info in _new_google_models(models):
+        result.setdefault(info.id, info)
     return result
 
 
@@ -1768,8 +2266,7 @@ def _current_hosted_models(models: Dict[str, ModelInfo]) -> Dict[str, ModelInfo]
 
 
 def _is_chat_model(model: ModelInfo) -> bool:
-    text = f"{model.id} {model.name}".lower()
-    return not any(marker in text for marker in NON_CHAT_MODEL_MARKERS)
+    return not is_non_chat_text(f"{model.id} {model.name}")
 
 
 def _is_latest_alias(model: ModelInfo) -> bool:
@@ -1988,6 +2485,208 @@ def estimate_session_cost(
     return 0.0, "Unknown"
 
 
+# SuperQode ids whose models.dev catalog lives under a different key.
+# Regional Qwen routes stay on the matching Model Studio catalog.
+# Moonshot's models.dev id is moonshotai; the registry id is moonshot.
+_CATALOG_SOURCE_IDS = {
+    "alibaba": ("alibaba",),
+    "alibaba-token-plan": ("alibaba",),
+    "qwen-intl": ("alibaba",),
+    "qwen-cn": ("alibaba-cn",),
+    "moonshot": ("moonshotai",),
+}
+
+_catalog_session_checked = False
+_catalog_lock_guard = None
+
+
+def _catalog_lock():
+    global _catalog_lock_guard
+    if _catalog_lock_guard is None:
+        import threading
+
+        _catalog_lock_guard = threading.Lock()
+    return _catalog_lock_guard
+
+
+def _catalog_is_current(client) -> bool:
+    """True when this process already holds an unexpired models.dev snapshot."""
+    if client._metadata is None or client._metadata.is_expired:
+        return False
+    return bool(client._loaded or client._models)
+
+
+def _catalog_client():
+    """Return the models.dev client from memory or the on-disk cache.
+
+    Listing providers does not download. Launch and the API-key page call
+    ``refresh_model_catalog`` for that.
+    """
+    from .models_dev import get_models_dev
+
+    client = get_models_dev()
+    if _catalog_is_current(client):
+        return client
+    if not client._models and not client._loaded:
+        client.ensure_cache_loaded()
+    return client
+
+
+def _catalog_payload(client, status: str) -> dict[str, str | int]:
+    meta = client._metadata
+    return {
+        "status": status,
+        "fetched_at": meta.fetched_at if meta else "",
+        "model_count": sum(len(models) for models in client._models.values()),
+        "provider_count": len(client._models),
+    }
+
+
+def refresh_model_catalog(force: bool = False) -> dict[str, str | int]:
+    """Download models.dev once per desktop session when a check is due.
+
+    A fresh cache is enough until this process asks to check again. Offline
+    calls keep the saved catalog. One in-flight download is shared by launch
+    and the provider page.
+    """
+    global _catalog_session_checked
+    with _catalog_lock():
+        client = _catalog_client()
+        if _catalog_session_checked and _catalog_is_current(client):
+            return _catalog_payload(client, "fresh")
+        if not force and _catalog_is_current(client):
+            return _catalog_payload(client, "fresh")
+        ok = client.refresh_blocking(timeout=20)
+        if ok:
+            _catalog_session_checked = True
+            return _catalog_payload(client, "downloaded")
+        if client._models:
+            return _catalog_payload(client, "offline")
+        return _catalog_payload(client, "empty")
+
+
+def _catalog_label(model_id: str, released: str) -> str:
+    text = (released or "")[:10]
+    if not text:
+        return model_id
+    return f"{text} · {model_id}"
+
+
+# Qwen4-Max went GA on 16 November 2026. The preview id stays on Token Plan
+# until that window closes, and never on a metered route.
+_QWEN4_GA_ID = "qwen4-max"
+_QWEN4_GA_LABEL = "2026-11-16 · qwen4-max"
+_QWEN4_PREVIEW_ID = "qwen4-max-preview"
+_QWEN4_PREVIEW_LABEL = "Qwen 4 Max Preview · Token Plan"
+_METERED_QWEN_ROUTES = frozenset({"qwen-intl", "qwen-cn"})
+
+
+def _with_published_qwen4(
+    provider_id: str, examples: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    from . import model_studio
+
+    if provider_id in _METERED_QWEN_ROUTES:
+        rest = [
+            (model_id, label)
+            for model_id, label in examples
+            if model_id not in {_QWEN4_GA_ID, _QWEN4_PREVIEW_ID}
+        ]
+        return _with_visible_published(provider_id, [(_QWEN4_GA_ID, _QWEN4_GA_LABEL), *rest])
+    if provider_id != model_studio.TOKEN_PLAN_PROVIDER:
+        return _with_visible_published(provider_id, examples)
+    rest = [
+        (model_id, label)
+        for model_id, label in examples
+        if model_id not in {_QWEN4_GA_ID, _QWEN4_PREVIEW_ID}
+    ]
+    pinned = [(_QWEN4_GA_ID, _QWEN4_GA_LABEL)]
+    if model_studio.preview_open():
+        pinned.append((_QWEN4_PREVIEW_ID, _QWEN4_PREVIEW_LABEL))
+    return _with_visible_published(provider_id, pinned + rest)
+
+
+# models.dev's Doubleword catalog still omits Amazon Ergo. The Mac picker
+# titles the row "Amazon Ergo" so the published id is visible before a key
+# returns the live list. The id underneath stays Amazon-FMR/Ergo.
+_DOUBLEWORD_ERGO_ID = "Amazon-FMR/Ergo"
+_DOUBLEWORD_ERGO_LABEL = "Amazon Ergo"
+
+
+def _with_visible_published(
+    provider_id: str, examples: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Keep published Ergo rows readable when the public catalog uses a raw id."""
+    if provider_id == "doubleword":
+        rest = [
+            (model_id, label) for model_id, label in examples if model_id != _DOUBLEWORD_ERGO_ID
+        ]
+        return [(_DOUBLEWORD_ERGO_ID, _DOUBLEWORD_ERGO_LABEL), *rest]
+    if provider_id != "amazon":
+        return examples
+    names = {
+        model_id: info.name
+        for model_id, info in MODELS.get("amazon", {}).items()
+        if info.name and info.name != model_id
+    }
+    return [(model_id, names.get(model_id, label)) for model_id, label in examples]
+
+
+def catalog_examples(provider_id: str) -> list[tuple[str, str]]:
+    """Model ids for the Mac Catalog examples menu, newest release first.
+
+    Google lists the reviewed Gemini ids first, in their fixed order, then up
+    to four recent Gemini chat models from the cached models.dev catalog that
+    the reviewed list lacks, newest first. With no cache it is the reviewed
+    list alone. Local servers and the Grok
+    subscription catalog keep their own ids. Every other provider uses the
+    full models.dev chat catalog for that provider. Embedding, speech, image,
+    and other non-chat ids are left out because this field is a coding model.
+    """
+    from .registry import PROVIDERS, ProviderTier
+
+    definition = PROVIDERS.get(provider_id)
+    fallback = [
+        (model_id, model_id) for model_id in (definition.example_models if definition else [])
+    ]
+    if provider_id == "google":
+        client = _catalog_client()
+        dated = client._models.get("google", {})
+        examples = [
+            (model_id, _catalog_label(model_id, getattr(dated.get(model_id), "released", "")))
+            for model_id in LATEST_GOOGLE_MODEL_IDS
+        ]
+        seen = {model_id for model_id, _label in examples}
+        for info in _new_google_models(dated):
+            if info.id not in seen:
+                seen.add(info.id)
+                examples.append((info.id, _catalog_label(info.id, info.released)))
+        return _with_published_qwen4(provider_id, examples)
+    if definition is not None and (
+        definition.tier == ProviderTier.LOCAL or provider_id == "grok-cli"
+    ):
+        return _with_published_qwen4(provider_id, fallback)
+
+    client = _catalog_client()
+    merged: Dict[str, ModelInfo] = {}
+    for source_id in _CATALOG_SOURCE_IDS.get(provider_id, (provider_id,)):
+        for model_id, info in client._models.get(source_id, {}).items():
+            merged.setdefault(model_id, info)
+    if not merged:
+        return _with_published_qwen4(provider_id, fallback)
+    chat = [model for model in merged.values() if _is_chat_model(model)]
+    chosen = chat or list(merged.values())
+    ordered = sorted(chosen, key=_hosted_model_sort_key, reverse=True)
+    seen: set[str] = set()
+    examples: list[tuple[str, str]] = []
+    for model in ordered:
+        if not model.id or model.id in seen:
+            continue
+        seen.add(model.id)
+        examples.append((model.id, _catalog_label(model.id, model.released)))
+    return _with_published_qwen4(provider_id, examples or fallback)
+
+
 def is_using_live_data() -> bool:
     """Check if live models.dev data is being used."""
     return _use_live_data and _live_models is not None
@@ -2018,6 +2717,8 @@ __all__ = [
     "search_models",
     "estimate_session_cost",
     "set_live_models",
+    "catalog_examples",
+    "refresh_model_catalog",
     "get_effective_models",
     "is_using_live_data",
     "get_data_source",

@@ -55,6 +55,7 @@ def runtime_python(engine: str) -> Path:
     return Path.home() / ".superqode" / "runtimes" / engine / "bin" / "python"
 
 
+MLX_REQUIREMENT = "mlx-lm==0.32.2"
 _MLX_PROBES: dict[str, tuple[float, bool]] = {}
 
 
@@ -162,8 +163,6 @@ def install_plan(engine: str) -> InstallPlan:
         guidance = "Installs the official headless LM Studio daemon and lms CLI. The desktop app is optional."
     elif engine == "mlx":
         if system == "darwin" and platform.machine() == "arm64":
-            from .servers import MLX_REQUIREMENT
-
             target = runtime_python("mlx")
             uv = shutil.which(runtime_executable("uv"))
             if uv:

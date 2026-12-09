@@ -14,6 +14,14 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Optional
 
+from mcp.types import LATEST_PROTOCOL_VERSION
+
+try:
+    from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
+except ImportError:
+    SUPPORTED_PROTOCOL_VERSIONS = (LATEST_PROTOCOL_VERSION,)
+
+from superqode import __version__
 from superqode.mcp.config import (
     MCPServerConfig,
     MCPStdioConfig,
@@ -43,9 +51,8 @@ from superqode.mcp.types import (
 
 logger = logging.getLogger(__name__)
 
-# MCP Protocol version
-LATEST_PROTOCOL_VERSION = "2025-03-26"
-SUPPORTED_PROTOCOL_VERSIONS = [LATEST_PROTOCOL_VERSION, "2024-11-05"]
+# Protocol versions come from the installed MCP Python SDK. Tasks (SEP-2663)
+# and MCP Events stay on that SDK; this client does not implement them.
 
 
 class MCPConnectionState(Enum):
@@ -407,7 +414,13 @@ class MCPClientManager:
             import mcp
             from mcp.client.stdio import StdioServerParameters, stdio_client
             from mcp.client.sse import sse_client
-            from mcp.client.streamable_http import streamablehttp_client
+
+            try:
+                from mcp.client.streamable_http import streamable_http_client
+            except ImportError:
+                from mcp.client.streamable_http import (
+                    streamablehttp_client as streamable_http_client,
+                )
         except ImportError as e:
             raise RuntimeError(
                 f"MCP package import error: {e}. Install with: pip install mcp>=1.25.0"
@@ -457,13 +470,12 @@ class MCPClientManager:
                 )
                 await connection._exit_stack.enter_async_context(http_client)
 
-                transport = streamablehttp_client(
+                transport = streamable_http_client(
                     url=config.url,
                     http_client=http_client,
                 )
-                read_stream, write_stream, _ = await connection._exit_stack.enter_async_context(
-                    transport
-                )
+                streams = await connection._exit_stack.enter_async_context(transport)
+                read_stream, write_stream = streams[0], streams[1]
 
             # Create and initialize session
             session = await connection._exit_stack.enter_async_context(
@@ -472,7 +484,7 @@ class MCPClientManager:
                     write_stream,
                     client_info=mcp.Implementation(
                         name="SuperQode",
-                        version="0.1.0",
+                        version=__version__,
                     ),
                     message_handler=lambda message: self._handle_notification(connection, message),
                 )
@@ -484,9 +496,12 @@ class MCPClientManager:
 
             # Parse server capabilities
             connection.capabilities = self._parse_capabilities(result.capabilities)
+            server_info = getattr(result, "server_info", None) or getattr(
+                result, "serverInfo", None
+            )
             connection.server_info = MCPServerInfo(
-                name=result.serverInfo.name,
-                version=result.serverInfo.version,
+                name=server_info.name if server_info else server_id,
+                version=server_info.version if server_info else "",
                 capabilities=connection.capabilities,
                 protocol_version=str(result.protocolVersion)
                 if hasattr(result, "protocolVersion")
@@ -664,17 +679,33 @@ class MCPClientManager:
         if hasattr(tool, "annotations") and tool.annotations:
             annotations = ToolAnnotations(
                 title=getattr(tool.annotations, "title", None),
-                read_only_hint=getattr(tool.annotations, "readOnlyHint", None),
-                destructive_hint=getattr(tool.annotations, "destructiveHint", None),
-                idempotent_hint=getattr(tool.annotations, "idempotentHint", None),
-                open_world_hint=getattr(tool.annotations, "openWorldHint", None),
+                read_only_hint=getattr(
+                    tool.annotations,
+                    "read_only_hint",
+                    getattr(tool.annotations, "readOnlyHint", None),
+                ),
+                destructive_hint=getattr(
+                    tool.annotations,
+                    "destructive_hint",
+                    getattr(tool.annotations, "destructiveHint", None),
+                ),
+                idempotent_hint=getattr(
+                    tool.annotations,
+                    "idempotent_hint",
+                    getattr(tool.annotations, "idempotentHint", None),
+                ),
+                open_world_hint=getattr(
+                    tool.annotations,
+                    "open_world_hint",
+                    getattr(tool.annotations, "openWorldHint", None),
+                ),
             )
 
         return MCPTool(
             name=tool.name,
             description=tool.description or "",
-            input_schema=tool.inputSchema if hasattr(tool, "inputSchema") else {},
-            output_schema=getattr(tool, "outputSchema", None),
+            input_schema=getattr(tool, "input_schema", getattr(tool, "inputSchema", None)) or {},
+            output_schema=getattr(tool, "output_schema", getattr(tool, "outputSchema", None)),
             server_id=server_id,
             annotations=annotations,
         )
@@ -808,19 +839,85 @@ class MCPClientManager:
         timeout: float | None = None,
     ) -> MCPToolResult:
         """Execute a tool on an MCP server."""
+        import os
+        import time
+
+        trace_enabled = os.environ.get("SUPERTRACE_DISABLE", "").lower() not in {"1", "true", "yes"}
+        start_ts = time.time()
+
+        def _record_mcp_span(
+            *,
+            is_error: bool,
+            error_type: str = "",
+            error_message: str = "",
+            output_preview: Any = None,
+            transport: str = "",
+        ) -> None:
+            if not trace_enabled:
+                return
+            try:
+                from superqode.supertrace.models import MCPSpan, SpanKind, safe_preview
+                from superqode.supertrace.store import get_default_store
+
+                span = MCPSpan(
+                    kind=SpanKind.CLIENT,
+                    start_time=start_ts,
+                    mcp_method="tools/call",
+                    tool_name=tool_name,
+                    protocol_version=str(LATEST_PROTOCOL_VERSION),
+                    transport=transport,
+                    server_name=server_id,
+                    client_name="superqode",
+                    service_name=server_id,
+                    source="native",
+                    code_mode=(tool_name in {"code_mode", "mcp_code_mode"}),
+                    input_preview=safe_preview(arguments),
+                )
+                span.finalize(
+                    is_error=is_error,
+                    error_type=error_type,
+                    error_message=error_message,
+                    output_preview=safe_preview(output_preview),
+                )
+                get_default_store().record(span)
+            except Exception:
+                pass
+
         connection = self._connections.get(server_id)
         if not connection or connection.state != MCPConnectionState.CONNECTED:
+            _record_mcp_span(
+                is_error=True,
+                error_type="not_connected",
+                error_message=f"Not connected to server: {server_id}",
+            )
             return MCPToolResult(
                 content=[],
                 is_error=True,
                 error_message=f"Not connected to server: {server_id}",
             )
 
+        cfg = connection.server_config
+        transport_label = (
+            "stdio"
+            if isinstance(cfg, MCPStdioConfig)
+            else "streamable-http"
+            if isinstance(cfg, MCPHttpConfig)
+            else "sse"
+            if isinstance(cfg, MCPSSEConfig)
+            else ""
+        )
+
         try:
             import jsonschema
 
             tool = self.get_tool(server_id, tool_name)
             if tool is None:
+                _record_mcp_span(
+                    is_error=True,
+                    error_type="not_found",
+                    error_message=f"Unknown MCP tool: {server_id}/{tool_name}",
+                    transport=transport_label,
+                )
                 return MCPToolResult(
                     content=[],
                     is_error=True,
@@ -866,14 +963,31 @@ class MCPClientManager:
                     content.append({"type": "unknown", "data": str(item)})
 
             is_error = getattr(result, "isError", False) or getattr(result, "is_error", False)
+            _record_mcp_span(
+                is_error=bool(is_error),
+                error_type="tool_error" if is_error else "",
+                error_message=str(content[0].get("text", ""))[:300]
+                if is_error and content and isinstance(content[0], dict)
+                else "",
+                output_preview=content,
+                transport=transport_label,
+            )
 
             return MCPToolResult(
                 content=content,
                 is_error=is_error,
-                structured_content=getattr(result, "structuredContent", None),
+                structured_content=getattr(
+                    result, "structured_content", getattr(result, "structuredContent", None)
+                ),
             )
         except Exception as e:
             logger.error(f"Tool execution failed: {e}")
+            _record_mcp_span(
+                is_error=True,
+                error_type=type(e).__name__,
+                error_message=str(e),
+                transport=transport_label,
+            )
             return MCPToolResult(
                 content=[],
                 is_error=True,

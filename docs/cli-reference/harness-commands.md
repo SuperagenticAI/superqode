@@ -186,13 +186,13 @@ superqode harness init team --template coding --minimal
 
 | Option | Description |
 | --- | --- |
-| `-t, --template` | `core`, `workbench`, `coding`, `benchmark-coding`, `no-tool`, `kimi-coding`, `kimi-k3-coding`, `qwen-coding`, `glm-coding`, `glm52-coding`, `minimax-coding`, `gemma4-coding`, `gemma4-no-tool`, `ds4-coding`, `ds4-fast-local` (default `coding`) |
+| `-t, --template` | `core`, `workbench`, `coding`, `benchmark-coding`, `no-tool`, `kimi-coding`, `kimi-k3-coding`, `qwen-coding`, `qwen4-coding`, `alibaba-token-plan-coding`, `glm-coding`, `glm52-coding`, `minimax-coding`, `gemma4-coding`, `gemma4-no-tool`, `ds4-coding`, `ds4-fast-local` (default `coding`) |
 | `-o, --output PATH` | Spec file to write (default `harness.yaml`) |
 | `--preset` | `single`, `plan-implement-review`, `fix-and-verify`, `parallel-review`, `security-review`, `release-check`, `router`, `evaluator-optimizer` |
 | `--minimal` | Write a small spec with `inherits: <template>` instead of a fully expanded template |
 | `--force` | Overwrite an existing file |
 
-The `qwen-coding`, `glm-coding`, and `glm52-coding` templates reference a model-policy pack, so the matching tuning (temperature, parallel tools, history budget) is applied automatically. `glm52-coding` routes through the first-party Z.AI general API.
+The `qwen-coding`, `glm-coding`, and `glm52-coding` templates reference a model-policy pack, so the matching tuning (temperature, parallel tools, history budget) is applied automatically. `glm52-coding` routes through the first-party Z.AI general API. `qwen4-coding` routes through Alibaba Cloud Model Studio (`qwen-intl/qwen4-max`, 1M context, parallel native tools), and `alibaba-token-plan-coding` routes interactive coding sessions through Alibaba Cloud Token Plan (`alibaba-token-plan/qwen4-max`).
 
 Specs can also compose from templates or relative files:
 
@@ -896,6 +896,7 @@ optional sink.
 ```bash
 superqode harness observability export <run-id>
 superqode harness observability export <run-id> --spec harness.yaml --output .superqode/obs/<run-id>
+superqode harness observability export <run-id> --otlp-json > trace.json
 ```
 
 The export includes:
@@ -916,6 +917,7 @@ and Arize/Phoenix uses the OTEL collector endpoint path.
 | `--store PATH` | Store directory (default `.superqode/sessions`) |
 | `--output PATH` | Output directory |
 | `--json` | Emit JSON |
+| `--otlp-json` | Print metadata-only OTLP JSON for one saved run to stdout without invoking any sink |
 
 ### `harness graph`
 

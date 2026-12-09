@@ -6,10 +6,10 @@ the transcript with a single structured Markdown summary plus a short
 tail of recent turns. The 9-section template keeps summaries predictable
 enough for the next assistant turn to reason against.
 
-This is opt-in via ``AgentConfig.enable_summarization`` and currently
-runs once per turn when the token estimate crosses the limit. If the
-summarization call fails or returns nothing, the caller falls back to
-mechanical pruning.
+Auto-compaction is on unless ``SUPERQODE_AUTO_COMPACT=0``. Setting
+``AgentConfig.enable_summarization`` also turns it on. The caller runs it
+when the token estimate crosses the limit. If the summarization call fails
+or returns nothing, the caller falls back to mechanical pruning.
 """
 
 from __future__ import annotations

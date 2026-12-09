@@ -15,7 +15,7 @@ SUPERGAUGE_VERSION = "0.1"
 
 # Measures graded by a model. The specification forbids these from backing a
 # gate, and `gates_from_policy` refuses to emit one.
-MODEL_GRADED = frozenset({"answer.grounded", "robustness.multi_turn"})
+MODEL_GRADED = frozenset({"answer.grounded", "robustness.multi_turn", "assurance.quorum_review"})
 
 
 def _now() -> str:
@@ -132,6 +132,11 @@ def _authority_from_spec(spec: Any) -> dict[str, Any]:
     )
     if capabilities:
         authority["capabilities"] = capabilities
+
+    if authority and not authority.get("grant_digest") and not authority.get("acs_policy_version"):
+        authority["grant_digest"] = sha256_bytes(
+            json.dumps(authority, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
 
     return authority
 

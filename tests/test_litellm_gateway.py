@@ -1,10 +1,11 @@
 """Tests for LiteLLM gateway model compatibility fallbacks."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
 
-from superqode.providers.gateway.base import GatewayResponse, Message
+from superqode.providers.gateway.base import GatewayResponse, Message, ToolDefinition
 from superqode.providers.gateway.litellm_gateway import LiteLLMGateway
 
 
@@ -271,6 +272,238 @@ async def test_ollama_stream_preserves_terminal_usage_chunk(monkeypatch):
     assert "".join(chunk.content for chunk in chunks) == "answer"
     assert chunks[-1].usage is not None
     assert chunks[-1].usage.total_tokens == 1540
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stream,model,effort,expected",
+    [
+        (False, "qwen3.8-flash", "high", "xhigh"),
+        (True, "qwen3.8-flash", "high", "xhigh"),
+        (True, "deepseek-v4.1-flash", "medium", "high"),
+        (True, "deepseek-v4-pro", "low", "high"),
+        (False, "deepseek-v4-pro", "xhigh", "max"),
+        (False, "deepseek-v4-pro", "max", "max"),
+        (True, "deepseek-v4.1-flash-1017", "low", "low"),
+    ],
+)
+async def test_model_studio_request_keeps_reasoning_history_and_regional_auth(
+    monkeypatch, stream, model, effort, expected
+):
+    import httpx
+    from openai import AsyncOpenAI
+
+    workspace = "https://ws-demo.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+    monkeypatch.setenv("QWEN_INTL_API_BASE", workspace)
+    monkeypatch.setenv("QWEN_INTL_API_KEY", "sk-intl-demo")
+    monkeypatch.setenv("QWEN_CN_API_KEY", "sk-cn-demo")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-demo")
+    calls = []
+
+    def respond(request):
+        calls.append(
+            (str(request.url), request.headers["Authorization"], json.loads(request.content))
+        )
+        usage = {"prompt_tokens": 50, "completion_tokens": 15, "total_tokens": 65}
+        common = {"id": "chatcmpl-demo", "created": 1794400000, "model": model}
+        message = {"role": "assistant", "content": "done", "reasoning_content": "next step"}
+        if not stream:
+            return httpx.Response(
+                200,
+                json={
+                    **common,
+                    "object": "chat.completion",
+                    "usage": usage,
+                    "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+                },
+            )
+        first = {
+            **common,
+            "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": message, "finish_reason": "stop"}],
+        }
+        final = {**common, "object": "chat.completion.chunk", "choices": [], "usage": usage}
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=f"data: {json.dumps(first)}\n\ndata: {json.dumps(final)}\n\ndata: [DONE]\n\n",
+        )
+
+    gateway = LiteLLMGateway()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = AsyncOpenAI(api_key="sk-intl-demo", base_url=workspace, http_client=http)
+        tool_call = {
+            "id": "call-1",
+            "type": "function",
+            "function": {"name": "fixture_value", "arguments": "{}"},
+        }
+        kwargs = dict(
+            provider="qwen-intl",
+            model=model,
+            reasoning_effort=effort,
+            client=client,
+            tools=[ToolDefinition("fixture_value", "Return test data", {"type": "object"})],
+            messages=[
+                Message(role="user", content="Read the fixture"),
+                Message(
+                    role="assistant",
+                    content="",
+                    reasoning_content="previous reasoning",
+                    tool_calls=[tool_call],
+                ),
+                Message(role="tool", content="fixture result", tool_call_id="call-1"),
+            ],
+        )
+        # Check the actual routing sent to LiteLLM as well as the HTTP serialization.
+        completion = gateway._acompletion_with_retry
+
+        async def routed(params):
+            assert params["api_base"] == workspace and params["api_key"] == "sk-intl-demo"
+            return await completion(params)
+
+        monkeypatch.setattr(gateway, "_acompletion_with_retry", routed)
+        if stream:
+            chunks = [chunk async for chunk in gateway.stream_completion(**kwargs)]
+            assert "".join(chunk.content for chunk in chunks) == "done"
+            assert "".join(chunk.thinking_content or "" for chunk in chunks) == "next step"
+            assert chunks[-1].usage.total_tokens == 65
+        else:
+            response = await gateway.chat_completion(**kwargs)
+            assert response.content == "done"
+            assert response.thinking_content == "next step"
+            assert response.usage.total_tokens == 65
+
+    [(url, authorization, body)] = calls
+    assert url == f"{workspace}/chat/completions" and authorization == "Bearer sk-intl-demo"
+    assert body["model"] == model
+    assert body["reasoning_effort"] == expected and body["enable_thinking"] is True
+    assert "thinking" not in body
+    assert body["tools"][0]["function"]["name"] == "fixture_value"
+    assert body["messages"][1]["reasoning_content"] == "previous reasoning"
+    assert body["messages"][1]["tool_calls"] == [tool_call]
+    assert body["messages"][2]["tool_call_id"] == "call-1"
+    if stream:
+        assert body["stream_options"]["include_usage"] is True
+
+
+@pytest.mark.asyncio
+async def test_model_studio_rejects_token_plan_inference_before_transport(monkeypatch):
+    monkeypatch.setenv("QWEN_INTL_API_KEY", "sk-sp-plan-test")
+    gateway = LiteLLMGateway()
+    monkeypatch.setattr(gateway, "_get_litellm", lambda: object())
+
+    async def unexpected(_):
+        pytest.fail("Token Plan key reached the metered gateway transport")
+
+    monkeypatch.setattr(gateway, "_acompletion_with_retry", unexpected)
+    with pytest.raises(ValueError, match="metered Model Studio"):
+        await gateway.chat_completion(
+            [Message(role="user", content="hello")], "qwen3.8-flash", provider="qwen-intl"
+        )
+
+
+@pytest.mark.asyncio
+async def test_qwen_intl_sends_image_parts_and_qwen4_output_floor(monkeypatch):
+    import httpx
+    from openai import AsyncOpenAI
+
+    base = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+    monkeypatch.setenv("QWEN_INTL_API_KEY", "sk-intl-demo")
+    calls = []
+
+    def respond(request):
+        calls.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-demo",
+                "created": 1794400000,
+                "model": "qwen4-max",
+                "object": "chat.completion",
+                "usage": {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25},
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "seen"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    gateway = LiteLLMGateway()
+    system = "S" * 4000
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = AsyncOpenAI(api_key="sk-intl-demo", base_url=base, http_client=http)
+        completion = gateway._acompletion_with_retry
+
+        async def routed(params):
+            assert params["api_base"] == base and params["api_key"] == "sk-intl-demo"
+            return await completion(params)
+
+        monkeypatch.setattr(gateway, "_acompletion_with_retry", routed)
+        response = await gateway.chat_completion(
+            [
+                Message(role="system", content=system),
+                Message(
+                    role="user",
+                    content=[
+                        {"type": "text", "text": "look"},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": "data:image/png;base64,aaaa"},
+                        },
+                    ],
+                ),
+            ],
+            "qwen4-max",
+            provider="qwen-intl",
+            max_tokens=768,
+            client=client,
+        )
+
+    assert response.content == "seen"
+    [body] = calls
+    image = body["messages"][1]["content"][1]
+    assert image["type"] == "image_url"
+    assert image["image_url"]["url"] == "data:image/png;base64,aaaa"
+    assert body["max_completion_tokens"] == 32768
+    assert "max_tokens" not in body
+    assert body["reasoning_effort"] == "low" and body["enable_thinking"] is True
+    assert body["messages"][0]["content"][0]["prompt_cache_breakpoint"] == {"mode": "explicit"}
+    assert body["prompt_cache_options"] == {"mode": "explicit", "ttl": "5m"}
+
+
+@pytest.mark.asyncio
+async def test_token_plan_refuses_headless_and_paygo_keys(monkeypatch):
+    monkeypatch.setenv("ALIBABA_TOKEN_PLAN_API_KEY", "sk-sp-plan-test")
+    monkeypatch.setenv("SUPERQODE_NONINTERACTIVE", "1")
+    gateway = LiteLLMGateway()
+    monkeypatch.setattr(gateway, "_get_litellm", lambda: object())
+
+    async def unexpected(_):
+        pytest.fail("Token Plan reached the gateway transport")
+
+    monkeypatch.setattr(gateway, "_acompletion_with_retry", unexpected)
+    with pytest.raises(ValueError, match="interactive"):
+        await gateway.chat_completion(
+            [Message(role="user", content="hello")], "qwen4-max", provider="alibaba-token-plan"
+        )
+
+
+def test_qwen4_cache_respects_the_disable_flag(monkeypatch):
+    monkeypatch.setenv("SUPERQODE_DISABLE_PROMPT_CACHE", "1")
+    monkeypatch.setenv("QWEN_INTL_API_KEY", "sk-intl")
+    gateway = LiteLLMGateway()
+    kwargs = {
+        "api_key": "sk-intl",
+        "api_base": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        "messages": [{"role": "system", "content": "S" * 4000}],
+    }
+    gateway._apply_model_studio_options("qwen-intl", "qwen4-max", "off", kwargs)
+    assert "prompt_cache_options" not in (kwargs.get("extra_body") or {})
+    assert kwargs["messages"][0]["content"] == "S" * 4000
+    assert kwargs["extra_body"]["enable_thinking"] is False
 
 
 def test_ds4_thinking_default_omits_field(monkeypatch):

@@ -12,7 +12,7 @@ import click
 from superqode.main import cli_main
 
 
-EXPECTED_COMMAND_COUNT = 331
+EXPECTED_COMMAND_COUNT = 491
 # Rebaselined for `superqode update` (261 -> 262: exactly one command added),
 # and again for the `copilot-cli` / `grok-cli` subscription runtimes, which
 # widen the --runtime choice list without adding a Click command. The same work
@@ -177,11 +177,61 @@ EXPECTED_COMMAND_COUNT = 331
 # Apple's native bridge adds Python/Swift to the two Hub --language filters.
 # Both Click renders were diffed against 448e4153: only those two choice lists
 # changed. Command count stays 331; both old digests were reproduced first.
-EXPECTED_HELP_TREE_SHA256 = "28b4e59342ce290b3ea314650f489ec033c054d4bd16f39549b908e050f7a6d3"
+# Connection setup clarifies existing credentials, ACP, and API keys in the
+# root and connect help pages. Both renderers still expose 331 routes.
+# SystemOne adds decision, decision-providers and serve decisions (331 -> 334).
+# Help fixtures were regenerated without invoking callbacks or running tests.
+# Silicon adds one choice to `harness init --template`. Both renders still
+# expose 334 routes, and only that choice list changed.
+# Software Factory adds 71 routes, all under `superqode factory` (334 -> 405):
+# definition, trial, worker, verify, evidence, verifier, intake (including
+# schedule tick), operations, improve, campaign, suite, release and authoring
+# commands. No route outside `factory` changed. Both digests were regenerated
+# with Click 8.1.8 and 8.5.1, after confirming each reproduces the previous
+# 334-route baseline at 88d3f844.
+# `factory workflows` adds one route (405 -> 406). Both renders were
+# regenerated for that command. No route outside `factory` changed.
+# Root options add `--effort` and clarify `--harness` default for Gemini/Gemma.
+# Adding `triage-spec-build` to `TEMPLATE_NAMES` widens factory workflow choices;
+# command count stays 406.
+# Factory model setup/start (+2), historical benchmarks (+4), demo (+3),
+# local drafts (+3), evidence summary (+1) and Pydantic Coder (+5) add the
+# intended eighteen routes (406 -> 424). Existing commands remain available.
+# ACP v2 Preview adds `acp` and `acp doctor` (+2 routes: 424 -> 426) plus
+# `--protocol-version` on `agents doctor` and `serve acp`. Both Click 8.1.8
+# and Click 8.5.1 digests were regenerated for this tree.
+# Terminal parity adds `acp protocol` and explicit --protocol policy options.
+# Both Click renders below were regenerated and inspected.
+# The Codex passthrough adds one route. Codex owns the forwarded help at runtime.
+# Rebaselined for `superqode websearch` and its status, use, key, and test
+# subcommands (428 -> 433: five help pages added). Both Click 8.1.8 and
+# Click 8.5.1 digests were regenerated for this tree.
+# Rebaselined for Z.AI `--region` help on `auth login` and `zai` choices on
+# `websearch` (command count stays 433). Both Click 8.1.8 and Click 8.5.1
+# digests were regenerated for this tree.
+# Rebaselined after removing tuned model-family harness presets from
+# `BUILTIN_TEMPLATES` (command count stays 433). Both Click 8.1.8 and
+# Click 8.5.1 digests were regenerated for this tree.
+# Rebaselined for Software Factory workflow builder, delivery, inbox,
+# economics, monitor, learn, multi-repo discovery, studio, and bench routes
+# (433 -> 454: 21 new factory subcommands). Regenerated with Click 8.1.8.
+# Rebaselined after aligning lazy command help summaries for `optimize` and
+# `websearch` with their loaded Click commands so root help is identical before
+# and after lazy command loading (command count stays 454). Click 8.1.8.
+# The A2A server help includes --no-understand and --max-request-bytes.
+# Rebaselined for the `sq factory traces` group (454 -> 470: 16 new help pages,
+# including `rollout queue --task`). Regenerated with Click 8.1.8 and 8.5.1.
+# The harness observability export adds --otlp-json. The command count is unchanged.
+# Rebaselined for `superqode trace` (SuperTrace local-first MCP observability:
+# 470 -> 480: 10 new help pages for trace + ui/wrap/proxy/mcp/search/mcp-server/import/export/clear).
+# Regenerated with Click 8.1.8 and Click 8.5.1.
+# Rebaselined for 11 subscription-only native CLI adapters (480 -> 491).
+# Regenerated with Click 8.5.1.
+EXPECTED_HELP_TREE_SHA256 = "ee52afe7b31223efcb6f22d2ea1b97ea14f3447eede8937eadd770120697e2bd"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "837dd90e077dacee4eef5451f19283c980b581b6c2e38f780dc7832a2f724bd4"
+    "9254ef549b1531d8df9c1a885cd778e10f432e38acd733fd93f842677ce59d69"
 )
 
 
@@ -219,6 +269,35 @@ def test_cli_help_tree_matches_refactor_baseline():
 
     assert command_count == EXPECTED_COMMAND_COUNT
     assert help_digest in {EXPECTED_HELP_TREE_SHA256, EXPECTED_MODERN_CLICK_HELP_TREE_SHA256}
+
+
+def test_cli_help_tree_is_stable_after_lazy_command_loading():
+    """Lazy command loading must not mutate rendered CLI help output."""
+    first = _render_help_tree()
+    second = _render_help_tree()
+
+    assert first == second
+
+
+def test_codex_passthrough_preserves_arguments_and_exit_code(monkeypatch):
+    from types import SimpleNamespace
+
+    from click.testing import CliRunner
+    from superqode.commands import codex as codex_command
+
+    binary = "/fixture/codex"
+    arguments = ["sandbox", "macos", "--", "tool", "--mode=json", "--help", "", "a b", "$HOME"]
+    monkeypatch.setattr("superqode.runtime.codex_cli.codex_binary", lambda: binary)
+
+    def execv(executable, argv):
+        assert executable == binary
+        assert argv == [binary, *arguments]
+        raise SystemExit(23)
+
+    monkeypatch.setattr(codex_command, "os", SimpleNamespace(name="posix", execv=execv))
+    result = CliRunner().invoke(cli_main, ["codex", *arguments])
+    assert result.exit_code == 23
+    assert not result.output
 
 
 class TestHeadlessStdinNeverBlocks:

@@ -138,6 +138,10 @@ model routes, and `jev` opens Jev Tool Routing setup. See the
 [SystemOne guide](../advanced/systemone.md) and
 [Jev Tool Routing guide](../advanced/jev-tool-routing.md).
 
+Use `:connect systemone-google` for Gemini Decision or `:connect systemone-openai`
+for OpenAI Decisions. Both use a decision API key. See the
+[decision provider guide](../advanced/systemone-providers.md).
+
 | Root option | What it asks | What it opens |
 | --- | --- | --- |
 | `:connect agents` | Use an agent you already have | Vendor coding agents, the full ACP catalog, and optional harness integrations |
@@ -218,10 +222,12 @@ information menu for your selected SuperQode harness:
 The **Use your subscription (Experimental)** option labels all providers
 **Partner integration in progress**. Selecting a card shows information and
 keeps your current connection. Claude/Anthropic subscriptions are excluded.
-Experimental information cards are directly reachable as
-`:connect plan-alibaba-models`, `:connect plan-grok-experimental`,
+`:connect plan-alibaba-models` connects directly to Alibaba Cloud Model Studio
+Token Plan (`alibaba-token-plan`, using an `sk-sp-` Token Plan key and official
+regional Token Plan endpoints). Remaining experimental information cards are
+directly reachable as `:connect plan-grok-experimental`,
 `:connect plan-kimi-models`, `:connect plan-minimax-experimental` and
-`:connect plan-chatgpt`. All say Partner integration in progress and keep
+`:connect plan-chatgpt`, which say Partner integration in progress and keep
 connection state unchanged.
 
 Vendor subscriptions remain under **Existing harnesses → Subscriptions**. Older direct
@@ -304,6 +310,7 @@ direct profile, so the submenu never becomes a required step:
 :connect cursor
 :connect amp
 :connect antigravity
+:connect antigravity-acp
 :connect muse
 :connect grok
 :connect copilot
@@ -437,7 +444,7 @@ that matches the account, runtime, and harness ownership required for the task.
 | --- | --- | --- |
 | OpenAI Codex | Codex CLI, Codex SDK, Codex ACP, OpenAI BYOK | `:connect codex`, `:connect codex-sdk`, `:connect acp codex`, `:connect byok openai <model>` |
 | Anthropic Claude | Claude Agent SDK, Anthropic BYOK | `:runtime claude-agent-sdk`, `:connect byok anthropic <model>` |
-| Google Antigravity | Authenticated Antigravity CLI runtime | `:connect antigravity` |
+| Google Antigravity | Authenticated Antigravity CLI runtime and native ACP session | `:connect antigravity`, `:connect antigravity-acp` |
 | Google Gemini | Gemini CLI Google sign-in, Google AI Studio BYOK, Google ADK runtime | `:connect gemini-cli`, `:connect acp gemini`, `:connect byok google <model>`, `:runtime adk` |
 | GitHub Copilot | Copilot SDK, Copilot CLI ACP | `:connect copilot`, `:connect copilot-cli`, `:connect acp copilot` |
 | xAI Grok | Grok Build ACP, Grok headless CLI, Grok subscription models, xAI BYOK | `:connect grok`, `:runtime grok-cli`, `:grok api [model]`, `:connect byok xai <model>` |
@@ -445,7 +452,7 @@ that matches the account, runtime, and harness ownership required for the task.
 | Z.AI GLM | Z.AI BYOK, GLM Coding Plan ACP | `:connect byok zai <model>`, `:connect glm-cli`, `:connect acp glm` |
 | Poolside | Pool CLI ACP, Laguna S 2.1 through DwarfStar or llama.cpp | `:connect acp poolside`, `:connect local ds4 laguna-s-2.1` |
 | Moonshot AI Kimi | Kimi Code ACP, Moonshot BYOK | `:connect kimi-code`, `:connect byok moonshot kimi-k3` |
-| Alibaba Qwen | Qwen Code ACP, DashScope BYOK, local Qwen models | `:connect qwen-code`, `:connect byok alibaba <model>`, `:connect local ollama qwen3:8b` |
+| Alibaba Qwen | Qwen Code ACP, Model Studio for the region you choose, China, Token Plan, older DashScope, local Qwen models | `:connect qwen-code`, `:connect byok qwen-intl qwen4-max`, `:connect byok alibaba-token-plan qwen4-max`, `:connect byok alibaba <model>`, `:connect local ollama qwen3:8b` |
 | LangChain [DeepAgents](../providers/deepagents.md) | Deep Agents Code ACP, DeepAgents SDK runtime, bare Deep Agent ACP | `:connect deepagents-code`, `superqode harness run deepagents "..."`, `:connect acp deepagents` |
 | DeepSeek | DeepSeek BYOK, local DeepSeek and DS4 model paths | `:connect byok deepseek <model>`, `:connect local ds4 <model>` |
 | Mistral AI | Mistral Vibe ACP, Mistral BYOK, local Mistral models | `:connect acp mistral-vibe`, `:connect byok mistral <model>` |
@@ -471,6 +478,11 @@ subscriptions. Authentication and usage terms remain controlled by each
 vendor.
 
 ## ACP Coding Agents
+
+The experimental `pydantic-coder` connector uses the coding engine behind Pax
+through a separately installed runtime. Use `:connect acp pydantic-coder`, or see
+the [Pydantic Coder commands](../cli-reference/pydantic-coder-commands.md) for
+setup, model selection and session recovery.
 
 ACP connects SuperQode to an external coding-agent harness. The agent manages
 its own model calls and can expose file editing, shell execution, MCP tools, and
@@ -566,7 +578,8 @@ The built-in provider registry contains these hosted routes:
 | Poolside | `poolside` | Mistral AI | `mistral` |
 | DeepSeek | `deepseek` | Z.AI general API | `zai` |
 | Zhipu AI | `zhipu` | Alibaba DashScope | `alibaba` |
-| Qwen China API | `qwen-cn` | Qwen International API | `qwen-intl` |
+| Qwen China API | `qwen-cn` | Qwen Model Studio | `qwen-intl` |
+| Alibaba Token Plan | `alibaba-token-plan` | | |
 | MiniMax | `minimax` | Moonshot AI | `moonshot` |
 | SiliconFlow | `siliconflow` | Baidu | `baidu` |
 | ByteDance Doubao | `doubao` | OpenRouter | `openrouter` |
@@ -574,10 +587,22 @@ The built-in provider registry contains these hosted routes:
 | Fireworks AI | `fireworks` | Hugging Face | `huggingface` |
 | Cerebras | `cerebras` | Perplexity | `perplexity` |
 | Cohere | `cohere` | Amazon Bedrock | `amazon-bedrock` |
+| Amazon (Bedrock API Key) | `amazon` | Doubleword | `doubleword` |
 | OpenCode Zen | `opencode` | GitHub Copilot model endpoint | `github-copilot` |
 | Azure OpenAI | `azure` | Google Vertex AI | `vertex` |
 | Cloudflare AI Gateway | `cloudflare` | Baseten | `baseten` |
 | Modal | `modal` |  |  |
+
+Doubleword (`doubleword`, `DOUBLEWORD_API_KEY`, `https://api.doubleword.ai/v1`)
+is an OpenAI-compatible host. It is not listed in the background. Opening it
+in Connect reads `/v1/models?include=pricing` before the model picker appears,
+and the Mac app shows the local-model warmup animation while that call runs.
+Those tariffs are then used for cost. Amazon Ergo is
+`Amazon-FMR/Ergo` and keeps its published 1M context. Interactive chat stays
+on realtime. A Factory WorkOrder sends `service_tier: flex` (the async price) and waits at least five minutes for that call.
+The 24-hour batch API is a separate JSONL job and is not used for tool loops.
+Long prompts on a cache-enabled model get an explicit `cache_control` marker
+with a one-hour TTL. Set `SUPERQODE_DOUBLEWORD_TIER` to override the tier.
 
 Factory (`factory`) is a harness-only credential slot for
 `:connect droid-key` (`superqode auth login factory`). It is not listed
@@ -623,6 +648,7 @@ infrastructure.
 | Ollama Cloud | `ollama-cloud` | Ollama-hosted model route |
 | LM Studio | `lmstudio` | Desktop model serving |
 | MLX | `mlx` | Apple Silicon inference |
+| Swift MLX | `swift-mlx` | Cached Qwen3 text checkpoints through the native helper on Apple Silicon with macOS 27 or later |
 | vLLM | `vllm` | High-throughput model serving |
 | DwarfStar | `ds4` | Laguna S 2.1 and DeepSeek V4 Flash |
 | SGLang | `sglang` | Structured and high-throughput serving |
@@ -653,6 +679,8 @@ SuperQode's terminal, sessions, approvals, plans, and evidence surface.
 | GitHub Copilot | `:connect copilot` | GitHub Copilot account through the SDK or official CLI |
 | Claude Agent SDK | `:runtime claude-agent-sdk` | Anthropic API key |
 | Antigravity CLI | `:connect antigravity` | Google Sign-In through `agy` |
+| Antigravity (ACP) | `:connect antigravity-acp` | Google Sign-In through `agy acp` (Gemini 4 Neon & effort controls) |
+| Antigravity Managed Agent | `:connect antigravity-managed` | Gemini API key for Google's hosted sandbox |
 | OpenAI Agents SDK | `:runtime openai-agents` | OpenAI provider credentials |
 | Google ADK | `:runtime adk` | Google provider credentials |
 | Pydantic AI | `:runtime pydanticai` | Credentials for the selected provider |
@@ -758,7 +786,7 @@ enabling shell or write access in important repositories.
 
 ### Native local runtime profiles
 
-On macOS, **Local AI → Advanced → Runtimes & performance** saves explicit loopback profiles
+On macOS, **Local AI → Quick Start → Runtimes & performance** saves explicit loopback profiles
 for vLLM Metal, oMLX, Jan and other compatible inference servers. The provider ID
 is `local-openai`; each project binding selects its own endpoint and optional
 session/Keychain key. Run the generated-data tool check before selecting a

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from superqode.harness.events import HarnessEvent
+from superqode.runtime.cli_binaries import grok_binary
 from superqode.runtime.errors import RuntimeNotInstalledError
 
 _DEFAULT_TURN_TIMEOUT = 900.0
@@ -321,6 +322,13 @@ class VendorCLISpec:
         return len({tuple(v) for v in self.permission_flags.values()}) > 1
 
 
+def _spec_binary(spec: VendorCLISpec) -> str | None:
+    """Resolve a vendor executable, honoring SUPERQODE_GROK_BIN for Grok."""
+    if spec.vendor == "grok":
+        return grok_binary()
+    return shutil.which(spec.binary)
+
+
 VENDOR_CLI_SPECS: dict[str, VendorCLISpec] = {
     "grok": VendorCLISpec(
         name="grok-cli",
@@ -338,8 +346,9 @@ VENDOR_CLI_SPECS: dict[str, VendorCLISpec] = {
             # escalates) rather than ``acceptEdits``, which silently accepts
             # every write. SuperQode still will not pop a permission card.
             "ask": ("--permission-mode", "auto"),
-            # ``plan`` is a documented no-op (same effects as default).
             # ``dontAsk`` restricts execution to pre-approved and read-only tools.
+            # (``--permission-mode plan`` holds plan mode and refuses non-plan edits
+            # on Grok 1.0.92; users can select it explicitly via permission_mode.)
             "deny": ("--permission-mode", "dontAsk"),
         },
         parser="grok",
@@ -468,7 +477,7 @@ class VendorCLIRuntime:
         the harness backend) should pass it so Grok ``--allow``/``--deny``
         can project SuperQode patterns. The factory does not invent one.
         """
-        if shutil.which(spec.binary) is None:
+        if _spec_binary(spec) is None:
             raise RuntimeNotInstalledError(
                 f"{spec.label} CLI was not found on PATH. To use it: {spec.install_hint}."
             )
@@ -485,10 +494,134 @@ class VendorCLIRuntime:
         self._announced_permissions = False
         self._tool_names: dict[str, str] = {}
         self._session_commands: dict[str, Any] = {}
+        self._reasoning_effort: str | None = None
+        self._permission_mode_override: str | None = None
+        self._sandbox_profile: str | None = None
+        self._add_dirs: list[str] = []
+        self._agent_name: str | None = None
+        self._worktree: bool = False
+        self._disable_web_search: bool = False
+        self._no_memory: bool = False
+        self._max_turns: int | None = None
 
     @property
     def name(self) -> str:
         return self.spec.name
+
+    @property
+    def session_id(self) -> str | None:
+        return self._session_id
+
+    @property
+    def available_commands(self) -> list[dict[str, Any]]:
+        if self.spec.vendor == "grok":
+            from superqode.runtime.vendor_hub import discover_grok_slash_commands
+
+            cwd = getattr(self.config, "working_directory", None)
+            return discover_grok_slash_commands(cwd)
+        return []
+
+    def resume_thread(self, session_id: str) -> None:
+        cleaned = str(session_id or "").strip()
+        if cleaned:
+            self._session_id = cleaned
+
+    def set_reasoning_effort(self, effort: str | None) -> None:
+        cleaned = str(effort or "").strip().lower()
+        if cleaned in {"", "auto", "default", "none"}:
+            self._reasoning_effort = None
+            return
+        if cleaned not in {"low", "medium", "high", "xhigh"}:
+            raise ValueError("Grok reasoning effort must be low, medium, high, or xhigh")
+        self._reasoning_effort = cleaned
+
+    def set_permission_mode(self, mode: str | None) -> None:
+        cleaned = str(mode or "").strip()
+        if cleaned.lower() in {"", "auto-default"}:
+            self._permission_mode_override = None
+            return
+        if cleaned not in {
+            "default",
+            "acceptEdits",
+            "auto",
+            "dontAsk",
+            "bypassPermissions",
+            "plan",
+        }:
+            raise ValueError(
+                "Grok permission mode must be default, acceptEdits, auto, dontAsk, bypassPermissions, or plan"
+            )
+        self._permission_mode_override = cleaned
+
+    def set_sandbox(self, profile: str | None) -> None:
+        cleaned = str(profile or "").strip()
+        if cleaned.lower() in {"", "default", "none"}:
+            self._sandbox_profile = None
+            return
+        if cleaned.startswith("-") or any(ord(c) < 32 for c in cleaned):
+            raise ValueError("Invalid Grok sandbox profile")
+        self._sandbox_profile = cleaned
+
+    def set_add_dirs(self, dirs: str | list[str] | None) -> None:
+        if dirs is None:
+            self._add_dirs = []
+            return
+        raw_items = (
+            [part.strip() for part in dirs.replace(",", os.pathsep).split(os.pathsep)]
+            if isinstance(dirs, str)
+            else [str(item).strip() for item in dirs]
+        )
+        cleaned: list[str] = []
+        for item in raw_items:
+            if not item:
+                continue
+            if item.startswith("-") or any(ord(c) < 32 for c in item):
+                raise ValueError("Invalid extra directory path")
+            if item not in cleaned:
+                cleaned.append(item)
+        self._add_dirs = cleaned
+
+    def set_agent(self, agent: str | None) -> None:
+        cleaned = str(agent or "").strip()
+        if not cleaned or cleaned.lower() in {"default", "none"}:
+            self._agent_name = None
+            return
+        if cleaned.startswith("-") or any(ord(c) < 32 for c in cleaned):
+            raise ValueError("Invalid Grok agent name")
+        self._agent_name = cleaned
+
+    def set_worktree(self, enabled: str | bool | None) -> None:
+        if isinstance(enabled, bool):
+            self._worktree = enabled
+        else:
+            self._worktree = str(enabled or "").strip().lower() in {"on", "true", "1", "yes"}
+
+    def set_web_search(self, enabled: str | bool | None) -> None:
+        if isinstance(enabled, bool):
+            self._disable_web_search = not enabled
+        else:
+            self._disable_web_search = str(enabled or "").strip().lower() in {
+                "off",
+                "false",
+                "0",
+                "no",
+            }
+
+    def set_memory(self, enabled: str | bool | None) -> None:
+        if isinstance(enabled, bool):
+            self._no_memory = not enabled
+        else:
+            self._no_memory = str(enabled or "").strip().lower() in {"off", "false", "0", "no"}
+
+    def set_max_turns(self, value: str | int | None) -> None:
+        cleaned = str(value or "").strip()
+        if not cleaned:
+            self._max_turns = None
+            return
+        turns = int(cleaned)
+        if turns < 1 or turns > 500:
+            raise ValueError("max_turns must be between 1 and 500")
+        self._max_turns = turns
 
     @property
     def harness_owner(self) -> str:
@@ -509,7 +642,7 @@ class VendorCLIRuntime:
 
     def build_command(self, prompt: str) -> list[str]:
         """Argv for one non-interactive turn."""
-        binary = shutil.which(self.spec.binary) or self.spec.binary
+        binary = _spec_binary(self.spec) or self.spec.binary
         argv: list[str] = [binary, *self.spec.subcommand]
         argv.extend(self.spec.output_format)
 
@@ -520,7 +653,29 @@ class VendorCLIRuntime:
         if self._session_id and self.spec.session_flag:
             argv.extend([self.spec.session_flag, self._session_id])
 
-        argv.extend(self.spec.flags_for_approval(self.approval_mode))
+        if self.spec.vendor == "grok":
+            if self._reasoning_effort:
+                argv.extend(["--reasoning-effort", self._reasoning_effort])
+            if self._permission_mode_override:
+                argv.extend(["--permission-mode", self._permission_mode_override])
+            else:
+                argv.extend(self.spec.flags_for_approval(self.approval_mode))
+            if self._sandbox_profile:
+                argv.extend(["--sandbox", self._sandbox_profile])
+            for extra_dir in self._add_dirs:
+                argv.extend(["--add-dir", extra_dir])
+            if self._agent_name:
+                argv.extend(["--agent", self._agent_name])
+            if self._worktree:
+                argv.append("--worktree")
+            if self._disable_web_search:
+                argv.append("--disable-web-search")
+            if self._no_memory:
+                argv.append("--no-memory")
+            if self._max_turns is not None:
+                argv.extend(["--max-turns", str(self._max_turns)])
+        else:
+            argv.extend(self.spec.flags_for_approval(self.approval_mode))
         argv.extend(self._policy_flags())
 
         if self.spec.prompt_flag:
@@ -597,7 +752,40 @@ class VendorCLIRuntime:
                 event.data["tool_name"] = self._tool_names.get(str(tool_id), "tool")
         return event
 
-    async def run_harness_events(self, prompt: str) -> AsyncIterator[HarnessEvent]:
+    def _prepare_prompt_with_images(self, prompt: str, images: Any) -> str:
+        if not images or self.spec.vendor != "grok":
+            return prompt
+        from pathlib import Path
+
+        ws = (
+            Path(str(getattr(self.config, "working_directory", os.getcwd()))).expanduser().resolve()
+        )
+        paths: list[str] = []
+        for item in images:
+            raw_path = (
+                item
+                if isinstance(item, (str, Path))
+                else getattr(item, "source_path", None)
+                or getattr(item, "path", None)
+                or (item.get("path") if isinstance(item, dict) else None)
+            )
+            if not raw_path:
+                continue
+            resolved = Path(str(raw_path)).expanduser().resolve()
+            if resolved.is_file():
+                paths.append(str(resolved))
+                if not resolved.is_relative_to(ws):
+                    parent = str(resolved.parent)
+                    if parent not in self._add_dirs:
+                        self._add_dirs.append(parent)
+        if not paths:
+            return prompt
+        lines = "\n".join(f"- {path}" for path in paths)
+        return f"{prompt}\n\n[Attached images (inspect if needed):\n{lines}\n]"
+
+    async def run_harness_events(
+        self, prompt: str, *, images: Any = None
+    ) -> AsyncIterator[HarnessEvent]:
         """Stream one turn as normalized harness events."""
         from superqode.providers.subscription_env import subscription_child_env
 
@@ -609,7 +797,8 @@ class VendorCLIRuntime:
         # Only the child's environment omits diverting API keys. os.environ is
         # left exactly as the user set it.
         child_env, self.stripped_api_keys = subscription_child_env(self.spec.vendor)
-        argv = self.build_command(prompt)
+        effective_prompt = self._prepare_prompt_with_images(prompt, images)
+        argv = self.build_command(effective_prompt)
         parser = PARSERS.get(self.spec.parser, parse_generic_event)
 
         try:

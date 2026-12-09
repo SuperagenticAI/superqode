@@ -672,9 +672,9 @@ async def test_harness_command_opens_complete_integration_switcher():
         for integration in ("systemone", "no-tool", "codex", "claude"):
             assert integration in ids
         assert app._harness_highlighted_index == 0
-        assert "kimi-coding" in ids
-        assert "kimi-k3-coding" in ids
-        assert "gemma4-coding" in ids
+        assert "kimi-coding" not in ids
+        assert "kimi-k3-coding" not in ids
+        assert "gemma4-coding" not in ids
         assert "Select Harness or Coding Agent" in rendered
 
 
@@ -695,7 +695,6 @@ async def test_harness_all_opens_complete_native_switcher():
         assert app._awaiting_harness_selection is True
         assert app._harness_include_all is True
         ids = [entry.id for entry in app._harness_selection_list]
-        assert "kimi-k3-coding" in ids
         assert "benchmark-coding" in ids
         assert "All available integrations" in rendered
 
@@ -2433,7 +2432,12 @@ async def test_agy_models_opens_a_picker_instead_of_printing_a_list(monkeypatch)
     import shutil as _shutil
     import subprocess as _subprocess
 
-    listing = "gemini-3.6-flash-high\ngemini-3.1-pro-low\nclaude-sonnet-4-6\n"
+    listing = (
+        "Fetching available models...\n"
+        "gemini-3.6-flash-high\tGemini 3.6 Flash (High)\n"
+        "gemini-3.1-pro-low\tGemini 3.1 Pro (Low)\n"
+        "claude-sonnet-4-6\n"
+    )
 
     monkeypatch.setattr(_shutil, "which", lambda name: "/usr/bin/agy" if name == "agy" else None)
     monkeypatch.setattr(
@@ -2454,6 +2458,8 @@ async def test_agy_models_opens_a_picker_instead_of_printing_a_list(monkeypatch)
         assert app._prompts.is_active("vendor_model")
         rendered = "\n".join(line.text for line in log.lines)
         assert "Select Antigravity Model" in rendered
+        assert "Gemini 3.6 Flash (High)" in rendered
+        assert "Fetching available models" not in rendered
         assert "gemini-3.6-flash-high" in rendered
 
         # Arrow to the second entry and confirm it, through real keypresses.
@@ -3353,24 +3359,20 @@ async def test_grok_models_list_is_keyboard_selectable(monkeypatch):
     chosen = []
     async with app.run_test(size=(100, 40)) as pilot:
         log = app.query_one("#log", ConversationLog)
-        # Bypass the connect side-effect; we only care that the list is navigable.
-        original_api = app._grok_api_cmd
-        app._grok_api_cmd = lambda model, _log: chosen.append(model)  # type: ignore[method-assign]
-        try:
-            await app._show_grok_models_async(log)
-            await _settle(pilot)
+        # The picker calls _grok_select_model. Record the id and skip connect.
+        app._grok_select_model = lambda model, _log: chosen.append(model)  # type: ignore[method-assign]
+        await app._show_grok_models_async(log)
+        await _settle(pilot)
 
-            assert app._prompts.is_active("vendor_model")
-            rendered = "\n".join(line.text for line in log.lines)
-            assert "Select Grok Subscription Model" in rendered
-            assert "grok-composer-2.5-fast" in rendered
+        assert app._prompts.is_active("vendor_model")
+        rendered = "\n".join(line.text for line in log.lines)
+        assert "Select Grok Subscription Model" in rendered
+        assert "grok-composer-2.5-fast" in rendered
 
-            await pilot.press("down")
-            await _settle(pilot)
-            await pilot.press("enter")
-            await _settle(pilot)
-        finally:
-            app._grok_api_cmd = original_api  # type: ignore[method-assign]
+        await pilot.press("down")
+        await _settle(pilot)
+        await pilot.press("enter")
+        await _settle(pilot)
 
         assert chosen == ["grok-composer-2.5-fast"]
 
@@ -3516,7 +3518,7 @@ async def test_reviewed_deepagents_code_recipe_can_install_and_connect(monkeypat
         await _settle(pilot)
         rendered = "\n".join(line.text for line in log.lines)
         assert "Install it for me" in rendered
-        assert "uv tool install deepagents-code" in rendered
+        assert "uv tool install --python 3.13 deepagents-code" in rendered
         assert "MIT" in rendered
 
         app._apply_agent_install_choice(
@@ -3786,7 +3788,8 @@ async def test_codex_models_picker_supports_arrows_enter_and_mouse(monkeypatch):
             for index, strip in enumerate(log.lines)
             if re.match(r"^\s*[●○]\s*\[\s*\d+\s*\]", "".join(s.text for s in strip))
         ]
-        assert len(rows) == 2
+        assert len(rows) == 3
+        assert "Codex default" in rows[2][1]
         line_index, row_text = rows[0]
         y = log.region.y + line_index - int(log.scroll_offset.y)
         x = log.region.x + min(len(row_text) - 2, log.region.width - 2)

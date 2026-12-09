@@ -4,29 +4,57 @@
 
 This is the inverse of [ACP Agents](../providers/acp.md), where SuperQode is the *client* connecting to other agents. Here SuperQode is the agent, and the loop it runs is your [HarnessSpec](harness-system.md) rather than a fixed pipeline.
 
+The same stdio entry point now serves v1 and v2 Preview. The editor chooses a
+version during initialization; the server selects the highest implemented
+version at or below that request. Use `--protocol-version 1` to restrict future
+connections to v1, or `--protocol-version 2` for a v2-only deployment. See
+[protocol controls](../cli-reference/acp-commands.md) and
+[validation results](acp-v2-validation.md) for scope and rollout limits.
+
+On v2, a prompt response acknowledges user-message insertion. Foreground
+completion is a separate state update. Session listing (with cursor pagination),
+durable resume, replay, submission deduplication, task cancellation, and
+client-supplied `stdio` and `http` MCP servers (`session.mcp`) are implemented.
+Client-supplied MCP servers are applied per session without persisting
+credentials to the session ledger. The server does not advertise additional
+workspace roots or custom system prompts.
+
 ```bash
-superqode serve acp                       # stdio, auto-discovered harness
+superqode serve acp                       # stdio, Workbench harness in auto mode
+superqode serve acp --mode ask            # prompt on all tool approvals
 superqode serve acp --spec harness.yaml   # pin one HarnessSpec
-superqode serve acp --harness strands --provider ollama --model YOUR_INSTALLED_MODEL for all sessions
+superqode serve acp --harness strands --provider ollama --model YOUR_INSTALLED_MODEL
 ```
 
 ---
 
 ## Quick start in Zed
 
+Add SuperQode to `~/.config/zed/settings.json`:
+
 ```json
-// settings.json
-"agent_servers": {
-  "SuperQode": {
-    "command": "uvx",
-    "args": ["superqode", "serve", "acp"]
+{
+  "agent_servers": {
+    "SuperQode": {
+      "command": "uvx",
+      "args": ["superqode==2.37.14", "serve", "acp"],
+      "env": {
+        "SUPERQODE_ACP_PROVIDER": "openrouter",
+        "SUPERQODE_ACP_MODEL": "anthropic/claude-sonnet-4.6",
+        "OPENROUTER_API_KEY": "sk-or-..."
+      }
+    }
   }
 }
 ```
 
-Open the Agent Panel, start a SuperQode thread, and prompt. Harness tool calls stream into the panel as tool entries; harness approvals appear as native permission dialogs (Allow once / Always allow / Reject).
+Open the Agent Panel, start a SuperQode thread, and prompt. By default, SuperQode runs the **Workbench** harness in **`auto` mode**: normal workspace reads, edits, and non-destructive test/build commands execute without permission popups. Destructive shell commands (such as `rm -rf`, `git push`, `git reset --hard`, `git clean -f`, `DROP TABLE`, `dd if=`) and writes to sensitive files (`.env`, `.ssh/`, `.pem`, `.key`, `.git/config`) still trigger native ACP permission dialogs (Allow once / Always allow / Reject). Pass `--mode ask` or set `SUPERQODE_ACP_MODE=ask` to require confirmation on all approvals.
 
-SuperQode is also submitted to the [ACP agent registry](https://github.com/agentclientprotocol/registry), which makes it installable from the agent picker in Zed and JetBrains IDEs without manual configuration.
+SuperQode includes an [ACP agent registry](https://github.com/agentclientprotocol/registry) bundle (`install/acp-registry/superqode/` with `agent.json` and `icon.svg`) for one-click installation in Zed and JetBrains IDEs.
+
+### Hosted read-only ACP 1.1 endpoint
+
+For zero-install discovery and static factory checks without local repository access, SuperQode also serves a read-only ACP `1.1` Streamable HTTP endpoint at `https://acp.superqode.dev` (`/.well-known/acp.json`) supporting `/shortlist`, `/blueprint`, `/validate`, `/audit`, and `/help`. Coding execution with Workbench stays strictly local over stdio so your repository and API keys never leave your machine. See [Hosted Protocols](../integrations/hosted-protocols.md).
 
 ---
 
@@ -39,7 +67,7 @@ Each ACP session resolves a HarnessSpec, in order:
 3. `superqode.local.yaml` in the session's working directory
 4. `harness.yaml` in the session's working directory
 5. The first spec under a conventional harness directory (`.superqode/harness/`, `harness/`, ...)
-6. The built-in `coding` template as a fallback
+6. The built-in **Workbench** template (`workbench`) in `auto` approval mode as the default fallback
 
 The editor runs the selected catalog harness or harness file versioned with the
 open project. Pass only one of `--harness`, `--spec` and `--dir`.
@@ -67,13 +95,18 @@ The session's provider and model resolve in order:
 3. `HARBOR_ACP_REQUESTED_MODEL` (set by Harbor with the benchmark's `--model` value)
 4. The spec's `model_policy.primary` (for example `ollama/qwen3-coder`)
 
-Clients may also switch models mid-session through ACP `session/set_model`; SuperQode accepts `provider/model` references or bare model ids.
+V1 clients may switch models through ACP `session/set_model`; SuperQode accepts
+`provider/model` references or bare model ids. V2 exposes typed config options.
+The current v2 harness pins its model at session creation and offers a boolean
+reasoning-display option. Start a new session to select another model.
 
 ---
 
 ## Authentication
 
-SuperQode needs no login for local or BYOK use. The initialize response advertises one **terminal auth** method, `superqode-setup`, which runs:
+SuperQode needs no login for local or BYOK use. If the client advertises support
+for terminal authentication, the initialize response offers one **terminal auth**
+method, `superqode-setup`, which runs:
 
 ```bash
 superqode local init --repo .

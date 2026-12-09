@@ -10,6 +10,7 @@ struct WorkbenchNavigationState: Equatable {
   var inspector = false
   var filesMounted = false
   var studioMounted = false
+  var factoryMounted = false
   var modelsMounted = false
   var toolsMounted = false
 
@@ -22,6 +23,7 @@ struct WorkbenchNavigationState: Equatable {
       if destination == "Files" { filesMounted = true }
     case "Workspace": closeExpandedDrawer()
     case "Harness Studio": studioMounted = true
+    case "Factory Studio": factoryMounted = true
     case "Models": modelsMounted = true
     case "Tools": toolsMounted = true
     default: break
@@ -57,10 +59,14 @@ struct WorkspaceNavigationGroup: Identifiable {
     .init(id: "build", title: "Build", symbol: "chevron.left.forwardslash.chevron.right",
       sections: ["Workspace", "Review", "Files", "Terminal", "Checkpoints"]),
     .init(id: "harness", title: "Harnesses", symbol: "square.stack.3d.up",
-      sections: ["Harness Hub", "Harness Studio", "Super Agent"]),
+      sections: ["Harness Hub", "Harness Studio", "Factory Studio", "Super Agent"]),
     .init(id: "quality", title: "Quality", symbol: "checkmark.seal",
       sections: ["Evaluations", "Optimization"]),
+    .init(id: "supertrace", title: "SuperTrace", symbol: "eye", sections: ["SuperTrace"]),
     .init(id: "local", title: "Local AI", symbol: "cpu", sections: ["Models"]),
+    .init(id: "a2a", title: "A2A", symbol: "point.3.connected.trianglepath.dotted", sections: ["A2A"]),
+    .init(id: "mcp", title: "MCP", symbol: "puzzlepiece.extension", sections: ["MCP"]),
+    .init(id: "acp", title: "ACP", symbol: "terminal.fill", sections: ["ACP"]),
     .init(id: "threads", title: "Threads", symbol: "bubble.left.and.bubble.right",
       sections: ["Threads", "Agent activity"]),
     .init(id: "advanced", title: "Advanced", symbol: "slider.horizontal.3",
@@ -81,15 +87,15 @@ struct WorkspaceNavigationGroup: Identifiable {
     Sections.icons[Sections.names.firstIndex(of: section) ?? 0]
   }
   static func available(_ section: String, hasProject: Bool) -> Bool {
-    hasProject || ["Models", "Agent activity", "Workspace"].contains(section)
+    hasProject || ["Models", "A2A", "MCP", "ACP", "SuperTrace", "Agent activity", "Workspace"].contains(section)
   }
 }
 
 struct WorkspaceNavigationRail: View {
-  /// Main left-hand tabs. Local harnesses stay in Features → Advanced.
+  /// Main left-hand tabs. Super Agent, Tools and Local harnesses stay in Features.
   static let starterSections = [
-    "Workspace", "Harness Hub", "Harness Studio", "Super Agent", "Recursive agents",
-    "Evaluations", "Optimization", "Models", "Tools",
+    "Workspace", "Harness Hub", "Harness Studio", "Factory Studio", "Recursive agents",
+    "Evaluations", "Optimization", "SuperTrace", "Models", "A2A", "MCP", "ACP",
   ]
   @EnvironmentObject var app: Workspace
   var body: some View {

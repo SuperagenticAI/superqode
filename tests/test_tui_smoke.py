@@ -980,7 +980,7 @@ def test_missing_mlx_prompt_targets_an_isolated_environment(monkeypatch):
             "install",
             "--python",
             "/tmp/managed-mlx/bin/python",
-            "mlx-lm>=0.31.0,<0.32.0",
+            "mlx-lm==0.32.2",
         ),
     )
     assert pending["command"] in text
@@ -1101,8 +1101,10 @@ def test_connect_local_picker_lists_ds4():
     provider_ids = [provider_id for provider_id, _ in app._local_provider_list]
     assert provider_ids[:6] == ["ollama", "lmstudio", "llamacpp", "sglang", "vllm", "mlx"]
     assert provider_ids.index("ds4") >= 6
+    assert "swift-mlx" in provider_ids
+    assert "Swift MLX" in text
     assert "Number Jump" in text
-    assert len(text.splitlines()) <= 23
+    assert len(text.splitlines()) <= 24
 
 
 def test_advanced_local_server_guidance_matches_vendor_cli_shapes():
@@ -1441,7 +1443,7 @@ def test_opencode_acp_model_selection_updates_mounted_status_bar(monkeypatch):
     assert status.active_model == "opencode/nemotron-3-ultra-free"
     rendered = status._render_for_width(120).plain
     assert "opencode/nemotron-3-ultra-free" in rendered
-    assert "rt acp" in rendered
+    assert "rt ACP?" in rendered  # Selection alone has not negotiated a version.
     assert "Model: not connected" not in rendered
     assert len(notifications) == 1
     assert notifications[0][1]["title"] == "Model ready"
@@ -1555,8 +1557,8 @@ def test_work_command_renders_last_run_trace(command, expanded):
     app._run_cli_group = lambda _group, args, target_log, label: target_log.add_error(
         f"Unexpected {label} invocation: {args}"
     )
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app._last_run_summary = {
         "provider": "ds4",
@@ -1779,8 +1781,8 @@ context:
 
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd(f"events {run.run_id}", log)
@@ -1830,8 +1832,8 @@ context:
 
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd(f"replay {run.run_id}", log)
@@ -2157,8 +2159,8 @@ def test_tui_harness_wizard_writes_and_loads_spec(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd(
@@ -2187,21 +2189,19 @@ def test_tui_harness_customize_creates_safe_editable_copy(tmp_path, monkeypatch)
     app = make_app()
     log = FakeLog()
 
-    app._harness_cmd("customize kimi-coding", log)
+    app._harness_cmd("customize workbench", log)
 
-    output = tmp_path / ".superqode" / "harnesses" / "kimi-coding-custom.yaml"
+    output = tmp_path / ".superqode" / "harnesses" / "workbench-custom.yaml"
     assert output.exists()
     spec = load_harness_spec(output)
-    assert spec.name == "kimi-coding-custom"
-    assert spec.model_policy.primary == "moonshot/kimi-k3"
-    assert spec.metadata["route"] == "kimi"
+    assert spec.name == "workbench-custom"
     assert spec.metadata["category"] == "file"
-    assert spec.metadata["customized_from"] == "kimi-coding"
+    assert spec.metadata["customized_from"] == "workbench"
 
     discovered = {entry.id for entry in list_harnesses(tmp_path)}
-    assert "kimi-coding-custom" in discovered
+    assert "workbench-custom" in discovered
 
-    app._harness_cmd("customize kimi-coding", log)
+    app._harness_cmd("customize workbench", log)
     assert any("Refusing to overwrite" in str(item) for item in log.items)
 
 
@@ -2233,7 +2233,7 @@ def test_tui_harness_commands_open_complete_integration_switcher(tmp_path, monke
         "claude",
     ]
     assert app._harness_highlighted_index == 0
-    assert {"core", "workbench", "no-tool", "tau", "kimi-k3-coding"} <= set(picker_ids)
+    assert {"core", "workbench", "no-tool", "tau", "benchmark-coding"} <= set(picker_ids)
     rendered = render_plain(log.items[-1])
     assert "Select Harness or Coding Agent" in rendered
     assert "Coding agents" in rendered
@@ -2272,13 +2272,13 @@ def test_harness_switch_vendor_alias_dispatches_connection_profile(monkeypatch):
     assert dispatched == [("codex", log)]
 
 
-def test_harness_switch_completion_includes_vendor_agents_and_all_presets():
+def test_harness_switch_completion_includes_vendor_agents_and_templates():
     app = make_app()
 
     codex = app._prompt_completion_candidates_for(":harness switch cod")
     kimi_code = app._prompt_completion_candidates_for(":harness switch kimi-c")
     qwen_code = app._prompt_completion_candidates_for(":harness switch qwen-c")
-    pinned = app._prompt_completion_candidates_for(":harness switch kimi-k3")
+    bench = app._prompt_completion_candidates_for(":harness switch bench")
     registry_agent = app._prompt_completion_candidates_for(":harness switch acp:stak")
 
     assert [candidate.value for candidate in codex] == [
@@ -2288,7 +2288,7 @@ def test_harness_switch_completion_includes_vendor_agents_and_all_presets():
     ]
     assert ":harness switch kimi-code" in [candidate.value for candidate in kimi_code]
     assert ":harness switch qwen-code" in [candidate.value for candidate in qwen_code]
-    assert [candidate.value for candidate in pinned] == [":harness switch kimi-k3-coding"]
+    assert [candidate.value for candidate in bench] == [":harness switch benchmark-coding"]
     assert [candidate.value for candidate in registry_agent] == [":harness switch acp:stakpak"]
 
 
@@ -2666,8 +2666,8 @@ def test_tui_harness_wizard_guided_steps_write_and_load_spec(tmp_path, monkeypat
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd("wizard", log)
@@ -2708,8 +2708,8 @@ def test_tui_harness_wizard_enter_defaults_create_runnable_spec(tmp_path, monkey
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd("wizard", log)
@@ -2718,9 +2718,7 @@ def test_tui_harness_wizard_enter_defaults_create_runnable_spec(tmp_path, monkey
 
     spec = load_harness_spec(tmp_path / "harness.yaml")
     assert spec.name == "my-harness"
-    assert spec.metadata["template"] == "qwen-coding"
-    assert spec.model_policy.primary == "ollama/qwen3-coder"
-    assert spec.model_policy.pack == "qwen-coder"
+    assert spec.metadata["template"] == "coding"
     assert app._awaiting_harness_wizard is False
     assert app._pure_mode is not None
     assert app._pure_mode.harness_enabled
@@ -2730,8 +2728,8 @@ def test_tui_harness_wizard_final_yes_loads_and_exits(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd("wizard", log)
@@ -2758,8 +2756,8 @@ def test_tui_harness_wizard_yes_on_output_step_loads_default_path(tmp_path, monk
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd("wizard", log)
@@ -2790,8 +2788,8 @@ def test_tui_harness_wizard_defaults_use_next_available_output(tmp_path, monkeyp
     (tmp_path / "harness.yaml").write_text("existing: true\n")
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd("wizard", log)
@@ -3586,8 +3584,8 @@ def test_skills_command_creates_and_lists_local_skill(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._skills_cmd("add repo-review Repository review workflow", log)
@@ -3624,8 +3622,8 @@ def test_attach_command_lists_removes_and_clears_refs(tmp_path, monkeypatch):
     log = FakeLog()
     captured = []
     app._set_prompt_prefill = lambda value: captured.append(value)
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._attach_cmd("README.md https://example.com/spec", log)
@@ -3652,8 +3650,8 @@ def test_skills_doctor_reports_missing_description(tmp_path, monkeypatch):
     (skill_dir / "SKILL.md").write_text("---\nname: thin\nenabled: true\n---\n\n# Thin\n")
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._skills_cmd("doctor", log)
@@ -3699,8 +3697,8 @@ def test_recipes_command_lists_and_doctors_local_recipe(tmp_path, monkeypatch):
     )
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     asyncio.run(app._recipe_cmd("list", log))
@@ -3882,8 +3880,8 @@ def test_workflow_center_renders_active_harness():
     app._active_harness_spec = lambda: (spec, "superqode.yaml")
     app.current_provider = "anthropic"
     app.current_model = "claude-sonnet"
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._show_workflow_center(log)
@@ -3899,8 +3897,8 @@ def test_workflow_center_renders_active_harness():
 def test_workflow_presets_command_lists_builtin_presets():
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._show_workflow_presets(log)
@@ -3921,8 +3919,8 @@ def test_workflow_preview_renders_readiness():
     app._active_harness_spec = lambda: (spec, "superqode.yaml")
     app.current_provider = "anthropic"
     app.current_model = "claude-sonnet"
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._show_workflow_preview(log, "fix auth bug")
@@ -3942,8 +3940,8 @@ def test_workflow_preview_reports_missing_model():
     log = FakeLog()
     spec = HarnessSpec(name="blocked-flow", workflow=WorkflowSpec(mode=WorkflowMode.CHAIN))
     app._active_harness_spec = lambda: (spec, "")
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._show_workflow_preview(log, "ship it")
@@ -4000,8 +3998,8 @@ def test_doctor_tui_dashboard_renders_readiness(tmp_path, monkeypatch):
     log = FakeLog()
     app.current_provider = "anthropic"
     app.current_model = "claude-sonnet"
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._doctor_cmd("connection", log)
@@ -4027,8 +4025,8 @@ def test_doctor_tui_dashboard_recognizes_an_acp_agent(tmp_path, monkeypatch):
     app.current_agent = "opencode"
     app.current_provider = ""
     app.current_model = ""
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._doctor_cmd("tui", log)
@@ -4078,23 +4076,19 @@ def test_prompt_completion_lists_acp_catalog_controls_and_agents():
 def test_prompt_completion_lists_harness_catalogue():
     app = make_app()
 
-    candidates = app._prompt_completion_candidates_for(":harness use kimi")
+    candidates = app._prompt_completion_candidates_for(":harness use work")
 
-    assert [candidate.value for candidate in candidates] == [":harness use kimi-coding"]
-    assert candidates[0].kind == "model-family"
-    assert "moonshot/kimi-k3" in candidates[0].description
+    assert [candidate.value for candidate in candidates] == [":harness use workbench"]
+    assert candidates[0].kind == "workflow"
 
     switch = app._prompt_completion_candidates_for(":harness switch kimi")
     assert [candidate.value for candidate in switch] == [
         ":harness switch kimi-code",
-        ":harness switch kimi-coding",
-        ":harness switch kimi-k3-coding",
     ]
 
-    complete = app._prompt_completion_candidates_for(":harness use-all kimi")
+    complete = app._prompt_completion_candidates_for(":harness use-all bench")
     assert [candidate.value for candidate in complete] == [
-        ":harness use-all kimi-coding",
-        ":harness use-all kimi-k3-coding",
+        ":harness use-all benchmark-coding",
     ]
 
 
@@ -5882,12 +5876,12 @@ def test_approval_commands_are_discoverable_and_distinct_from_interaction_mode()
     app._runtime_permission_allow_all = True
     log = FakeLog()
     app._handle_command(":approval invalid", log)
-    assert app.approval_mode == "ask"
+    assert app.approval_mode == "auto"
     assert app._runtime_permission_allow_all
     assert "Usage: :approval [ask|auto|deny]" in log.items
 
     app._handle_command(":mode auto", log)
-    assert app.approval_mode == "ask"
+    assert app.approval_mode == "auto"
     assert "Use :approval auto to change tool approval policy." in log.items
 
 
@@ -6301,8 +6295,10 @@ def test_smart_cancel_prioritizes_active_acp_client_over_stale_byok_session():
     assert any("ACP agent operation" in str(item) for item in log.items)
 
 
-def test_opencode_acp_empty_turn_retries_once_in_fresh_session(monkeypatch):
-    """A transient OpenCode provider stream failure should recover once."""
+@pytest.mark.parametrize("version", [1, 2])
+def test_opencode_acp_empty_turn_retries_once_in_fresh_session(monkeypatch, version):
+    """Legacy v1 can recover; an accepted v2 task must never be resubmitted."""
+    monkeypatch.setenv("SUPERQODE_ACP_PROTOCOL_VERSION", str(version))
 
     class SessionLog(FakeLog):
         def start_agent_session(self, *args):
@@ -6326,6 +6322,17 @@ def test_opencode_acp_empty_turn_retries_once_in_fresh_session(monkeypatch):
             self._message_buffer = ""
             self.send_calls = 0
             self.reset_calls = 0
+            self.negotiated_version = version
+            from superqode.acp.state import SessionRegistry
+
+            self.sessions = SessionRegistry()
+            self.sessions.get("fixture").background = []
+
+        def get_session_id(self):
+            return "fixture"
+
+        def get_initialization_info(self):
+            return {"requested_protocol_version": version, "negotiated_protocol_version": version}
 
         def is_running(self):
             return self._running
@@ -6376,7 +6383,7 @@ def test_opencode_acp_empty_turn_retries_once_in_fresh_session(monkeypatch):
     app._start_stream_animation = lambda *_args: None
     app._stop_stream_animation = lambda: None
     app._show_final_outcome = lambda text, *_args: outcomes.append(text)
-    monkeypatch.setattr("superqode.acp.client.ACPClient", EmptyThenSuccessClient)
+    monkeypatch.setattr("superqode.acp.terminal_client.TerminalACPClient", EmptyThenSuccessClient)
 
     app._run_acp_jsonrpc_client(
         "identify the model",
@@ -6388,12 +6395,15 @@ def test_opencode_acp_empty_turn_retries_once_in_fresh_session(monkeypatch):
 
     client = EmptyThenSuccessClient.instance
     assert client is not None
-    assert client.send_calls == 2
-    assert client.reset_calls == 1
-    assert outcomes == ["retry succeeded"]
+    assert client.send_calls == (2 if version == 1 else 1)
+    assert client.reset_calls == (1 if version == 1 else 0)
     rendered = " ".join(str(item) for item in log.items)
     assert "ACP session ready with opencode/nemotron-3-ultra-free" in rendered
-    assert "Retrying once in a fresh ACP session" in rendered
+    if version == 1:
+        assert outcomes == ["retry succeeded"]
+        assert "Retrying once in a fresh ACP session" in rendered
+    else:
+        assert "Retrying once in a fresh ACP session" not in rendered
 
 
 def test_opencode_acp_startup_failure_preserves_error_without_prompt_or_retry(monkeypatch):
@@ -6434,7 +6444,7 @@ def test_opencode_acp_startup_failure_preserves_error_without_prompt_or_retry(mo
     app._stop_thinking = lambda: None
     app._start_stream_animation = lambda *_args: None
     app._stop_stream_animation = lambda: None
-    monkeypatch.setattr("superqode.acp.client.ACPClient", FailedClient)
+    monkeypatch.setattr("superqode.acp.terminal_client.TerminalACPClient", FailedClient)
 
     app._run_acp_jsonrpc_client(
         "hello", "opencode", "muse-spark-1.3-contributor-free", "OpenCode", log
@@ -6467,8 +6477,8 @@ def test_cleanup_on_exit_cancels_and_tears_down_local_runtime():
 def test_recommend_command_renders_actionable_picker(monkeypatch):
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     recommendation = SimpleNamespace(
@@ -6520,8 +6530,8 @@ def test_free_command_opens_actionable_picker_without_replacing_harness():
     log = FakeLog()
     active_harness = object()
     app._pure_mode = active_harness
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     asyncio.run(app._free_cmd("", log))
@@ -6574,8 +6584,8 @@ def test_free_live_openrouter_choice_connects_through_openrouter(monkeypatch):
     app = make_app()
     log = FakeLog()
     connected = []
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app._connect_byok_mode = lambda provider, model, target_log: connected.append((provider, model))
     candidate = LiveFreeInferenceCandidate(
@@ -6744,7 +6754,7 @@ def test_connect_root_picker_asks_who_runs_the_loop():
 
     assert picker_rows(rendered) == [
         (1, "Connect to an existing harness"),
-        (2, "Connect a harness with your model (Recommended)"),
+        (2, "Connect models to SuperQode harnesses"),
         (3, "Build your own harness (Advanced)"),
         (4, "Connect with SystemOne models"),
         (5, "Reach a remote agent with protocols"),
@@ -6780,7 +6790,7 @@ def test_connect_picker_explains_every_choice():
     assert "Codex, Claude Code, Copilot, Grok, Devin and more" in second
     assert "Core, RLM, PiPy, CodeGem for Gemini and Gemma" in " ".join(second.split())
     assert "Import existing config" in second
-    assert "Connect a harness with your model (Recommended) ↗" in second
+    assert "Connect models to SuperQode harnesses ↗" in second
     assert second.count("●") >= 1
     assert "← SELECTED" not in second
 
@@ -6807,7 +6817,7 @@ def test_connect_root_decision_fits_common_terminal_widths(width, monkeypatch):
     assert len(nonblank) <= 16
     assert all(len(line) <= width for line in text.splitlines())
     assert "Connect to an existing harness" in text
-    assert "Connect a harness with your model" in text
+    assert "Connect models to SuperQode harnesses" in text
     assert "Build your own harness" in text
     assert "Reach a remote agent with protocols" in text
 
@@ -7286,8 +7296,8 @@ def test_tui_local_smoke_command_renders_mvp_readiness(monkeypatch):
 
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app.run_worker = lambda coro: asyncio.run(coro)
 
@@ -7322,8 +7332,8 @@ def test_tui_local_init_writes_harness(monkeypatch, tmp_path):
 
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app.run_worker = lambda coro: asyncio.run(coro)
 
@@ -7631,8 +7641,8 @@ def test_tui_local_no_model_hints_avoid_llama(monkeypatch):
 def test_providers_smoke_command_renders_local_health(monkeypatch):
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app.run_worker = lambda coro: asyncio.run(coro)
 
@@ -7673,8 +7683,8 @@ def test_providers_smoke_command_renders_local_health(monkeypatch):
 def test_doctor_live_routes_to_provider_smoke(monkeypatch):
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app.run_worker = lambda coro: asyncio.run(coro)
 
@@ -7713,8 +7723,8 @@ def test_doctor_live_routes_to_provider_smoke(monkeypatch):
 def test_acp_doctor_command_renders_agent_status(monkeypatch):
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     app.run_worker = lambda coro: asyncio.run(coro)
 
@@ -7776,8 +7786,8 @@ def test_wizard_lets_typed_commands_through_to_dispatcher(tmp_path, monkeypatch)
     monkeypatch.chdir(tmp_path)
     app = make_app()
     log = FakeLog()
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
 
     app._harness_cmd("wizard", log)
@@ -8546,8 +8556,8 @@ def test_sessions_list_groups_by_harness(tmp_path, monkeypatch):
     app = make_app()
     log = FakeLog()
     pushed = []
-    app._show_command_output = (
-        lambda target_log, content, clear_log=True, **_kwargs: target_log.write(content)
+    app._show_command_output = lambda target_log, content, clear_log=True, **_kwargs: (
+        target_log.write(content)
     )
     monkeypatch.setattr(
         app,
@@ -8980,7 +8990,11 @@ def test_sdk_connection_status_does_not_require_unrelated_api_key(monkeypatch):
     assert "credential missing" not in rendered
 
 
-def test_fresh_acp_switch_resets_warm_session_before_sending(monkeypatch):
+@pytest.mark.parametrize("background", [False, True])
+def test_fresh_acp_switch_resets_warm_session_before_sending(monkeypatch, background):
+    version = 2 if background else 1
+    monkeypatch.setenv("SUPERQODE_ACP_PROTOCOL_VERSION", str(version))
+
     class SessionLog(FakeLog):
         def start_agent_session(self, *args):
             pass
@@ -8992,11 +9006,24 @@ def test_fresh_acp_switch_resets_warm_session_before_sending(monkeypatch):
             pass
 
     class WarmClient:
+        def get_session_id(self):
+            return "warm"
+
+        def get_initialization_info(self):
+            return {"requested_protocol_version": version, "negotiated_protocol_version": version}
+
         def __init__(self):
             self._process = None
             self._current_model_id = "opencode/model"
             self._message_buffer = ""
             self.events = []
+            self.negotiated_version = version
+            from superqode.acp.state import SessionRegistry
+
+            self.sessions = SessionRegistry()
+            self.sessions.get("warm").background = (
+                [{"type": "tool_call", "toolCallId": "pending"}] if background else []
+            )
 
         def is_running(self):
             return True
@@ -9004,6 +9031,9 @@ def test_fresh_acp_switch_resets_warm_session_before_sending(monkeypatch):
         async def reset_session(self):
             self.events.append("new_session")
             return True
+
+        async def stop(self):
+            self.events.append("stop")
 
         async def send_prompt(self, message):
             self.events.append("prompt")
@@ -9029,7 +9059,13 @@ def test_fresh_acp_switch_resets_warm_session_before_sending(monkeypatch):
     app = make_app()
     client = WarmClient()
     app._acp_client = client
-    app._acp_client_key = (str(Path.cwd()), "opencode acp", "opencode/model", ())
+    app._acp_client_key = (
+        str(Path.cwd()),
+        "opencode acp",
+        "opencode/model",
+        (),
+        "auto" if background else "v1",
+    )
     app._pending_acp_fresh_target = "opencode"
     app._acp_loop_runner = FakeACPLoopRunner()
     app._call_ui = lambda fn, *args, **kwargs: fn(*args, **kwargs)
@@ -9038,8 +9074,13 @@ def test_fresh_acp_switch_resets_warm_session_before_sending(monkeypatch):
     app._stop_stream_animation = lambda: None
     app._show_final_outcome = lambda *args: None
     app._run_acp_jsonrpc_client("New task", "opencode", "model", "OpenCode", SessionLog())
-    assert client.events == ["new_session", "prompt"]
-    assert app._pending_acp_fresh_target is None
+    if background:
+        assert client.events == []
+        assert app._acp_client is client
+        assert app._pending_acp_fresh_target == "opencode"
+    else:
+        assert client.events == ["new_session", "prompt"]
+        assert app._pending_acp_fresh_target is None
 
 
 @pytest.mark.parametrize("command", ["eval", "promote"])

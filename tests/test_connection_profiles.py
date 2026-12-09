@@ -160,6 +160,7 @@ _FLAT_PROFILE_IDS_V1 = [
     "cursor",
     "amp",
     "antigravity",
+    "antigravity-acp",
     "muse",
     "prime-agent",
     "copilot",
@@ -174,13 +175,12 @@ _FLAT_PROFILE_IDS_V1 = [
     "junie",
     "fx",
     "acp",
+    "harness-workbench",
     "harness-core",
     "harness-rlm",
     "harness-pipy",
     "harness-codegem",
-    "harness-workbench",
     "harness-systemone",
-    "harness-presets",
     "harness-repo",
     "rlm-host",
     "rlm-docker",
@@ -203,6 +203,8 @@ _FLAT_PROFILE_IDS_V1 = [
     "build-wizard",
     "build-blank",
     "jev",
+    "systemone-google",
+    "systemone-openai",
     # Open catalog rows, then Closed. Both are appended by _flat_profiles so
     # `--connect` and completion accept every row the pickers draw.
     "strands",
@@ -235,6 +237,7 @@ _FLAT_PROFILE_IDS_V1 = [
     "warp",
     "qoder-key",
     "poolside-key",
+    "antigravity-managed",
     "account-opencode-key",
     "account-fast-agent",
     "account-pi",
@@ -368,6 +371,21 @@ def test_zai_profile_targets_first_party_byok_provider(monkeypatch):
     assert zai.byok_provider == "zai"
     assert zai.available is True
     assert "general api" in zai.description.lower()
+
+
+def test_alibaba_token_plan_profile_routes_to_token_plan_provider(monkeypatch):
+    monkeypatch.delenv("ALIBABA_TOKEN_PLAN_API_KEY", raising=False)
+    profile = get_connection_profile("plan-alibaba-models")
+
+    assert profile is not None
+    assert profile.connector == "byok"
+    assert profile.byok_provider == "alibaba-token-plan"
+    assert profile.auth_mode == "subscription"
+    assert profile.label == "Alibaba Token Plan"
+    assert "sk-sp-" in profile.unavailable_hint
+
+    monkeypatch.setenv("ALIBABA_TOKEN_PLAN_API_KEY", "sk-sp-demo")
+    assert get_connection_profile("plan-alibaba-models").available is True
 
 
 def test_codex_profile_is_runtime_connector():
@@ -579,7 +597,7 @@ def test_v2_category_copy_matches_the_design(monkeypatch):
 
     by_id = {p.id: p for p in list_connection_profiles(CONNECT_MENU_AGENTS)}
     assert by_id["agent-subscriptions"].description == (
-        "Vendor plans you sign in to. Uses the plan, never a leftover API key."
+        "Use a vendor account or configure credentials in the agent’s CLI."
     )
     assert by_id["agent-acp"].label == "ACP"
     assert by_id["agent-acp"].description == (

@@ -7,13 +7,19 @@ import SwiftUI
 /// focused view, so every rule below declines unless the workspace itself
 /// (the message box or the conversation) has focus and nothing modal is open.
 @MainActor extension Workspace {
-  /// The approval request shown above the conversation, if any.
-  var pendingApprovalRequestID: String? {
-    guard string(detail, "status") == "needs_approval",
+  /// The latest pending approval event data shown above the composer, if any.
+  var pendingApprovalData: [String: Any]? {
+    guard connected, !hasMoreRunEvents, string(detail, "status") == "needs_approval",
       let latest = events.last(where: { string($0, "type") == "approval" })
     else { return nil }
-    let id = string(latest["data"] as? [String: Any] ?? [:], "request_id")
-    return id.isEmpty ? nil : id
+    let data = latest["data"] as? [String: Any] ?? [:]
+    let id = string(data, "request_id")
+    return id.isEmpty ? nil : data
+  }
+
+  /// The approval request shown above the conversation, if any.
+  var pendingApprovalRequestID: String? {
+    pendingApprovalData.map { string($0, "request_id") }
   }
 
   func toggleTerminalDrawer() {
@@ -91,8 +97,8 @@ import SwiftUI
       return responder is NSView
     }()
     guard inComposer || neutral else { return false }
-    // An open mention list owns Esc and Return in the message box.
-    if inComposer && mentionQuery != nil { return false }
+    // An open mention or slash-command list owns Esc and Return in the message box.
+    if inComposer && (mentionQuery != nil || slashCommandQuery != nil) { return false }
     let composerEmpty = draftStore.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     if let request = pendingApprovalRequestID {
       // Never act on an approval while the user is typing a message.
@@ -100,7 +106,7 @@ import SwiftUI
       approve(request, allow: enter)
       return true
     }
-    if escape, active, activityStatus != "cancelling", !busy {
+    if escape, showsWorking, activityStatus != "cancelling", !busy {
       cancel()
       return true
     }

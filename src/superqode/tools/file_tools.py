@@ -519,12 +519,17 @@ class ListDirectoryTool(Tool):
                     success=False, output="", error=f"Path is not a directory: {path}"
                 )
 
+            from ..file_explorer import PathFilter
+
+            path_filter = PathFilter.from_git_root(dir_path)
             entries = []
 
             if recursive:
-                entries = self._list_recursive(dir_path, dir_path, max_depth, 0)
+                entries = self._list_recursive(dir_path, dir_path, max_depth, 0, path_filter)
             else:
                 for entry in sorted(dir_path.iterdir()):
+                    if entry.name == ".git" or path_filter.match(Path(entry.name)):
+                        continue
                     prefix = "[DIR] " if entry.is_dir() else "[FILE]"
                     entries.append(f"{prefix} {entry.name}")
 
@@ -537,8 +542,15 @@ class ListDirectoryTool(Tool):
         except Exception as e:
             return ToolResult(success=False, output="", error=str(e))
 
-    def _list_recursive(self, base: Path, current: Path, max_depth: int, depth: int) -> list:
-        """Recursively list directory contents."""
+    def _list_recursive(
+        self,
+        base: Path,
+        current: Path,
+        max_depth: int,
+        depth: int,
+        path_filter=None,
+    ) -> list:
+        """Recursively list directory contents while respecting .gitignore."""
         if depth >= max_depth:
             return []
 
@@ -547,7 +559,8 @@ class ListDirectoryTool(Tool):
 
         try:
             for entry in sorted(current.iterdir()):
-                # Skip hidden and common ignore patterns
+                # Skip hidden, common noise, and .gitignore-matched entries
+                is_dir = entry.is_dir()
                 if entry.name.startswith(".") or entry.name in (
                     "node_modules",
                     "__pycache__",
@@ -555,12 +568,15 @@ class ListDirectoryTool(Tool):
                     ".git",
                 ):
                     continue
-
                 rel_path = entry.relative_to(base)
+                if path_filter is not None and path_filter.match(rel_path):
+                    continue
 
-                if entry.is_dir():
+                if is_dir:
                     entries.append(f"{indent}[DIR] {rel_path}/")
-                    entries.extend(self._list_recursive(base, entry, max_depth, depth + 1))
+                    entries.extend(
+                        self._list_recursive(base, entry, max_depth, depth + 1, path_filter)
+                    )
                 else:
                     entries.append(f"{indent}[FILE] {rel_path}")
         except PermissionError:

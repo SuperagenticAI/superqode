@@ -177,6 +177,12 @@ def classify_install_command(raw: str) -> InstallCommand:
 # claiming an ``open-source`` tag. Each recipe below is reviewed and released
 # with SuperQode; its exact command is re-derived here at click time.
 _MANAGED_AGENT_INSTALLS: dict[str, tuple[str, str, str, str]] = {
+    "goose": (
+        "brew install block-goose-cli",
+        "https://github.com/aaif-goose/goose",
+        "Apache-2.0",
+        "goose",
+    ),
     "opencode": (
         "npm install -g opencode-ai",
         "https://github.com/anomalyco/opencode",
@@ -190,7 +196,9 @@ _MANAGED_AGENT_INSTALLS: dict[str, tuple[str, str, str, str]] = {
         "qwen",
     ),
     "fast-agent": (
-        "uv tool install -U fast-agent-mcp",
+        # uv 0.13 defaults to Python 3.15. fast-agent's released dependencies
+        # do not all publish 3.15 wheels, so the reviewed install pins 3.13.
+        "uv tool install --python 3.13 -U fast-agent-mcp",
         "https://github.com/evalstate/fast-agent",
         "Apache-2.0",
         "fast-agent-acp",
@@ -208,25 +216,25 @@ _MANAGED_AGENT_INSTALLS: dict[str, tuple[str, str, str, str]] = {
         "omp",
     ),
     "cline": (
-        "npm install -g @cline/cli",
+        "npm install -g cline",
         "https://github.com/cline/cline",
         "Apache-2.0",
         "cline",
     ),
     "mistral-vibe": (
-        "uv tool install mistral-vibe",
+        "uv tool install --python 3.13 mistral-vibe",
         "https://github.com/mistralai/mistral-vibe",
         "Apache-2.0",
         "vibe-acp",
     ),
     "hermes": (
-        "uv tool install 'hermes-agent[acp]'",
+        "uv tool install --python 3.13 'hermes-agent[acp]'",
         "https://github.com/nousresearch/hermes-agent",
         "MIT",
         "hermes",
     ),
     "deepagents-code": (
-        "uv tool install deepagents-code",
+        "uv tool install --python 3.13 deepagents-code",
         "https://github.com/langchain-ai/deepagents",
         "MIT",
         "dcode",
@@ -242,6 +250,7 @@ _MANAGED_AGENT_INSTALLS: dict[str, tuple[str, str, str, str]] = {
 }
 
 _MANAGED_AGENT_IDENTITIES = {
+    "goose": "goose.block.xyz",
     "opencode": "opencode.ai",
     "qwen": "qwenlm.github.io",
     "fast-agent": "fastagent.ai",
@@ -285,6 +294,23 @@ def _managed_install(
 
 def managed_agent_install(agent: Mapping[str, Any]) -> InstallCommand | None:
     """Return a reviewed install recipe for a bundled agent."""
+    from superqode.pydantic_coder import COMMAND, is_bundled_agent
+
+    if is_bundled_agent(agent):
+        import sys
+
+        return InstallCommand(
+            raw="superqode pydantic-coder setup",
+            command=shlex.join(
+                [sys.executable, "-m", "superqode.pydantic_coder.setup", "--install"]
+            ),
+            kind="python",
+            runnable=True,
+            managed=True,
+            repository="https://github.com/SuperagenticAI/superqode",
+            license="Apache-2.0",
+            executable=COMMAND,
+        )
     short_name = str(agent.get("short_name") or "").strip()
     identity = str(agent.get("identity") or "").strip()
     if identity != _MANAGED_AGENT_IDENTITIES.get(short_name):

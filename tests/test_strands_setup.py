@@ -27,8 +27,9 @@ def test_cli_dispatches_packaged_installer(monkeypatch, tmp_path, action, instal
     monkeypatch.setattr(
         strands_setup,
         "setup_runtime",
-        lambda interpreter, install: called.append((interpreter, install))
-        or {"strands-harness": "0.3.3"},
+        lambda interpreter, install: (
+            called.append((interpreter, install)) or {"strands-harness": "0.3.3"}
+        ),
     )
     target = tmp_path / "venv/bin/python"
     result = CliRunner().invoke(harness, ["strands", action, "--python", str(target)])

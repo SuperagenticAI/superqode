@@ -69,6 +69,8 @@ class WorkTaskWorkspace:
     workspace_id: str = ""
     scope: str = "task"
     integration_path: Path | None = None
+    hidden_paths: tuple[str, ...] = ()
+    worker_boundary: str = ""
 
 
 class _WorkOrderCancelled(Exception):
@@ -137,6 +139,47 @@ async def execute_claimed_task(
     isolation: str = "auto",
     retry: bool = True,
 ) -> WorkTaskExecution:
+    """Keep offline capture outside the complete Factory task execution."""
+    from contextlib import nullcontext
+    from superqode.factory.runtime import is_factory_order
+    from superqode.factory.maintenance import execution
+
+    guard = execution(order.repository) if is_factory_order(order) else nullcontext()
+    # Factory runs can wait about a minute for the first token. Interactive
+    # chat leaves this unset and stays on Doubleword realtime.
+    from superqode.providers.doubleword import async_tier
+
+    tier = async_tier() if is_factory_order(order) else nullcontext()
+    with guard, tier:
+        return await _execute_claimed_task(
+            store,
+            order=order,
+            task=task,
+            worker_id=worker_id,
+            lease_seconds=lease_seconds,
+            provider=provider,
+            model=model,
+            runtime=runtime,
+            sandbox=sandbox,
+            isolation=isolation,
+            retry=retry,
+        )
+
+
+async def _execute_claimed_task(
+    store: WorkOrderStore,
+    *,
+    order: WorkOrder,
+    task: WorkOrderTask,
+    worker_id: str,
+    lease_seconds: int = 300,
+    provider: str = "",
+    model: str = "",
+    runtime: str = "",
+    sandbox: str = "",
+    isolation: str = "auto",
+    retry: bool = True,
+) -> WorkTaskExecution:
     """Run a previously claimed task and close its lease with evidence."""
     stop_heartbeat = asyncio.Event()
     heartbeat = asyncio.create_task(
@@ -155,6 +198,18 @@ async def execute_claimed_task(
     usage_payload: dict[str, Any] = {}
     policy_payload: dict[str, Any] = {}
     try:
+        from superqode.factory.runtime import is_factory_order, validate_factory_order
+
+        if is_factory_order(order):
+            if any((provider, model, runtime, sandbox)) or isolation == "none":
+                raise _RecoveryRequired(
+                    "Factory workers cannot override pinned inference or worktree isolation"
+                )
+            try:
+                await asyncio.to_thread(validate_factory_order, order, store=store)
+            except (ValueError, OSError) as exc:
+                raise _RecoveryRequired(str(exc)) from exc
+            isolation = "worktree"
         workspace = await _prepare_task_workspace(store, order, task, isolation=isolation)
         baseline = await asyncio.to_thread(capture_workspace_changes, workspace.path)
         prior_workspace = next(
@@ -189,10 +244,32 @@ async def execute_claimed_task(
                 "workspace_id": workspace.workspace_id,
                 "scope": workspace.scope,
                 "integration_workspace": str(workspace.integration_path or ""),
+                **(
+                    {
+                        "evaluators_hidden": True,
+                        "hidden_paths": list(workspace.hidden_paths),
+                        "sandbox_masking": _sandbox_masking_active(),
+                        "worker_boundary": workspace.worker_boundary,
+                    }
+                    if workspace.hidden_paths
+                    else {}
+                ),
             },
             actor=worker_id,
         )
         timeout = _remaining_time_budget(order)
+        retry_authorization = task.metadata.get("retry_authorization", {})
+        if not isinstance(retry_authorization, dict):
+            retry_authorization = {}
+        retry_namespace = (
+            str(retry_authorization.get("id", ""))
+            if task.attempts > 1 and retry_authorization.get("failed_attempt") == task.attempts - 1
+            else ""
+        )
+        invocation_id = "harness-task-" + retry_namespace if retry_namespace else "harness-task"
+        from superqode.factory.contracts import preflight as handoff_preflight
+
+        handoffs = await asyncio.to_thread(handoff_preflight, order, task, workspace.path)
         from superqode.harness import resolve_harness
 
         resolved_spec = resolve_harness(task.harness or order.harness, root=workspace.path).spec
@@ -212,6 +289,7 @@ async def execute_claimed_task(
                 "acceptance_tests": order.acceptance_tests,
                 "resolved_spec": asdict(resolved_spec),
                 "recovery_contract": 1,
+                **({"factory_handoffs": handoffs} if task.metadata.get("factory_contract") else {}),
             }
         )
         guard = await asyncio.to_thread(
@@ -225,7 +303,7 @@ async def execute_claimed_task(
                 task.task_id,
                 worker_id=worker_id,
                 attempt=task.attempts,
-                invocation_id="harness-task",
+                invocation_id=invocation_id,
                 operation="harness.task",
                 fingerprint=fingerprint,
                 replay_safe=(
@@ -242,17 +320,63 @@ async def execute_claimed_task(
             if admission["action"] == "reuse":
                 return admission["result"]
             with recovery_scope(
-                RecoveryScope(store, order.work_order_id, task.task_id, worker_id, task.attempts)
-            ):
-                outcome = await _execute_harness_task(
-                    order,
-                    task,
-                    provider=provider,
-                    model=model,
-                    runtime=runtime,
-                    sandbox=sandbox,
-                    working_directory=workspace.path,
+                RecoveryScope(
+                    store,
+                    order.work_order_id,
+                    task.task_id,
+                    worker_id,
+                    task.attempts,
+                    invocation_namespace=retry_namespace,
                 )
+            ):
+                from superqode.factory.protection import (
+                    hidden_paths_scope,
+                    mask_targets,
+                    worker_scope,
+                )
+
+                masked = (
+                    await asyncio.to_thread(mask_targets, store.get(order.work_order_id))
+                    if workspace.hidden_paths
+                    else ()
+                )
+                if workspace.hidden_paths:
+                    from superqode.factory.runtime import _pinned_plan
+
+                    network = (
+                        _pinned_plan(order)
+                        .harnesses[task.task_id]
+                        .get("execution_policy", {})
+                        .get("allow_network", False)
+                    )
+                    boundary = worker_scope(workspace.path, order.repository, allow_network=network)
+                else:
+                    boundary = contextlib.nullcontext()
+                trace_kwargs = {}
+                if is_factory_order(order):
+                    from superqode.factory.supertrace import observer
+
+                    trace_kwargs["event_callback"] = observer(store, order, task)
+                with hidden_paths_scope(masked), boundary:
+                    outcome = await _execute_harness_task(
+                        order,
+                        task,
+                        provider=provider,
+                        model=model,
+                        runtime=runtime,
+                        sandbox=sandbox,
+                        working_directory=workspace.path,
+                        **trace_kwargs,
+                    )
+                if outcome.get("protected_access"):
+                    store.add_artifact(
+                        order.work_order_id,
+                        kind="factory_protected_access",
+                        task_id=task.task_id,
+                        content=json.dumps({"tools": outcome["protected_access"]}, sort_keys=True),
+                        metadata={"denied": True},
+                        actor=worker_id,
+                    )
                 if outcome.get("stopped_reason") == "recovery_required":
                     raise _RecoveryRequired(outcome.get("error") or "PiPy requires reconciliation")
             end_guard = await asyncio.to_thread(
@@ -263,7 +387,7 @@ async def execute_claimed_task(
                 task.task_id,
                 worker_id=worker_id,
                 attempt=task.attempts,
-                invocation_id="harness-task",
+                invocation_id=invocation_id,
                 result=outcome,
                 workspace=end_guard,
             )
@@ -288,9 +412,16 @@ async def execute_claimed_task(
             order.work_order_id,
             usage,
             actor=worker_id,
-            invocation_id="harness-task",
+            invocation_id=invocation_id,
         )
         policy_payload = policy_decision.to_dict()
+        if is_factory_order(order):
+            try:
+                await asyncio.to_thread(
+                    validate_factory_order, store.get(order.work_order_id), store=store
+                )
+            except (ValueError, OSError) as exc:
+                raise _RecoveryRequired(str(exc)) from exc
         await _record_workspace_evidence(
             store,
             order,
@@ -462,6 +593,19 @@ async def execute_claimed_task(
                 usage=usage_payload,
                 policy=policy_payload,
             )
+        from superqode.factory.contracts import publish as publish_stage_outputs
+
+        handoff_metadata = await asyncio.to_thread(
+            publish_stage_outputs,
+            store,
+            order,
+            task,
+            result,
+            content,
+            workspace.path,
+            actor=worker_id,
+            expected_inputs=handoffs,
+        )
         integration_metadata: dict[str, Any] = {}
         if (
             task.role in _PATCH_ROLES
@@ -516,6 +660,7 @@ async def execute_claimed_task(
                 "harness_execution": result,
                 "task_integration": integration_metadata,
                 "role_result": role_metadata,
+                **handoff_metadata,
             },
         )
         return WorkTaskExecution(
@@ -694,6 +839,7 @@ async def _execute_harness_task(
     runtime: str,
     sandbox: str,
     working_directory: Path,
+    event_callback=None,
 ) -> dict[str, Any]:
     from superqode.harness import (
         WorkflowMode,
@@ -710,7 +856,9 @@ async def _execute_harness_task(
     harness_ref = task.harness or order.harness
     entry = resolve_harness(harness_ref, root=repository)
     promotion_selection: dict[str, Any] = {}
-    if entry.path is not None:
+    from superqode.factory.runtime import is_factory_order
+
+    if entry.path is not None and not is_factory_order(order):
         from superqode.harness.promotion import select_harness_promotion
 
         promotion_selection = select_harness_promotion(
@@ -730,6 +878,9 @@ async def _execute_harness_task(
         work_order=order,
         secure_defaults=True,
     )
+    from superqode.factory.protection import guard_governance
+
+    governance, protected_access = guard_governance(governance, order)
     primary = split_provider_model_ref(spec.model_policy.primary)
     resolved_provider = (
         provider.strip()
@@ -755,7 +906,7 @@ async def _execute_harness_task(
         store_kind,
         session_root / "store.sqlite3" if store_kind == "sqlite" else session_root,
     )
-    kernel = await init_harness(spec, store=harness_store)
+    kernel = await init_harness(spec, store=harness_store, event_callback=event_callback)
     prompt = _task_prompt(order, task, working_directory=repository)
     from .evidence import collect_supporting_evidence
     from superqode.governance import governance_scope
@@ -809,6 +960,7 @@ async def _execute_harness_task(
             "result_run_ids": [item.run_id for item in workflow_result.results],
             "governance": governance.to_public_dict(),
             "promotion": promotion_selection,
+            "protected_access": list(protected_access),
             **usage,
         }
     session = await kernel.session(f"{order.work_order_id}-{task.task_id}")
@@ -843,6 +995,7 @@ async def _execute_harness_task(
         "cost_currency": result.response.cost_currency,
         "governance": governance.to_public_dict(),
         "promotion": promotion_selection,
+        "protected_access": list(protected_access),
     }
 
 
@@ -999,6 +1152,19 @@ async def _enforce_role_contract(
             workspace.baseline_tree,
         )
         metadata["workspace_files"] = list(delta.files)
+        from superqode.factory.protection import touched
+
+        tampered = touched(delta.files, workspace.hidden_paths)
+        if tampered:
+            store.add_artifact(
+                order.work_order_id,
+                kind="factory_protected_write",
+                task_id=task.task_id,
+                path=str(workspace.path),
+                content=json.dumps({"paths": tampered}, sort_keys=True),
+                metadata={"dropped_from_candidate": True},
+                actor=worker_id,
+            )
         if delta.files:
             reason = f"{task.role.value} tasks are evidence-only but changed: " + ", ".join(
                 delta.files
@@ -1020,7 +1186,19 @@ async def _enforce_role_contract(
             )
             return reason, metadata
 
-    if task.role == WorkTaskRole.REVIEWER and metadata.get("review_verdict") != "approved":
+    loop = task.metadata.get("factory_contract", {}).get("loop", {})
+    from superqode.factory.runtime import is_factory_order
+
+    intermediate_revision = (
+        is_factory_order(order)
+        and bool(loop)
+        and loop.get("iteration", 0) < loop.get("max_iterations", 0)
+    )
+    if (
+        task.role == WorkTaskRole.REVIEWER
+        and metadata.get("review_verdict") != "approved"
+        and not intermediate_revision
+    ):
         issues = metadata.get("review_issues") or ()
         detail = "; ".join(str(item) for item in issues) or str(
             metadata.get("review_summary") or "review requested changes"
@@ -1030,26 +1208,9 @@ async def _enforce_role_contract(
 
 
 def _review_payload(result: dict[str, Any], content: str) -> dict[str, Any] | None:
-    payload = result.get("review")
-    if not isinstance(payload, dict):
-        match = re.search(r"^SUPERQODE_REVIEW:\s*(\{.*\})\s*$", content, re.MULTILINE)
-        if not match:
-            return None
-        try:
-            payload = json.loads(match.group(1))
-        except json.JSONDecodeError:
-            return None
-    verdict = str(payload.get("verdict") or "").strip().lower().replace("-", "_")
-    if verdict not in {"approved", "changes_requested"}:
-        return None
-    issues = payload.get("issues") or []
-    if not isinstance(issues, list):
-        return None
-    return {
-        "verdict": verdict,
-        "summary": str(payload.get("summary") or ""),
-        "issues": [str(item) for item in issues],
-    }
+    from superqode.factory.contracts import extract_review_payload
+
+    return extract_review_payload(result, content)
 
 
 async def _prepare_task_workspace(
@@ -1094,6 +1255,8 @@ async def _prepare_task_workspace(
                 source_tree=str(data.get("source_tree", "")),
                 workspace_id=str(data.get("workspace_id", "")),
                 scope=str(data.get("scope", "task")),
+                hidden_paths=tuple(data.get("hidden_paths", ())),
+                worker_boundary=str(data.get("worker_boundary", "")),
                 integration_path=Path(data["integration_workspace"])
                 if data.get("integration_workspace")
                 else None,
@@ -1112,7 +1275,20 @@ async def _prepare_task_workspace(
     from .integration import create_tree_commit, snapshot_worktree_tree
 
     manager = GitWorktreeManager(repository)
+    from superqode.factory.runtime import is_factory_order, factory_worktree_manager
+
+    if is_factory_order(order):
+        manager = factory_worktree_manager(order)
     integration_tree = await asyncio.to_thread(snapshot_worktree_tree, integration.path)
+    hidden: tuple[str, ...] = ()
+    if is_factory_order(order):
+        # Workers never receive protected acceptance evaluators in their copy.
+        from superqode.factory.protection import protected_paths, tree_without
+
+        hidden = await asyncio.to_thread(protected_paths, order)
+        integration_tree = await asyncio.to_thread(
+            tree_without, integration.path, integration_tree, hidden
+        )
     task_commit = await asyncio.to_thread(
         create_tree_commit,
         integration.path,
@@ -1123,12 +1299,32 @@ async def _prepare_task_workspace(
     workspace_id = _workspace_id(
         order.work_order_id, f"task-{task.task_id}-attempt-{task.attempts}"
     )
-    info = await manager.create_qe_worktree(
-        session_id=workspace_id,
-        base_ref=task_commit,
-        copy_uncommitted=False,
-        keep_gitignored=True,
-    )
+    if hidden:
+        from superqode.factory.protection import create_worker_repository, WORKER_BOUNDARY
+        from superqode.workspace.worktree import WorktreeInfo
+        from datetime import datetime
+
+        manager.worktree_base.mkdir(parents=True, exist_ok=True)
+        worker_path = manager.worktree_base / workspace_id
+        task_commit = await asyncio.to_thread(
+            create_worker_repository, integration.path, integration_tree, worker_path
+        )
+        info = WorktreeInfo(
+            path=worker_path,
+            session_id=workspace_id,
+            base_ref=task_commit,
+            base_commit=task_commit,
+            created_at=datetime.now(),
+            repo_root=repository,
+        )
+        await manager._register_worktree(info)
+    else:
+        info = await manager.create_qe_worktree(
+            session_id=workspace_id,
+            base_ref=task_commit,
+            copy_uncommitted=False,
+            keep_gitignored=True,
+        )
     return WorkTaskWorkspace(
         path=info.path,
         isolation="worktree",
@@ -1138,6 +1334,8 @@ async def _prepare_task_workspace(
         workspace_id=info.session_id,
         scope="task",
         integration_path=integration.path,
+        hidden_paths=hidden,
+        worker_boundary=WORKER_BOUNDARY if hidden else "",
     )
 
 
@@ -1177,6 +1375,10 @@ def _create_integration_workspace_sync(
 
         async def create() -> WorkTaskWorkspace:
             manager = GitWorktreeManager(repository)
+            from superqode.factory.runtime import is_factory_order, factory_worktree_manager
+
+            if is_factory_order(order):
+                manager = factory_worktree_manager(order)
             if requested == "none" or not await manager.is_git_repo():
                 if requested == "worktree":
                     raise ValueError(f"Worktree isolation requires a Git repository: {repository}")
@@ -1282,6 +1484,12 @@ async def _record_workspace_evidence(
     )
 
 
+def _sandbox_masking_active() -> bool:
+    from superqode.sandbox.local_sandbox import sandbox_available
+
+    return sandbox_available()
+
+
 def _workspace_id(work_order_id: str, task_id: str) -> str:
     raw = f"{work_order_id}-{task_id}".lower()
     return "".join(
@@ -1307,11 +1515,28 @@ def _task_prompt(
         f"Assigned role: {task.role.value}",
         f"Assigned task ({task.task_id}):\n{task.goal}",
     ]
+    if "factory" in order.metadata:
+        parts.append(
+            "The controller manages task Git metadata and captures the patch. Use git status and diff for inspection; leave staging and commits to the controller."
+        )
+        from superqode.factory.lessons import guidance
+
+        if lessons := guidance(order, task):
+            parts.append(
+                "Reviewed project guidance for this stage:\n"
+                + "\n".join(f"- {line}" for line in lessons)
+            )
     if task.dependencies:
         parts.append(f"Completed dependencies: {', '.join(task.dependencies)}")
         evidence = _dependency_evidence(order, task)
         if evidence:
             parts.append("Dependency evidence:\n" + evidence)
+    from superqode.factory.contracts import prompt as stage_contract_prompt
+
+    handoff = stage_contract_prompt(order, task)
+    if handoff:
+        parts.append(handoff)
+    if task.dependencies:
         from .evidence import dependency_catalog, evidence_config
 
         if evidence_config(order).get("enabled") is True:

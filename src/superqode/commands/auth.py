@@ -11,6 +11,7 @@ SuperQode supports three auth modes:
 
 import os
 from pathlib import Path
+from typing import Optional
 
 import click
 from rich.console import Console
@@ -286,8 +287,22 @@ def _check_provider_auth(provider_id: str, provider_def):
 
     local_auth = get(provider_id)
     if local_auth:
-        configured = True
-        console.print("[green]✅ Local auth[/green] = ~/.superqode/auth.json")
+        if isinstance(local_auth, ApiAuth) and provider_def.credential_prefix:
+            if not local_auth.key.strip().startswith(provider_def.credential_prefix):
+                console.print(
+                    f"[red]❌ Local auth[/red] = ~/.superqode/auth.json "
+                    f"(key must start with {provider_def.credential_prefix})"
+                )
+            else:
+                configured = True
+                console.print("[green]✅ Local auth[/green] = ~/.superqode/auth.json")
+                if local_auth.base_url:
+                    console.print(f"   Endpoint: {local_auth.base_url}")
+        else:
+            configured = True
+            console.print("[green]✅ Local auth[/green] = ~/.superqode/auth.json")
+            if isinstance(local_auth, ApiAuth) and local_auth.base_url:
+                console.print(f"   Endpoint: {local_auth.base_url}")
 
     if not configured:
         console.print()
@@ -321,11 +336,21 @@ def _check_agent_auth_detailed(agent_id: str, agent_def):
 
 @auth.command("login")
 @click.argument("provider")
-def auth_login(provider: str):
+@click.option(
+    "--region",
+    default=None,
+    help="Region shortcut for Alibaba Token Plan (ap-southeast-1 or cn-beijing) or Z.AI (intl or cn).",
+)
+@click.option(
+    "--endpoint",
+    default=None,
+    help="Optional OpenAI-compatible regional endpoint URL to store alongside the key.",
+)
+def auth_login(provider: str, region: Optional[str], endpoint: Optional[str]):
     """
-    Store API key for a provider in local storage.
+    Store API key (and optional regional endpoint) for a provider in local storage.
 
-    Example: superqode auth login anthropic
+    Example: superqode auth login alibaba-token-plan
     """
     provider_def = PROVIDERS.get(provider)
     if not provider_def:
@@ -343,20 +368,165 @@ def auth_login(provider: str):
         if not Confirm.ask(f"[yellow]{provider} already configured. Overwrite?[/yellow]"):
             return
 
+    from superqode.providers.model_studio import (
+        METERED_PROVIDERS,
+        TOKEN_PLAN_BASE,
+        TOKEN_PLAN_PROVIDER,
+        TOKEN_PLAN_REGIONS,
+        validate_metered_route,
+        validate_token_plan_endpoint,
+        validate_token_plan_route,
+        validate_workspace_endpoint,
+    )
+
     # Get the key
     console.print(f"\n[bold]Configure {provider_def.name}[/bold]")
     if provider_def.docs_url:
         console.print(f"[dim]Get your key at: {provider_def.docs_url}[/dim]")
     console.print()
 
-    api_key = Prompt.ask(f"Enter API key for {provider}", password=True)
+    api_key = Prompt.ask(f"Enter API key for {provider}", password=True).strip()
     if not api_key:
         console.print("[red]No key provided[/red]")
         return
 
+    if provider_def.credential_prefix and not api_key.startswith(provider_def.credential_prefix):
+        console.print(
+            f"[red]Invalid key for {provider}: keys must start with "
+            f"'{provider_def.credential_prefix}'.[/red]"
+        )
+        if provider == TOKEN_PLAN_PROVIDER:
+            console.print(
+                "[dim]For pay-as-you-go Model Studio keys, run: "
+                "superqode auth login qwen-intl[/dim]"
+            )
+        return
+
+    saved_endpoint: Optional[str] = None
+    if provider == TOKEN_PLAN_PROVIDER:
+        region_map = {code: url for code, _label, url in TOKEN_PLAN_REGIONS}
+        if endpoint:
+            chosen_url = endpoint.strip()
+        elif region:
+            normalized_region = region.strip().lower()
+            alias_map = {
+                "sg": "ap-southeast-1",
+                "singapore": "ap-southeast-1",
+                "intl": "ap-southeast-1",
+                "bj": "cn-beijing",
+                "beijing": "cn-beijing",
+                "cn": "cn-beijing",
+                "china": "cn-beijing",
+            }
+            region_code = alias_map.get(normalized_region, normalized_region)
+            chosen_url = region_map.get(region_code)
+            if not chosen_url:
+                console.print(
+                    f"[red]Unknown Token Plan region '{region}'. "
+                    f"Use ap-southeast-1 (Singapore) or cn-beijing (Beijing).[/red]"
+                )
+                return
+        else:
+            console.print("[bold]Select Token Plan region:[/bold]")
+            for idx, (code, label, url) in enumerate(TOKEN_PLAN_REGIONS, start=1):
+                console.print(f"  {idx}. {label} ({code}) — [dim]{url}[/dim]")
+            choice = Prompt.ask("Region (1 or 2, or paste official Token Plan URL)", default="1")
+            choice = choice.strip()
+            if choice == "1" or choice.lower() in {"sg", "singapore", "intl", "ap-southeast-1"}:
+                chosen_url = TOKEN_PLAN_REGIONS[0][2]
+            elif choice == "2" or choice.lower() in {"bj", "beijing", "cn", "china", "cn-beijing"}:
+                chosen_url = TOKEN_PLAN_REGIONS[1][2]
+            else:
+                chosen_url = choice
+        try:
+            saved_endpoint = validate_token_plan_endpoint(chosen_url)
+            validate_token_plan_route(saved_endpoint, api_key)
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+            return
+    elif provider in METERED_PROVIDERS:
+        if api_key.startswith("sk-sp-"):
+            console.print(
+                "[red]That key starts with 'sk-sp-', which is a Token Plan or Coding Plan key.[/red]"
+            )
+            console.print(
+                "[dim]Use 'superqode auth login alibaba-token-plan' for Token Plan, "
+                "or paste a pay-as-you-go Model Studio key for this route.[/dim]"
+            )
+            return
+        raw_endpoint = (endpoint or "").strip()
+        if not raw_endpoint:
+            default_label = provider_def.default_base_url or ""
+            raw_endpoint = Prompt.ask(
+                "Model Studio regional OpenAI-compatible URL (leave blank for default)",
+                default="",
+            ).strip()
+            if not raw_endpoint:
+                raw_endpoint = ""
+                if default_label:
+                    try:
+                        validate_metered_route(default_label, api_key)
+                    except ValueError as exc:
+                        console.print(f"[red]{exc}[/red]")
+                        return
+        if raw_endpoint:
+            try:
+                saved_endpoint = validate_workspace_endpoint(raw_endpoint)
+                validate_metered_route(saved_endpoint, api_key)
+            except ValueError as exc:
+                console.print(f"[red]{exc}[/red]")
+                return
+    elif provider == "zai":
+        from ..providers.zai import ZAI_REGIONS, validate_general_endpoint
+
+        region_map = {code: url for code, _label, url in ZAI_REGIONS}
+        if endpoint:
+            chosen_url = endpoint.strip()
+        elif region:
+            normalized_region = region.strip().lower()
+            alias_map = {
+                "intl": "intl",
+                "international": "intl",
+                "global": "intl",
+                "z.ai": "intl",
+                "cn": "cn",
+                "china": "cn",
+                "bigmodel": "cn",
+            }
+            region_code = alias_map.get(normalized_region, normalized_region)
+            chosen_url = region_map.get(region_code)
+            if not chosen_url:
+                console.print(
+                    f"[red]Unknown Z.AI region '{region}'. "
+                    "Use intl (api.z.ai) or cn (open.bigmodel.cn).[/red]"
+                )
+                return
+        else:
+            console.print("[bold]Select Z.AI General API region:[/bold]")
+            for idx, (code, label, url) in enumerate(ZAI_REGIONS, start=1):
+                console.print(f"  {idx}. {label} ({code}) — [dim]{url}[/dim]")
+            choice = Prompt.ask("Region (1 or 2, or paste General API URL)", default="1").strip()
+            if choice == "1" or choice.lower() in {"intl", "international", "global", "z.ai"}:
+                chosen_url = ZAI_REGIONS[0][2]
+            elif choice == "2" or choice.lower() in {"cn", "china", "bigmodel"}:
+                chosen_url = ZAI_REGIONS[1][2]
+            else:
+                chosen_url = choice
+        try:
+            saved_endpoint = validate_general_endpoint(chosen_url)
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
+            return
+    elif endpoint:
+        saved_endpoint = endpoint.strip()
+
     # Save it
-    auth_set(provider, ApiAuth(key=api_key))
+    auth_set(provider, ApiAuth(key=api_key, base_url=saved_endpoint))
     console.print(f"[green]✅ Saved {provider} API key to ~/.superqode/auth.json[/green]")
+    if saved_endpoint:
+        console.print(f"[dim]Endpoint: {saved_endpoint}[/dim]")
+    elif provider == TOKEN_PLAN_PROVIDER:
+        console.print(f"[dim]Endpoint: {TOKEN_PLAN_BASE}[/dim]")
 
 
 @auth.command("logout")

@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 from time import monotonic
 from pathlib import Path
+import re
+import shutil  # noqa: F401 (tests patch module.shutil.which)
 from textual import work
 from textual.css.query import NoMatches
 from textual.widgets import Static
@@ -19,6 +21,9 @@ from superqode.app.widgets import (
 # --- helpers extracted from app_main (A1) ---
 from superqode.app.inputs import SelectionAwareInput
 from superqode.app.recipes import PromptCompletionCandidate
+from superqode.runtime.cli_binaries import grok_binary
+
+_VENDOR_NATIVE_PREFIX = re.compile(r"^:(agy|codex|gemini|grok) native +", re.IGNORECASE)
 
 
 class CompletionMixin:
@@ -93,6 +98,13 @@ class CompletionMixin:
             return []
 
         lowered = value.lower()
+        if value.startswith("/") and " " not in value:
+            agent_slash = self._agent_slash_completion_candidates(value)
+            if agent_slash:
+                return self._merge_completion_candidates(
+                    agent_slash,
+                    self._static_command_candidates(value),
+                )
         # Codex has a deeper command tree than the generic static list.  Keep
         # it contextual so every subcommand remains keyboard-reachable and
         # offer values for its model/effort controls without probing the SDK on
@@ -141,6 +153,91 @@ class CompletionMixin:
             ]
         if lowered.startswith(":agy plugin "):
             return self._agy_plugin_completion_candidates(value)
+        if lowered.startswith(":agy conversations "):
+            return self._agy_value_completion_candidates(
+                value,
+                ":agy conversations ",
+                (
+                    ("list", "List saved Antigravity conversations and disk usage"),
+                    ("clean", "Delete old or specific saved conversations"),
+                ),
+            )
+        if lowered.startswith(":agy mcp "):
+            return self._agy_value_completion_candidates(
+                value,
+                ":agy mcp ",
+                (
+                    ("list", "List all configured Antigravity MCP servers"),
+                    ("add", "Add or update an MCP server configuration"),
+                    ("remove", "Remove an MCP server configuration"),
+                    ("enable", "Enable an MCP server"),
+                    ("disable", "Disable an MCP server"),
+                ),
+            )
+        if lowered.startswith(":agy remote-control "):
+            return self._agy_value_completion_candidates(
+                value,
+                ":agy remote-control ",
+                (
+                    ("start", "Register and start the remote-control daemon"),
+                    ("status", "Show the remote-control daemon status"),
+                    ("stop", "Stop and unregister the remote-control daemon"),
+                ),
+            )
+        if lowered.startswith(":agy mode "):
+            return self._agy_value_completion_candidates(
+                value,
+                ":agy mode ",
+                (
+                    ("default", "Use Antigravity CLI's default mode"),
+                    ("auto", "Auto mode with smart sandbox review"),
+                    ("accept-edits", "Auto-accept file edits while reviewing shell commands"),
+                    ("plan", "Plan mode: research and outline before making changes"),
+                ),
+            )
+        if lowered.startswith(":agy sandbox "):
+            return self._agy_value_completion_candidates(
+                value,
+                ":agy sandbox ",
+                (
+                    ("on", "Run Antigravity commands inside the terminal sandbox"),
+                    ("off", "Disable the --sandbox flag for the CLI loop"),
+                ),
+            )
+        if lowered.startswith(":agy remote-agent "):
+            return self._agy_value_completion_candidates(
+                value,
+                ":agy remote-agent ",
+                (
+                    ("on", "Run conversations using Antigravity remote agents"),
+                    ("off", "Run conversations locally"),
+                ),
+            )
+        if lowered.startswith(":agy permissions "):
+            return self._agy_value_completion_candidates(
+                value,
+                ":agy permissions ",
+                (
+                    ("show", "Show global or --project Antigravity permissions"),
+                    ("mode", "Persist default agentMode (default|auto|accept-edits|plan)"),
+                    (
+                        "tool",
+                        "Set toolPermission (request-review|proceed-in-sandbox|always-proceed|strict)",
+                    ),
+                    ("sandbox", "Toggle persistent enableTerminalSandbox (on|off)"),
+                    ("non-workspace", "Toggle allowNonWorkspaceAccess (on|off)"),
+                    (
+                        "artifacts",
+                        "Set artifactReviewPolicy (asks-for-review|always-proceed|request-review)",
+                    ),
+                    ("queue", "Set queuedMessages (queue|send-immediately)"),
+                    ("trust", "Trust or untrust the current workspace (on|off)"),
+                    ("allow", "Add an allow rule (e.g. command(pytest))"),
+                    ("ask", "Add an ask rule"),
+                    ("deny", "Add a deny rule"),
+                    ("remove", "Remove a rule from allow, ask, or deny"),
+                ),
+            )
         if lowered.startswith(":agy effort "):
             return self._agy_value_completion_candidates(
                 value,
@@ -150,10 +247,44 @@ class CompletionMixin:
                     ("low", "Use low reasoning effort"),
                     ("medium", "Use medium reasoning effort"),
                     ("high", "Use high reasoning effort"),
+                    ("xhigh", "Use extra-high reasoning effort on a supported agy build"),
+                    ("max", "Use maximum reasoning effort on a supported agy build"),
                 ),
             )
         if lowered.startswith(":agy "):
             return self._agy_subcommand_completion_candidates(value)
+        if lowered == ":gemini":
+            return [
+                PromptCompletionCandidate(
+                    value=":gemini",
+                    label=":gemini",
+                    description="Show the Gemini CLI command catalog",
+                    kind="command",
+                ),
+                *self._gemini_subcommand_completion_candidates(":gemini "),
+            ]
+        if lowered.startswith(":gemini "):
+            return self._gemini_subcommand_completion_candidates(value)
+        if lowered == ":grok":
+            return [
+                PromptCompletionCandidate(
+                    value=":grok",
+                    label=":grok",
+                    description="Show or connect xAI Grok Build (ACP & CLI loop)",
+                    kind="command",
+                ),
+                *self._grok_subcommand_completion_candidates(":grok "),
+            ]
+        if lowered.startswith(":grok effort "):
+            from superqode.vendor_command_help import GROK_EFFORTS
+
+            return self._agy_value_completion_candidates(
+                value,
+                ":grok effort ",
+                tuple((level, "Grok reasoning effort") for level in GROK_EFFORTS),
+            )
+        if lowered.startswith(":grok "):
+            return self._grok_subcommand_completion_candidates(value)
         if lowered == ":tau":
             return [
                 PromptCompletionCandidate(
@@ -237,12 +368,23 @@ class CompletionMixin:
         ]
         for prefix, provider in context_specs:
             if lowered.startswith(prefix):
-                return self._merge_completion_candidates(
-                    self._candidate_after_prefix(
-                        value, prefix, self._cached_completion_source(provider)
-                    ),
+                source = self._cached_completion_source(provider)
+                candidates = self._merge_completion_candidates(
+                    self._candidate_after_prefix(value, prefix, source),
                     self._static_command_candidates(value),
                 )
+                if prefix == ":connect " and candidates:
+                    exact = next(
+                        (row for row in source if row.value.lower() == lowered[len(prefix) :]), None
+                    )
+                    if exact:
+                        candidates.insert(
+                            0,
+                            PromptCompletionCandidate(
+                                value, exact.label, exact.description, exact.kind
+                            ),
+                        )
+                return candidates
 
         if lowered.startswith(":attach "):
             return self._merge_completion_candidates(
@@ -255,6 +397,42 @@ class CompletionMixin:
             return self._model_switch_candidates(value, ":model switch ")
 
         return self._static_command_candidates(value)
+
+    def _agent_slash_completion_candidates(self, value: str) -> list[PromptCompletionCandidate]:
+        """Offer live slash commands for the connected Antigravity CLI loop or ACP agent."""
+        getter = getattr(self, "_connected_agent_slash_commands", None)
+        if not callable(getter):
+            return []
+        source_tag, commands = getter()
+        if not source_tag or not commands:
+            return []
+        partial = value[1:].lower()
+        candidates: list[PromptCompletionCandidate] = []
+        for item in commands:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").lstrip("/").strip()
+            if not name or not name.lower().startswith(partial):
+                continue
+            full = f"/{name}"
+            if full == value:
+                continue
+            desc = str(item.get("description") or "").strip()
+            hint = ""
+            input_spec = item.get("input")
+            if isinstance(input_spec, dict) and input_spec.get("hint"):
+                hint = str(input_spec["hint"]).strip()
+            label = f"/{name} {hint}".strip() if hint else full
+            summary = f"[{source_tag}] {desc}" if desc else f"[{source_tag}] Agent slash command"
+            candidates.append(
+                PromptCompletionCandidate(
+                    value=full,
+                    label=label,
+                    description=summary,
+                    kind="agent-slash",
+                )
+            )
+        return candidates
 
     @staticmethod
     def _merge_completion_candidates(
@@ -478,8 +656,109 @@ class CompletionMixin:
         return "accept"
 
     def _completion_needs_io(self, value: str) -> bool:
-        return bool(self._MENTION_QUERY_RE.search(value)) or value.lower().startswith(
-            (":attach ", ":prompt ", ":skills ", ":recipe ", ":recipes ", ":mcp ")
+        return bool(
+            self._MENTION_QUERY_RE.search(value) or _VENDOR_NATIVE_PREFIX.match(value)
+        ) or value.lower().startswith(
+            (":attach ", ":prompt ", ":skills ", ":recipe ", ":recipes ", ":mcp ", ":grok connect ")
+        )
+
+    async def _vendor_native_completions(self, value: str, match: re.Match[str]):
+        from superqode.desktop_service.connection_controls import vendor_help
+        from superqode.vendor_command_help import command_path
+
+        family = match[1].lower()
+        if family == "agy":
+            family = "antigravity"
+        parent, _, partial = value[match.end() :].rpartition(" ")
+        if not re.fullmatch(r"[a-z0-9-]*", partial):
+            return []
+        try:
+            path = command_path(parent.split())
+            key = (Path.cwd(), family, tuple(path))
+            cache = getattr(self, "_vendor_help_completion_cache", {})
+            previous = cache.get(key)
+            if previous is not None and monotonic() - previous[0] < 15:
+                page = previous[1]
+            else:
+                route = {"runtime": family + "-cli", "subscription_vendor": family}
+                page = await vendor_help(Path.cwd(), route, path)
+                if len(cache) >= 32:
+                    cache.pop(next(iter(cache)))
+                cache[key] = (monotonic(), page)
+                self._vendor_help_completion_cache = cache
+        except (OSError, ValueError):
+            return []
+        prefix = value[: len(value) - len(partial)]
+        rows = [(row["id"], row["description"]) for row in page["subcommands"]]
+        if partial.startswith("-") or not rows:
+            rows.extend((flag, "Vendor CLI option") for flag in page.get("flags", []))
+        return [
+            PromptCompletionCandidate(prefix + name, name, description, kind="command")
+            for name, description in rows
+            if name.startswith(partial) and name != partial
+        ]
+
+    @staticmethod
+    def _grok_subcommand_completion_candidates(value: str) -> list[PromptCompletionCandidate]:
+        prefix = ":grok "
+        partial = value[len(prefix) :].lower()
+        subcommands = (
+            ("connect", "Connect Grok Build over official ACP (`grok agent stdio`)"),
+            (
+                "cli",
+                "Connect Grok CLI subscription loop (`grok -p --output-format streaming-json`)",
+            ),
+            ("models", "List and pick Grok subscription models"),
+            ("model", "Pick or set a Grok model"),
+            ("effort", "Set Grok reasoning effort (low|medium|high|xhigh)"),
+            ("permissions", "Read or edit native ~/.grok/config.toml permissions & rules"),
+            ("inspect", "Show discovered Grok config, permissions, hooks, and skills"),
+            ("doctor", "Diagnose Grok CLI installation and terminal support"),
+            ("usage", "Show Grok version, models, skills, and plan usage"),
+            ("du", "Show ~/.grok disk usage and worktrees"),
+            ("sessions", "List, search, or delete saved Grok sessions"),
+            ("mcp", "Manage Grok MCP servers (list|doctor|add|enable|disable|remove)"),
+            (
+                "plugin",
+                "Manage Grok plugins (list|install|uninstall|update|enable|disable|details|validate|marketplace)",
+            ),
+            ("worktree", "Manage Grok git worktrees (list|show|gc|rm|clean-artifacts)"),
+            ("memory", "Clear Grok workspace cross-session memory"),
+            ("update", "Update Grok CLI and refresh models"),
+            ("status", "Check Grok CLI and local auth readiness"),
+            ("login", "Show Grok browser and device-login commands"),
+            ("api", "Opt-in SuperQode harness on your Grok CLI session"),
+            ("native", "Open Grok CLI directly or browse its `--help` tree"),
+            ("help", "Show Grok commands available in SuperQode"),
+        )
+        return [
+            PromptCompletionCandidate(
+                value=f"{prefix}{sub}",
+                label=sub,
+                description=desc,
+                kind="grok",
+            )
+            for sub, desc in subcommands
+            if sub.startswith(partial) and f"{prefix}{sub}" != value
+        ]
+
+    async def _grok_connect_completions(self, value: str):
+        from superqode.desktop_service.connection_controls import cli_output
+        from superqode.providers.grok_cli_auth import parse_cli_models_output
+
+        if not (binary := grok_binary()):
+            return []
+        previous = getattr(self, "_grok_model_completions", None)
+        if previous is None or previous[0] != binary or monotonic() - previous[1] >= 30:
+            try:
+                output = await cli_output(Path.cwd(), [binary, "models"], "grok", timeout=6)
+            except (OSError, ValueError):
+                return []
+            previous = (binary, monotonic(), parse_cli_models_output(output)["models"])
+            self._grok_model_completions = previous
+        prefix = ":grok connect "
+        return self._agy_value_completion_candidates(
+            value, prefix, tuple((model, "Grok Build model") for model in previous[2])
         )
 
     def _cached_completion_source(self, provider):
@@ -515,7 +794,12 @@ class CompletionMixin:
     async def _load_prompt_completions(self, value: str, revision: int) -> None:
         # Debounce filesystem work, and reject results for an obsolete draft.
         await asyncio.sleep(0.05)
-        candidates = await asyncio.to_thread(self._prompt_completion_candidates_for, value)
+        if match := _VENDOR_NATIVE_PREFIX.match(value):
+            candidates = await self._vendor_native_completions(value, match)
+        elif value.lower().startswith(":grok connect "):
+            candidates = await self._grok_connect_completions(value)
+        else:
+            candidates = await asyncio.to_thread(self._prompt_completion_candidates_for, value)
         if revision != self._completion_revision or not self.is_running:
             return
         try:

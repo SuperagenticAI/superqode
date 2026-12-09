@@ -2,6 +2,9 @@
 
 Checked 2026-11-09 (Europe/London), against repository tip `bd569776`. This is an integration evidence audit, not a model-quality certification.
 
+The Pydantic Coder coverage entry was added on 2026-11-28 from the bundled
+connector source. The remaining evidence dates and Advanced allowlist are unchanged.
+
 ## App eligibility
 
 The Advanced page offers only **SuperQode Core**, **OpenCode stable 1.19.5+ within major 1**, and **Goose stable 1.58.0+ within major 1**. Missing binaries can show Not installed. Unverified versions, unwired integrations and reference-only projects are omitted, not shown as unsupported choices. The newcomer flow is unchanged.
@@ -20,7 +23,7 @@ OpenCode is verified against release v1.19.5 config, provider and ACP source. Th
 - Public docs can omit minimum versions. Unstated requirements remain unverified rather than invented. Only the two wired external adapters have reviewed release floors.
 - Tool calling, templates and agent quality vary by model and server. The launcher checks installation, loaded model, endpoint, context and approximate fit. It does not execute a tool-quality benchmark.
 - Local inference is not an OS/network sandbox. Harness tools may access the network.
-- All 57 bundled ACP descriptors, every native runtime factory and every built-in/optional harness definition are represented below. IDs retain interface prefixes to avoid conflating a CLI, SDK, ACP wrapper and template. Other ecosystem-watch records are reference-only, not runnable integrations.
+- All 58 bundled ACP descriptors, every native runtime factory and every built-in/optional harness definition are represented below. IDs retain interface prefixes to avoid conflating a CLI, SDK, ACP wrapper and template. Other ecosystem-watch records are reference-only, not runnable integrations.
 
 The machine-readable companion, `local-harness-support.json`, also records tool/agent caveats, version requirements, integration status and official-source snapshot hashes.
 
@@ -28,6 +31,7 @@ The machine-readable companion, `local-harness-support.json`, also records tool/
 
 | Harness / interface | Verdict | Mechanism | Official source | Advanced option |
 | --- | --- | --- | --- | --- |
+| Pydantic Coder (`acp:pydantic-coder`) | Unofficial or workaround only | The connector forwards an OpenAI-compatible base URL to its isolated SDK runtime; local model/tool compatibility is unverified. | [connector source](https://github.com/SuperagenticAI/superqode/blob/main/src/superqode/pydantic_coder/launcher.py) | Hidden |
 | MiniMax Code (`acp:minimax`) | Not supported | No current author-documented same-Mac local model mechanism was verified in the checked official source. | [source 1](https://agent.minimax.io) | Hidden |
 | AgentPool (`acp:agentpool`) | Supported (documented) | ACP provider picker includes the ollama provider; exact per-launch isolation is not wired. | [source 1](https://phil65.github.io/agentpool/advanced/acp-integration/) | Hidden |
 | Agoragentic (`acp:agoragentic`) | Not supported | No current author-documented same-Mac local model mechanism was verified in the checked official source. | [source 1](https://agoragentic.com) | Hidden |

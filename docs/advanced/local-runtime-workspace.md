@@ -1,8 +1,9 @@
 # Local runtimes and Apple on-device inference on macOS
 
-Open **Local AI → Advanced → Runtimes & performance**. Use the existing Quick Start tab for
-guided Ollama/LM Studio downloads, or keep the server and weights you already
-have. No server is installed, launched or queried merely by saving a profile.
+Open **Local AI → Quick Start**. Apple on-device appears with the harness and model
+choices, and **Runtimes & performance** is on the same page. The download guide
+supports Ollama and LM Studio, and you can connect a server you already run.
+Saving a profile only stores its settings.
 
 ## Connect another local server
 
@@ -85,9 +86,8 @@ subscription, API key, Python SDK or inference server is used. Images and reason
 controls are not supported by this route. Downloaded Qwen, GLM, DeepSeek and Gemma
 weights use their own runtimes rather than Apple's system model.
 
-**Use for development** selects **Apple on-device** (`apple-local`), a configuration
-of the existing native harness engine. Its three tools are `read`, `write` and
-`edit`. They use SuperQode's normal project path checks, Ask/Auto-edit/Full controls
+**Use with Silicon Harness** selects `silicon`. Its four default tools are
+`read`, `search`, `write` and `edit`. They use SuperQode's normal project path checks, Ask/Auto-edit/Full controls
 and file tracking. Shell and network tools remain disabled even in Full mode.
 Native Apple tools only request an action: they hand validated arguments back to
 the host executor before any file operation. The framework's tool loop ends at
@@ -218,3 +218,211 @@ client-timed throughput with server kernel timings as if they were identical.
 High swap, oversized context, cold loads, reasoning and competing applications
 can each cause a different kind of slowdown. The panel links to the existing
 local benchmarks and harness evaluation workflows for controlled comparisons.
+
+## Silicon Harness
+
+In **Local AI → Start**, choose **Use Silicon Harness** on the Apple on-device
+model card. Silicon also appears in the harness picker for compatible local
+models. Silicon offers bounded repository search, ranged reads, targeted edits,
+and file creation. The Apple route reads the window reported by the operating
+system and falls back to 4,096 tokens when the SDK provides no usable size.
+Compare can run Silicon and Apple on-device on the same model and repository
+suite to measure whether the extra tools improve task completion.
+
+Create a Project Harness in Harness Studio or use a harness file to override
+the tools, prompt, and checks. The `agents` list replaces the inherited list.
+For example, this project runs a named check after a completed coding turn:
+
+```yaml
+name: project-silicon
+inherits: silicon
+checks:
+  enabled: true
+  custom_steps:
+    - name: unit tests
+      command: python -m pytest -q
+      timeout: 60
+```
+
+### Use a project harness
+
+SuperQode lists harness files from this repository, such as `harness.yaml` at
+the project root and files in `.superqode/harnesses/`, in a **This project**
+section. There are two ways to choose one:
+
+- **Start a new thread:** in **Local AI → Start**, the Apple on-device model card
+  shows a **Harness:** menu when the project has a harness based on Silicon.
+  Choose it, then choose **Use Silicon Harness**. SuperQode remembers the choice
+  for the project.
+- **Switch during a conversation:** choose **Switch harness…** next to the
+  connection chip under the composer. The harness chooser lists **This project**
+  first, then **Built-in**, then **Agents and other harnesses**. Choose a harness
+  that fits the current model to return to the same conversation. The change
+  applies from your next message.
+
+A harness card shows **Based on Silicon Harness** when its file inherits
+`silicon`. If a harness cannot use the current model, its card says **Needs a
+different model**, and choosing it continues to model setup. The composer chip
+names the active harness, for example **Apple on-device · project-silicon**.
+
+### Silicon options in Harness Studio
+
+You can set the options below without editing YAML. Open **Harness Studio**,
+choose **Silicon Harness** in **Start from**, then choose **Load**. In the
+right column, choose **Silicon options…**:
+
+- **Use MCP servers** adds `execute` to the tool list, writes the
+  `runtime.config.silicon_mcp` allowlist for the servers and tool names you
+  pick, sets `allow_network: true`, and adds an allow rule for `execute` and
+  each `mcp_<server>_<tool>`. It is off by default and needs at least one
+  server in the project's MCP configuration.
+- **Monty Code Mode** sets `runtime.config.silicon_mcp_code: true`. It is
+  available only when MCP is on and Monty is installed.
+- **Run in Apple Container** adds `apple_container` to a check step, with a
+  local image pinned by digest and the project files to copy. It is available
+  on macOS 26 or later when Apple's `container` tool is installed.
+- **Fail the run when a check fails** sets `checks.fail_on_error`, and
+  **Add a check** appends a check step.
+
+The sheet shows the Apple tool count and warns when the tools would exceed
+five. Choose **Preview changes** to see the YAML diff, then **Apply to draft**.
+The draft stays the source of truth: validate it and save a revision as usual.
+
+The host runs the check with the local OS sandbox, a reduced environment, and
+network access denied. The result appears alongside the coding response.
+Checkpoints and the turn's Changes view let you review and undo its edits.
+
+### Apple Container verification
+
+On Apple Silicon with macOS 26 or later, prepare Apple Container with Apple's
+signed installer, a running service, its Linux kernel, and a locally cached
+ARM64 image. Add `apple_container` to a check that can run in Linux.
+
+```yaml
+name: project-silicon
+inherits: silicon
+checks:
+  enabled: true
+  fail_on_error: true
+  custom_steps:
+    - name: linux verification
+      command: python3 verify.py
+      timeout: 60
+      apple_container:
+        image: docker.io/library/python@sha256:218ad6ba54faeb7f1089f391c597a80c9d69ca88e561f71ebd77fb452d39249b
+        files:
+          - verify.py
+```
+
+List the exact files the check needs. SuperQode copies the current files into
+a disposable workspace, rejects symlinks, and discards guest changes. The guest
+uses a read-only root filesystem, a temporary directory, and loopback-only
+networking. Prepare tool dependencies in the pinned image ahead of time.
+An unavailable service or missing image fails the check. Checks without this
+setting still use the local OS sandbox in Silicon, including commands that
+need macOS or Xcode.
+
+### Official MLX in Quick Start
+
+Install **MLX** on the Start tab, then choose **Download MLX model**. Review
+the publisher, pinned revision, transfer size, and estimated fit before
+starting the download. Choose the downloaded snapshot to start coding. The
+managed server uses Apple's `mlx-lm` in its own environment and serves over
+loopback. Use a supported text model for this route.
+
+### Optional MCP
+
+Silicon can keep one search and one execution interface even when several
+MCP servers are connected. In a derived harness, add `execute` to the agent's
+tool list, allow network access explicitly, and list the configured server IDs
+and tools you want to expose. Standard project MCP settings supply the server
+connections. The execution policy still controls each resolved capability.
+
+```yaml
+name: silicon-docs
+inherits: silicon
+agents:
+  - id: coder
+    role: focused development
+    tools: [read, search, edit, write, execute]
+    system_prompt: Use repository search for code and MCP search for private documentation.
+runtime:
+  config:
+    silicon_mcp:
+      docs_local: [lookup]
+execution_policy:
+  allow_network: true
+  permission_rules:
+    - tool: execute
+      action: allow
+    - tool: mcp_docs_local_lookup
+      action: allow
+```
+
+The model uses `search(query, scope: "mcp")`, then calls
+`execute(capability, arguments_json)` with the exact discovered capability.
+The host validates arguments against the current server schema. Apple requests
+are preflighted against the bridge's five-tool and schema limits.
+
+Set `runtime.config.silicon_mcp_code: true` on an MCP-enabled Silicon
+harness to try the experimental Monty variant. It uses the same two tools.
+The execute schema accepts a short Python snippet, with one permitted MCP
+call per snippet through `tool_call("server/tool", {"argument": "value"})`.
+The macOS app bundles Monty. For the standalone CLI, install
+`superqode[monty]` before selecting this variant. Use Compare to evaluate it
+separately from the direct call mode.
+
+### exo cluster and Send to…
+
+Start exo on the Mac running SuperQode and join the cluster in exo. Open
+**Local AI → Start → Set up exo cluster**. Save the profile using
+`http://127.0.0.1:52415/v1` or its configured loopback endpoint, then choose
+**Check server & models**.
+
+SuperQode reads exo's cluster state (`GET /state`) and shows:
+
+- each node with its name, chip, and installed and available memory;
+- **Models on your cluster**: every model exo reports on a node, marked
+  **Running**, **Downloaded** or **Downloading** with progress, plus its size,
+  context cap and the nodes that hold it.
+
+exo's `GET /v1/models` lists its whole catalogue, so SuperQode uses it only for
+context and size details. Older exo builds without downloads in their state are
+read with `GET /v1/models?status=downloaded`. If the cluster state cannot be
+read, SuperQode shows the error and lists no models.
+
+**Start** on a downloaded model asks for confirmation, then starts it with
+exo's own API: `GET /instance/previews` to find a placement that fits,
+`POST /place_instance`, and `GET /instance/await` for up to 300 seconds. The
+start runs as a job that you can stop. Stopping ends the wait; exo may keep
+loading the model, and you stop a running model in exo. If a node chosen for
+the placement is missing part of the model, exo downloads it first.
+
+Only running models appear in the **Running model** picker, because only those
+can answer requests. Run the tool check for the model you want to use. Choose
+**Use for chat** to start directly on exo. To code with exo, enable **Use a
+coding harness**, pick a harness such as Silicon Harness, Core or a project
+harness, and choose **Use for coding** after the tool check passes. Running
+models from the saved profile also appear in **Compare** when the profile
+allows tools.
+
+To continue a finished coding turn on exo, open **Send to…**. It sits next to
+**Switch harness…** under the composer, and in the run header of a finished
+coding turn. The menu lists one item per saved exo profile, for example
+**exo cluster (localhost:52415)…**. An item is disabled, with the reason, when
+exo does not answer, no model is running, or no running model has passed the
+tool check. The whole menu is disabled, with the reason, when no finished
+coding turn is selected, the turn is a chat turn, the turn belongs to another
+project, or a run is active.
+
+Picking a target opens a preview. Review and edit the objective, response
+excerpt, checks and patch, choose the model, and check the harness the run will
+use. SuperQode keeps the turn's harness when it can run on a local model, so a
+project harness such as silicon-demo keeps its checks. Otherwise it uses Core.
+**Send** starts a new run with permission prompts on. Inference runs **On your
+network** and tool effects are handled by SuperQode on this Mac.
+
+The engine routes are `handoff.targets`, `handoff.preview` and `handoff.start`.
+Targets have an id such as `exo:<profile id>`, a kind, a title, whether they are
+available and why not, and the models they offer. exo is the only target kind
+today.

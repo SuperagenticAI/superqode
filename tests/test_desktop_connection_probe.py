@@ -85,7 +85,7 @@ def test_codex_probe_only_returns_account_identity_and_models(tmp_path, monkeypa
                 "accessToken": "never-return-this",
             }
 
-        async def models(self):
+        async def model_catalog(self):
             return {
                 "data": [
                     {
@@ -153,7 +153,7 @@ async def test_opencode_probe_uses_shared_free_pricing_without_inventing_acp_mod
 ):
     class Client:
         def __init__(self, *args, **kwargs):
-            pass
+            self.protocol_policy = kwargs.get("protocol_policy") or "v1"
 
         async def start(self):
             return True
@@ -217,3 +217,60 @@ async def test_acp_model_config_selection_never_silently_falls_back(accepted):
 
     assert await select_session_model(Client(), "opencode/free-test") is accepted
     assert calls == [("model-choice", "opencode/free-test")]
+
+
+@pytest.mark.asyncio
+async def test_antigravity_model_efforts_infers_sibling_variants_without_spawning(
+    tmp_path, monkeypatch
+):
+    from superqode.desktop_service.connection_probe import _antigravity_model_efforts
+
+    probed = []
+
+    async def fake_cli_output(root, argv, vendor=None, timeout=20, *, include_stderr=False):
+        probed.append(argv)
+        return '{"command": {"data": {"adjustable": true, "available": ["low", "medium", "high"], "current": "medium"}}}'
+
+    monkeypatch.setattr("superqode.desktop_service.connection_controls.cli_output", fake_cli_output)
+    models = [
+        {"id": ""},
+        {"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+        {"id": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)"},
+        {"id": "gemini-4-neon-medium", "name": "Gemini 4 Neon (Medium)"},
+        {"id": "gemini-4-neon-low", "name": "Gemini 4 Neon (Low)"},
+        {"id": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"},
+    ]
+    await _antigravity_model_efforts(
+        tmp_path, "/usr/bin/agy", models, ["low", "medium", "high", "xhigh", "max"]
+    )
+    # None of the 4 gemini-4-neon-* variants needed a subprocess probe.
+    assert len(probed) == 2
+    for row in models[1:5]:
+        assert row["reasoning_efforts"] == ["low", "medium", "high", "xhigh"]
+    assert models[1]["current_reasoning_effort"] == "high"
+    assert models[2]["current_reasoning_effort"] == "xhigh"
+    assert models[3]["current_reasoning_effort"] == "medium"
+    assert models[4]["current_reasoning_effort"] == "low"
+
+
+def test_antigravity_acp_profile_is_subscription_route_with_api_key_isolation(
+    tmp_path, monkeypatch
+):
+    from superqode.desktop_service.connect_workflow import profile_route
+    from superqode.providers.subscription_env import diverting_api_keys, resolve_vendor
+
+    monkeypatch.setattr("superqode.runtime.antigravity_status.antigravity_acp_issue", lambda: "")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/agy" if name == "agy" else None)
+
+    assert resolve_vendor("antigravity-acp") == "antigravity"
+    assert diverting_api_keys(
+        "antigravity-acp", {"GEMINI_API_KEY": "k1", "GOOGLE_API_KEY": "k2"}
+    ) == ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+
+    route = profile_route(tmp_path, "antigravity-acp")
+    assert route["id"] == "antigravity-acp"
+    assert route["desktop_kind"] == "acp"
+    assert route["command"] == "agy acp"
+    assert route["subscription_vendor"] == "antigravity"
+    assert route["auth"] == "subscription requested"
+    assert route["available"] is True

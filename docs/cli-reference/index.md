@@ -27,9 +27,11 @@ superqode [OPTIONS] COMMAND [ARGS]...
 | Group | Reference |
 | --- | --- |
 | `agents` | [Agent Commands](agents-commands.md) |
+| `acp` | [ACP Protocol Commands](acp-commands.md) |
 | `a2a-keys` | [A2A Keys Commands](a2a-keys-commands.md) |
 | `auth` | [Auth Commands](auth-commands.md) |
 | `benchmark` | [Benchmark Commands](benchmark-commands.md) |
+| `codex` | [Codex Command](codex-command.md) |
 | `config` | [Config Commands](config-commands.md) |
 | `connect` | [Connect Commands](connect-commands.md) |
 | `daemon` | [Daemon Command](daemon-command.md) |
@@ -48,6 +50,8 @@ superqode [OPTIONS] COMMAND [ARGS]...
 | `policy` | [Policy Commands](policy-commands.md) |
 | `profiles` | [Profiles and Tools Commands](profiles-commands.md) |
 | `providers` | [Provider Commands](provider-commands.md) |
+| `pydantic-coder` | [Pydantic Coder Commands](pydantic-coder-commands.md) |
+| `quorum` | [Quorum Commands](quorum-commands.md) |
 | `runtime` | [Runtime Commands](runtime-commands.md) |
 | `sandbox` | [Sandbox Commands](sandbox-commands.md) |
 | `serve` | [Serve Commands](serve-commands.md) |
@@ -57,8 +61,11 @@ superqode [OPTIONS] COMMAND [ARGS]...
 | `skills` | [Skills Commands](skills-commands.md) |
 | `tools` | [Tools Commands](tools-commands.md) |
 | `theme` | [Theme Commands](theme-commands.md) |
+| `trace` | [Trace Commands](trace-commands.md) |
 | `trust` | [Trust Commands](trust-commands.md) |
 | `update` | [Update Command](update-command.md) |
+| `verify` | [Verify Command](verify-commands.md) |
+| `websearch` | [Web Search Commands](websearch-commands.md) |
 | `work` | [WorkOrder Commands](work-commands.md) |
 
 ### Global Options
@@ -101,6 +108,20 @@ superqode --continue -p "continue the most recent task"
 superqode --mode jsonl "review this repository"
 superqode -p --fork abc123 "try a safer implementation"
 ```
+
+Root options can sit before or after the prompt. These three lines run the same
+task. Releases before this change read the options only in the first two forms,
+so put them before the prompt when you need to support an older install:
+
+```bash
+superqode --provider doubleword --model Amazon-FMR/Ergo --approval-mode auto -p "summarize this repository"
+superqode -p --provider doubleword --model Amazon-FMR/Ergo --approval-mode auto "summarize this repository"
+superqode -p "summarize this repository" --provider doubleword --model Amazon-FMR/Ergo --approval-mode auto
+```
+
+Only SuperQode's own root options are moved. Subcommands such as
+`superqode providers models doubleword` and `superqode connect byok ...` are
+never rewritten, and everything after a bare `--` stays part of the prompt.
 
 Continuation restores the saved connection; explicit provider and model
 selections still take precedence. The saved runtime overrides general defaults
@@ -666,6 +687,7 @@ For detailed documentation of each command group:
 - [Agents Commands](agents-commands.md) - ACP agent management
 - [A2A Keys Commands](a2a-keys-commands.md) - API keys for a hosted A2A agent
 - [Auth Commands](auth-commands.md) - Authentication and security
+- [Web Search Commands](websearch-commands.md) - Web search provider and keys
 - [Init Commands](init-commands.md) - Project initialization
 - [Connect Commands](connect-commands.md) - Connection profiles and direct connect
 - [Model Commands](models-commands.md) - Model catalog browsing and management
@@ -675,6 +697,8 @@ For detailed documentation of each command group:
 - [Factory Commands](factory-commands.md) - Model, harness, and route lineage
 - [WorkOrder Commands](work-commands.md) - Durable task scheduling, evidence, and decisions
 - [Gauge Commands](gauge-commands.md) - Emit and check Agent Quality Records
+- [Quorum Commands](quorum-commands.md) - Cross-model review with installed native CLIs
+- [Verify Command](verify-commands.md) - Standalone SuperGauge real-app verification
 - [Share Commands](share-commands.md) - Portable session artifact management
 - [Trust Commands](trust-commands.md) - Project trust management
 - [Update Command](update-command.md) - Upgrade SuperQode to the latest release

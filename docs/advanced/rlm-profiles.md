@@ -92,8 +92,8 @@ profiles; hosted paid execution still depends on the service's existing setup.
 The persistent Python namespace offers branch-scoped history:
 
 ```python
-matches = history.search('failing assertion', limit=10)
-page = history.read(matches[0]['id'], start=0, size=4000)
+matches = history.search("failing assertion", limit=10)
+page = history.read(matches[0]["id"], start=0, size=4000)
 history.stats()
 ```
 
@@ -111,10 +111,10 @@ Bash and Python share the same workspace, job ledger and sandbox. Python can
 manage a job without placing all its output into the conversation:
 
 ```python
-job = commands.run('python3 -m pytest -q', request_id='check-auth', timeout=120)
+job = commands.run("python3 -m pytest -q", request_id="check-auth", timeout=120)
 job.status()
 job.wait(timeout=5)
-job.read(stream='stdout', start=0, size=4000)
+job.read(stream="stdout", start=0, size=4000)
 ```
 
 The Bash tool exposes run/start, status, read, wait, cancel and list. A command

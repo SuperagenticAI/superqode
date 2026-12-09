@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import shutil
+import shutil  # noqa: F401 (tests patch module.shutil.which)
 import sys
 import webbrowser
 from dataclasses import dataclass, field
@@ -247,7 +247,9 @@ def binary_path(spec: SubscriptionLoginSpec) -> Optional[str]:
         from superqode.runtime.codex_cli import codex_binary
 
         return codex_binary()
-    return shutil.which(spec.binary)
+    from superqode.runtime.cli_binaries import cli_binary
+
+    return cli_binary(spec.binary)
 
 
 def has_env_key(spec: SubscriptionLoginSpec) -> bool:

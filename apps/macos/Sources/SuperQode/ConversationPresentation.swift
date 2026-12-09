@@ -1,5 +1,62 @@
 import Foundation
 
+struct SystemOneActivity {
+  let tool: String
+  let provider: String
+  let model: String
+  let mode: String
+  let outcome: String
+  let recommendation: String
+  let telemetry: String
+  let requestID: String
+  let note: String
+
+  init?(event: [String: Any]) {
+    guard let data = event["data"] as? [String: Any],
+      string(data, "event") == "systemone.decision",
+      let payload = data["payload"] as? [String: Any]
+    else { return nil }
+
+    let evaluation = payload["evaluation"] as? [String: Any] ?? [:]
+    let usage = evaluation["usage"] as? [String: Any] ?? [:]
+    tool = string(payload, "tool", "Tool call")
+    switch string(evaluation, "provider", string(payload, "provider")) {
+    case "google": provider = "Google"
+    case "openai": provider = "OpenAI"
+    case "typesafe": provider = "TypeSafe"
+    default: provider = string(payload, "provider")
+    }
+    model = string(evaluation, "requested_model", string(evaluation, "model", string(payload, "model")))
+    mode = string(payload, "mode").capitalized
+
+    let status = string(evaluation, "status")
+    let httpStatus = evaluation["http_status"] as? Int
+    let skipped = payload["skipped_client"] as? Bool == true
+    if skipped {
+      outcome = "Skipped"
+    } else if status == "error" {
+      outcome = "Check failed"
+    } else if evaluation["replayed"] as? Bool == true || string(payload, "client") == "replay" {
+      outcome = "Replay"
+    } else if status == "success", let httpStatus {
+      outcome = "HTTP \(httpStatus)"
+    } else {
+      outcome = status == "success" ? "Local result" : "No result"
+    }
+
+    let action = string(payload, "action")
+    recommendation = status == "success" && ["allow", "ask", "deny"].contains(action)
+      ? (mode == "Shadow" ? "Would \(action)" : action.capitalized) : ""
+    telemetry = [
+      (evaluation["latency_ms"] as? Int).map { "\($0) ms" },
+      (evaluation["question_count"] as? Int).map { $0 == 1 ? "1 question" : "\($0) questions" },
+      (usage["input_tokens"] as? Int).map { "\($0) input tokens" },
+    ].compactMap { $0 }.joined(separator: " · ")
+    requestID = string(evaluation, "request_id")
+    note = skipped || status == "error" ? string(payload, "message") : ""
+  }
+}
+
 /// One recent row per task lineage. Individual run records remain available to the engine.
 func groupedRecentRuns(_ jobs: [[String: Any]]) -> [[String: Any]] {
   var seen = Set<String>()
@@ -73,7 +130,46 @@ func agentToolAction(_ tool: [String: Any]) -> String {
   if !path.isEmpty { return (title.isEmpty ? "File" : title) + " · " + path }
   let query = value(["query", "pattern", "url"])
   if !query.isEmpty { return title.isEmpty ? query : title + " · " + query }
+  if string(tool, "tool_name") == "web_search" {
+    let metadataQuery = string(activityObject(tool["metadata"]), "query")
+    if !metadataQuery.isEmpty { return title.isEmpty ? metadataQuery : title + " · " + metadataQuery }
+  }
   return title
+}
+
+func webSearchVia(_ tool: [String: Any]) -> String {
+  let provider = string(activityObject(tool["metadata"]), "provider")
+  guard string(tool, "tool_name") == "web_search", !provider.isEmpty else { return "" }
+  return " · via " + webSearchProviderLabel(provider)
+}
+
+func agentActivityTitle(_ name: String, _ payload: [String: Any]) -> String {
+  if name == "tool_call" || name == "tool_result" {
+    let fallback = name == "tool_call" ? "Tool call" : "Tool result"
+    return toolResultTitle(payload, fallback: fallback)
+  }
+  let cleaned = name.replacingOccurrences(of: "_", with: " ").capitalized
+  return cleaned.isEmpty ? "Event" : cleaned
+}
+
+/// Collapsed Agent activity names the latest web search, including Exa or Parallel.
+func latestWebSearchActivity(_ events: [[String: Any]]) -> String {
+  for event in events.reversed() {
+    let data = event["data"] as? [String: Any] ?? [:]
+    let name = string(data, "event", string(event, "type"))
+    guard name == "tool_call" || name == "tool_result" else { continue }
+    let payload = data["payload"] as? [String: Any] ?? data
+    guard string(payload, "tool_name") == "web_search" else { continue }
+    let title = toolResultTitle(payload, fallback: "web_search")
+    let action = agentToolAction(payload)
+    let prefix = "web_search · "
+    if action.hasPrefix(prefix) {
+      let query = String(action.dropFirst(prefix.count))
+      if !query.isEmpty && !title.contains(query) { return title + " · " + query }
+    }
+    return title
+  }
+  return ""
 }
 
 /// Keep one pending action, including sparse updates, and label finished work accurately.
@@ -112,7 +208,8 @@ func currentAgentActivity(_ events: [[String: Any]]) -> String {
       pending.removeValue(forKey: id); order.removeValue(forKey: id)
       let action = agentToolAction(merged)
       let failed = ["failed", "error"].contains(status) || payload["success"] as? Bool == false
-      if !action.isEmpty { fallback = (failed ? "Failed · " : ["cancelled", "canceled", "interrupted"].contains(status) ? "Stopped · " : "Finished · ") + action }
+      let via = webSearchVia(merged)
+      if !action.isEmpty { fallback = (failed ? "Failed · " : ["cancelled", "canceled", "interrupted"].contains(status) ? "Stopped · " : "Finished · ") + action + via }
     } else {
       pending[id] = merged
       if order[id] == nil { order[id] = index }
@@ -120,5 +217,24 @@ func currentAgentActivity(_ events: [[String: Any]]) -> String {
   }
   guard let id = order.max(by: { $0.value < $1.value })?.key, let tool = pending[id] else { return fallback }
   let action = agentToolAction(tool)
-  return action
+  return action + webSearchVia(tool)
+}
+
+/// Tool calls stay in the activity list. Thinking notes are counted, not dumped as raw JSON.
+func presentedActivityEvents(_ events: [[String: Any]]) -> (rows: [[String: Any]], thinking: Int, toolCalls: Int) {
+  let hidden = ["thinking", "reasoning", "model.thinking", "model.reasoning"]
+  var rows: [[String: Any]] = []
+  var thinking = 0
+  var toolCalls = 0
+  for event in events {
+    let data = event["data"] as? [String: Any] ?? [:]
+    let name = string(data, "event", string(event, "type"))
+    if hidden.contains(name) {
+      thinking += 1
+      continue
+    }
+    if name == "tool_call" { toolCalls += 1 }
+    rows.append(event)
+  }
+  return (rows, thinking, toolCalls)
 }

@@ -64,6 +64,9 @@ def harness_list(json_output, recommended):
             f"{str(row['continuity']):<16} "
             f"{int(row['tool_count']):>5}"
         )
+    starts = [row for row in rows if row.get("recommended_start")]
+    if starts:
+        click.echo(f"\nRecommended start: {starts[0]['id']}. {starts[0].get('description', '')}")
 
 
 @harness.command("current")
@@ -279,7 +282,7 @@ def harness_wizard(output, force):
     click.echo("Answer a few questions; press Enter to accept the default.")
 
     name = click.prompt("\nHarness name", default="my-harness")
-    starter = _choose("Starting point (model family)", WIZARD_STARTERS, "qwen-coding")
+    starter = _choose("Starting point", WIZARD_STARTERS, "coding")
     no_tool = starter == "no-tool"
 
     provider = click.prompt(

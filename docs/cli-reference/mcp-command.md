@@ -53,24 +53,34 @@ superqode harness run \
 | `--port INTEGER` | HTTP port, default `8765` |
 | `--dir TEXT` | Directory of harness specs |
 
+## Tools Exposed
+
+`superqode mcp` constructs a Model Context Protocol SDK v2 `MCPServer` (`mcp==2.3.0`) exposing four tools:
+
+| Tool | Purpose |
+| --- | --- |
+| `list_harnesses` | List discovered HarnessSpec YAML files |
+| `describe_harness` | Inspect a harness's workflow mode, runtime, model, and agents |
+| `run_harness` | Execute a harness workflow against a task prompt |
+| `code_mode` | Run a sandboxed read-only Python snippet in `pydantic-monty` (8 MB RAM, 1 s timeout, zero OS/file/network access) with `harnesses()` and `describe(name)` helpers |
+
 ## Compatibility
 
 | Surface | Implementation in this release | Ownership |
 | --- | --- | --- |
-| `superqode mcp` / `superqode serve harness` | Standalone FastMCP 3.4.4 over MCP Python SDK v1 | SuperQode |
-| Harness `runtime.config.mcp_servers` with `builtin` | SuperQode MCP bridge | SuperQode |
+| `superqode mcp` / `superqode serve harness` | Official MCP Python SDK v2 (`mcp==2.3.0`, `MCPServer`, `2026-07-28` spec) | SuperQode |
+| Hosted read-only MCP (`https://mcp.superqode.dev`) | Stateless Streamable HTTP `MCPServer` (`2026-07-28`) with public `CacheHint`, MCP App UI card, and Monty `code_mode` | SuperQode |
+| Harness `runtime.config.mcp_servers` with `builtin` | SuperQode MCP bridge plus automatic `mcp_code_mode` (`pydantic-monty`) | SuperQode |
 | Harness `runtime.config.mcp_servers` with `openai-agents` | SuperQode tools bridged as SDK function tools | SuperQode |
 | PydanticAI MCP configuration | PydanticAI-native MCP toolsets | PydanticAI |
 | Codex, Claude, and Copilot MCP configuration | Runtime or local agent configuration | Runtime owner |
 | Google ADK MCP configuration | Not yet bridged | SuperQode follow-up |
 
-The production dependency remains on MCP Python SDK v1 while FastMCP 4 and MCP
-Python SDK v2 are prerelease. This release therefore preserves the legacy
-initialization protocol. Modern stateless MCP will be enabled through FastMCP
-after its v4 compatibility matrix passes.
+SuperQode uses the official MCP Python SDK v2 (`mcp==2.3.0`, supporting the `2026-07-28` stateless revision alongside `2025-11-25` legacy handshake compatibility) and no longer depends on legacy `fastmcp` in core dependencies. MCP Tasks (SEP-2663) client/server task runners are planned for a follow-up release.
 
 SSE is retained only for legacy MCP servers. Prefer stdio for local servers and
-Streamable HTTP for remote servers.
+Streamable HTTP for remote servers. For the public read-only hosted endpoint,
+see [Hosted Protocols](../integrations/hosted-protocols.md).
 
 ## When To Use It
 

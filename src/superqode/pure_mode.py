@@ -86,6 +86,10 @@ class PureMode:
         self._harness_kernel = None
         self._harness_session = None
         self._harness_session_id = ""
+        env_effort = os.getenv("SUPERQODE_REASONING_EFFORT", "").strip().lower()
+        self._reasoning_effort: Optional[str] = (
+            None if env_effort in {"", "auto", "default"} else env_effort
+        )
         # Extensions are discovered once per PureMode instance. Project-local
         # executable manifests are trust-gated by load_extension_runtime;
         # installed Python entry points are explicit user installations.
@@ -141,6 +145,15 @@ class PureMode:
             if definition.source != "built-in" or definition.spec.runtime.backend != "builtin"
             else None
         )
+        if self._harness_spec is not None and self._reasoning_effort:
+            from dataclasses import replace as _replace
+
+            self._harness_spec = _replace(
+                self._harness_spec,
+                model_policy=_replace(
+                    self._harness_spec.model_policy, reasoning=self._reasoning_effort
+                ),
+            )
         self._harness_path = str(definition.path or "")
         profile = str(definition.spec.model_policy.config.get("tool_profile") or "").strip()
         if not profile:
@@ -156,6 +169,57 @@ class PureMode:
         self._dispose_runtime()
         self._sync_harness_session_fields()
         return definition
+
+    @property
+    def reasoning_effort(self) -> Optional[str]:
+        if self._runtime is not None and hasattr(self._runtime, "reasoning_effort"):
+            return getattr(self._runtime, "reasoning_effort", None)
+        if self._harness_spec is not None and self._harness_spec.model_policy.reasoning:
+            return self._harness_spec.model_policy.reasoning
+        if self._agent is not None:
+            return getattr(self._agent.config, "reasoning_effort", None)
+        return self._reasoning_effort
+
+    def set_reasoning_effort(self, effort: Optional[str]) -> Optional[str]:
+        """Set or reset reasoning effort across CodeGem, Core/BYOK, and vendor CLIs."""
+        from dataclasses import replace as _replace
+
+        raw = str(effort or "").strip().lower()
+        normalized = None if raw in {"", "auto", "default"} else raw
+        allowed = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+        if self.runtime_name == "codex-cli":
+            allowed.update({"none", "ultra"})
+        if normalized is not None and normalized not in allowed:
+            raise ValueError(f"Unsupported reasoning effort: {normalized}")
+        if self._runtime is not None and hasattr(self._runtime, "set_reasoning_effort"):
+            self._runtime.set_reasoning_effort(normalized)
+            self._reasoning_effort = getattr(self._runtime, "reasoning_effort", normalized)
+            return self._reasoning_effort
+        if (
+            normalized is not None
+            and self._harness_spec is not None
+            and self._harness_spec.runtime.backend == "codegem"
+            and self.session.provider
+            and self.session.model
+            and self.session.provider.lower() in {"google", "gemini"}
+        ):
+            from superqode.codegem.profiles import gemini_thinking_level, resolve_profile
+
+            profile = resolve_profile(self.session.model, self.session.provider)
+            gemini_thinking_level(self.session.model, profile, normalized)
+        self._reasoning_effort = normalized
+        if self._harness_spec is not None:
+            self._harness_spec = _replace(
+                self._harness_spec,
+                model_policy=_replace(self._harness_spec.model_policy, reasoning=normalized),
+            )
+            # Re-bind the kernel on the next turn so CodeGem picks up the new
+            # thinking level while preserving _harness_session_id continuity.
+            self._harness_kernel = None
+            self._harness_session = None
+        if self._agent is not None:
+            self._agent.config.reasoning_effort = normalized
+        return self._reasoning_effort
 
     def load_harness(self, path: str | Path):
         """Load a HarnessSpec for subsequent provider connections."""
@@ -185,7 +249,9 @@ class PureMode:
         self.last_context_selection = None
         self._sync_harness_session_fields()
 
-    def connect_decision(self, pack: str = "factory_route", *, spec=None) -> None:
+    def connect_decision(
+        self, pack: str = "factory_route", *, spec=None, decision_provider: str | None = None
+    ) -> None:
         """Connect a decision harness without selecting a generation provider."""
         from superqode.harness.loader import harness_spec_from_dict
         from superqode.systemone.config import resolve_systemone
@@ -198,7 +264,13 @@ class PureMode:
                     "name": f"decision-{loaded.id}",
                     "flavor": "decision",
                     "runtime": {"backend": "systemone"},
-                    "systemone": {"enabled": True, "client": "live", "pack": pack},
+                    "metadata": {"decision_provider_pinned": bool(decision_provider)},
+                    "systemone": {
+                        "enabled": True,
+                        "client": "live",
+                        "pack": pack,
+                        **({"provider": decision_provider} if decision_provider else {}),
+                    },
                 }
             )
         if not spec.is_decision or spec.runtime.backend != "systemone":
@@ -492,6 +564,7 @@ class PureMode:
             custom_system_prompt=extension_prompt or None,
             job_description=job_description,
             max_iterations=max_iterations,
+            reasoning_effort=self._reasoning_effort,
             enable_session_storage=True,
             session_storage_dir=".superqode/sessions",
             session_id=session_id,
@@ -962,8 +1035,8 @@ class PureMode:
                     ),
                 )
             return ""
-        if event.type == "plan_update":
-            todos = event.data.get("todos")
+        if event.type in {"plan_update", "plan"}:
+            todos = event.data.get("todos") or event.data.get("entries")
             if isinstance(todos, list):
                 args = {"todos": todos}
                 if self.on_tool_call:
@@ -983,6 +1056,50 @@ class PureMode:
                             },
                         ),
                     )
+            return ""
+        if event.type == "artifact":
+            title = str(event.data.get("title") or "Artifact")
+            path = str(event.data.get("path") or "")
+            summary = str(event.data.get("summary") or "")
+            label = f"Artifact: {title}" + (f" ({path})" if path else "")
+            if summary:
+                label = f"{label}: {summary}"
+            if self.on_thinking:
+                result = self.on_thinking(label)
+                if inspect.isawaitable(result):
+                    asyncio.create_task(result)
+            return ""
+        if event.type == "subagent_update":
+            kind = str(event.data.get("kind") or "subagent")
+            title = str(event.data.get("title") or kind)
+            state = str(event.data.get("state") or "")
+            detail = str(event.data.get("detail") or "")
+            parts = [f"[{kind}] {title}"]
+            if state:
+                parts.append(f"({state.lower()})")
+            text = " ".join(parts)
+            if detail:
+                text = f"{text}: {detail}"
+            if self.on_thinking:
+                result = self.on_thinking(text)
+                if inspect.isawaitable(result):
+                    asyncio.create_task(result)
+            return ""
+        if (
+            event.type in {"turn_complete", "model_result"}
+            and self.runtime_name == "antigravity-cli"
+        ):
+            usage = event.data.get("usage")
+            if isinstance(usage, dict) and usage:
+                self._last_stats = {
+                    "prompt_tokens": usage.get("input_tokens") or usage.get("prompt_tokens"),
+                    "completion_tokens": usage.get("output_tokens")
+                    or usage.get("completion_tokens"),
+                    "thinking_tokens": usage.get("thinking_tokens"),
+                    "cached_tokens": usage.get("cache_read_tokens") or usage.get("cached_tokens"),
+                    "total_tokens": usage.get("total_tokens"),
+                    "cost_usd": None,
+                }
             return ""
         if event.type == "tool_result":
             name = str(event.data.get("tool_name") or "tool")

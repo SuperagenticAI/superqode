@@ -1,4 +1,526 @@
-# SuperQode for macOS public beta 0.4.1
+# SuperQode for macOS public beta
+
+## 0.8.13 (build 90)
+
+This build bundles Python engine 2.37.13.
+
+- **~9× faster cold start over persistent HTTP/2.** Doubleword, Amazon Bedrock API key, OpenAI, Anthropic (`/v1/messages`), OpenRouter, DeepSeek, Z.AI, Qwen/Alibaba, Moonshot, Meta, Together, Fireworks, Baseten, and Modal stream directly over a persistent HTTP/2 `httpx` pool without importing LiteLLM (`SUPERQODE_DISABLE_FAST_HTTP=1` opts out).
+- **Snappier macOS token streaming.** Active transcript updates poll at 30 ms (~33 fps) instead of 100 ms.
+- **OpenRouter live models, exact cost & reasoning.** OpenRouter now supports live `/v1/models` discovery, exact `usage.cost` reporting, `HTTP-Referer` / `X-Title` headers, and PiPy reasoning effort.
+- **Consistent `.gitignore` enforcement & dangerous-only guardrails.** `list_directory` and PiPy search honor `.gitignore` everywhere, and Auto/Full mode runs silently while only prompting on genuinely dangerous commands (`rm -rf`, `git push`, `git reset --hard`, `git clean -f`, `DROP TABLE/DATABASE`, `sudo`, `chmod 777`, `mkfs`, `dd`), honoring **Allow for this conversation**.
+
+## 0.8.12 (build 89)
+
+This build bundles Python engine 2.37.12.
+
+- **Cleaner Amazon Ergo conversations.** Streamed token-by-token tool-call JSON fragments (including `path`, `file_path`, `pattern`, `query`, `old_string`, `new_string`, and `<tool_call>`/`<ctrl>` tags) are filtered after coalescing so tool calls stay in **Agent activity** instead of appearing in the conversation area.
+- **Lower token spend on 1M-context models and Doubleword.** Doubleword prompt caching defaults to `5m` TTL on the stable system prefix only (instead of `1h` 2× writes every turn), auto-compaction caps at 200k tokens by default (`SUPERQODE_COMPACT_AT_TOKENS` overrides), per-tool output caps at 32 KB, and optional session guardrails (`SUPERQODE_MAX_SESSION_TOKENS`, `SUPERQODE_MAX_SESSION_COST_USD`) are available.
+- **Instant Doubleword Connect when keyed & Amazon Bedrock Ergo parity.** Keyed Doubleword accounts prefetch in the background at launch, and the **Amazon** provider (`AWS_BEARER_TOKEN_BEDROCK`) now supports `AWS_REGION`, Ergo reasoning effort, the 4096-token output floor, prompt caching, and catalog cost tracking.
+
+## 0.8.11 (build 88)
+
+This build bundles Python engine 2.37.9.
+
+- Open **Doubleword** or **Amazon** in Connect. The model list leads with **Amazon Ergo**. On Doubleword the row is titled Amazon Ergo and the id underneath is `Amazon-FMR/Ergo`. On Amazon the rows are titled Amazon Ergo 1.0 (Global), Amazon Ergo 1.0 (US), and Amazon Ergo 1.0. A search for “Argo” does not match; the model name is Ergo. The row is there before you paste a key.
+- New Workbench conversations start on **Full**. Tools run without a permission prompt. Ask and Auto-edit remain in the picker. Plan mode still does not edit files or run commands. Saved Ask and Auto-edit choices move to Full once; a choice you make after that stays.
+- Tool calls show in **Agent activity**, with the command or path on the row. A model that echoes those arguments into the reply, including Amazon Ergo, no longer puts that JSON in the conversation. Thinking notes are counted in the activity header.
+
+## 0.8.10 (build 87)
+
+This build bundles Python engine 2.37.8.
+
+- Open **Doubleword** in Connect. SuperQode shows the same warmup animation used for a local model, with “Painting the latest Doubleword models,” and waits for Doubleword’s live model and price list before the picker appears. People who never open Doubleword do not call it.
+
+## 0.8.9 (build 86)
+
+This build bundles Python engine 2.37.7.
+
+- Open **Connect** and choose a provider. The model list comes from models.dev. After you enter or restore an API key, SuperQode also reads that provider's own model list. Amazon Ergo appears on Doubleword as `Amazon-FMR/Ergo` when the key can list it, and on Amazon, OpenRouter, and Hugging Face from the models.dev catalog. You do not type the id by hand.
+
+## 0.8.8 (build 85)
+
+This build bundles Python engine 2.37.6.
+
+- Open **Observe → Findings** to inspect recurring failures, stalled progress, and verification holds. Follow each finding to its evidence, then review it as a regression case or lesson for future compatible WorkOrders.
+- Use **Evaluate → Milestones** to review a linked GitHub or Linear issue, queue a WorkOrder against the reviewed Factory revision, and follow verification through delivery. Preview GitHub Checks and issue status updates before sending.
+- Assign waiting gates in **Attention Inbox → Team reviews** and review attributed decisions from authorised paired devices.
+- Compare matched baseline and candidate runs in the rollout scorecard, with reported coverage for delivery, lead time, review effort, cost, and post-delivery checks.
+
+## 0.8.7 (build 84)
+
+This build bundles Python engine 2.37.5 with the updated SuperTrace desktop features.
+
+- Open **Factory Studio → Observe → SuperTrace** to find WorkOrder traces, opt-in coding session traces, and export destinations.
+- Preview OTLP JSON and approve the import to save trace timing, span relationships, statuses, and token counts to the project. Imported prompts and tool content are excluded.
+- Create a reviewed regression case from a failed coding session or imported trace, then link it to an experiment that checks the baseline and candidate behavior.
+
+## 0.8.6 (build 83)
+
+This build is configured to bundle Python engine 2.37.5.
+
+- Open **Factory Studio → Evaluate → SuperTrace** to inspect WorkOrder runs, stage attempts, model and tool activity, and verification receipts.
+- Save OTLP JSON or preview, queue, and send a trace to an OpenTelemetry-compatible receiver. The export keeps model, provider, harness, runtime, and tool names local.
+- Draft reviewed learning cases from failed attempts and use them to evaluate improvements before rolling out a candidate.
+- Cancelled WorkOrders report an error in exported traces, including cancellations between stages.
+
+## 0.8.5 (build 82)
+
+Version 0.8.5 (build 82) bundles Python engine 2.37.4.
+
+## 0.8.4 (build 81)
+
+Version 0.8.4 (build 81) bundles Python engine 2.37.3.
+
+- **Cleaner left navigation rail.** Moved **Tools** and **Super Agent** into **Features** while keeping **Recursive agents**, **Evaluations**, **Optimization**, **Local AI**, and **A2A** directly in the left rail.
+- **Factory Studio navigation & clarity improvements.** Clicking **Threads** in the Factory Studio toolbar now returns straight to your project's Threads workspace instead of the Welcome screen, and Factory Studio groups are renamed from **Test** / **Improve** to **Evaluate** / **Optimize**.
+- **Fixed UI wrapping in Economics and Optimizer cards.** Fixed the wrapped `"Win / dow"` segmented control label in **Economics Control Room** (with adaptive KPI cards) and prevented `"MetaHarness"` from hyphenating onto two lines inside **Optimizer engine** cards.
+- **Improved Blueprint `Add Stage` builder.** Auto-slugifies stage IDs and roles (showing a live slug preview), accepts optional goals with sensible defaults, keeps the composer open on validation errors, and renders inline success/error feedback banners directly in **Live Blueprint**.
+- **Bundled Python engine 2.37.3.** Includes safe Factory rollback without clobbering dirty worktrees or wrong branches, enforced signature revalidation on signed deliveries, official SuperGauge `checker-v0.2.0` A2A alignment, and working `sq factory bench --execute`.
+
+## 0.8.3 (build 80)
+
+Version 0.8.3 (build 80) bundles Python engine 2.37.2.
+
+- **New A2A tab in the left sidebar (right after Local AI).** Inspect SuperQode's live **Agent Card (`v1.1`)** fetched from `https://superqode.dev/.well-known/agent-card.json`, browse all 4 public A2A skills (`factory-blueprint`, `factory-validate`, `supergauge-audit`, `harness-shortlist`), open **A2A Market** and **Microsoft Foundry** directly with their logos and endpoint URLs, copy ready-to-run JSON-RPC `curl` snippets, and invoke live A2A calls straight from the built-in playground.
+- **Fixed connection card heading truncation.** Removed unconditional single-line clipping from `ConnectionCardLabel` so multi-word headings in **New Thread / Choose a connection** (such as `"Connect models to SuperQode harness"`, `"Connect to an existing harness"`, and `"Build your own harness (HarnessSpec)"`) wrap cleanly without ellipsis while keeping `"Doubleword"` and its British UK flag badge on one crisp line.
+
+## 0.8.2 (build 79)
+
+Version 0.8.2 (build 79) bundles Python engine 2.37.2.
+
+- Fixed the **Doubleword** icon in Dark Mode using the official vector cutout SVG, moved **Doubleword** to the first slot under **Model hosts**, and tightened card title layout so `"Doubleword"` stays on one clean line alongside the British UK flag badge.
+- Clarified **Amazon** API key setup for **Amazon Ergo 1.0** (`AWS_BEARER_TOKEN_BEDROCK` from AWS Console > Amazon Bedrock > API keys, using `global.amazon.ergo-1.0` or `us.amazon.ergo-1.0`).
+
+## 0.8.1 (build 78)
+
+Version 0.8.1 (build 78) bundles Python engine 2.37.1.
+
+- **Doubleword UK ("His Majesty's Token Service") in Connect.** Added **Doubleword** under **UK & Other Labs** with its official logo, British UK Union Jack badge, `DOUBLEWORD_API_KEY` support (`api.doubleword.ai/v1`), live `/v1/models` discovery, and all 19 announced open-weight models (`Kimi K3.1 Pro`, `GLM 5.3`, `GLM 5.3 Flash`, `DeepSeek V4.1 Flash`, `Muse Spark Open`, `Qwen3.8 27B`, and more).
+- **Amazon US Lab & Amazon Ergo 1.0.** Added **Amazon** directly under **US Labs** with single-key Amazon Bedrock API Key (`AWS_BEARER_TOKEN_BEDROCK`) support preselecting **Amazon Ergo 1.0** (`global.amazon.ergo-1.0`, 1M context, 400+ tok/s on Trainium3), and added Amazon Ergo across Amazon Bedrock, OpenRouter (`amazon/ergo-1.0`), and Hugging Face (`Amazon-FMR/Ergo`).
+- **Software Factory & SuperGauge A2A Service (`Agent Card v1.1`).** Added `factory-blueprint`, `factory-validate`, and `supergauge-audit` stateless A2A skills alongside `harness-shortlist`.
+
+## 0.8.0 (build 77)
+
+Version 0.8.0 (build 77) bundles Python engine 2.37.0.
+
+- **Interactive Visual Software Factory Builder.** Upgraded the Factory Studio Blueprint canvas into a live workflow builder where you can switch between 4 ready-to-run industry archetypes (**Amp Ship -> Main**, **Issue -> PR**, **Parallel Security + QA**, and **7-Stage Full Loop**), add custom stages with parallel upstream branches inline, toggle Human Gates, edit stage goals, and pick your delivery mode (**Ship -> Main**, **Show**, **Ask -> PR**, or **Local Apply**) with every change validated and saved straight to `.superqode/factory.yaml`.
+- **Unified Attention Inbox with Live Sidebar Badge.** Added **Inbox** as the top Factory Studio workspace with live pending counts and 1-click actions for **Needs Answer**, **Needs Gate**, **Needs Release**, **Post-Ship Monitor Regressions** (with **1-Click Revert**), and **Learn Proposals**.
+- **Native Swift Charts Economics Control Room.** Added **Economics** in Factory Studio tracking verified ship rate, cost per verified change, median cycle time, human attention minutes, daily throughput trends, and multi-harness Pareto comparisons.
+- **SuperGauge `checker-v0.2.0` & Fixed SuperGauge Inspector.** Aligned Factory verification with `sg/software-factory` (test-preservation checks, property & invariant probes, workflow path adherence, and RFC 0005 mechanical integrity) and fixed `SuperGaugeView` to display canonical check `id`/`result` values and advisory judges accurately.
+- **Frontier-first Factory defaults & multi-harness stages.** New factories default to frontier models (`default_route: best`) and support mixing built-in harnesses, ACP agents, Claude Agent SDK, Codex, Copilot SDK, OpenAI Agents, ADK, Strands, PydanticAI, DeepAgents, and read-only RLM stages in one workflow.
+
+## 0.7.8 (build 76)
+
+Version 0.7.8 (build 76) bundles Python engine 2.36.6.
+
+- Added prompt-cache hit telemetry (`tokens_cached`) to the turn footer and tooltip (e.g. `12.4k in (78% cached) / 840 out`) so multi-turn coding sessions with Z.AI GLM-5.3 preserved thinking (`clear_thinking: false`) and other caching providers show real cache savings.
+- Added a one-click **Test Z.AI connection** check inside **Connect > Z.AI** to verify the selected International (`api.z.ai`) or China Mainland (`open.bigmodel.cn`) region, key validity, and GLM-5.3 readiness without spending tokens, and preselected `glm-5.3` by default.
+- Added automatic dual-model Z.AI utility routing so `glm-5.3` sessions run small utility tasks (summaries, memory extraction, grading) on `glm-5.3-flash` using the same key and region, falling back automatically if needed.
+- Added inline Z.AI **Recency** and **Depth** controls plus the active region label on the Z.AI card in **Settings > Web Search**, and forwarded the chosen Z.AI region during **Test search**.
+- Removed tuned model-family harness presets (**Tuned presets** in Connect and the 13 model-pinned templates) and Local AI `Fast` / `Balanced` / `Capable` setup preset cards to simplify Connect and Local Quick Start while keeping automatic per-model runtime tuning intact.
+
+## 0.7.7 (build 75)
+
+Version 0.7.7 (build 75) bundles Python engine 2.36.5.
+
+- Fixed desktop job redaction so `SUPERQODE_WEB_SEARCH_PROVIDER` (and other non-secret provider/runtime config env vars) is no longer treated as a secret; agent activity and tool results now display `web_search · via Parallel` / `Exa` cleanly instead of `[REDACTED]`, while API keys remain strictly redacted.
+- Redesigned macOS Settings into native grouped tabs (**General**, **Web Search**, and **Remote & Pro**). The **Web Search** tab replaces the cluttered form and optional **Install Exa package** prompt with a segmented provider selector, clear Exa / Parallel / DuckDuckGo provider cards with inline per-provider Keychain key entry and one-click **Use**, and a test-provider selector next to **Test search**.
+- Parallel `/v1/search` and `/v1/extract` requests now keep `max_chars_per_result` and `max_chars_total` at or above Parallel's 1,000-character API floor while still truncating excerpts locally to the model's exact context budget (including 450-character local-model limits).
+- Deepened first-party Z.AI General API support: `glm-5.3` and multimodal `glm-5.3-flash` (1M context) with preserved thinking (`clear_thinking: false`), `glm53-coding` harness template, International (`api.z.ai`) and China Mainland (`open.bigmodel.cn`) region selector in both macOS Connect and CLI login, Z.AI Web Search & Web Reader (`/api/paas/v4/web_search` & `/reader`) in Settings > Web Search and `web_fetch`, and clearer Z.AI error guidance while keeping the GLM Coding Plan endpoint boundary intact.
+
+## 0.7.6 (build 74)
+
+Version 0.7.6 (build 74) bundles Python engine 2.36.4.
+
+- Web search returns rich multi-passage excerpts and publication dates from Exa and Parallel, supports domain/date/freshness filters and multi-query Parallel searches, and adds automatic Exa `/contents` and Parallel `/v1/extract` fallback in `web_fetch` for blocked or JS-rendered public docs.
+- Settings > Web search adds clickable API-key dashboard links, custom test queries with date and excerpt previews, accurate Remove key state, and custom-harness `web_search` detection.
+- Always exports the macOS Web search provider choice (including Auto) to agent jobs so a CLI config cannot silently override Settings.
+- Alibaba Cloud Model Studio and Token Plan support across Connect, local auth, and Factory Studio: clearer `sk-sp-` key and retired preview model hints, Token Plan routing fixes, and clear guidance that Factory Studio autonomous trials require metered `qwen-intl` or `qwen-cn` keys.
+
+## 0.7.5 (build 73)
+
+Version 0.7.5 (build 73) bundles Python engine 2.36.3.
+
+- Workbench is the recommended harness in Connect, the composer, Harness Studio, and local-model start. The description says web search and MCP are enabled, with the full native tool set.
+- The connect card is named Connect models to SuperQode harnesses.
+- Stop sits beside the activity bars.
+- When a harness will use a saved Exa or Parallel key, the composer says so without showing the key.
+- New conversations start in Auto-edit. A one-time update moves a stored Ask choice to Auto-edit. Chat and Plan stay on Ask.
+- Agent activity shows a web search with the provider that answered.
+
+## 0.7.4 (build 72)
+
+Version 0.7.4 (build 72) bundles Python engine 2.36.2.
+
+- Web search in Settings: choose Auto, Exa, Parallel, or DuckDuckGo, save your own API keys in Keychain, and run a test search. Tool results show which provider answered.
+- The bundled engine adds `superqode websearch`, the `:websearch` TUI command, a web search line in `superqode doctor`, and Workbench `web_search` / `web_fetch`.
+
+## 0.7.3 (build 71)
+
+Version 0.7.3 (build 71) bundles Python engine 2.36.1.
+
+- Same app as 0.7.2, with the Swift MLX helper and its Metal library included.
+
+## 0.7.2 (build 70)
+
+Version 0.7.2 (build 70) bundles Python engine 2.36.1.
+
+- ACP agents have Ask, Auto-edit, and Full in the prompt box. Full allows edits and commands for that conversation without a prompt. Destructive commands still ask. An open approval can allow the rest of the conversation.
+- A follow-up stays in the open conversation instead of blanking the transcript.
+- A file edit in a reply shows once as a colored diff, with a break around the tool call.
+- A shell line packed into one string starts as a program and arguments.
+- The prompt box can start macOS Dictation, and the thread list can be hidden.
+- Grok usage shows plan limits, or the latest session usage when plan limits are absent.
+- An ACP agent must pass Check connection before it can be used. The app looks for Grok CLI and Antigravity CLI in their usual install directories.
+
+## 0.7.1 (build 69)
+
+Version 0.7.1 (build 69) bundles Python engine 2.36.1.
+
+- Bundled engine includes vendor CLI manager argument hardening, `SUPERQODE_GROK_BIN` and `SUPERQODE_AGY_BIN` binary overrides, clearer background action messages, and Grok session list parsing that keeps spaced timestamps in the date column.
+- Antigravity permissions editor copy no longer uses an em dash.
+
+## 0.7.0 (build 68)
+
+Version 0.7.0 (build 68) bundles Python engine 2.36.0.
+
+- **Wider conversation area & collapsing prompt composer:** Expanded the coding transcript column to 1260 pt and smoothly collapsed the prompt box into a compact working bar while an agent is actively running (with live quota pill, one-click **Reply / /btw** expand, and **Stop**), gliding smoothly back open when the turn completes.
+- **Google Antigravity daily-driver parity:** Unified Google Subscription card switching cleanly between Antigravity CLI Loop (`agy` stream-json) and Antigravity ACP (`agy acp`), native `~/.gemini/antigravity-cli/settings.json` / `.agents/settings.json` permissions editor, live zero-token quota pill, native **Artifacts** inspector tab (Markdown & image previews), inline `/` slash-command autocomplete, multimodal image attachments, and an interactive CLI & Ecosystem Manager (Update & refresh models, Remote Control, MCP, Plugins, Conversations).
+- **Codex 0.172 and Grok 1.0.92 daily-driver parity:** Dual-path subscription cards (CLI Loop vs ACP), live ChatGPT/Codex quota pill and Grok status/skills pill, native `config.toml` permissions & policy editors (`~/.codex/config.toml` and `~/.grok/config.toml`), interactive ecosystem managers (Update & refresh models, Remote Control, MCP, Plugins, Features, Cloud, Sessions, Worktrees, Memory, Inspect, Doctor), multimodal image attachments, and preserved threads when switching models or restoring default.
+- **Embedded vendor terminal polish:** Auto-focuses the embedded terminal on launch, forwards selected model and effort, and exposes the command/flag runner for all vendor CLIs.
+
+## 0.6.0 (build 67)
+
+Version 0.6.0 (build 67) bundles Python engine 2.34.0.
+
+- **ACP v2 Preview support and protocol controls:** per-agent/project **Auto · Prefer v2**, **ACP v1 · Compatibility**, and **ACP v2 · Preview (required)** selection in the composer, agent setup, and settings; actual negotiated-version status badge with clickable provenance and fallback notice; policy-bound connection checks; safe cross-version session handoff; and an activity panel with foreground/background status, child-agent transcripts, display terminals, and capability-gated item stop controls.
+- Authenticated loopback HTTP MCP host-tool bridge preserves Desktop workspace path checks and native approval modals for v2 agents advertising HTTP MCP.
+- Automatic v1 fallback now gracefully handles legacy v1 agents that echo `protocolVersion: 2` with a v1 initialization payload.
+- Eliminated Factory Studio / tab-bar relayout churn and root `minWidth` `AttributeGraph` cycles for smoother section navigation.
+
+## 0.5.9 (build 66)
+
+Version 0.5.9 (build 66) bundles Python engine 2.33.3.
+
+- Protected acceptance integrity: repository test commands stay self-checks, and SuperGauge requires independently reviewed behavioral expectations in **Acceptance checks** rather than mutable test-script wrappers.
+- Preserved existing custom evaluator files during scaffolding by using exclusive file creation and explicit idle locking.
+- Pinned automatic SuperGauge verification to the original trial run ID so switching selected trials during execution never verifies a different trial, and fixed `activeAction` cleanup after automatic verification finishes.
+
+## 0.5.8 (build 65)
+
+Version 0.5.8 (build 65) bundles Python engine 2.33.3.
+
+- Automatic SuperGauge evaluator setup: applying an RLM Factory proposal or loading a workflow starter now automatically scaffolds `.superqode/evaluators/regression.json` and binds it to your Factory draft when a Python check script is present, so SuperGauge runs cleanly on the very first trial without manual verifier setup.
+- Fixed verifier proposal JSON parsing in `verifiers.py` to extract JSON objects even when cloud models wrap them in markdown fences or explanatory text.
+
+## 0.5.7 (build 64)
+
+Version 0.5.7 (build 64) bundles Python engine 2.33.3.
+
+- Approving a Factory human gate now automatically continues remaining stages and automatically runs SuperGauge verification once all stages complete (when protected evaluators are configured).
+- Running ready stages now automatically transitions into SuperGauge verification when all stages finish cleanly with protected probes configured.
+- Replaced the flat primary trial action buttons (**Run ready stages**, **Verify with SuperGauge**, **Add SuperGauge probes**, and **Authenticate approval**) with a larger, high-contrast purple primary button so the next action stands out immediately.
+- Expanded **Prepare protected verifiers** by default on the Acceptance page and surfaced a direct **Add SuperGauge probes** action on trials whose snapshot has no protected evaluator yet.
+
+## 0.5.6 (build 63)
+
+Version 0.5.6 (build 63) bundles Python engine 2.33.3.
+
+- Removed the hardcoded Grok CLI shortcut from Factory Studio Step 2 so onboarding stays provider-neutral with **Cloud API key** (Google Gemini, Claude, OpenAI, xAI, DeepSeek, Token Plans, and 40+ providers) and optional **Local model**.
+- Factory Studio now checks model credentials automatically in Step 2 and flags missing or expired subscription sessions before building, saving, or running a trial.
+- Added Return-key submit support in the API key field so connecting a provider takes a single keystroke or click.
+
+## 0.5.5 (build 62)
+
+Version 0.5.5 (build 62) bundles Python engine 2.33.3.
+
+- Fixed **Use provider** in the API-key connection dialog (including Google Gemini 4 Neon) to use native AppKit click dispatch, auto-select the top model when opening a provider, surface connection errors clearly, and always close cleanly back to Factory Studio.
+- Fixed Factory Studio onboarding silently falling back to `ollama/qwen3-coder` when connecting external CLI agents or updating an existing draft: Step 2 now offers direct 1-click **Grok 4.7 (Grok CLI)**, **Cloud API key** (auto-binding the connected model straight into your Factory draft), and optional **Local model**, and warns inline if a draft is still bound to `ollama/qwen3-coder`.
+
+## 0.5.4 (build 61)
+
+Version 0.5.4 (build 61) bundles Python engine 2.33.3.
+
+- Cloud-first Factory onboarding: **Subscription / CLI** (Grok CLI, Codex, Claude, Antigravity) and **Cloud API key** (Gemini, Claude, OpenAI, xAI) are now the default preferred model choices in Factory Studio, with local models clearly optional. Connected models are selected automatically, new drafts default to the cloud `best` route, and `coder` binds straight to your chosen model.
+- Streamlined from-scratch flow: one-click **Build my Factory**, one-click **Save Factory**, inline **Commit Factory files**, and direct trial preparation without blocking on manual probe setup first.
+- Workflow starters, model setup, the getting-started checklist, and full Factory navigation are now always visible when scrolling down instead of hidden behind a collapsed toggle.
+
+## 0.5.3 (build 60)
+
+Version 0.5.3 (build 60) bundles Python engine 2.33.3.
+
+- Factory Describe now opens with a focused, five-step journey: Describe, Connect, Review, Run and Verify. An interactive map shows your location and evidence-based milestones; detailed setup and all workflow starters remain available under Advanced setup.
+- Added **Watch a Factory work**, an interactive presentation available from Welcome and Factory Studio without a project or model connection. Play, pause, step back or restart a checkout-total repair, and approve the demo's human-review step before the illustrated verification continues.
+- Presentation mode stays labelled **Scripted demo**, makes no model calls, changes no files and creates no quality record or release authority. Its final step can create the existing real sample for an actual agent trial.
+- Added animated transitions, active-step feedback, keyboard demo controls and Reduce Motion support. The progress strip no longer duplicates the guided Describe map.
+
+## 0.5.2 (build 59)
+
+Version 0.5.2 (build 59) bundles Python engine 2.33.3.
+
+- Added **Pydantic Coder — Experimental** in the ACP agent catalog, using the coding engine behind Pax. Install its pinned runtime separately, check the connection and choose a model in Agent controls. Tool approvals, MCP and resumable sessions are supported; Pax's own terminal UI and plugins are separate.
+
+- **Try a disposable Factory sample** from Welcome or Describe creates a separate tiny app, protected checks and a committed baseline. Run sample diagnostics without inference, then connect a model for a real repair trial.
+- **Keep draft for next time** and **Restore local draft** preserve valid YAML, its description and drafting selection across sessions without activating it. Trials add a short summary of changes, verification, reported cost and remaining human steps.
+- Each execution binding can explicitly use the connected model, and setup findings link to the corresponding configuration or connection screen.
+
+- Factory Studio adds a **Your first verified run** checklist with links to definition review, execution models, host checks, protected acceptance and trial evidence. Isolation and application checks ask for confirmation before running.
+- Model setup separates the optional drafting model from execution bindings, with Local AI and frontier-provider connection shortcuts that return to Factory Studio. Connection checks send no inference prompts, and private routes require an explicit change before cloud use.
+- The getting-started guide places protected acceptance before a trial, counts matching verification evidence, and rejects stale results after project, draft or model changes. A prepared improvement plan is labeled as prepared.
+- RLM drafts preserve existing Factory models, budgets, permissions, workflow and release policy, with proposed instruction changes available for review.
+- Trial suites can draft reviewed datasets from past runs and replay each task from its pinned starting commit. Cost and latency optimization require held-out evidence and manual promotion.
+- The bundled engine adds `sq factory start` and `:factory start`, fixes terminal model setup routing, ships protected demo probes, and explains Linux sandbox prerequisites when isolation is unavailable.
+
+## 0.5.1 (build 58)
+
+Version 0.5.1 (build 58) bundles Python engine 2.33.1.
+
+- Fixed a bug in Factory Studio's confirmation sheet where confirming **Run ready stages**, **Verify**, **Approve**, **Apply**, **Run suite**, or **Save verifiers** cleared the pending action before executing it (returning `Unsupported factory action`).
+- Improved Factory Studio first-open responsiveness by replacing `Canvas` emblem rendering with native SwiftUI `Shape` paths, eliminating redundant `@Published` invalidations on initial project entry, and staging initial pane mount across run-loop frames.
+- Bundles Python engine `2.33.1`, which fixes the `sq` / `superqode` TUI startup `ImportError` for `_cube`.
+
+## 0.5.0 (build 57)
+
+Version 0.5.0 (build 57) bundles Python engine 2.33.0.
+
+- Added **On-Demand Software Factory with Recursive Language Models (RLM)** in **Factory Studio -> Build -> Describe**: inspects any repository read-only inside the bundled Monty REPL, detects your stack, test commands, and high-risk paths, and drafts a tailored, reviewable `factory.yaml` with interactive skill checkboxes and an instant jump to the editable **Definition** page.
+- Added a standalone **5-slide Interactive Software Factory Tour** (accessible directly from the **Welcome** screen or Factory Studio header, with an interactive Triage routing toggle, keyboard arrow stepping, and Auto-play) and a collapsible **Next-Step Progress Strip** tracking five real milestones.
+- Added the conditional **`Triage, spec & build`** two-gate starter blueprint (`triage -> conditional spec human gate -> implement -> verify human gate`) with plain-English conditional branching badges in **Workflow**.
+- Added deterministic **5-Dimension Merge Risk Assessment** (*Alignment, Impact, Verification, Rollback cost, Error detection*) inside **SuperGauge**, one-click built-in **`merge-risk`** and **`ui-verification`** Factory skills (Web/Playwright, macOS, CLI presets), a **Visual Proof** gallery in Trial `Changes & Checks`, and one-click **Copy PR handoff summary**.
+- Eliminated the multi-second TUI startup stall on repositories with saved checkpoints and added an animated spinning SuperQode launch splash.
+
+## 0.4.30 (build 56)
+
+Version 0.4.30 (build 56) bundles Python engine 2.32.5.
+
+- Added first-class **Google Antigravity (ACP)** subscription support with live model discovery (including Gemini 4 Neon) and per-model reasoning effort selection.
+- Added standalone **Alibaba Token Plan** support with a dedicated provider card, New Thread / Connect shortcut, Singapore (International) and Beijing (China) region switcher, and live coding model discovery for `sk-sp-` Token Plan keys.
+- Gave the conversation and response area more breathing room with a wider layout, cleaner neutral response cards, slimmer chrome, and a compact foldable Agent activity bar.
+- Unified live status colors, pulsing indicators and subtle sound cues across **Threads sidebar** (with live `Working` / `Needs you` count pills), **All work** (clickable metric filter cards), **Task Queue**, and **Settings**; added a sticky amber **Permission Approval Bar** with `⏎` / `⎋` keycap hints above the composer, keycap shortcut badges in **Command Palette (`⌘K`)**, and colored `+N` / `-M` and change-type badges in **Changes** and **Review**.
+
+## 0.4.29 (build 55)
+
+Version 0.4.29 (build 55) bundles Python engine 2.32.4.
+
+- Gemini 4 Neon and Gemma models now route to the optimized **CodeGem** harness by default in the Connect flow, while explicit harness selections are preserved.
+- Added a **Thinking** effort picker (`Low`, `Medium`, `High`, `XHigh` / model-appropriate tiers) directly in the chat composer with persisted preferences.
+- Upgraded **Factory Studio** and **WorkOrders** to a decluttered Mission Control UI: unified semantic colors and pulsing status indicators for pending, queued, running, human-gate, completed (`succeeded`) and failed stages; a live 4-step lifecycle stepper (`Prepare → Run Stages → Verify → Ship`); connected stage pipeline cards with live mid-run polling; segmented `Pipeline / Changes & Checks / Diagnostics` tabs; live sidebar status dots; and subtle macOS sound + Trackpad haptic cues with a header mute toggle.
+- Antigravity CLI connections now stream live thinking, tool activity and text immediately, keep warm multi-turn sessions alive, and probe available models without spawning per-model language servers.
+- Bundled engine `2.32.4` enables HTTP/2 keep-alive pooling, live streamed tool output, parallel read-only tool batches, and Gemini 4-aware context compaction.
+
+## 0.4.28 (build 54)
+
+Version 0.4.28 (build 54) bundles Python engine 2.32.3.
+
+- Replaced modal system alerts across Factory Studio with animated inline confirmation drawers and branded native confirmation sheets.
+- Added animated Factory activity banners (matching Local AI's warm-up orb and thinking bar) for drafting, validation, stage runs, SuperGauge verification and Touch ID approval.
+- Added a dedicated SuperGauge vector logo, animated precision dial and verdict card (`SHIP`, `HOLD`, `REJECT`) showing acceptance check counts, evaluator isolation, OS sandbox status and advisory model judges.
+- Replaced Factory Studio navigation emojis with crisp vector marks, upgraded the Workflow view to a connected stage pipeline, and added visual cards for Native, GEPA, MetaHarness and Omni optimizers plus held-out pass rate deltas.
+
+## 0.4.27 (build 53)
+
+Version 0.4.27 (build 53) bundles Python engine 2.32.3.
+
+- Protected probes created with **Stdout contains** in Factory Studio → Build → Acceptance checks now validate and execute cleanly during verification.
+- Workflow auto-detection in **Build → Describe** now handles punctuation (commas, periods, exclamation marks) cleanly when matching Kanban, Scrum, XP, Lean or Build, test, deploy.
+
+## 0.4.26 (build 52)
+
+Version 0.4.26 (build 52) bundles Python engine 2.32.2.
+
+- Describe a factory and get starter settings with no model. The words you use can pick Build test deploy, Kanban, Scrum, XP or Lean.
+- Factory workflows are cards. After a definition loads, Back to workflows returns to them, and the next step tells you whether to check, save, review sources or prepare a trial.
+- Choosing a local model from Factory Studio no longer waits for the coding warm-up.
+
+## 0.4.25 (build 51)
+
+Version 0.4.25 (build 51) bundles Python engine 2.32.0.
+
+- The welcome guide adds Build your factory, which opens Factory Studio.
+
+## 0.4.24 (build 50)
+
+Version 0.4.24 (build 50) bundles Python engine 2.32.0.
+
+- Choosing a harness and model in Factory Studio returns you to Factory Studio.
+- Factory Studio marks Build, Test, Improve, Export and Manage with a few emoji.
+
+## 0.4.23 (build 49)
+
+Version 0.4.23 (build 49) bundles Python engine 2.32.0.
+
+- New Factory Studio: build, test, improve, export and manage a software factory for your team.
+- Releases are checked by SuperGauge and still need your signed decision.
+- Acceptance checks stay hidden from coding agents, and results show passed, failed, blocked or never ran.
+- Export a portable factory to take it wherever you work.
+
+## 0.4.22 (build 48)
+
+Version 0.4.22 (build 48) bundles Python engine 2.31.24.
+
+- The working bar stops as soon as the answer arrives.
+- Approving a tool call now continues the turn, so the model answers your question instead of stopping at the tool's output.
+- Thinking levels set in a harness file now apply to Gemini models on the Google API key route.
+
+## 0.4.21 (build 47)
+
+Version 0.4.21 (build 47) bundles Python engine 2.31.23. It is a fresh build of the 0.4.20 changes below.
+
+## 0.4.20 (build 46)
+
+Version 0.4.20 (build 46) bundles Python engine 2.31.23.
+
+- Gemini 4 Neon is in the Google menu, after Hydrogen and before Argon.
+- New Gemini chat models from models.dev appear automatically after the reviewed list.
+- `qwen4-max` and `qwen4-max-preview` use the published 1M context when the catalog has no usable row.
+- The Model Studio screen says a workspace URL from the region you chose receives new features. The shared host remains the default.
+- The welcome screen asks for a project before any connection. Alibaba Cloud Model Studio is a short note there, under Your agent, and on Subscription models.
+
+## 0.4.19 (build 45)
+
+Version 0.4.19 (build 45) bundles Python engine 2.31.22.
+
+- **Connections** leads with Qwen4-Max. Paste the Model Studio endpoint for the region you chose in the console. The app does not pick a region. China and Token Plan stay separate.
+
+## 0.4.18 (build 44)
+
+Version 0.4.18 (build 44) bundles Python engine 2.31.21.
+
+- The **Start building** card opens a project from anywhere on the card. **Local model** and **API key** stay separate. With no project open, the sidebar project row is the same full-width control.
+- **Connections** leads with Qwen4-Max for a Singapore Model Studio API key. International and China list `qwen4-max` first. Thinking starts at low, and a short reply cap is raised so thinking does not erase the answer.
+- Token Plan is its own connection. A key that starts with `sk-sp-` switches to Token Plan instead of being saved as pay-as-you-go. Headless runs and batch jobs refuse that key. Coding Plan stays on Qwen Code.
+
+## 0.4.17 (build 43)
+
+Version 0.4.17 (build 43) bundles Python engine 2.31.20.
+
+- Edits from small local models now apply when they differ from the file only in indentation, so the Apple on-device model can fix a one-line bug and pass the project check.
+- The local model tool check allows more tokens, so models that think before calling a tool, such as Qwen3.6-35B-A3B on an exo cluster, pass the check and become available in **Send to…**.
+
+## 0.4.16 (build 42)
+
+Version 0.4.16 (build 42) fixes the exo model list and adds **Send to…** for finished coding turns.
+
+- **Local AI → Start → Set up exo cluster → Check server & models** now lists the models exo has on your nodes, read from exo's cluster state: **Running**, **Downloaded** or **Downloading** with progress, plus size, context cap and the nodes that hold each one. Each node shows its name, chip, and installed and available memory. Models that are only in exo's catalogue are no longer listed, and if exo's cluster state is unavailable you see that error instead of the whole catalogue.
+- **Start** on a downloaded model asks for confirmation, then asks exo to place and load it with exo's own placement API. The start runs as a job you can stop, and it waits up to 300 seconds for the model. The model picker lists running models only, because only those can be checked and used.
+- **Send to…** sits next to **Switch harness…** under the composer and in the run header of a finished coding turn. Its menu lists each saved exo profile, for example **exo cluster (localhost:52415)…**. A target that is not ready shows why, such as no running model or no passed tool check. Picking a target opens an editable preview with the objective and patch, a model picker and the harness the new run will use. **Send** starts a new run with permission prompts on. The turn's own harness is kept when it can run on a local model, so a project harness like silicon-demo keeps its checks; otherwise Core is used.
+- **Send to…** replaces **Review Apple handoff…**, and it works for finished coding turns from any harness, not only Apple's on-device model.
+
+## 0.4.15 (build 41)
+
+Version 0.4.15 (build 41) makes project harnesses easy to find and switch.
+
+- **Switch harness…** beside the composer's connection chip opens the harness chooser for the current conversation. A harness that fits the current model returns you to the same conversation and applies from your next message.
+- The harness chooser lists harness files from the repository first, under **This project**, with **Based on** for harnesses that inherit another one. **Built-in** and **Agents and other harnesses** follow. A card that cannot use the current model says **Needs a different model** and continues to model setup.
+- On **Local AI → Start**, the Apple on-device model card shows a **Harness:** menu when the project has a harness based on Silicon. SuperQode remembers the choice for the project.
+- The composer chip names the active harness, for example **Apple on-device · silicon-demo**. Choosing Apple's model again keeps a harness based on Silicon instead of resetting to the default Apple harness.
+
+## 0.4.14 (build 40)
+
+Version 0.4.14 (build 40) adds Silicon options to Harness Studio.
+
+- In **Harness Studio**, load a Silicon-based draft and choose **Silicon options…** to turn on MCP servers, Monty Code Mode, or Apple Container checks without editing YAML. Preview the YAML changes, apply them to the draft, then validate and save as usual.
+- MCP stays off by default. The sheet shows the Apple tool count and warns before the harness would exceed five tools.
+- Monty Code Mode is available only when MCP is on and Monty is installed. Apple Container checks need macOS 26 or later and Apple's `container` tool.
+
+## 0.4.13 (build 39)
+
+Version 0.4.13 (build 39) bundles the Python 2.31.19 engine with the macOS ACP fixes.
+
+- ACP cards in **Harness Hub** open setup directly and show installation and connection status.
+- On Apple Silicon, SuperQode can install and verify the official Goose CLI. Configure Goose or Fast Agent from the setup screen. The app checks the ACP session after setup finishes.
+
+## 0.4.12 (build 38)
+
+Version 0.4.12 (build 38) bundles Python engine 2.31.19.
+
+- **Local AI → Start → Set up exo cluster** opens the exo setup directly. **Swift MLX** opens the native model page, and the Apple model card names Silicon Harness.
+- Local installs and downloads show their progress and errors in the same dialog.
+- The app bundles Monty for opt-in Silicon Code Mode and identifies Astral's python-build-standalone when installing managed Python for ACP agents.
+
+## 0.4.11 (build 37)
+
+Version 0.4.11 (build 37) bundles Python engine 2.31.18.
+
+- SuperQode installs managed Node.js and Python for supported ACP agents. **Manage installation** lets you choose a supported version for the current project.
+- **Local AI → Advanced → Swift MLX** runs cached Qwen3 text models on macOS 27 or later. Use the models for chat, Silicon Harness coding, and comparisons.
+- Silicon Harness can run selected Linux checks in Apple Container on macOS 26 or later. The [verification guide](../../docs/advanced/local-runtime-workspace.md#apple-container-verification) shows the image and file settings.
+
+## 0.4.10 (build 36)
+
+Version 0.4.10 (build 36) bundles Python engine 2.31.17.
+
+- The bundled engine includes the SystemOne terminal commands and narrow-terminal layout fixes.
+- Choose TypeSafe Jev, Google Gemini Decision, or OpenAI Decisions separately from your coding model. Agent activity shows each SystemOne tool check and its outcome.
+
+## 0.4.9 (build 35)
+
+Version 0.4.9 (build 35) bundles Python engine 2.31.16.
+
+- SystemOne supports TypeSafe Jev, Google Gemini Decision, and OpenAI Decisions. Choose the decision provider and model, then connect a separate coding model.
+- Agent activity shows SystemOne tool decisions with the model, HTTP result, and shadow recommendation.
+- Decision keys are saved to Keychain only when requested. Connection cards wrap long text, and unavailable subscription options say Coming soon.
+
+## 0.4.8 (build 34)
+
+Version 0.4.8 (build 34) bundles Python engine 2.31.15.
+
+- The compact, resizable composer leaves more room for the conversation. Agent activity starts folded.
+- The API-key picker uses Selected providers for the shortlist. Ollama Cloud is available under All providers and in search.
+- Connection setup explains when to use existing CLI credentials, sign in, complete terminal setup, or provide an API key. Amp's ACP check reports adapter readiness separately from account and model access.
+
+## 0.4.7 (build 33)
+
+Version 0.4.7 (build 33) bundles Python engine 2.31.14.
+
+- Local AI opens on a simple Start tab: Apple's on-device model first, then Ollama and LM Studio, your Mac's chip and memory, and one model list rated Fits, Tight or Too large.
+- A compact harness menu (Core is recommended) sits next to Start coding, and returning users get a one-tap Continue.
+- Runtimes, the model library, comparisons, model routes, harness compatibility and Apple model settings live in a separate Advanced tab.
+- The welcome screen, the Local model tile, Connect and the harness-first path open the same Start view with the existing warm-up animation.
+
+## 0.4.6 (build 32)
+
+Version 0.4.6 (build 32) bundles Python engine 2.31.13.
+
+- The API-key screen searches providers and models, shows provider logos, and keeps the model and key on one page.
+- Opening a provider or closing Connect finishes the click before the sheet changes.
+
+## 0.4.5 (build 31)
+
+Version 0.4.5 (build 31) bundles Python engine 2.31.12.
+
+- Bring your own key lists Google, Anthropic, OpenAI, xAI (Grok), and Meta beside the Chinese providers.
+- Harness Hub opens ACP, A2A, and Unified Harness Protocol from Protocols.
+- Agent activity stays visible while an agent is working.
+- Apple on-device Check availability reports a result. Use for chat and Use for development stay available while a local model server is running.
+- fast-agent installs from the setup screen with the app's uv and Python.
+
+## 0.4.4 (build 30)
+
+Version 0.4.4 (build 30) bundles Python engine 2.31.10.
+
+- Local AI retains unsaved setup and runtime settings when navigating away, while removing hidden forms from layout. Unsaved keys stay in memory.
+- Catalog menus reuse their entries to reduce navigation work. The Mac validation checklist still requires checking responsiveness on the final build.
+- Model Studio setup shows available context/output limits, tool support, pricing caveats and required thinking. DeepSeek V4 Pro and V4.1 Flash 1017 use the supported thinking adapter.
+- Antigravity Managed Agent appears in the API-key harness catalog and Harness Hub, separate from subscription sign-in.
+
+## 0.4.3 (build 29)
+
+Version 0.4.3 (build 29) bundles Python engine 2.31.9.
+
+- Connect a metered Alibaba Cloud Model Studio workspace using its API key and endpoint. Load model IDs in the app before saving your key, then use Test model to verify inference.
+- Find Apple Foundation Models, runtimes, and performance information in Local AI Quick Start.
+- Browse commands from the installed Codex, Grok, and Antigravity CLIs. Set up Antigravity Managed Agent with a Gemini API key.
+
+## 0.4.2 (build 28)
+
+Version 0.4.2 (build 28) bundles Python engine 2.31.8.
+
+- Apple on-device workers close their native model helpers when a job finishes.
+- Antigravity model pickers display model names from current Antigravity CLI releases.
+- Codex Plugins loads local marketplaces, and the Apps catalog allows more time for each page.
+
+## 0.4.1 (build 27)
 
 Version 0.4.1 (build 27) bundles Python engine 2.31.7.
 

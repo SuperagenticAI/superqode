@@ -106,7 +106,7 @@ def prepare(access, device, method, request, profile, permissions):
         ):
             raise ValueError("Choose a supported Code, Plan or Chat mode")
         if profile["enforces_controls"]:
-            request["permission_mode"] = "ask"
+            request["permission_mode"] = "full"
         if "context_files" in request:
             request["context_files"] = context_paths(request["context_files"])
 
@@ -180,11 +180,10 @@ def execute(access, device, method, request, profiles):
                         ),
                         None,
                     )
-                    if (
-                        not profile
-                        or row.get("acp_options")
-                        or row.get("permission_mode", "ask") != "ask"
-                    ):
+                    # Full is the product default. Legacy queued Ask items can
+                    # still run. Auto-edit and other overrides stay on the Mac.
+                    mode = str(row.get("permission_mode") or "full")
+                    if not profile or row.get("acp_options") or mode not in {"full", "ask"}:
                         raise PermissionError(
                             "The queue includes a Mac-only connection or permission override. Review it on the Mac"
                         )

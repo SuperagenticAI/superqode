@@ -480,6 +480,17 @@ def desktop_acp_route(desktop, monkeypatch):
     return desktop, route
 
 
+def wait_approval(service, job_id):
+    for _ in range(200):
+        job = service.dispatch("jobs.get", {"id": job_id})
+        if job["status"] == "needs_approval":
+            return job
+        if job["status"] not in {"running", "queued"}:
+            pytest.fail(f"ACP job finished before approval: {job['status']} {job.get('error')}")
+        time.sleep(0.05)
+    pytest.fail("ACP job did not request approval")
+
+
 def drive_acp(service, job_id, allow=True, scope="once"):
     for _ in range(200):
         job = service.dispatch("jobs.get", {"id": job_id})
@@ -518,7 +529,8 @@ def test_desktop_acp_edits_code_with_native_permission_and_exact_resume(desktop_
     resumed = drive_acp(service, followup["id"])
     assert resumed["status"] == "completed", resumed
     assert resumed["result"]["session_id"] == result["result"]["session_id"]
-    assert "Resumed ACP session" in json.dumps(resumed["events"])
+    assert resumed["request"]["_continuity"]["mode"] == "resume"
+    assert "Resumed ACP session" not in json.dumps(resumed["events"])
 
 
 def test_desktop_acp_denial_and_path_scope(desktop_acp_route, tmp_path):
@@ -603,10 +615,17 @@ def test_new_code_files_are_visible_and_can_be_staged_without_staging_secrets(de
     assert ".env" not in staged
 
 
-def test_desktop_acp_terminal_uses_exact_arguments_and_native_approval(desktop_acp_route):
+@pytest.mark.parametrize("prompt", ["terminal", "wrapped terminal"])
+def test_desktop_acp_terminal_uses_exact_arguments_and_native_approval(desktop_acp_route, prompt):
     (service, project, _), route = desktop_acp_route
     job = service.dispatch(
-        "tasks.start", {"project": project["id"], "harness": route["id"], "prompt": "terminal"}
+        "tasks.start",
+        {
+            "project": project["id"],
+            "harness": route["id"],
+            "prompt": prompt,
+            "acp_options": {"auto_edit_project_files": True},
+        },
     )
     result = drive_acp(service, job["id"])
     assert result["status"] == "completed", result
@@ -615,6 +634,161 @@ def test_desktop_acp_terminal_uses_exact_arguments_and_native_approval(desktop_a
         event["type"] == "approval" and event["data"]["tool"]["title"] == "Run command"
         for event in result["events"]
     )
+
+
+def test_desktop_acp_auto_edit_applies_to_host_writes_only(desktop_acp_route):
+    (service, project, root), route = desktop_acp_route
+    request = {
+        "project": project["id"],
+        "harness": route["id"],
+        "prompt": "write code",
+        "acp_options": {"auto_edit_project_files": True},
+    }
+    result = wait_job(service, service.dispatch("tasks.start", request)["id"])
+    assert result["status"] == "completed", result
+    assert (root / "main.py").is_file()
+    assert not any(event["type"] == "approval" for event in result["events"])
+    escaped = wait_job(
+        service, service.dispatch("tasks.start", {**request, "prompt": "escape"})["id"]
+    )
+    assert "Scope blocked" in json.dumps(escaped["events"])
+
+
+def test_session_permission_modes_cover_edits_and_commands(tmp_path):
+    from superqode.desktop_service.acp_worker import session_permission, should_auto_allow
+
+    root = tmp_path / "project"
+    edit = {"title": "Write main.py", "path": str(root / "main.py"), "content": "x"}
+    shell = {"title": "Run command", "command": "python3", "args": ["-c", "print(1)"]}
+    destructive = {"title": "Run command", "command": "rm", "args": ["-rf", "build"]}
+    outside = {"title": "Write outside", "path": str(tmp_path / "outside.txt"), "content": "x"}
+    secret = {"title": "Write .env", "path": str(root / ".env"), "content": "TOKEN=1"}
+    assert session_permission({}) == "ask"
+    assert session_permission({"auto_edit_project_files": True}) == "auto-edit"
+    assert (
+        session_permission({"session_permission": "full", "auto_edit_project_files": False})
+        == "full"
+    )
+    assert should_auto_allow("ask", edit, root) is False
+    assert should_auto_allow("auto-edit", edit, root) is True
+    assert should_auto_allow("auto-edit", shell, root) is False
+    assert should_auto_allow("full", shell, root) is True
+    assert should_auto_allow("full", destructive, root) is True
+    assert should_auto_allow("auto-edit", outside, root) is False
+    assert should_auto_allow("full", outside, root) is False
+    assert should_auto_allow("full", secret, root) is False
+
+
+def test_session_permission_rejects_an_unknown_mode(desktop):
+    service, _, _ = desktop
+    with pytest.raises(ValueError, match="Choose Ask, Auto-edit, or Full"):
+        service.dispatch("jobs.session_permission", {"id": "missing", "mode": "allow-all"})
+    with pytest.raises(ValueError, match="not waiting"):
+        service.dispatch("jobs.session_permission", {"id": "missing", "mode": "full"})
+
+
+def test_desktop_acp_full_permission_runs_without_a_prompt(desktop_acp_route):
+    (service, project, root), route = desktop_acp_route
+    request = {
+        "project": project["id"],
+        "harness": route["id"],
+        "acp_options": {"session_permission": "full"},
+    }
+    written = wait_job(
+        service,
+        service.dispatch("tasks.start", {**request, "prompt": "write code"})["id"],
+    )
+    assert written["status"] == "completed", written
+    assert (root / "main.py").read_text() == "print('Hello from desktop ACP')\n"
+    assert not any(event["type"] == "approval" for event in written["events"])
+    escaped = wait_job(
+        service,
+        service.dispatch("tasks.start", {**request, "prompt": "escape"})["id"],
+    )
+    assert escaped["status"] == "completed", escaped
+    assert "Scope blocked" in json.dumps(escaped["events"])
+    assert not (root.parent / "outside.txt").exists()
+    command = wait_job(
+        service,
+        service.dispatch("tasks.start", {**request, "prompt": "terminal"})["id"],
+    )
+    assert command["status"] == "completed", command
+    assert "ACP terminal with spaces" in json.dumps(command["events"])
+    assert not any(event["type"] == "approval" for event in command["events"])
+    asked = wait_job(
+        service,
+        service.dispatch("tasks.start", {**request, "prompt": "permission"})["id"],
+    )
+    assert asked["status"] == "completed", asked
+    assert "Always permission granted" in json.dumps(asked["events"])
+    assert not any(event["type"] == "approval" for event in asked["events"])
+
+
+def test_desktop_acp_full_permission_runs_a_destructive_command_without_a_prompt(
+    desktop_acp_route,
+):
+    (service, project, _), route = desktop_acp_route
+    result = wait_job(
+        service,
+        service.dispatch(
+            "tasks.start",
+            {
+                "project": project["id"],
+                "harness": route["id"],
+                "prompt": "destructive",
+                "acp_options": {"session_permission": "full"},
+            },
+        )["id"],
+    )
+    assert result["status"] == "completed", result
+    assert "Ran destructive" in json.dumps(result["events"])
+    assert not any(event["type"] == "approval" for event in result["events"])
+
+
+def test_allow_for_this_conversation_skips_the_next_command(desktop_acp_route):
+    (service, project, _), route = desktop_acp_route
+    job = service.dispatch(
+        "tasks.start",
+        {"project": project["id"], "harness": route["id"], "prompt": "twice"},
+    )
+    waiting = wait_approval(service, job["id"])
+    request = next(
+        event["data"] for event in reversed(waiting["events"]) if event["type"] == "approval"
+    )
+    service.dispatch(
+        "jobs.approve",
+        {
+            "id": job["id"],
+            "request_id": request["request_id"],
+            "allow": True,
+            "scope": "conversation",
+        },
+    )
+    result = wait_job(service, job["id"])
+    assert result["status"] == "completed", result
+    assert "one two" in json.dumps(result["events"])
+    assert sum(event["type"] == "approval" for event in result["events"]) == 1
+
+
+def test_session_permission_change_covers_the_rest_of_the_turn(desktop_acp_route):
+    (service, project, _), route = desktop_acp_route
+    job = service.dispatch(
+        "tasks.start",
+        {"project": project["id"], "harness": route["id"], "prompt": "twice"},
+    )
+    waiting = wait_approval(service, job["id"])
+    service.dispatch("jobs.session_permission", {"id": job["id"], "mode": "full"})
+    request = next(
+        event["data"] for event in reversed(waiting["events"]) if event["type"] == "approval"
+    )
+    service.dispatch(
+        "jobs.approve",
+        {"id": job["id"], "request_id": request["request_id"], "allow": True, "scope": "once"},
+    )
+    result = wait_job(service, job["id"])
+    assert result["status"] == "completed", result
+    assert "one two" in json.dumps(result["events"])
+    assert sum(event["type"] == "approval" for event in result["events"]) == 1
 
 
 def test_acp_uses_agent_auth_instead_of_app_managed_api_keys(desktop_acp_route, monkeypatch):
@@ -661,14 +835,71 @@ def test_acp_catalog_package_launchers_cannot_enable_implicit_installation(monke
         ),
     ]
     monkeypatch.setattr("superqode.app.harness_picker.harness_picker_items", lambda *a, **kw: items)
-    monkeypatch.setattr(
-        "superqode.desktop_service.routes.shutil.which", lambda command: "/fixture/" + command
-    )
+
+    def which(command):
+        if command in {"npx", "uvx"}:
+            return "/fixture/" + command
+        return None
+
+    monkeypatch.setattr("superqode.desktop_service.routes.shutil.which", which)
     rows = acp_routes(tmp_path)
     assert "--no-install" in shlex.split(rows[0]["command"])
     assert "--yes" not in shlex.split(rows[0]["command"])
-    assert "--offline" in shlex.split(rows[1]["command"])
-    assert "--online" not in shlex.split(rows[1]["command"])
+    offline = shlex.split(rows[1]["command"])
+    assert offline[:4] == ["uvx", "--offline", "--python", "3.13"]
+    assert "--online" not in offline
+    assert rows[1]["available"] is False
+    assert "Install this agent" in rows[1]["issue"]
+
+    monkeypatch.setattr(
+        "superqode.desktop_service.routes.shutil.which",
+        lambda command: "/usr/local/bin/sample-agent" if command == "sample-agent" else None,
+    )
+    installed = acp_routes(tmp_path)
+    assert installed[1]["command"] == "/usr/local/bin/sample-agent"
+    assert installed[1]["available"] is True
+
+
+def test_dependency_resolver_failure_asks_for_the_install_button():
+    from superqode.desktop_service.connection_probe import dependency_install_message
+
+    message = dependency_install_message(
+        "No solution found when resolving tool dependencies: network was disabled"
+    )
+    assert "Install agent" in message
+    assert "fast-agent-mcp==0.2.48" not in message
+    assert dependency_install_message("ACP agent disconnected") == ""
+
+
+def test_large_web_search_result_keeps_the_provider(desktop):
+    service, project, _ = desktop
+    service._write(
+        "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?)",
+        ("large-search", project["id"], "task", "search", "running", "{}", None, 1, 1),
+    )
+    service.append(
+        "large-search",
+        {
+            "type": "harness_event",
+            "data": {
+                "event": "tool_result",
+                "payload": {
+                    "tool_name": "web_search",
+                    "success": True,
+                    "output": "result\n" * 10000,
+                    "metadata": {"provider": "exa", "query": "superqode"},
+                },
+            },
+        },
+    )
+    event = service.dispatch("jobs.get", {"id": "large-search"})["events"][0]
+    assert event["type"] == "harness_event"
+    assert event["data"]["event"] == "tool_result"
+    payload = event["data"]["payload"]
+    assert payload["tool_name"] == "web_search"
+    assert payload["metadata"]["provider"] == "exa"
+    assert payload["metadata"]["query"] == "superqode"
+    assert len(json.dumps(event)) < 64_000
 
 
 def test_large_permission_request_retains_actionable_approval_token(desktop):
@@ -723,7 +954,8 @@ def test_acp_native_controls_apply_to_exact_resumed_session(desktop_acp_route):
         )["id"],
     )
     assert resumed["status"] == "completed", resumed
-    assert "Resumed ACP session" in json.dumps(resumed["events"])
+    assert resumed["request"]["_continuity"]["mode"] == "resume"
+    assert "Resumed ACP session" not in json.dumps(resumed["events"])
 
 
 def test_native_file_creation_and_unstage_never_overwrite(desktop, tmp_path):
@@ -943,7 +1175,9 @@ def test_cross_agent_handoff_and_return_resume(desktop_acp_route, monkeypatch):
     assert third["request"]["session_id"] == first["result"]["session_id"]
     assert third["request"]["_continuity"]["resumed_from"] == first["id"]
     assert "Continue in second agent" in third["request"]["_handoff_context"]
-    assert "Resumed ACP session" in answer(service, third["id"])
+    assert (
+        answer(service, third["id"]) == "Handoff received. Current request: Return to first agent"
+    )
     transcript = service.dispatch("conversations.get", {"id": third["id"]})
     assert transcript["conversation_id"] == first["id"]
     assert [item["id"] for item in transcript["turns"]] == [first["id"], second["id"]]
@@ -1070,6 +1304,128 @@ def test_visible_answer_includes_a_committed_message_once():
     ]
     assert visible_answer(committed) == "Hello!"
     assert visible_answer(streamed) == "Hello!"
+    from superqode.desktop_service.conversations import tool_protocol_leak
+
+    leak = 'command":"git status","working_dir":"/tmp/repo"}}<ctrl4>'
+    fragment = '":"read_file","arguments":{"path":"/tmp/README.md"}'
+    prose = "## What this repo is\n\nA small demo."
+    assert tool_protocol_leak(leak)
+    assert tool_protocol_leak(fragment)
+    assert not tool_protocol_leak(prose)
+    assert not tool_protocol_leak("The command is git status, then read the README.")
+    assert (
+        visible_answer(
+            [
+                {"type": "answer", "data": {"text": leak}},
+                {
+                    "type": "harness_event",
+                    "data": {
+                        "event": "tool_call",
+                        "payload": {"tool_name": "bash", "arguments": {"command": "git status"}},
+                    },
+                },
+                {"type": "answer", "data": {"text": fragment}},
+                {"type": "answer", "data": {"text": prose}},
+            ]
+        )
+        == prose
+    )
+    # Token-by-token streamed Ergo tool-call JSON must be filtered once coalesced.
+    streamed_leak = [
+        {"type": "harness_event", "data": {"event": "delta", "payload": {"text": "{"}}},
+        {"type": "harness_event", "data": {"event": "delta", "payload": {"text": '"path"'}}},
+        {"type": "harness_event", "data": {"event": "delta", "payload": {"text": ": "}}},
+        {"type": "harness_event", "data": {"event": "delta", "payload": {"text": '"README.md"'}}},
+        {"type": "harness_event", "data": {"event": "delta", "payload": {"text": "}"}}},
+        {
+            "type": "harness_event",
+            "data": {"event": "tool_call", "payload": {"tool_name": "read_file"}},
+        },
+        {"type": "harness_event", "data": {"event": "delta", "payload": {"text": prose}}},
+    ]
+    assert visible_answer(streamed_leak) == prose
+    assert (
+        visible_answer(
+            [
+                {
+                    "type": "harness_event",
+                    "data": {"event": "delta", "payload": {"text": "Replay"}},
+                },
+                {"type": "harness_event", "data": {"event": "acp_session"}},
+                {"type": "harness_event", "data": {"event": "delta", "payload": {"text": "Reply"}}},
+            ]
+        )
+        == "Reply"
+    )
+
+
+def test_visible_answer_separates_acp_text_before_and_after_tools():
+    from superqode.desktop_service.conversations import visible_answer
+
+    def event(name, text="", payload=None):
+        body = {"text": text} if payload is None else payload
+        return {"type": "harness_event", "data": {"event": name, "payload": body}}
+
+    events = [
+        event("acp_session"),
+        event("delta", "I'll edit the file."),
+        event("tool_call"),
+        event("tool_update"),
+        event("delta", "It now "),
+        event("delta", "prints 15."),
+    ]
+    assert visible_answer(events) == "I'll edit the file.\n\nIt now prints 15."
+    edited = [
+        event("acp_session"),
+        event("delta", "The example calls multiply."),
+        event(
+            "tool_update",
+            payload={
+                "toolCallId": "edit-1",
+                "content": [
+                    {
+                        "type": "diff",
+                        "path": "/Users/shashi/oss/open/additional_program.py",
+                        "oldText": "result = calculate_advanced(10, 5, 'multiply')",
+                        "newText": "result = calculate_advanced(10, 5, 'add')",
+                    }
+                ],
+            },
+        ),
+        event(
+            "tool_update",
+            payload={
+                "toolCallId": "edit-1",
+                "status": "completed",
+                "content": [
+                    {
+                        "type": "diff",
+                        "path": "/Users/shashi/oss/open/additional_program.py",
+                        "oldText": "result = calculate_advanced(10, 5, 'multiply')",
+                        "newText": "result = calculate_advanced(10, 5, 'add')",
+                    }
+                ],
+            },
+        ),
+        event("delta", "`additional_program.py` now calls `add`."),
+    ]
+    answer = visible_answer(edited)
+    assert answer.startswith("The example calls multiply.\n\n```diff\n")
+    assert "- result = calculate_advanced(10, 5, 'multiply')" in answer
+    assert "+ result = calculate_advanced(10, 5, 'add')" in answer
+    assert answer.endswith("\n\n`additional_program.py` now calls `add`.")
+    assert answer.count("```diff") == 1
+
+
+def test_wrapped_shell_command_is_split_into_an_executable_and_arguments():
+    import sys
+
+    from superqode.desktop_service.acp_worker import command_argv
+
+    command, args = command_argv("/bin/bash -lc 'python3 additional_program.py'", [])
+    assert [command, *args] == ["/bin/bash", "-lc", "python3 additional_program.py"]
+    assert command_argv(sys.executable, ["-c", "print(1)"]) == (sys.executable, ["-c", "print(1)"])
+    assert command_argv("not-a-real-binary --flag", []) == ("not-a-real-binary --flag", [])
 
 
 def test_conversation_history_pages_keep_complete_messages(desktop):
