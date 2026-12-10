@@ -198,6 +198,12 @@ struct FactoryInboxView: View {
       HStack(alignment: .center, spacing: 8) {
         Text(string(item, "title"))
           .font(.subheadline.weight(.semibold))
+        if !string(item, "origin_kind").isEmpty {
+          Text(FactoryOrigin.line(string(item, "origin_kind"), locator: string(item, "origin_locator")))
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
         if !verdictRaw.isEmpty {
           SuperGaugeBadge(verdict: SuperGaugeVerdict(raw: verdictRaw), showWordmark: true)
         }
@@ -227,6 +233,12 @@ struct FactoryInboxView: View {
       if !string(item, "goal").isEmpty {
         Text(string(item, "goal"))
           .font(.caption)
+          .lineLimit(2)
+      }
+      if !string(item, "origin_note").isEmpty {
+        Text(string(item, "origin_note"))
+          .font(.caption2)
+          .foregroundStyle(.secondary)
           .lineLimit(2)
       }
       if !string(item, "detail").isEmpty {

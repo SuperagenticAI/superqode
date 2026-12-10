@@ -1516,6 +1516,11 @@ def _task_prompt(
         f"Assigned task ({task.task_id}):\n{task.goal}",
     ]
     if "factory" in order.metadata:
+        from superqode.factory.origin import prompt_line
+
+        if line := prompt_line(order, task):
+            parts.append(line)
+    if "factory" in order.metadata:
         parts.append(
             "The controller manages task Git metadata and captures the patch. Use git status and diff for inspection; leave staging and commits to the controller."
         )

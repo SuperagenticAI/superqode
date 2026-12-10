@@ -385,11 +385,14 @@ def handle(service, method, params):
             ]
             for safe in sorted(paths, key=lambda p: p.stat().st_mtime, reverse=True)[:50]:
                 revisions.append({"digest": safe.stem, "intact": file_digest(safe) == safe.stem})
+        from superqode.factory.origin import card
+
         store_path = project_path(root, ".superqode/workorders/store.sqlite3")
         runs = []
         if store_path.exists():
             for order in factory_store(root, read_only=True).list(limit=100):
                 if "factory" in order.metadata:
+                    origin = card(order)
                     runs.append(
                         {
                             "id": order.work_order_id,
@@ -397,6 +400,9 @@ def handle(service, method, params):
                             "status": order.status.value,
                             "factory_digest": order.metadata["factory"]["snapshot_digest"],
                             "verification_valid": verified_trial(order),
+                            "origin_kind": origin.get("origin_kind", ""),
+                            "origin_locator": origin.get("origin_locator", ""),
+                            "origin_note": origin.get("origin_note", ""),
                         }
                     )
         return {"revisions": revisions, "runs": runs}
@@ -406,8 +412,20 @@ def handle(service, method, params):
         review = _review(service, params)
         if file_digest(target) != review["digest"]:
             raise ValueError("Save the reviewed factory revision before preparing a trial")
+        from superqode.factory.origin import normalize
+
+        raw_origin = params.get("origin", {"kind": "idea"})
+        if not isinstance(raw_origin, dict):
+            raise ValueError("Origin must be an object")
         plan = compile_factory(
-            resolve_factory(load_factory(root=root)), root=root, goal=params["goal"]
+            resolve_factory(load_factory(root=root)),
+            root=root,
+            goal=params["goal"],
+            origin=normalize(
+                raw_origin.get("kind", "idea"),
+                str(raw_origin.get("locator") or ""),
+                str(raw_origin.get("note") or ""),
+            ),
         )
         if plan.snapshot.digest != review["snapshot_digest"]:
             raise ValueError("Factory components changed; validate again")

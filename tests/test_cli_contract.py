@@ -227,11 +227,13 @@ EXPECTED_COMMAND_COUNT = 491
 # Regenerated with Click 8.1.8 and Click 8.5.1.
 # Rebaselined for 11 subscription-only native CLI adapters (480 -> 491).
 # Regenerated with Click 8.5.1.
-EXPECTED_HELP_TREE_SHA256 = "ee52afe7b31223efcb6f22d2ea1b97ea14f3447eede8937eadd770120697e2bd"
+# Factory work origin adds options to `factory trial` and `factory compile`.
+# Both Click renderers still expose 491 commands.
+EXPECTED_HELP_TREE_SHA256 = "32a737405e20f6aeea05778aa8243de209b6bf3ddedae6384dc87caab2208392"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "9254ef549b1531d8df9c1a885cd778e10f432e38acd733fd93f842677ce59d69"
+    "1cfff834570e19538756b3c14535b9230b46c0c06ea818e3575f29e17b8286f7"
 )
 
 

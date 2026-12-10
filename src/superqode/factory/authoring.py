@@ -342,12 +342,13 @@ def apply_draft(root, digest_value, *, reason, confirmed):
     )
 
 
-def queue_trial(root, goal, *, actor, request_id=""):
+def queue_trial(root, goal, *, actor, request_id="", origin=None):
     """Compile the saved Factory for a goal and admit one WorkOrder; never start agents."""
     import uuid
 
     from .compiler import compile_factory, materialize_snapshot
     from .definition import load_factory
+    from .origin import normalize, summary
     from .runtime import admit_factory
 
     root = Path(root).resolve()
@@ -356,7 +357,10 @@ def queue_trial(root, goal, *, actor, request_id=""):
     definition = load_factory(root=root)
     if "apiVersion" not in definition.data:
         raise ValueError("Create a FactorySpec first: sq factory init")
-    plan = compile_factory(resolve_factory(definition), root=root, goal=str(goal).strip())
+    recorded = normalize("idea") if origin is None else origin
+    plan = compile_factory(
+        resolve_factory(definition), root=root, goal=str(goal).strip(), origin=recorded
+    )
     materialize_snapshot(plan)
     order = admit_factory(
         plan, request_id=request_id or f"{actor}-{uuid.uuid4().hex[:12]}", actor=actor
@@ -365,5 +369,6 @@ def queue_trial(root, goal, *, actor, request_id=""):
         "work_order_id": order.work_order_id,
         "status": order.status.value,
         "snapshot_digest": plan.snapshot.digest,
+        "origin": summary(order),
         "execution_started": False,
     }
