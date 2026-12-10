@@ -121,6 +121,30 @@ final class FactoryPresentationTests: XCTestCase {
     }
   }
 
+  @MainActor func testFactoryModelConnectionRendersAtCompactAndWideWidths() async throws {
+    _ = NSApplication.shared
+    let pipe = Pipe(); let engine = Engine(input: pipe.fileHandleForWriting)
+    let suite = "factory-model-preview-" + UUID().uuidString
+    let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { engine.stop(); preferences.removePersistentDomain(forName: suite) }
+    let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil), preferences: preferences, engine: engine)
+    app.providers = [["id": "doubleword", "name": "Doubleword", "key_supported": true,
+                      "credential_configured": true, "credential_source": "existing local configuration"]]
+    app.savedCredentialProviders = ["doubleword"]
+    let studio = FactoryStudioLibrary(); studio.enter("preview")
+    let models = studio.modelSetup
+    let inspect = Task { await models.inspect(engine: engine, yaml: "") }
+    while engine.pendingRequestCount < 1 { await Task.yield() }
+    engine.receive(["id": 1, "result": ["execution": [["binding": "coder", "provider": "doubleword",
+      "model": "Amazon-FMR/Ergo", "reference": "doubleword/Amazon-FMR/Ergo", "eligible": true]]]])
+    await inspect.value
+    let view = FactoryModelSetupView(studio: studio, models: models, idle: true, executionOnly: true)
+      .environmentObject(app)
+    try render(view, name: "factory-model-compact", width: 360, height: 250)
+    try render(view, name: "factory-model-wide-dark", width: 700, height: 250)
+    XCTAssertEqual(engine.pendingRequestCount, 0)
+  }
+
   @MainActor private func render<V: View>(_ view: V, name: String, width: CGFloat, height: CGFloat) throws {
     let content = view.frame(width: width, height: height, alignment: .topLeading)
       .background(Color(nsColor: .windowBackgroundColor))

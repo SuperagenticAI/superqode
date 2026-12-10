@@ -4,6 +4,7 @@ import SwiftUI
 struct ProviderConnectionView: View {
   var opensOnModelStudio = false
   var initialRoute: String? = nil
+  var credentialOnly = false
   @EnvironmentObject private var app: Workspace
   @DialogDismiss private var dismiss
 
@@ -85,7 +86,7 @@ struct ProviderConnectionView: View {
       let namedPlan = id.split(separator: "-").contains("plan") && id != "alibaba-token-plan"
       return row["local"] as? Bool != true && row["key_supported"] as? Bool == true
         && id != "alibaba-cn" && !namedPlan
-        && (allowed?.contains(id) ?? true)
+        && (id == initialRoute || (allowed?.contains(id) ?? true))
     }
   }
   private var provider: [String: Any] {
@@ -164,20 +165,17 @@ struct ProviderConnectionView: View {
     return opensOnModelStudio ? "qwen-intl" : nil
   }
 
-  private var studioRouteKey: String {
-    "\(app.providers.count)|"
-      + providerRows.map { string($0, "id") }
-      .filter { Self.alibabaRoutes.contains($0) || $0 == "alibaba-token-plan" }
-      .sorted()
-      .joined(separator: ",")
+  private var providerRouteKey: String {
+    providerRows.map { string($0, "id") }.sorted().joined(separator: ",")
   }
 
   var body: some View {
     Group {
       if let choice {
-        detail(choice)
+        if credentialOnly { credentialUpdate(choice.name) }
+        else { detail(choice) }
       } else if autoOpenTarget != nil && !openedStudio {
-        ProgressView(autoOpenTarget == "alibaba-token-plan" ? "Opening Token Plan…" : "Opening Model Studio…")
+        ProgressView("Opening connection…")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         chooser
@@ -185,28 +183,58 @@ struct ProviderConnectionView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .task { app.prepareModelCatalog() }
-    .task(id: studioRouteKey) { openModelStudioIfRequested() }
+    .task(id: providerRouteKey) { openProviderIfRequested() }
   }
 
-  private func openModelStudioIfRequested() {
+  private func openProviderIfRequested() {
     guard let target = autoOpenTarget, !openedStudio, choice == nil else { return }
-    if target == "alibaba-token-plan" {
-      if let plan = tokenPlanChoice {
-        openedStudio = true
-        chooseRoute("alibaba-token-plan")
-        choice = plan
-      } else if !app.providers.isEmpty {
-        openedStudio = true
-      }
-      return
+    let exact = providerRows.first { string($0, "id") == target }.map { row in
+      Choice(id: target, name: Self.shortNames[target] ?? string(row, "name", target),
+             routes: [target], searchText: target)
     }
-    if let featured = studioChoice, let route = featured.routes.first {
+    let requested = choices(in: providerRows).first { $0.routes.contains(target) } ?? exact
+    if let selected = requested ?? (opensOnModelStudio ? studioChoice : nil), let first = selected.routes.first {
       openedStudio = true
-      chooseRoute(route)
-      choice = featured
+      chooseRoute(selected.routes.contains(target) ? target : first)
+      choice = selected
       return
     }
     if !app.providers.isEmpty { openedStudio = true }
+  }
+
+  private func credentialUpdate(_ providerName: String) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text(providerName).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+      SecureField("Inference API key", text: $key).textFieldStyle(.roundedBorder)
+        .accessibilityLabel("Doubleword inference API key")
+        .onSubmit { if !suppliedKey.isEmpty { updateFactoryKey() } }
+      Toggle("Remember in Keychain", isOn: $remember).disabled(suppliedKey.isEmpty)
+      HStack {
+        Button("Use key") { updateFactoryKey() }
+          .buttonStyle(BrandButtonStyle()).disabled(suppliedKey.isEmpty || working)
+        if saved {
+          Button("Use Keychain key", action: useSavedKey).disabled(working)
+        }
+      }
+      if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.orange) }
+    }.padding(24).frame(maxWidth: 440, alignment: .leading)
+  }
+
+  private func updateFactoryKey() {
+    guard !working else { return }
+    let value = suppliedKey
+    saving = true; message = ""
+    Task {
+      defer { saving = false }
+      do {
+        try await app.storeProviderCredential(route, key: value, remember: remember)
+        key = ""
+        _ = app.finishConnectionSelection()
+        dismiss()
+      } catch {
+        message = error.localizedDescription
+      }
+    }
   }
 
   private func choices(in rows: [[String: Any]], orderedBy order: [String] = []) -> [Choice] {
@@ -539,7 +567,7 @@ struct ProviderConnectionView: View {
         .textFieldStyle(.roundedBorder).accessibilityLabel("API key")
         .onSubmit { connect() }
       Toggle("Remember in Keychain", isOn: $remember).disabled(suppliedKey.isEmpty)
-      if saved && !configured {
+      if saved && string(provider, "credential_source") != "desktop session" {
         Button(restoringKey ? "Opening Keychain…" : "Use saved key", action: useSavedKey)
       }
       if saved {
@@ -833,6 +861,7 @@ struct ProviderConnectionView: View {
       let restored = await app.restoreSavedProviderKey(provider)
       restoringKey = false
       if !restored { message = "The saved key could not be read." }
+      else if credentialOnly { _ = app.finishConnectionSelection(); dismiss() }
     }
   }
 

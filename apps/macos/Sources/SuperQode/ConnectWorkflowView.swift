@@ -171,8 +171,13 @@ struct ConnectionView: View {
     _path = State(initialValue: pages)
   }
   private var page: String { path.last ?? "menu:root" }
+  private var directKeyProvider: String? {
+    guard page.hasPrefix("source:key:") else { return nil }
+    return String(page.dropFirst("source:key:".count))
+  }
   private var needsProject: Bool {
-    app.projectID.isEmpty && !["source:key", "source:local", "source:studio", "source:token-plan"].contains(page)
+    app.projectID.isEmpty && directKeyProvider == nil
+      && !["source:key", "source:local", "source:studio", "source:token-plan"].contains(page)
   }
   private var connectionRows: [[String: Any]] {
     let rows = menu["rows"] as? [[String: Any]] ?? []
@@ -228,10 +233,11 @@ struct ConnectionView: View {
               dismiss()
               app.openLocalAIAdvanced(tab)
             })
-        } else if page == "source:key" || page == "source:studio" || page == "source:token-plan" {
+        } else if directKeyProvider != nil || page == "source:key" || page == "source:studio" || page == "source:token-plan" {
           ProviderConnectionView(
             opensOnModelStudio: page == "source:studio",
-            initialRoute: page == "source:token-plan" ? "alibaba-token-plan" : nil
+            initialRoute: directKeyProvider ?? (page == "source:token-plan" ? "alibaba-token-plan" : nil),
+            credentialOnly: directKeyProvider == "doubleword"
           )
         } else if page.hasPrefix("configure:") {
           HarnessConfigurationView(mode: String(page.dropFirst(10))) { id in
@@ -587,7 +593,7 @@ struct ConnectionView: View {
       return page.hasSuffix("uhp") ? "Unified Harness Protocol (UHP)" : "Agent2Agent (A2A)"
     }
     if page == "source:local" { return "Local model" }
-    if page == "source:key" { return "API key" }
+    if page == "source:key" || directKeyProvider != nil { return "API key" }
     if page == "source:studio" { return "Alibaba Model Studio" }
     if page == "source:token-plan" { return "Alibaba Token Plan" }
     return string(menu, "title", "Connect")

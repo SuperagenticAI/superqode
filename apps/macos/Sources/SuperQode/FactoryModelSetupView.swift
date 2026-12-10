@@ -24,83 +24,46 @@ struct FactoryModelSetupView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Label(executionOnly ? "Models that run this Factory" : "Connect models to your Factory", systemImage: "cpu")
-        .font(.headline)
-      ViewThatFits(in: .horizontal) {
-        HStack { connectionButtons }
-        VStack(alignment: .leading) { connectionButtons }
-      }.disabled(!idle)
+      HStack {
+        Text("Factory models").font(.headline)
+        Spacer()
+        Menu("Add connection…") {
+          Button("Cloud API key…") { app.openConnections("source:key", returningTo: "Factory Studio") }
+          Button("Local model…") { app.openConnections("source:local", returningTo: "Factory Studio") }
+        }
+        .controlSize(.small).disabled(!idle)
+      }
       if !executionOnly {
-        Text("The drafting model helps design your Factory. Harness bindings choose the models that run its stages.")
-          .font(.caption).foregroundStyle(.secondary)
-        VStack(alignment: .leading, spacing: 8) {
-          Text("1 · Draft the Factory").font(.subheadline.bold())
-          Text(models.draftingReference.isEmpty ? "Starter generation · no model call" : models.draftingReference)
+        VStack(alignment: .leading, spacing: 6) {
+          Text("Drafting model").font(.subheadline.bold())
+          Text(models.draftingReference.isEmpty ? "Local repository inspection" : models.draftingReference)
             .font(.callout).textSelection(.enabled)
           ViewThatFits(in: .horizontal) {
             HStack { draftingButtons }
             VStack(alignment: .leading) { draftingButtons }
           }
-          if !models.drafting.isEmpty { status(models.drafting) }
+          if models.drafting["eligible"] as? Bool == false { status(models.drafting) }
         }
-        Divider()
       }
-      Text(executionOnly ? "Execution bindings" : "2 · Run the stages").font(.subheadline.bold())
-      Text("Each binding keeps its own execution model. Selecting a drafting model leaves these bindings unchanged.")
-        .font(.caption).foregroundStyle(.secondary)
       ForEach(Array(models.execution.enumerated()), id: \.offset) { _, row in
-        VStack(alignment: .leading, spacing: 4) {
-          Text("\(string(row, "binding"))\(row["fallback"] as? Bool == true ? " · fallback" : "") · \(string(row, "reference", "Choose a model"))")
-            .font(.callout).textSelection(.enabled)
-          status(row)
-          if string(row, "provider") == "doubleword", string(row, "state") != "privacy-blocked" {
-            let binding = string(row, "binding")
-            let reference = string(row, "reference")
-            Button(testingDoubleword ? "Testing Doubleword…" : "Test Factory connection") {
-              Task { await testDoubleword(binding: binding, reference: reference) }
-            }.disabled(!idle || testingDoubleword)
-            Text("Sends a short test prompt through the saved Factory binding. Project content stays local during the test.")
-              .font(.caption).foregroundStyle(.secondary)
-            if testedDoublewordRoute == binding + "\n" + reference, !doublewordTest.isEmpty {
-              let connection = ["endpoint_host", "tier", "credential_source"]
-                .map { string(doublewordTest, $0) }.filter { !$0.isEmpty }.joined(separator: " · ")
-              if !connection.isEmpty {
-                Text(connection).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-              }
-              Text(string(doublewordTest, "message"))
-                .font(.caption)
-                .foregroundStyle(doublewordTest["ready"] as? Bool == true ? Color.secondary : Color.orange)
-            }
-          }
-          if connected, row["fallback"] as? Bool != true {
-            Button("Use connected model for this execution binding…") {
-              executionBinding = string(row, "binding"); executionReference = app.provider + "/" + app.model
-              executionProject = studio.project; executionVersion = studio.version
-              pendingDialog = "execution"
-            }.disabled(!idle)
-          }
-        }
+        executionCard(row)
       }
       if !string(models.report, "execution_error").isEmpty {
         Text(string(models.report, "execution_error")).font(.caption).foregroundStyle(.orange)
-      } else if models.execution.isEmpty {
-        Text("Check the draft to see its execution bindings. Choose a workflow starter first if your draft is empty.")
+      } else if models.execution.isEmpty && !models.checking {
+        Text("No execution models yet. Draft a Factory or choose a template.")
           .font(.caption).foregroundStyle(.secondary)
       }
-      HStack {
-        Button(models.checking ? "Checking…" : "Check models") {
-          Task { await models.inspect(engine: app.engine, yaml: studio.text, checkConnections: true) }
-        }.disabled(!idle || models.checking)
-          .accessibilityIdentifier("factory.models.check")
-        if !executionOnly {
-          Button("Edit execution models") { studio.navigation.select("Configuration") }
-            .disabled(!idle)
-        }
+      if !executionOnly {
+        Button("Edit execution models") { studio.navigation.select("Configuration") }
+          .disabled(!idle)
       }
-      Button("Try execution with one small trial") { studio.navigation.select("Runs") }
-        .disabled(!idle)
-      Text("Review and save changed bindings first. The trial asks before calling models, exercises real coding tools and retains usage evidence. Reported cost may remain unknown until the provider supplies it.")
-        .font(.caption).foregroundStyle(.secondary)
+      Button(models.checking ? "Refreshing…" : "Refresh connections") {
+        Task { await models.inspect(engine: app.engine, yaml: studio.text, checkConnections: true) }
+      }
+      .buttonStyle(.link)
+      .disabled(!idle || models.checking)
+      .accessibilityIdentifier("factory.models.check")
       if privacyBlocked {
         Button("Review cloud permission…") {
           cloudReviewProject = studio.project; cloudReviewVersion = studio.version
@@ -110,8 +73,6 @@ struct FactoryModelSetupView: View {
           .accessibilityIdentifier("factory.models.cloudPermission")
       }
       if !models.failure.isEmpty { Text(models.failure).font(.caption).foregroundStyle(.orange) }
-      Text("Connection checks send no inference prompts. Generate a proposal to test drafting, then run a small reviewed trial to verify execution. Model calls may incur usage charges.")
-        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
     .padding(14).brandSurface()
     .accessibilityElement(children: .contain)
@@ -160,6 +121,122 @@ struct FactoryModelSetupView: View {
     )
   }
 
+  private func executionCard(_ row: [String: Any]) -> some View {
+    let binding = string(row, "binding")
+    let provider = string(row, "provider")
+    let reference = string(row, "reference")
+    let model = string(row, "model")
+    let connection = app.providers.first { string($0, "id") == provider } ?? [:]
+    let keySource = string(connection, "credential_source")
+    let selectedTest = testedDoublewordRoute == binding + "\n" + reference
+    let result = selectedTest ? doublewordTest : [:]
+    let state = string(row, "state")
+    let blocked = ["privacy-blocked", "unsupported"].contains(state)
+    let canUseCurrent = connected && row["fallback"] as? Bool != true
+      && reference != app.provider + "/" + app.model
+    let canRestoreKey = app.savedCredentialProviders.contains(provider)
+      && (keySource != "desktop session" || result["ready"] as? Bool == false)
+    let providerName = string(connection, "name", provider == "doubleword" ? "Doubleword" : provider)
+    let modelName = model == "Amazon-FMR/Ergo" ? "Amazon Ergo" : model
+    return VStack(alignment: .leading, spacing: 8) {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 12) {
+          executionIdentity(model: modelName, provider: providerName, binding: binding, fallback: row["fallback"] as? Bool == true)
+          Spacer(minLength: 8)
+          executionActions(provider: provider, binding: binding, reference: reference, connection: connection,
+                           blocked: blocked, canUseCurrent: canUseCurrent, canRestoreKey: canRestoreKey)
+        }
+        VStack(alignment: .leading, spacing: 10) {
+          executionIdentity(model: modelName, provider: providerName, binding: binding, fallback: row["fallback"] as? Bool == true)
+          executionActions(provider: provider, binding: binding, reference: reference, connection: connection,
+                           blocked: blocked, canUseCurrent: canUseCurrent, canRestoreKey: canRestoreKey)
+        }
+      }
+      executionStatus(result: result, state: state, source: keySource, checking: selectedTest && testingDoubleword)
+      if !result.isEmpty {
+        DisclosureGroup("Test details") {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(["endpoint_host", "tier", "credential_source"]
+              .map { string(result, $0) }.filter { !$0.isEmpty }.joined(separator: " · "))
+            Text(string(result, "message"))
+          }.textSelection(.enabled)
+        }.font(.caption).foregroundStyle(.secondary)
+      } else if blocked {
+        status(row)
+      }
+    }
+    .padding(10)
+    .outlinedSurface()
+  }
+
+  private func executionIdentity(model: String, provider: String, binding: String, fallback: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(model.isEmpty ? "Choose a model" : model).font(.subheadline.bold()).lineLimit(1)
+      Text([provider, binding, fallback ? "Fallback" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+    }.textSelection(.enabled)
+  }
+
+  private func executionActions(provider: String, binding: String, reference: String,
+                                connection: [String: Any], blocked: Bool, canUseCurrent: Bool,
+                                canRestoreKey: Bool) -> some View {
+    HStack(spacing: 8) {
+      if provider == "doubleword" && !blocked {
+        Button("Test") { Task { await testDoubleword(binding: binding, reference: reference) } }
+          .disabled(testingDoubleword)
+          .accessibilityLabel("Test Factory connection")
+          .help("Send a short prompt using this saved Factory model. The test sends no project content.")
+      }
+      if connection["key_supported"] as? Bool == true || provider == "doubleword" {
+        Button(connection["credential_configured"] as? Bool == true ? "Update key…" : "Connect…") {
+          app.openConnections("source:key:" + provider, returningTo: "Factory Studio")
+        }
+      } else if connection["local"] as? Bool == true {
+        Button("Connect…") { app.openConnections("source:local", returningTo: "Factory Studio") }
+      }
+      if canUseCurrent || canRestoreKey {
+        Menu {
+          if canRestoreKey {
+            Button("Use Keychain key") {
+              Task {
+                if await app.restoreSavedProviderKey(provider) == false {
+                  app.openConnections("source:key:" + provider, returningTo: "Factory Studio")
+                }
+              }
+            }
+          }
+          if canUseCurrent {
+            Button("Use chat model for this binding…") {
+              executionBinding = binding; executionReference = app.provider + "/" + app.model
+              executionProject = studio.project; executionVersion = studio.version
+              pendingDialog = "execution"
+            }
+          }
+        } label: {
+          Image(systemName: "ellipsis.circle")
+        }.fixedSize().accessibilityLabel("More connection actions")
+      }
+    }.controlSize(.small).disabled(!idle)
+  }
+
+  private func executionStatus(result: [String: Any], state: String, source: String, checking: Bool) -> some View {
+    let ready = result["ready"] as? Bool == true
+    let failed = !result.isEmpty && !ready
+    let label: String
+    if checking { label = "Testing connection…" }
+    else if ready { label = "Verified" }
+    else if let http = result["http_status"] as? Int { label = "Test failed · HTTP \(http)" }
+    else if failed { label = "Test failed" }
+    else if state == "privacy-blocked" { label = "Cloud access blocked" }
+    else if state == "unsupported" { label = "Unavailable in Factory" }
+    else if source == "desktop session" { label = "App session key · Not tested" }
+    else if source == "existing local configuration" { label = "CLI or environment key · Not tested" }
+    else if state == "missing-credential" || source == "not configured" { label = "API key needed" }
+    else { label = "Not tested" }
+    return Label(label, systemImage: ready ? "checkmark.circle.fill" : failed ? "exclamationmark.circle" : "circle")
+      .font(.caption).foregroundStyle(ready ? Color.green : failed ? Color.orange : Color.secondary)
+  }
+
   private func testDoubleword(binding: String, reference: String) async {
     guard !testingDoubleword else { return }
     let project = studio.project
@@ -182,15 +259,6 @@ struct FactoryModelSetupView: View {
     }
   }
 
-  @ViewBuilder private var connectionButtons: some View {
-    Button { app.openConnections("source:local", returningTo: "Factory Studio") } label: {
-      Label("Connect local model…", systemImage: "desktopcomputer")
-    }.accessibilityIdentifier("factory.models.connectLocal")
-    Button { app.openConnections("source:key", returningTo: "Factory Studio") } label: {
-      Label("Connect frontier model…", systemImage: "key")
-    }.accessibilityIdentifier("factory.models.connectFrontier")
-  }
-
   @ViewBuilder private var draftingButtons: some View {
     Button("Continue without a model") { models.draftingReference = "" }
       .disabled(!idle || models.draftingReference.isEmpty)
@@ -201,7 +269,6 @@ struct FactoryModelSetupView: View {
       }.disabled(!idle)
         .help("Use \(app.provider)/\(app.model) to design the Factory")
         .accessibilityIdentifier("factory.models.useConnected")
-      Text("Connected: \(app.provider)/\(app.model)").font(.caption).foregroundStyle(.secondary)
     }
   }
 
