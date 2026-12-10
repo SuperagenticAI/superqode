@@ -7,10 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.19] - 2026-12-10
+
 ### Added
 
 - **Work origin on Factory runs.** Every new run records whether the work came from an idea, a conversation, a tracker item, a failure, or a customer ask, with an optional link and note. `sq factory trial` and `sq factory compile` take `--origin`, `--origin-locator`, and `--origin-note`; `:factory trial` takes the same flags, and `--locator` and `--note` still work. GitHub and Linear intake record a tracker origin, monitor intake records a failure, and schedules record an idea. Links must be http or https without credentials, or a plain id such as `owner/repo#12`; intake drops a link it cannot accept and keeps the kind. The inbox, run list, and Factory Studio show the origin. The first planning stage gets one labelled line with the kind and link, and the note never reaches a model.
 - **`body: omit` for GitHub and Linear intake.** The source starts work from the issue title and link only. The default still appends the issue body.
+
+### Fixed
+
+- **Installer parity.** The packaged installer includes the same SuperTrace options and completion messages as the hosted installer.
 
 ## [2.37.18] - 2026-12-08
 
