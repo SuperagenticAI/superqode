@@ -13,6 +13,9 @@ struct FactoryModelSetupView: View {
   @State private var executionReference = ""
   @State private var executionProject = ""
   @State private var executionVersion = 0
+  @State private var testingDoubleword = false
+  @State private var testedDoublewordRoute = ""
+  @State private var doublewordTest: [String: Any] = [:]
 
   private var connected: Bool { !app.provider.isEmpty && app.provider != "acp" && !app.model.isEmpty }
   private var privacyBlocked: Bool {
@@ -50,6 +53,25 @@ struct FactoryModelSetupView: View {
           Text("\(string(row, "binding"))\(row["fallback"] as? Bool == true ? " · fallback" : "") · \(string(row, "reference", "Choose a model"))")
             .font(.callout).textSelection(.enabled)
           status(row)
+          if string(row, "provider") == "doubleword", string(row, "state") != "privacy-blocked" {
+            let binding = string(row, "binding")
+            let reference = string(row, "reference")
+            Button(testingDoubleword ? "Testing Doubleword…" : "Test Factory connection") {
+              Task { await testDoubleword(binding: binding, reference: reference) }
+            }.disabled(!idle || testingDoubleword)
+            Text("Sends a short test prompt through the saved Factory binding. Project content stays local during the test.")
+              .font(.caption).foregroundStyle(.secondary)
+            if testedDoublewordRoute == binding + "\n" + reference, !doublewordTest.isEmpty {
+              let connection = ["endpoint_host", "tier", "credential_source"]
+                .map { string(doublewordTest, $0) }.filter { !$0.isEmpty }.joined(separator: " · ")
+              if !connection.isEmpty {
+                Text(connection).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+              }
+              Text(string(doublewordTest, "message"))
+                .font(.caption)
+                .foregroundStyle(doublewordTest["ready"] as? Bool == true ? Color.secondary : Color.orange)
+            }
+          }
           if connected, row["fallback"] as? Bool != true {
             Button("Use connected model for this execution binding…") {
               executionBinding = string(row, "binding"); executionReference = app.provider + "/" + app.model
@@ -98,8 +120,9 @@ struct FactoryModelSetupView: View {
       guard models.project == studio.project, models.report.isEmpty else { return }
       await models.inspect(engine: app.engine, yaml: studio.text)
     }
-    .onChange(of: studio.project) { _, _ in pendingDialog = ""; executionBinding = "" }
-    .onChange(of: studio.text) { _, _ in pendingDialog = ""; executionBinding = "" }
+    .onChange(of: studio.project) { _, _ in pendingDialog = ""; executionBinding = ""; doublewordTest = [:] }
+    .onChange(of: studio.text) { _, _ in pendingDialog = ""; executionBinding = ""; doublewordTest = [:] }
+    .onChange(of: app.credentialGeneration) { _, _ in doublewordTest = [:] }
     .factoryConfirmation(
       isPresented: Binding(get: { !pendingDialog.isEmpty }, set: { if !$0 { pendingDialog = "" } }),
       title: pendingDialog == "cloud" ? "Allow cloud models in this Factory draft?" : "Change this draft's execution model?",
@@ -135,6 +158,28 @@ struct FactoryModelSetupView: View {
         }
       }
     )
+  }
+
+  private func testDoubleword(binding: String, reference: String) async {
+    guard !testingDoubleword else { return }
+    let project = studio.project
+    let version = studio.version
+    let credentials = app.credentialGeneration
+    testingDoubleword = true
+    testedDoublewordRoute = binding + "\n" + reference
+    doublewordTest = [:]
+    defer { testingDoubleword = false }
+    let result: [String: Any]
+    do {
+      result = try await app.engine.call("factory.models.test", [
+        "project": project, "binding": binding, "reference": reference,
+      ], timeout: .seconds(105)) as? [String: Any] ?? [:]
+    } catch {
+      result = ["message": error.localizedDescription]
+    }
+    if studio.project == project, studio.version == version, app.credentialGeneration == credentials {
+      doublewordTest = result
+    }
   }
 
   @ViewBuilder private var connectionButtons: some View {

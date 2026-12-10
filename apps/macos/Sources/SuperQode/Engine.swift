@@ -243,20 +243,21 @@ final class EngineFrames {
     }
   }
 
-  func call(_ method: String, _ params: [String: Any] = [:]) async throws -> Any {
+  func call(_ method: String, _ params: [String: Any] = [:], timeout: Duration? = nil) async throws -> Any {
     guard acceptingRequests, let input else {
       throw EngineError(message: "Local engine is not running.")
     }
     sequence += 1
     let id = sequence
     let connectionGeneration = generation
+    let deadline = timeout ?? requestTimeout
     try Task.checkCancellation()
     return try await withTaskCancellationHandler(
       operation: {
         try await withCheckedThrowingContinuation { continuation in
           pending[id] = continuation
-          deadlines[id] = Task { [weak self, requestTimeout] in
-            do { try await Task.sleep(for: requestTimeout) } catch { return }
+          deadlines[id] = Task { [weak self] in
+            do { try await Task.sleep(for: deadline) } catch { return }
             self?.finish(
               id,
               error: EngineError(

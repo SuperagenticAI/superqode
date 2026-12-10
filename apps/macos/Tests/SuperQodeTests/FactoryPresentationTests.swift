@@ -95,8 +95,9 @@ final class FactoryPresentationTests: XCTestCase {
                                  sources: ["snapshot_digest": "snapshot", "files": [["changed": false]]], runs: [])
     for step in FactoryJourneyStep.allCases {
       for width: CGFloat in [560, 820] {
+        studio.description = step == .intent && width == 560 ? "" : "Fix bugs and verify every repair"
         let view = FactoryGuidedBuilderView(studio: studio, step: .constant(step), trialGoal: .constant("Repair checkout totals"),
-          setup: setup, idle: true, onBuild: {}, onStarter: { _ in }, onValidate: {}, onSave: {}, onTrial: {}, onDemo: {}, inspectAutomatically: false)
+          setup: setup, idle: true, onBuild: {}, onValidate: {}, onSave: {}, onTrial: {}, onDemo: {}, inspectAutomatically: false)
           .environmentObject(app)
         try render(view, name: "guided-\(step.rawValue)-\(Int(width))", width: width, height: 730)
       }

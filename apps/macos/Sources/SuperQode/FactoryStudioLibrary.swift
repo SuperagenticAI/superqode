@@ -396,7 +396,7 @@ import Combine
       if project == identity, version == source, onboardingOperation == token { failure = error.localizedDescription }
     }
   }
-  func load(engine: Engine, template: String = "", revision: String = "") async {
+  func load(engine: Engine, template: String = "", revision: String = "", showMessage: Bool = true) async {
     version += 1
     let identity = project; let token = version
     do {
@@ -404,7 +404,7 @@ import Combine
       guard project == identity, version == token else { return }
       text = string(result, "yaml"); expectedFileDigest = string(result, "expected_file_digest")
       review = [:]; proposal = [:]; failure = ""; trialRequest = UUID().uuidString
-      message = "Draft loaded. Validate and review the changes before saving."
+      message = showMessage ? "Draft loaded. Validate and review the changes before saving." : ""
     } catch { if project == identity { failure = error.localizedDescription } }
   }
   func validate(engine: Engine) async {

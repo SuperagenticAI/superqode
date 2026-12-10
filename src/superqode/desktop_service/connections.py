@@ -355,3 +355,63 @@ def inspect_route(credentials: dict[str, str], params: dict):
         if configured
         else "This provider uses an existing local authentication workflow. Run a test to verify it.",
     }
+
+
+def test_factory_doubleword(credentials: dict[str, str], model: str) -> dict:
+    """Send a fixed prompt with the credential precedence and tier of a Factory worker."""
+    import os
+    from urllib.parse import urlsplit
+
+    import httpx
+
+    from superqode.providers.doubleword import active_service_tier, async_tier, shape_request
+
+    definition = PROVIDERS["doubleword"]
+    key = credentials.get(definition.id) or provider_api_key(definition)
+    if definition.id in credentials:
+        source = "Mac app session"
+    elif any(os.environ.get(variable) for variable in definition.env_vars):
+        source = "Environment"
+    else:
+        source = "SuperQode CLI credential store" if key else "No credential"
+    base_url = resolve_base_url(definition) or ""
+    endpoint = urlsplit(base_url)
+    if (
+        endpoint.scheme != "https"
+        or not endpoint.hostname
+        or any((endpoint.username, endpoint.password, endpoint.query, endpoint.fragment))
+    ):
+        raise ValueError("Doubleword execution testing requires a valid HTTPS API endpoint.")
+
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "Reply with OK."}],
+        "max_tokens": 16,
+        "reasoning_effort": "none",
+    }
+    with async_tier():
+        tier = active_service_tier() or "realtime"
+        shape_request(payload, model, "none")
+    payload.update(payload.pop("extra_body", {}))
+    route = {"credential_source": source, "endpoint_host": endpoint.hostname, "tier": tier}
+    if not key:
+        return {**route, "ready": False, "message": "Connect Doubleword in the Mac app first."}
+    try:
+        response = httpx.post(
+            base_url.rstrip("/") + "/chat/completions",
+            headers={"Authorization": f"Bearer {key}"},
+            json=payload,
+            timeout=90 if tier == "flex" else 15,
+            follow_redirects=False,
+        )
+        ready = response.is_success and bool(response.json().get("choices"))
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return {**route, "ready": False, "message": "Doubleword did not return a usable response."}
+    status = response.status_code
+    if ready:
+        message = "Doubleword accepted the Factory test request."
+    elif response.is_success:
+        message = "Doubleword returned no completion for the Factory test request."
+    else:
+        message = f"Doubleword did not accept the Factory test request (HTTP {status})."
+    return {**route, "ready": ready, "http_status": status, "message": message}

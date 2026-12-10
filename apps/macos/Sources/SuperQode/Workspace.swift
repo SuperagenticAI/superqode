@@ -515,7 +515,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   private var verifiedRoute = ""
   private var connectionTestJob = ""
   private var connectionTestRoute = ""
-  private var credentialGeneration = 0
+  @Published private(set) var credentialGeneration = 0
   private var connectionTestGeneration = 0
   @Published var connected = false { didSet { if connected != oldValue { updateRunSleepGuard() } } }
   @Published var error: String?

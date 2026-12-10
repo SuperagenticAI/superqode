@@ -13,24 +13,21 @@ struct FactoryGuidedBuilderView: View {
   let setup: FactorySetupState
   let idle: Bool
   let onBuild: () -> Void
-  let onStarter: (String) -> Void
   let onValidate: () -> Void
   let onSave: () -> Void
   var onCommit: (() -> Void)? = nil
   let onTrial: () -> Void
   let onDemo: () -> Void
   var inspectAutomatically = true
-  @State private var userSelectedStep = false
   @State private var awaitingConnectionPick = false
+  @FocusState private var promptFocused: Bool
 
   private var execution: [[String: Any]] { studio.modelSetup.execution }
   private var primaryExecutionModel: String { execution.first.map { string($0, "reference") } ?? "" }
   private var modelsConfigured: Bool { !execution.isEmpty && execution.allSatisfy { $0["eligible"] as? Bool == true } }
   private var connected: Bool { !app.provider.isEmpty && app.provider != "acp" && app.provider != "agent" && !app.model.isEmpty }
   private var connectedRef: String { connected ? app.provider + "/" + app.model : "" }
-  private var setupSuggestionID: String {
-    studio.project + ":" + String(setup.saved) + ":" + String(setup.trialPrepared) + ":" + String(setup.hasCompletedRun)
-  }
+  private var hasPrompt: Bool { !studio.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   private var inspectionID: String {
     studio.project + "\n" + String(studio.version) + "\n" + studio.modelSetup.draftingReference + "\n" + String(studio.modelSetup.allowCloud) + "\n"
       + studio.runs.map { string($0, "id") + string($0, "status") + String($0["verification_valid"] as? Bool ?? false) }.joined(separator: "\n")
@@ -38,66 +35,51 @@ struct FactoryGuidedBuilderView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      HStack(alignment: .top) {
-        VStack(alignment: .leading, spacing: 6) {
-          if step == .intent {
-            Text("Build your Factory, one step at a time.").font(.title2.bold())
-            Text("Describe the outcome. Review what runs. Keep the evidence.")
-              .font(.callout).foregroundStyle(.secondary)
-          } else {
+      if step == .intent {
+        intent
+        if setup.saved {
+          Button("Continue Factory setup") {
+            step = .suggested(saved: setup.saved, trialPrepared: setup.trialPrepared, verified: setup.hasCompletedRun)
+          }.buttonStyle(.link).disabled(!idle)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+      } else {
+        HStack(alignment: .top) {
+          VStack(alignment: .leading, spacing: 6) {
             Text("Your Factory").font(.headline)
             Text(studio.description.isEmpty ? "Configure a small, verifiable workflow." : studio.description)
               .font(.caption).foregroundStyle(.secondary).lineLimit(1)
           }
+          Spacer(minLength: 12)
+          Button { onDemo() } label: { Label("Watch a demo", systemImage: "play.rectangle") }
+            .accessibilityIdentifier("factory.journey.demo")
         }
-        Spacer(minLength: 12)
-        Button { onDemo() } label: { Label("Watch a demo", systemImage: "play.rectangle") }
-          .accessibilityIdentifier("factory.journey.demo")
-      }
-      FactoryFlowMap(nodes: FactoryJourneyStep.allCases.map {
-        FactoryFlowNode(id: $0.rawValue, title: $0.title, symbol: $0.symbol, completed: completed($0))
-      }, selection: step.rawValue, working: studio.busy || studio.setupChecking || studio.modelSetup.checking, enabled: idle, onSelect: { index in
-        guard idle, let target = FactoryJourneyStep(rawValue: index) else { return }
-        userSelectedStep = true
-        step = target
-      })
-      HStack(spacing: 6) {
-        Text("STEP \(step.rawValue + 1) OF 5").font(.caption2.weight(.bold)).tracking(1.2)
-        Spacer()
-        if studio.busy || studio.setupChecking || studio.modelSetup.checking {
-          ProgressView().controlSize(.small)
-          Text(studio.busy ? "Preparing your draft…" : "Checking setup…").font(.caption)
-        }
-      }.foregroundStyle(.secondary)
-      Group {
-        switch step {
-        case .intent: intent
-        case .models: models
-        case .review: review
-        case .trial: trial
-        case .evidence: evidence
-        }
-      }.id(step)
-        .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .trailing)))
-      HStack {
-        if step != .intent {
-          Button {
-            userSelectedStep = true
-            step = FactoryJourneyStep(rawValue: step.rawValue - 1) ?? .intent
-          } label: {
-            Label("Back", systemImage: "chevron.left")
-          }.disabled(!idle)
-        }
-        Spacer()
-        Text("Your Factory stays editable as code.").font(.caption).foregroundStyle(.secondary)
+        FactoryFlowMap(nodes: FactoryJourneyStep.allCases.map {
+          FactoryFlowNode(id: $0.rawValue, title: $0.title, symbol: $0.symbol, completed: completed($0))
+        }, selection: step.rawValue, working: studio.busy || studio.modelSetup.checking, enabled: idle, onSelect: { index in
+          guard idle, let target = FactoryJourneyStep(rawValue: index) else { return }
+          step = target
+        })
+        Group {
+          switch step {
+          case .intent: EmptyView()
+          case .models: models
+          case .review: review
+          case .trial: trial
+          case .evidence: evidence
+          }
+        }.id(step)
+          .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .trailing)))
+        Button {
+          step = FactoryJourneyStep(rawValue: step.rawValue - 1) ?? .intent
+        } label: {
+          Label("Back", systemImage: "chevron.left")
+        }.disabled(!idle)
       }
     }.padding(20).brandSurface()
       .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.88), value: step)
       .accessibilityIdentifier("factory.journey")
       .onAppear {
-        if !userSelectedStep, step == .intent {
-          step = .suggested(saved: setup.saved, trialPrepared: setup.trialPrepared, verified: setup.hasCompletedRun)
-        }
         if inspectAutomatically, studio.modelSetup.draftingReference.isEmpty, connected {
           studio.modelSetup.useConnected(provider: app.provider, model: app.model, harness: app.harness)
         }
@@ -105,11 +87,6 @@ struct FactoryGuidedBuilderView: View {
       .onChange(of: step) { _, nextStep in
         if nextStep == .models, inspectAutomatically, studio.modelSetup.draftingReference.isEmpty, connected {
           studio.modelSetup.useConnected(provider: app.provider, model: app.model, harness: app.harness)
-        }
-      }
-      .onChange(of: setupSuggestionID) { _, _ in
-        if !userSelectedStep, step == .intent {
-          step = .suggested(saved: setup.saved, trialPrepared: setup.trialPrepared, verified: setup.hasCompletedRun)
         }
       }
       .task(id: inspectionID) {
@@ -122,8 +99,8 @@ struct FactoryGuidedBuilderView: View {
         await studio.inspectGettingStarted(engine: app.engine)
       }
       .onChange(of: studio.project) { _, _ in
-        userSelectedStep = false
         awaitingConnectionPick = false
+        promptFocused = false
         step = .intent
       }
       .onChange(of: connectedRef) { _, ref in
@@ -147,39 +124,80 @@ struct FactoryGuidedBuilderView: View {
   }
 
   private var intent: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      title("What would you like to build?", "Start with an outcome. You can refine every stage later.")
-      TextField("For example: fix incoming bugs and verify every change", text: $studio.description, axis: .vertical)
-        .lineLimit(2...4).textFieldStyle(.roundedBorder).font(.title3)
-        .accessibilityIdentifier("factory.journey.intent")
-      ViewThatFits(in: .horizontal) {
-        HStack { intentSuggestions }
-        VStack(alignment: .leading) { intentSuggestions }
+    VStack(spacing: 24) {
+      Text("What should your Factory do?")
+        .font(.largeTitle.weight(.semibold))
+        .multilineTextAlignment(.center)
+        .accessibilityAddTraits(.isHeader)
+      VStack(spacing: 8) {
+        ZStack(alignment: .topLeading) {
+          TextEditor(text: $studio.description)
+            .font(.title3)
+            .scrollContentBackground(.hidden)
+            .focused($promptFocused)
+            .frame(height: 120)
+            .accessibilityLabel("Describe what your Factory should do")
+            .accessibilityIdentifier("factory.journey.intent")
+          if studio.description.isEmpty {
+            Text("Fix incoming bugs and verify each repair before review.")
+              .font(.title3).foregroundStyle(.tertiary)
+              .padding(.leading, 5)
+              .allowsHitTesting(false)
+              .accessibilityHidden(true)
+          }
+        }
+        Divider()
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 12) { modelPicker; Spacer(minLength: 0); buildButton }
+          VStack(alignment: .leading, spacing: 10) { modelPicker; buildButton }
+        }
       }
-      HStack(spacing: 12) {
-        Button("Choose model →") { step = .models }
-          .buttonStyle(BrandButtonStyle())
-          .disabled(!idle || studio.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-          .accessibilityIdentifier("factory.journey.continue")
-        Button("Use Fix and verify") { onStarter("fix-and-verify") }.disabled(!idle)
-        Button("Use Triage, spec & build") { onStarter("triage-spec-build") }.disabled(!idle)
-      }
+      .padding(16)
+      .outlinedSurface(radius: 18)
+      .overlay(RoundedRectangle(cornerRadius: 18)
+        .strokeBorder(Brand.purple.opacity(promptFocused ? 0.65 : 0), lineWidth: 1)
+        .allowsHitTesting(false))
+      .frame(maxWidth: 700)
     }
+    .padding(.horizontal, 16)
+    .frame(maxWidth: .infinity, minHeight: 365)
   }
-  @ViewBuilder private var intentSuggestions: some View {
-    ForEach(["Fix bugs and verify the repair", "Triage, specify and build features", "Deliver small improvements continuously"], id: \.self) { value in
-      Button(value) { studio.description = value }.controlSize(.small).disabled(!idle)
+
+  private var modelPicker: some View {
+    let reference = studio.modelSetup.draftingReference
+    return Button { step = .models } label: {
+      Label(reference.isEmpty ? "Choose model" : reference, systemImage: "cpu")
+        .lineLimit(1).truncationMode(.middle)
     }
+    .controlSize(.small).disabled(!idle)
+    .help("Choose the model that drafts your Factory")
+  }
+
+  private var buildButton: some View {
+    Button {
+      promptFocused = false
+      if studio.modelSetup.draftingReference.isEmpty || studio.modelSetup.draftingBlocked {
+        step = .models
+      } else {
+        onBuild()
+      }
+    } label: {
+      Label("Build Factory", systemImage: "arrow.up")
+    }
+    .buttonStyle(BrandButtonStyle())
+    .keyboardShortcut(.return, modifiers: .command)
+    .disabled(!idle || !hasPrompt)
+    .accessibilityIdentifier("factory.journey.continue")
   }
   private var models: some View {
     VStack(alignment: .leading, spacing: 12) {
-      title("Connect your cloud model.", "Choose a cloud API key (Google Gemini, Claude, OpenAI, xAI, DeepSeek, and more) or optionally a local model.")
+      title("Choose a drafting model", "The model proposes a Factory you can review and edit.")
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 10) { connectionCards }
         VStack(spacing: 10) { connectionCards }
       }
       if app.isManaged {
-        Label("Factory stages run direct model providers (Cloud API keys or local models), not external CLI agents like Codex, Claude Code, or Grok CLI.", systemImage: "info.circle")
+        Label("Factory stages use direct cloud API or local model connections.", systemImage: "info.circle")
           .font(.caption).foregroundStyle(.orange)
       }
       if connected, studio.modelSetup.draftingReference != connectedRef {
@@ -190,7 +208,7 @@ struct FactoryGuidedBuilderView: View {
       }
       HStack {
         Image(systemName: studio.modelSetup.draftingReference.isEmpty ? "bolt.slash" : "cpu")
-        Text(studio.modelSetup.draftingReference.isEmpty ? "No model selected yet · click Cloud API key above to connect a model" : studio.modelSetup.draftingReference)
+        Text(studio.modelSetup.draftingReference.isEmpty ? "No drafting model selected" : studio.modelSetup.draftingReference)
           .font(.callout).textSelection(.enabled)
         Spacer()
         if !studio.modelSetup.draftingReference.isEmpty {
@@ -229,19 +247,19 @@ struct FactoryGuidedBuilderView: View {
         }.padding(10).background(Brand.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
       }
       Button { onBuild() } label: {
-        Label(studio.modelSetup.draftingReference.isEmpty ? "Build draft from repo" : "Build my Factory with " + studio.modelSetup.draftingReference, systemImage: "sparkles")
+        Label(studio.modelSetup.draftingReference.isEmpty ? "Draft from repository" : "Build Factory", systemImage: "arrow.up")
       }
         .buttonStyle(BrandButtonStyle()).disabled(!idle || studio.modelSetup.draftingBlocked)
         .accessibilityIdentifier("factory.journey.build")
-      Text(studio.modelSetup.draftingReference.isEmpty
-        ? "Connect a Cloud API key above so your Factory runs on your chosen cloud model instead of a local placeholder."
-        : "Builds a reviewable Factory using " + studio.modelSetup.draftingReference + " on the cloud best route.")
-        .font(.caption).foregroundStyle(.secondary)
+      if studio.modelSetup.draftingReference.isEmpty {
+        Text("Draft from repository uses local inspection without an inference call.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
     }
   }
   @ViewBuilder private var connectionCards: some View {
-    connection("Cloud API key", detail: "Alibaba Model Studio, Google Gemini, Claude, OpenAI, xAI, DeepSeek, and 40+ providers.", symbol: "cloud", source: "source:key")
-    connection("Local model (optional)", detail: "Ollama, LM Studio, or Apple Silicon on this Mac.", symbol: "desktopcomputer", source: "source:local")
+    connection("Connect cloud model", symbol: "cloud", source: "source:key")
+    connection("Connect local model", symbol: "desktopcomputer", source: "source:local")
   }
   private func bindModelToFactory(provider: String, model: String, harness: String) {
     studio.modelSetup.allowCloud = true
@@ -382,17 +400,13 @@ struct FactoryGuidedBuilderView: View {
       Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
   }
-  private func connection(_ title: String, detail: String, symbol: String, source: String) -> some View {
+  private func connection(_ title: String, symbol: String, source: String) -> some View {
     Button {
       awaitingConnectionPick = true
       app.openConnections(source, returningTo: "Factory Studio")
     } label: {
-      VStack(alignment: .leading, spacing: 8) {
-        Image(systemName: symbol).font(.title2).foregroundStyle(Brand.purple)
-        Text(title).font(.headline)
-        Text(detail).font(.caption).foregroundStyle(.secondary)
-      }.frame(maxWidth: .infinity, minHeight: 66, alignment: .leading).padding(14)
-    }.buttonStyle(ConnectionChoiceStyle(selected: false)).disabled(!idle)
+      Label(title, systemImage: symbol)
+    }.disabled(!idle)
   }
   private func reviewTile(_ title: String, value: String, symbol: String, destination: String) -> some View {
     Button { studio.navigation.select(destination) } label: {

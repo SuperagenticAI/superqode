@@ -179,6 +179,26 @@ def handle(service, method, params):
             check_connection=check if params.get("check_connections") is True else None,
             allow_cloud=params.get("allow_cloud") is True,
         )
+    if method == "factory.models.test":
+        from superqode.factory.model_setup import inspect_models
+        from .connections import test_factory_doubleword
+
+        route = next(
+            (
+                row
+                for row in inspect_models(root)["execution"]
+                if row["provider"] == "doubleword"
+                and row["binding"] == params.get("binding")
+                and row["reference"] == params.get("reference")
+                and row["eligible"]
+            ),
+            None,
+        )
+        if route is None:
+            raise ValueError("Save a Doubleword execution binding before testing it.")
+        with service.lock:
+            credentials = dict(service.credentials)
+        return test_factory_doubleword(credentials, route["model"])
     if method.startswith("factory.export."):
         from superqode.factory import portable
 

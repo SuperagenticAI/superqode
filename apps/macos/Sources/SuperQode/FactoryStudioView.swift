@@ -207,7 +207,7 @@ struct FactoryStudioView: View {
         library.enter(app.projectID)
         library.navigation.setActive(true)
         guard !app.projectID.isEmpty else { return }
-        if library.text.isEmpty { await library.load(engine: app.engine) }
+        if library.text.isEmpty { await library.load(engine: app.engine, showMessage: false) }
         await library.refresh(engine: app.engine)
       }
       .onChange(of: active) { _, value in library.navigation.setActive(value); if !value { confirmation = "" } }
@@ -312,10 +312,6 @@ struct FactoryStudioView: View {
             originKind: $originKind, originLocator: $originLocator, originNote: $originNote,
             setup: setup, idle: idle,
             onBuild: { execute("rlm-architect") },
-            onStarter: { id in
-              preset = id
-              execute("template")
-            },
             onValidate: {
               let identity = library.project; let source = library.version
               Task {
@@ -358,42 +354,28 @@ struct FactoryStudioView: View {
             onDemo: { showPresentation = true }
           )
           }
-          Divider().padding(.vertical, 4)
-          VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 8) {
-              FactoryStudioEmblem(size: 20)
-              Text("Workflow starters & full setup").font(.headline)
+          VStack(alignment: .leading, spacing: 12) {
+            HStack {
+              Text("Workflow templates").font(.headline)
+                .accessibilityAddTraits(.isHeader)
+              Spacer()
+              nativeButton("factory.setup.next", action: advanceSetup, title: setup.action) {
+                Text(setup.action).font(.caption.weight(.semibold))
+              }.disabled(!idle || (controlsHaveChanges && setup.hasDraft))
             }
-            Text("Click any workflow card to load it directly with your connected cloud model, or scroll below for detailed controls and local draft recovery.")
-              .font(.caption).foregroundStyle(.secondary)
             workflowGrid
-            Divider()
-            FactoryModelSetupView(studio: library, models: library.modelSetup, idle: idle)
-            FactoryGettingStartedView(studio: library, idle: idle)
-            VStack(alignment: .leading, spacing: 8) {
-              Text("Detailed Factory description").font(.subheadline.bold())
-              TextEditor(text: $library.description).font(.body).frame(height: 96).brandSurface().accessibilityLabel("Factory description")
-              HStack(spacing: 10) {
-                Button { execute("rlm-architect") } label: {
-                  Label("Build On-Demand Software Factory", systemImage: "sparkles")
-                }
-                .buttonStyle(BrandButtonStyle())
-                .disabled(!idle)
-                .help("Inspect this repository and your goal using Recursive Language Models (RLM) to assemble the right stages, agents, checks, and skills automatically")
-                .accessibilityIdentifier("factory.rlm.architect")
-
+          }
+          DisclosureGroup("Setup and recovery") {
+            VStack(alignment: .leading, spacing: 14) {
+              FactoryModelSetupView(studio: library, models: library.modelSetup, idle: idle)
+              FactoryGettingStartedView(studio: library, idle: idle)
+              HStack {
                 Button("Generate a draft…") { requestConfirmation("generate") }
                   .disabled(!idle || library.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
                 Button("Reload saved…") { requestConfirmation("reload") }.disabled(!idle)
               }
             }
-            Divider()
-            HStack {
-              Text(setup.hasDraft ? "Your draft is available in the pages on the left." : "Pick a workflow card or describe your Factory above to get started.").font(.caption).foregroundStyle(.secondary)
-              Spacer()
-              nativeButton("factory.setup.next", action: advanceSetup, title: setup.action) { Text(setup.action).font(.caption.weight(.semibold)) }.disabled(!idle || (controlsHaveChanges && setup.hasDraft))
-            }
+            .padding(.top, 10)
           }
         }.frame(maxWidth: .infinity, alignment: .leading)
       }
@@ -411,12 +393,11 @@ struct FactoryStudioView: View {
     let id: String
     let title: String
     let detail: String
-    var badge: String = ""
   }
 
   private static let workflowCards: [WorkflowCard] = [
-    WorkflowCard(id: "fix-and-verify", title: "Fix and verify", detail: "Investigate a problem, make a small fix, and check it.", badge: "Start here"),
-    WorkflowCard(id: "triage-spec-build", title: "Triage, spec & build", detail: "Triage ambiguity, gate features on a human-approved spec, build, and verify.", badge: "Two gates"),
+    WorkflowCard(id: "fix-and-verify", title: "Fix and verify", detail: "Investigate a problem, make a small fix, and check it."),
+    WorkflowCard(id: "triage-spec-build", title: "Triage, spec & build", detail: "Triage ambiguity, gate features on a human-approved spec, build, and verify."),
     WorkflowCard(id: "continuous-outcomes", title: "Continuous outcomes", detail: "Deliver a change and keep the feedback."),
     WorkflowCard(id: "build-test-deploy", title: "Build, test, deploy", detail: "Build the change, test it, and wait before release."),
     WorkflowCard(id: "kanban", title: "Kanban", detail: "Move one item from selection to a reviewed finish."),
@@ -429,7 +410,7 @@ struct FactoryStudioView: View {
     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
       ForEach(Self.workflowCards) { card in
         Button { chooseWorkflow(card.id) } label: {
-          ConnectionCardLabel(title: card.title, subtitle: card.detail, status: card.badge) {
+          ConnectionCardLabel(title: card.title, subtitle: card.detail) {
             FactoryWorkflowMark(id: card.id).frame(width: 36, height: 36)
           }
         }

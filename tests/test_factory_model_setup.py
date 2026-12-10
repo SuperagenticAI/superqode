@@ -199,6 +199,77 @@ def test_desktop_uses_project_connection_checker_and_binding(project, tmp_path, 
         service.close()
 
 
+@pytest.mark.parametrize(("tier", "http_status"), [("flex", 403), ("realtime", 200)])
+def test_desktop_tests_the_saved_doubleword_binding_without_sending_project_data(
+    project, tmp_path, monkeypatch, tier, http_status
+):
+    import httpx
+
+    from superqode.desktop_service.service import DesktopService
+
+    model = "Amazon-FMR/Ergo"
+    reference = "doubleword/" + model
+    path = project / ".superqode/factory.yaml"
+    data = yaml.safe_load(path.read_text())
+    data["default_route"] = "best"
+    data["inference"]["harnesses"]["coder"]["model"] = reference
+    path.write_text(yaml.safe_dump(data))
+    monkeypatch.setenv("DOUBLEWORD_API_KEY", "older-fake-key")
+    monkeypatch.delenv("SUPERQODE_DOUBLEWORD_TIER", raising=False)
+    if tier == "realtime":
+        monkeypatch.setenv("SUPERQODE_DOUBLEWORD_TIER", "realtime")
+    monkeypatch.setenv("DOUBLEWORD_BASE_URL", "https://api.doubleword.ai/v1")
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append((url, kwargs))
+        payload = (
+            {"choices": [{"message": {"content": "OK"}}]}
+            if http_status == 200
+            else {"error": {"message": "test-key must stay private"}}
+        )
+        return httpx.Response(http_status, json=payload)
+
+    monkeypatch.setattr(httpx, "post", post)
+    service = DesktopService(tmp_path / "desktop")
+    identity = service.open_project(str(project))["id"]
+    service.credentials["doubleword"] = "test-key"
+    params = {"project": identity, "binding": "coder", "reference": reference}
+    try:
+        service.dispatch("factory.models.inspect", {"project": identity, "check_connections": True})
+        assert not calls
+        report = service.dispatch("factory.models.test", params)
+        assert report == {
+            "credential_source": "Mac app session",
+            "endpoint_host": "api.doubleword.ai",
+            "tier": tier,
+            "ready": http_status == 200,
+            "http_status": http_status,
+            "message": "Doubleword accepted the Factory test request."
+            if http_status == 200
+            else "Doubleword did not accept the Factory test request (HTTP 403).",
+        }
+        [(url, request)] = calls
+        assert url == "https://api.doubleword.ai/v1/chat/completions"
+        assert request["headers"] == {"Authorization": "Bearer test-key"}
+        assert request["follow_redirects"] is False
+        assert request["json"] == {
+            "model": model,
+            "messages": [{"role": "user", "content": "Reply with OK."}],
+            "max_tokens": 16,
+            "reasoning_effort": "none",
+        } | ({"service_tier": "flex"} if tier == "flex" else {})
+        with pytest.raises(ValueError, match="Save a Doubleword execution binding"):
+            service.dispatch("factory.models.test", {**params, "reference": "doubleword/other"})
+        data["default_route"] = "private"
+        path.write_text(yaml.safe_dump(data))
+        with pytest.raises(ValueError, match="Save a Doubleword execution binding"):
+            service.dispatch("factory.models.test", params)
+        assert len(calls) == 1
+    finally:
+        service.close()
+
+
 def test_cloud_permission_control_edits_only_reviewable_draft(project, tmp_path, monkeypatch):
     from superqode.desktop_service.service import DesktopService
 
