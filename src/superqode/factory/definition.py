@@ -144,6 +144,7 @@ INTAKE_SOURCE = obj(
         "secret_env": {"type": "string", "pattern": "^SUPERQODE_FACTORY_[A-Z0-9_]+_SECRET$"},
         "scope": TEXT,
         "actions": strings(TEXT, 1),
+        "body": {"enum": ["include", "omit"]},
     },
     ("secret_env", "scope", "actions"),
 )

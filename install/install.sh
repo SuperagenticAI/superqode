@@ -18,7 +18,16 @@ UV_INSTALLER_URL="${SUPERQODE_UV_INSTALLER_URL:-https://astral.sh/uv/install.sh}
 SUPERQODE_EXTRAS_VALUE="${SUPERQODE_EXTRAS:-}"
 SUPERQODE_VERSION_VALUE="${SUPERQODE_VERSION:-}"
 SUPERQODE_VERBOSE="${SUPERQODE_INSTALL_VERBOSE:-0}"
+SUPERTRACE_MODE="${SUPERQODE_SUPERTRACE:-0}"
 LITELLM_CONSTRAINT="litellm<1.92"
+
+for arg in "$@"; do
+    case "$arg" in
+        --supertrace|--trace)
+            SUPERTRACE_MODE=1
+            ;;
+    esac
+done
 
 # ---------------------------------------------------------------------------
 # Presentation
@@ -489,17 +498,35 @@ if [ "$FANCY" = "1" ]; then
         "$C_GREEN" "$GL_TICK" "$C_RESET" "$C_TEXT" "$superqode_version" "$C_RESET"
     printf '  %s%s%s %s%s%s\n\n' \
         "$C_GREEN" "$GL_TICK" "$C_RESET" "$C_TEXT" "$sq_version" "$C_RESET"
-    printf '  %s%s%s\n' "$C_BOLD" "SuperQode is installed. Run: superqode" "$C_RESET"
-    printf '  %sShort command:%s %s%ssq%s\n\n' \
-        "$C_DIM" "$C_RESET" "$C_BOLD" "$C_G6" "$C_RESET"
+    if [ "$SUPERTRACE_MODE" = "1" ]; then
+        printf '  %s%s%s\n' "$C_BOLD" "SuperTrace (Local-First MCP Observability) is ready!" "$C_RESET"
+        printf '  %sLaunch UI + OTLP receiver:%s %s%ssupertrace ui%s\n' \
+            "$C_DIM" "$C_RESET" "$C_BOLD" "$C_G6" "$C_RESET"
+        printf '  %sWrap any stdio MCP server:%s %s%ssupertrace wrap -- <mcp-cmd>%s\n' \
+            "$C_DIM" "$C_RESET" "$C_BOLD" "$C_G6" "$C_RESET"
+        printf '  %sProxy HTTP MCP server:%s     %s%ssupertrace proxy --target <url>%s\n\n' \
+            "$C_DIM" "$C_RESET" "$C_BOLD" "$C_G6" "$C_RESET"
+    else
+        printf '  %s%s%s\n' "$C_BOLD" "SuperQode is installed. Run: superqode" "$C_RESET"
+        printf '  %sShort command:%s %s%ssq%s   %sMCP tracer:%s %s%ssupertrace ui%s\n\n' \
+            "$C_DIM" "$C_RESET" "$C_BOLD" "$C_G6" "$C_RESET" \
+            "$C_DIM" "$C_RESET" "$C_BOLD" "$C_G6" "$C_RESET"
+    fi
     printf '  %sUpgrade later by running this installer again.%s\n' "$C_DIM" "$C_RESET"
     printf '  %sUninstall with: %s tool uninstall superqode%s\n\n' \
         "$C_DIM" "$uv_bin" "$C_RESET"
 else
     say "$superqode_version"
     say "$sq_version"
-    say "SuperQode is installed. Run: superqode"
-    say "Short command: sq"
+    if [ "$SUPERTRACE_MODE" = "1" ]; then
+        say "SuperTrace (Local-First MCP Observability) is installed."
+        say "  Launch UI + OTLP receiver: supertrace ui"
+        say "  Wrap any stdio MCP server: supertrace wrap -- <mcp-cmd>"
+        say "  Proxy HTTP MCP server:     supertrace proxy --target <url>"
+    else
+        say "SuperQode is installed. Run: superqode"
+        say "Short command: sq | MCP tracer: supertrace ui"
+    fi
     say "Upgrade later by running this installer again."
     say "Uninstall with: ${uv_bin} tool uninstall superqode"
 fi

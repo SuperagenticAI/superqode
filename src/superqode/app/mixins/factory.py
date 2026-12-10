@@ -57,7 +57,10 @@ class FactoryMixin:
             ),
             (":factory describe --apply DIGEST --confirm", "save a reviewed draft"),
             (":factory check [--application]", "readiness, with build, start and health runs"),
-            (':factory trial "<goal>"', "queue one WorkOrder from the Factory; no agent runs"),
+            (
+                ':factory trial "<goal>" [--origin KIND] [--origin-locator URL] [--origin-note TEXT]',
+                "queue one WorkOrder; the default origin is an idea",
+            ),
             (":factory run <work-order-id>", "run the queued WorkOrder with live agents"),
             (":factory evidence <work-order-id>", "checks and requirements by status"),
             (":factory traces --help", "inspect SuperTrace runs, exports and rollout commands"),
@@ -275,7 +278,12 @@ class FactoryMixin:
             for item in data["buckets"][bucket]:
                 wo = item.get("work_order_id") or item.get("proposal_id") or ""
                 verdict = f" [{item['verdict'].upper()}]" if item.get("verdict") else ""
-                lines.append(f"[{bucket}] {wo}{verdict} · {item['title']}")
+                origin = item.get("origin_kind") or ""
+                locator = item.get("origin_locator") or ""
+                source = ""
+                if origin:
+                    source = f" · {origin}" + (f" {locator}" if locator else "")
+                lines.append(f"[{bucket}] {wo}{verdict}{source} · {item['title']}")
         if data["total"] == 0:
             lines.append("Inbox zero — no runs waiting on human attention.")
         lines.append("Tip: run :factory studio for interactive keyboard triage.")
@@ -297,12 +305,38 @@ class FactoryMixin:
 
         from superqode.factory.authoring import queue_trial
 
-        goal = " ".join(tokens).strip()
+        kind, locator, note, goal_tokens = "idea", "", "", []
+        flags = {
+            "--origin": "kind",
+            "--origin-locator": "locator",
+            "--locator": "locator",
+            "--origin-note": "note",
+            "--note": "note",
+        }
+        values = {"kind": kind, "locator": locator, "note": note}
+        index = 0
+        while index < len(tokens):
+            token = tokens[index]
+            if token in flags and index + 1 < len(tokens):
+                values[flags[token]] = tokens[index + 1]
+                index += 2
+                continue
+            goal_tokens.append(token)
+            index += 1
+        kind, locator, note = values["kind"], values["locator"], values["note"]
+        goal = " ".join(goal_tokens).strip()
         if not goal:
-            log.add_info('Usage: :factory trial "<goal>"')
+            log.add_info(
+                'Usage: :factory trial "<goal>" [--origin idea|conversation|tracker|failure|customer] '
+                "[--origin-locator URL] [--origin-note TEXT]"
+            )
             return
         try:
-            result = queue_trial(Path.cwd(), goal, actor="tui")
+            from superqode.factory.origin import normalize
+
+            result = queue_trial(
+                Path.cwd(), goal, actor="tui", origin=normalize(kind, locator, note)
+            )
         except Exception as exc:
             log.add_error(f"⛔ Could not queue the trial: {exc}")
             return
@@ -311,6 +345,7 @@ class FactoryMixin:
             "Factory trial",
             [
                 f"⏸️ Queued {result['work_order_id']} ({result['status']}); no agent has run.",
+                *([f"   {result['origin']}"] if result["origin"] else []),
                 f"   Next: :factory run {result['work_order_id']}",
             ],
         )

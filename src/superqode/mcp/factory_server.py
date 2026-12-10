@@ -115,11 +115,24 @@ def build_factory_mcp_server(project, *, allow_execution=False):
         }
 
     @server.tool()
-    def factory_compile(goal: str, persist: bool = False, confirmed: bool = False) -> dict:
+    def factory_compile(
+        goal: str,
+        persist: bool = False,
+        confirmed: bool = False,
+        origin_kind: str = "idea",
+        origin_locator: str = "",
+        origin_note: str = "",
+    ) -> dict:
         """Compile a pinned plan; persistence requires confirmation, no models."""
         from superqode.factory.compiler import compile_factory, materialize_snapshot
+        from superqode.factory.origin import normalize
 
-        plan = compile_factory(resolve_factory(load_factory(root=root)), root=root, goal=goal)
+        plan = compile_factory(
+            resolve_factory(load_factory(root=root)),
+            root=root,
+            goal=goal,
+            origin=normalize(origin_kind, origin_locator, origin_note),
+        )
         if persist:
             if confirmed is not True:
                 raise ValueError("Confirm materializing the compiled plan")

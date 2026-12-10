@@ -602,6 +602,13 @@ struct FactoryRunListCard: View {
           .foregroundStyle(.primary)
           .lineLimit(2)
           .fixedSize(horizontal: false, vertical: true)
+        if !string(row, "origin_kind").isEmpty {
+          Text(FactoryOrigin.line(string(row, "origin_kind"), locator: string(row, "origin_locator")))
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+        }
         HStack(spacing: 6) {
           FactoryStatusBadge(status: status)
           Spacer(minLength: 4)

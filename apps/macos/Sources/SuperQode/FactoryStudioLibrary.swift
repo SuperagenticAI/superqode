@@ -59,6 +59,7 @@ import Combine
   private var actionRun = ""
   private var trialRequest = UUID().uuidString
   private var trialGoal = ""
+  private var trialOrigin = ""
   private var acceptanceChanges: AnyCancellable?
   init() { acceptanceChanges = Publishers.Merge3(acceptance.objectWillChange, portable.objectWillChange, modelSetup.objectWillChange).sink { [weak self] in self?.objectWillChange.send() } }
   var canApplyProposal: Bool { !string(proposal, "yaml").isEmpty }
@@ -532,14 +533,21 @@ import Combine
       message = "Revision saved. Prepare a trial to pin it to a new run."
     } catch { if project == identity { failure = error.localizedDescription } }
   }
-  func trial(engine: Engine, goal: String) async {
+  func trial(
+    engine: Engine, goal: String, originKind: String = "idea", originLocator: String = "",
+    originNote: String = ""
+  ) async {
     let identity = project
     guard !busy else { return }; busy = true
-    if trialGoal != goal { trialGoal = goal; trialRequest = UUID().uuidString }
+    let originKey = [originKind, originLocator, originNote].joined(separator: "\n")
+    if trialGoal != goal || trialOrigin != originKey {
+      trialGoal = goal; trialOrigin = originKey; trialRequest = UUID().uuidString
+    }
     defer { if project == identity { busy = false } }
     do {
       let result = try await rpc(engine, "trial", ["review": string(review, "review"),
-        "digest": string(review, "digest"), "confirmed": true, "goal": goal, "request_id": trialRequest])
+        "digest": string(review, "digest"), "confirmed": true, "goal": goal, "request_id": trialRequest,
+        "origin": ["kind": originKind, "locator": originLocator, "note": originNote]])
       guard project == identity else { return }
       run = string(result["work_order"] as? [String: Any] ?? [:], "work_order_id")
       trialRequest = UUID().uuidString

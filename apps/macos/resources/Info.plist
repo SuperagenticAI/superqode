@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.8.15</string>
+	<string>0.8.16</string>
 	<key>CFBundleVersion</key>
-	<string>92</string>
+	<string>93</string>
 	<key>SuperQodeReleaseChannel</key>
 	<string>Public Beta</string>
 	<key>LSApplicationCategoryType</key>

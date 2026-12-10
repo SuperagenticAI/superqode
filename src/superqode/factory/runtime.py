@@ -60,6 +60,7 @@ def _contract(order: WorkOrder) -> dict:
     }
     result["factory"] = order.metadata.get("factory")
     result["factory_lessons"] = order.metadata.get("factory_lessons", [])
+    result["origin"] = order.metadata.get("origin")
     result["tasks"] = []
     for task in data["tasks"]:
         entry = {
@@ -128,6 +129,16 @@ def _pinned_plan(order: WorkOrder) -> CompiledFactory:
                 trusted.work_order,
                 metadata={**trusted.work_order.metadata, "factory_lessons": refs},
             ),
+        )
+    if "origin" in order.metadata:
+        from .origin import attach, normalize
+
+        raw = order.metadata["origin"]
+        if not isinstance(raw, dict):
+            raise ValueError("Factory origin must be an object")
+        trusted = attach(
+            trusted,
+            normalize(raw.get("kind"), raw.get("locator") or "", raw.get("note") or ""),
         )
     if _contract(order) != _contract(trusted.work_order):
         raise ValueError("Factory WorkOrder differs from its pinned compiled contract")

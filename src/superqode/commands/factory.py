@@ -233,11 +233,20 @@ def factory_resolve(project, spec):
 @_definition_options
 @click.option("--goal", required=True, help="Delivery goal for the draft WorkOrder")
 @click.option(
+    "--origin",
+    default="idea",
+    show_default=True,
+    type=click.Choice(["idea", "conversation", "tracker", "failure", "customer"]),
+    help="Where this work came from",
+)
+@click.option("--origin-locator", default="", help="Link or id for the origin")
+@click.option("--origin-note", default="", help="Pasted context for the origin")
+@click.option(
     "--write-snapshot",
     is_flag=True,
     help="Also write the pinned bundle inside the project; does not submit work",
 )
-def factory_compile(project, spec, goal, write_snapshot):
+def factory_compile(project, spec, goal, origin, origin_locator, origin_note, write_snapshot):
     """Print a draft WorkOrder plan; never queue, execute, merge or activate it."""
     from superqode.factory import (
         compile_factory,
@@ -245,10 +254,16 @@ def factory_compile(project, spec, goal, write_snapshot):
         materialize_snapshot,
         resolve_factory,
     )
+    from superqode.factory.origin import normalize
 
     try:
         snapshot = resolve_factory(load_factory(spec, root=project))
-        plan = compile_factory(snapshot, root=project, goal=goal)
+        plan = compile_factory(
+            snapshot,
+            root=project,
+            goal=goal,
+            origin=normalize(origin, origin_locator, origin_note),
+        )
         if write_snapshot:
             materialize_snapshot(plan)
     except (ValueError, OSError) as exc:

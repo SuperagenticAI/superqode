@@ -77,6 +77,7 @@ def collect_inbox(
                         "delivery_mode": policy["mode"],
                         "age_seconds": age_seconds,
                         "actions": ["revert_delivery", "inspect"],
+                        **_origin_fields(order),
                     }
                 )
             continue
@@ -111,6 +112,7 @@ def collect_inbox(
                         "delivery_mode": policy["mode"],
                         "age_seconds": age_seconds,
                         "actions": ["approve_gate", "hold_gate", "inspect"],
+                        **_origin_fields(order),
                     }
                 )
 
@@ -130,6 +132,7 @@ def collect_inbox(
                         "delivery_mode": policy["mode"],
                         "age_seconds": age_seconds,
                         "actions": ["retry_stage", "cancel", "inspect"],
+                        **_origin_fields(order),
                     }
                 )
 
@@ -193,6 +196,7 @@ def collect_inbox(
                     "files_changed": len(files),
                     "age_seconds": age_seconds,
                     "actions": actions,
+                    **_origin_fields(order),
                 }
             )
 
@@ -293,3 +297,9 @@ def collect_inbox(
         "buckets": buckets,
         "items": flat_items,
     }
+
+
+def _origin_fields(order) -> dict[str, str]:
+    from .origin import card
+
+    return card(order)

@@ -198,7 +198,21 @@ def factory_list_snapshot(value):
     runs = value.get("runs", [])
     revisions = value.get("revisions", [])
     return {
-        "runs": [fields(row, ("id", "goal", "status", "factory_digest")) for row in runs[:50]],
+        "runs": [
+            fields(
+                row,
+                (
+                    "id",
+                    "goal",
+                    "status",
+                    "factory_digest",
+                    "origin_kind",
+                    "origin_locator",
+                    "origin_note",
+                ),
+            )
+            for row in runs[:50]
+        ],
         "runs_truncated": len(runs) > 50,
         "revision_count": len(revisions),
     }
@@ -215,6 +229,16 @@ def factory_run_snapshot(value):
         safe_meta["factory_verification"] = fields(
             meta["factory_verification"],
             ("state", "sandbox", "isolation_applied", "artifact_id"),
+        )
+    if isinstance(meta.get("origin"), dict):
+        origin = meta["origin"]
+        safe_meta["origin"] = fields(
+            {
+                "kind": origin.get("kind") if isinstance(origin.get("kind"), str) else "",
+                "locator": origin.get("locator") if isinstance(origin.get("locator"), str) else "",
+                "note": origin.get("note") if isinstance(origin.get("note"), str) else "",
+            },
+            ("kind", "locator", "note"),
         )
     tasks = []
     for task in (order.get("tasks") or [])[:50]:
