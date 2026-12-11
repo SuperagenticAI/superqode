@@ -44,10 +44,13 @@ def render_pr_markdown(
             f"- **Quorum Run:** `{quorum_result.run_id}` ({quorum_result.rounds_executed} round(s))"
         )
     if verification and verification.record:
+        from superqode.gauge.levels import highest_level
+
+        level = highest_level(verification.record) or "none"
         prof = verification.record.get("profile") or {}
         lines.append(
             f"- **SuperGauge Profile:** `{prof.get('id', 'sg/app-verification')}` "
-            f"(Tier `{prof.get('tier', 'T1')}`, Conformance `L2`)"
+            f"(Tier `{prof.get('tier', 'T1')}`, Conformance `{level}`)"
         )
     lines.append("")
 
@@ -139,10 +142,14 @@ def render_html_report(
     verdict = "UNKNOWN"
     project = root.name
     profile_id = "sg/app-verification"
+    level = "none"
     if verification and verification.record:
         verdict = str(
             (verification.record.get("decision") or {}).get("verdict") or "unknown"
         ).upper()
+        from superqode.gauge.levels import highest_level
+
+        level = highest_level(verification.record) or "none"
         project = str((verification.record.get("subject") or {}).get("agent") or project)
         profile_id = str((verification.record.get("profile") or {}).get("id") or profile_id)
     elif quorum_result and quorum_result.decision:
@@ -262,7 +269,7 @@ def render_html_report(
   <header>
     <div>
       <h1>SuperGauge Quality Report — {html.escape(project)}</h1>
-      <div class="meta">{run_meta}Profile <code>{html.escape(profile_id)}</code> · Conformance <code>L2</code> · Zero-Mock Verification Loop</div>
+      <div class="meta">{run_meta}Profile <code>{html.escape(profile_id)}</code> · Conformance <code>{html.escape(level)}</code> · Zero-Mock Verification Loop</div>
     </div>
     <div class="verdict">{html.escape(verdict)}</div>
   </header>

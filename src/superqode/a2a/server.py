@@ -31,6 +31,7 @@ from superqode.a2a.context import (
 )
 from superqode.a2a.keys import ANONYMOUS_TIER, AccessDecision, decide_access
 from superqode.a2a.limits import RateLimiter, RateLimitPolicy
+from superqode.a2a.supergauge import declaration as supergauge_declaration
 
 
 #: The version reported in the Agent Card.
@@ -57,6 +58,7 @@ def _package_version() -> str:
 class A2AServerConfig(BaseModel):
     """Runtime and discovery settings for the A2A bridge."""
 
+    supergauge_extension_enabled: bool = False
     name: str = "SuperQode"
     description: str = (
         "Design a Software Factory, validate its spec, and audit submitted evidence over A2A. "
@@ -275,6 +277,46 @@ class SuperQodeA2AExecutor:
             )
         except ContextOwnershipError as exc:
             await updater.failed(updater.new_agent_message([sdk["Part"](text=str(exc))]))
+            return
+
+        from .supergauge import URI as gauge_uri, process as process_gauge
+
+        if self.config.supergauge_extension_enabled and gauge_uri in getattr(
+            context, "requested_extensions", set()
+        ):
+            from a2a.utils.errors import InvalidParamsError
+
+            try:
+                data_parts = [p for p in message.parts if p.HasField("data")]
+                if len(data_parts) != 1 or gauge_uri not in message.extensions:
+                    raise ValueError(
+                        "SuperGauge requires one JSON data part and Message.extensions activation"
+                    )
+                from google.protobuf.json_format import MessageToDict
+
+                payload = _restore_protobuf_ints(MessageToDict(data_parts[0])["data"])
+                result = process_gauge(payload)
+            except (ValueError, TypeError, KeyError) as exc:
+                raise InvalidParamsError(str(exc)) from exc
+            await updater.add_artifact(
+                [_json_data_part(sdk, result)],
+                artifact_id=f"supergauge-{task_id}",
+                name="SuperGauge audit"
+                if payload["operation"] == "audit-record"
+                else "SuperGauge exchange",
+                extensions=[gauge_uri],
+                metadata={gauge_uri: {"operation": payload["operation"]}},
+                last_chunk=True,
+            )
+            await updater.complete(
+                updater.new_agent_message(
+                    [
+                        sdk["Part"](
+                            text="SuperGauge record processed; no release authorization granted."
+                        )
+                    ]
+                )
+            )
             return
 
         public_skill = self._resolve_public_skill(context, user_input)
@@ -1138,7 +1180,20 @@ class A2AServer:
             # the executor, can see which tier is asking.
             request.state.superqode_access = decision
             request.state.superqode_identity = identity
+            from .supergauge import URI as gauge_uri
+
+            requested = {
+                value.strip() for value in request.headers.get("A2A-Extensions", "").split(",")
+            }
+            active = config.supergauge_extension_enabled and gauge_uri in requested
+            if active and request.headers.get("A2A-Version") != "1.0":
+                return sdk["JSONResponse"](
+                    status_code=400,
+                    content={"detail": "SuperGauge extension requires A2A-Version: 1.0"},
+                )
             response = await call_next(request)
+            if active and response.status_code < 400:
+                response.headers["A2A-Extensions"] = gauge_uri
             if request.method == "POST" and "cache-control" not in response.headers:
                 response.headers["Cache-Control"] = "no-store"
             return response
@@ -1170,6 +1225,7 @@ class A2AServer:
                 "Retry-After",
                 "WWW-Authenticate",
                 "A2A-Version",
+                "A2A-Extensions",
                 "MCP-Session-Id",
                 "MCP-Protocol-Version",
                 "Acp-Connection-Id",
@@ -1236,6 +1292,7 @@ async def create_a2a_server(
     model: str | None = None,
     working_directory: str | Path | None = None,
     harness_skill_enabled: bool = True,
+    supergauge_extension_enabled: bool = False,
     key_secret: str | None = None,
     anonymous_per_minute: int | None = None,
     keyed_per_minute: int | None = None,
@@ -1297,6 +1354,7 @@ async def create_a2a_server(
             bearer_token=bearer_token,
             key_secret=key_secret,
             harness_skill_enabled=harness_skill_enabled,
+            supergauge_extension_enabled=supergauge_extension_enabled,
             credit_store_path=Path(credit_store_path) if credit_store_path else None,
             require_harness_entitlement=require_harness_entitlement,
             harness_credit_cost=harness_credit_cost,
@@ -1525,6 +1583,9 @@ def _agent_card(
         capabilities=sdk["AgentCapabilities"](
             streaming=config.streaming,
             push_notifications=config.push_notifications,
+            extensions=[sdk["AgentExtension"](**supergauge_declaration())]
+            if config.supergauge_extension_enabled
+            else [],
         ),
         default_input_modes=["text/plain", "application/json"],
         default_output_modes=["text/plain", "application/json"],
@@ -1873,6 +1934,7 @@ def _a2a_sdk() -> dict[str, Any]:
         from a2a.server.tasks import DatabaseTaskStore, InMemoryTaskStore, TaskUpdater
         from a2a.types import (
             AgentCapabilities,
+            AgentExtension,
             AgentCard,
             AgentInterface,
             AgentProvider,

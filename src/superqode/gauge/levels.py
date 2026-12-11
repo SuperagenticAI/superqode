@@ -14,10 +14,15 @@ from pathlib import Path
 import re
 from typing import Any
 
+from .app_verification import JUDGED_MEASURES, profile_failures
+
 LEVELS = ("L1", "L2", "L3", "L4")
 DIGEST = re.compile(r"^sha256:[a-f0-9]{64}$")
 SIGNATURE_PATTERN = re.compile(r"^[a-z0-9-]+:.+$")
-MODEL_GRADED = frozenset({"answer.grounded", "robustness.multi_turn"})
+_registry = json.loads((Path(__file__).parent / "schema/measure-registry.json").read_text())
+MODEL_GRADED = JUDGED_MEASURES | frozenset(
+    key for key, value in _registry.items() if value == "judged"
+)
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema" / "agent-quality-record.schema.json"
 
 
@@ -185,6 +190,7 @@ def _l2(record: dict[str, Any]) -> list[str]:
 
     problems.extend(gate_floor_failures(record))
     problems.extend(integrity_failures(record))
+    problems.extend(profile_failures(record))
     return problems
 
 

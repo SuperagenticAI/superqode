@@ -201,10 +201,17 @@ class A2AClient:
         """
         self._card_data = data
         capabilities_data = data.get("capabilities", {})
+        declarations = capabilities_data.get("extensions", [])
+        if not isinstance(declarations, list) or any(
+            not isinstance(item, dict) or not isinstance(item.get("uri"), str)
+            for item in declarations
+        ):
+            raise A2AClientError("Malformed extension declarations in Agent Card")
         capabilities = AgentCapabilities(
             streaming=capabilities_data.get("streaming", False),
             push_notifications=capabilities_data.get("pushNotifications", False),
             extended_agent_card=capabilities_data.get("extendedAgentCard", False),
+            extensions=declarations,
         )
 
         skills = [
@@ -348,6 +355,53 @@ class A2AClient:
         except httpx.RequestError as e:
             raise A2AClientError(f"Request failed: {e}", inspect=self.inspect) from e
 
+    async def send_supergauge_record(
+        self,
+        record: dict,
+        *,
+        operation: str = "audit-record",
+        manifest: dict | None = None,
+        expected_candidate_digest: str | None = None,
+        expected_config_digest: str | None = None,
+    ) -> Task | Message:
+        """Explicitly opt into the independent profile and require activation confirmation."""
+        from .supergauge import URI, OPERATIONS
+
+        if operation not in OPERATIONS:
+            raise ValueError("Unsupported SuperGauge operation")
+        url, binding, version = await self._ensure_interface()
+        advertised = (self._card_data or {}).get("capabilities", {}).get("extensions", [])
+        if version != "1.0" or not any(item.get("uri") == URI for item in advertised):
+            raise A2AClientError("Peer does not advertise the SuperGauge A2A 1.0 profile")
+        payload = {"operation": operation, "recordJson": json.dumps(record, allow_nan=False)}
+        if manifest is not None:
+            payload["manifestJson"] = json.dumps(manifest, allow_nan=False)
+        for key, value in (
+            ("expectedCandidateDigest", expected_candidate_digest),
+            ("expectedConfigDigest", expected_config_digest),
+        ):
+            if value is not None:
+                payload[key] = value
+        params = _message_params("SuperGauge record", version)
+        params["message"]["extensions"] = [URI]
+        params["message"]["parts"] = [{"data": payload}]
+        params["configuration"]["acceptedOutputModes"] = ["application/json"]
+        body = (
+            {"jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": "SendMessage", "params": params}
+            if binding == "JSONRPC"
+            else params
+        )
+        result = await self._rest(
+            "POST",
+            url if binding == "JSONRPC" else f"{url}/message:send",
+            json_body=body,
+            headers={**self._version_headers(version), "A2A-Extensions": URI},
+            required_extensions=[URI],
+            unwrap_jsonrpc=binding == "JSONRPC",
+            follow_redirects=False,
+        )
+        return self._parse_response(result)
+
     async def _bounded_request(self, method, url, **kwargs):
         # Enforce the allowance while consuming the body, before JSON parsing
         # or inspect logging can retain an unbounded peer response.
@@ -388,6 +442,7 @@ class A2AClient:
         note: str = "",
         follow_redirects: bool = True,
         unwrap_jsonrpc: bool = False,
+        required_extensions: list[str] | None = None,
     ) -> dict:
         """One HTTP call, recorded on the inspect log."""
         url = self._with_query(url)
@@ -417,6 +472,10 @@ class A2AClient:
                 f"Task failed: {response.status_code} {url}",
                 inspect=self.inspect,
             )
+        if required_extensions:
+            active = {v.strip() for v in response.headers.get("A2A-Extensions", "").split(",")}
+            if not set(required_extensions) <= active:
+                raise A2AClientError("Agent did not confirm requested extension activation")
         try:
             parsed = response.json()
         except json.JSONDecodeError as e:
@@ -746,6 +805,7 @@ def _parse_message(value: dict) -> Message:
         value.get("contextId"),
         value.get("taskId"),
         value.get("metadata", {}),
+        extensions=list(value.get("extensions", [])),
     )
 
 
@@ -756,6 +816,7 @@ def _parse_artifact(value: dict) -> Artifact:
         name=value.get("name"),
         mime_type=value.get("mediaType"),
         metadata=value.get("metadata", {}),
+        extensions=list(value.get("extensions", [])),
     )
 
 

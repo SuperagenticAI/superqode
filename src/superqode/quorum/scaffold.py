@@ -145,6 +145,7 @@ export const test = base.extend<{
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(msg.text());
     });
+    page.on('requestfailed', (req) => failedRequests.push(req.url()));
     page.on('response', (resp) => {
       if (resp.status() >= 400 && !resp.url().includes('favicon.ico')) {
         failedRequests.push(`${resp.status()} ${resp.url()}`);
@@ -152,6 +153,10 @@ export const test = base.extend<{
     });
 
     await use({ pageErrors, consoleErrors, failedRequests });
+    await testInfo.attach('supergauge-runtime', {
+      body: Buffer.from(JSON.stringify({page_errors: pageErrors.length, console_errors: consoleErrors.length, failed_requests: failedRequests.length})),
+      contentType: 'application/json',
+    });
 
     const proofDir = process.env.SUPERGAUGE_PROOF_DIR || '.superqode/verify-proof/browser';
     fs.mkdirSync(proofDir, { recursive: true });

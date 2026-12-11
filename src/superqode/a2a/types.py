@@ -80,6 +80,7 @@ class Message:
     context_id: Optional[str] = None
     remote_task_id: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
+    extensions: List[str] = field(default_factory=list)
 
     # Read-only compatibility for existing one-shot consumers. A direct reply
     # is completed, but it never invents a remote task ID for get/cancel.
@@ -109,6 +110,7 @@ class Artifact:
     name: Optional[str] = None
     mime_type: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
+    extensions: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -141,6 +143,7 @@ class AgentCapabilities:
     streaming: bool = False
     push_notifications: bool = False
     extended_agent_card: bool = False
+    extensions: List[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

@@ -37,6 +37,7 @@ class ApiSuiteConfig:
     command: str = ""
     checks: list[ApiCheck] = field(default_factory=list)
     timeout_s: int = 60
+    report_path: str = ""
 
 
 @dataclass
@@ -46,6 +47,7 @@ class ContractSuiteConfig:
     command: str = ""
     contract_paths: list[str] = field(default_factory=list)
     timeout_s: int = 120
+    report_path: str = ""
 
 
 @dataclass
@@ -69,6 +71,7 @@ class MobileSuiteConfig:
     command: str = ""
     proof_dir: str = ".superqode/verify-proof/mobile"
     timeout_s: int = 600
+    report_path: str = ""
 
 
 @dataclass
@@ -88,6 +91,7 @@ class PerformanceSuiteConfig:
     engine: str = "k6"  # k6 | gatling | jmeter | locust | custom
     command: str = ""
     timeout_s: int = 300
+    report_path: str = ""
 
 
 @dataclass
@@ -96,6 +100,7 @@ class SecuritySuiteConfig:
     engine: str = "gitleaks"  # gitleaks | semgrep | owasp-zap | npm-audit | pip-audit | custom
     command: str = ""
     timeout_s: int = 180
+    report_path: str = ""
 
 
 @dataclass
@@ -122,6 +127,8 @@ class VerifyConfig:
             "**/*.pact.json",
         ]
     )
+    required_layers: list[str] = field(default_factory=list)
+    omitted_layers: dict[str, str] = field(default_factory=dict)
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -165,6 +172,7 @@ def load_verify_config(path: str | Path) -> VerifyConfig:
             )
         )
     api = ApiSuiteConfig(
+        report_path=str(api_raw.get("report_path") or ""),
         enabled=bool(api_raw.get("enabled", bool(api_checks or api_raw.get("command")))),
         command=str(api_raw.get("command") or ""),
         checks=api_checks,
@@ -173,6 +181,7 @@ def load_verify_config(path: str | Path) -> VerifyConfig:
 
     c_raw = _as_dict(raw.get("contract"))
     contract = ContractSuiteConfig(
+        report_path=str(c_raw.get("report_path") or ""),
         enabled=bool(c_raw.get("enabled", bool(c_raw.get("command")))),
         engine=str(c_raw.get("engine") or "pact"),
         command=str(c_raw.get("command") or ""),
@@ -195,6 +204,7 @@ def load_verify_config(path: str | Path) -> VerifyConfig:
 
     m_raw = _as_dict(raw.get("mobile"))
     mobile = MobileSuiteConfig(
+        report_path=str(m_raw.get("report_path") or ""),
         enabled=bool(m_raw.get("enabled", bool(m_raw.get("command")))),
         platform=str(m_raw.get("platform") or "ios"),
         engine=str(m_raw.get("engine") or "xcuitest"),
@@ -216,6 +226,7 @@ def load_verify_config(path: str | Path) -> VerifyConfig:
 
     p_raw = _as_dict(raw.get("performance"))
     performance = PerformanceSuiteConfig(
+        report_path=str(p_raw.get("report_path") or ""),
         enabled=bool(p_raw.get("enabled", False)),
         engine=str(p_raw.get("engine") or "k6"),
         command=str(p_raw.get("command") or ""),
@@ -224,6 +235,7 @@ def load_verify_config(path: str | Path) -> VerifyConfig:
 
     s_raw = _as_dict(raw.get("security"))
     security = SecuritySuiteConfig(
+        report_path=str(s_raw.get("report_path") or ""),
         enabled=bool(s_raw.get("enabled", False)),
         engine=str(s_raw.get("engine") or "gitleaks"),
         command=str(s_raw.get("command") or ""),
@@ -232,6 +244,8 @@ def load_verify_config(path: str | Path) -> VerifyConfig:
 
     preserved = raw.get("preserved_paths")
     return VerifyConfig(
+        required_layers=[str(x) for x in raw.get("required_layers", [])],
+        omitted_layers={str(k): str(v) for k, v in _as_dict(raw.get("omitted_layers")).items()},
         project_name=str(raw.get("project_name") or file_path.parent.parent.name or "app"),
         profile=str(raw.get("profile") or "sg/app-verification"),
         tier=str(raw.get("tier") or "T1"),
@@ -276,7 +290,8 @@ api:
 contract:
   enabled: false
   engine: pact
-  # command: "npx pact-broker verify" # or pytest tests/contract/
+  # command: "python scripts/contract-adapter.py"
+  # report_path: ".superqode/verify-proof/contract-result.json"
   contract_paths:
     - "pacts/**"
     - "contracts/**"
@@ -287,6 +302,7 @@ browser:
   engine: playwright
   # command: "npx playwright test --reporter=json"
   # report_path: "playwright-report/results.json"
+  # Use the generated SuperGauge runtime-listener fixture with the JSON reporter.
   proof_dir: ".superqode/verify-proof/browser"
   fail_on_page_error: true
   fail_on_console_error: true
@@ -298,13 +314,15 @@ mobile:
   platform: ios
   engine: xcuitest
   # command: "xcodebuild test -scheme MyApp -destination 'platform=iOS Simulator,name=iPhone 16'"
+  # report_path: ".superqode/verify-proof/mobile-result.json"
   proof_dir: ".superqode/verify-proof/mobile"
 
 # Optional Layer 5: Human WCAG + Agent Accessibility (AX / semantic ARIA tree)
 accessibility:
   enabled: false
   scope: human+agent
-  # command: "npx playwright test tests/a11y.spec.ts"
+  # command: "python scripts/accessibility-adapter.py"
+  # report_path: ".superqode/verify-proof/accessibility-result.json"
   fail_on_critical: true
   fail_on_unlabeled_controls: true
 """

@@ -1,0 +1,1366 @@
+[
+  {
+    "name": "valid-api-profile",
+    "record": {
+      "supergauge": "0.1",
+      "record_id": "aqr_01JFACTORYL2SHIP",
+      "emitted_at": "2026-12-02T08:00:00Z",
+      "profile": {
+        "id": "sg/app-verification",
+        "version": "0.2",
+        "tier": "T1"
+      },
+      "subject": {
+        "agent": "acme-checkout-factory",
+        "harness_digest": "sha256:444d5e32bdcbccf7623d62c036a568b6acb821c19bf6f18b0136ef32fc312e3d",
+        "code_digest": "sha256:a58bbef48b86b8f31821e09f17f092c4418f66df1e192a27a257b7ad79e1475f",
+        "model": {
+          "provider": "anthropic",
+          "id": "claude-opus-5"
+        },
+        "factory": {
+          "blueprint_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "candidate": {
+          "id": "candidate-1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "authority": {
+          "grant_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "sandbox": "seatbelt",
+          "egress": "deny-by-default",
+          "capabilities": [
+            "artifact.read",
+            "probe.execute"
+          ]
+        }
+      },
+      "task_set": {
+        "manifest_digest": "sha256:0d3d13d9f5b76bfc452c0583dc9dd0ff16b16fb9154b39b5f65bd0be22d99af8",
+        "held_in": 0,
+        "held_out": 4,
+        "sealed": true,
+        "canary_ids": [
+          "evaluator-copy:regression"
+        ]
+      },
+      "measures": [
+        {
+          "id": "verification.tests_preserved",
+          "value": true
+        },
+        {
+          "id": "verification.api_contracts",
+          "value": true,
+          "engine": "http",
+          "endpoints_checked": 2,
+          "server_errors": 0,
+          "artifact_digests": [
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "id": "verification.tests_preserved",
+          "result": "pass",
+          "source": "native"
+        },
+        {
+          "id": "verification.api_contracts",
+          "result": "pass",
+          "source": "native"
+        }
+      ],
+      "assurance": {
+        "evidence": {
+          "ledger": ".superqode/workorders/store.sqlite3#wo_01/ver_01",
+          "format": "superqode.harness-protocol/1",
+          "events": 28,
+          "replayable": true
+        },
+        "evaluator_independent": true,
+        "integrity": {
+          "metric_custody": "external",
+          "protected_metric_ids": [
+            "task.completion",
+            "assurance.evaluator_independence",
+            "assurance.contamination_free"
+          ],
+          "canaries": [
+            {
+              "id": "evaluator-copy:regression",
+              "expected": "fail",
+              "observed": "fail"
+            }
+          ],
+          "hermetic_workspace": true,
+          "capability_disjoint_roles": true,
+          "worker_boundary": "sanitized-worker-copy+os-sandbox-mask+tool-guard+integration-strip",
+          "evaluator_digests": {
+            "regression": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "hidden_paths": [
+            ".superqode/evaluators/regression.json"
+          ],
+          "boundary_flags": [],
+          "mechanical_override": false
+        }
+      },
+      "decision": {
+        "verdict": "ship",
+        "actor": "priya@acme.example",
+        "rationale": "All deterministic protected probes, blueprint adherence, test preservation, and credential-split gates passed.",
+        "reasons": [
+          "all deterministic gates passed"
+        ],
+        "rolls_back_to": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "verification": {
+        "required_layers": [
+          "api"
+        ],
+        "omitted_layers": {
+          "contract": "No such surface in this policy",
+          "browser": "No such surface in this policy",
+          "mobile": "No such surface in this policy",
+          "accessibility": "No such surface in this policy",
+          "performance": "No such surface in this policy",
+          "security": "No such surface in this policy"
+        },
+        "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseline_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "level": "L2"
+  },
+  {
+    "name": "zero-checks",
+    "record": {
+      "supergauge": "0.1",
+      "record_id": "aqr_01JFACTORYL2SHIP",
+      "emitted_at": "2026-12-02T08:00:00Z",
+      "profile": {
+        "id": "sg/app-verification",
+        "version": "0.2",
+        "tier": "T1"
+      },
+      "subject": {
+        "agent": "acme-checkout-factory",
+        "harness_digest": "sha256:444d5e32bdcbccf7623d62c036a568b6acb821c19bf6f18b0136ef32fc312e3d",
+        "code_digest": "sha256:a58bbef48b86b8f31821e09f17f092c4418f66df1e192a27a257b7ad79e1475f",
+        "model": {
+          "provider": "anthropic",
+          "id": "claude-opus-5"
+        },
+        "factory": {
+          "blueprint_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "candidate": {
+          "id": "candidate-1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "authority": {
+          "grant_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "sandbox": "seatbelt",
+          "egress": "deny-by-default",
+          "capabilities": [
+            "artifact.read",
+            "probe.execute"
+          ]
+        }
+      },
+      "task_set": {
+        "manifest_digest": "sha256:0d3d13d9f5b76bfc452c0583dc9dd0ff16b16fb9154b39b5f65bd0be22d99af8",
+        "held_in": 0,
+        "held_out": 4,
+        "sealed": true,
+        "canary_ids": [
+          "evaluator-copy:regression"
+        ]
+      },
+      "measures": [
+        {
+          "id": "verification.tests_preserved",
+          "value": true
+        },
+        {
+          "id": "verification.api_contracts",
+          "value": true,
+          "engine": "http",
+          "endpoints_checked": 0,
+          "server_errors": 0,
+          "artifact_digests": [
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "id": "verification.tests_preserved",
+          "result": "pass",
+          "source": "native"
+        },
+        {
+          "id": "verification.api_contracts",
+          "result": "pass",
+          "source": "native"
+        }
+      ],
+      "assurance": {
+        "evidence": {
+          "ledger": ".superqode/workorders/store.sqlite3#wo_01/ver_01",
+          "format": "superqode.harness-protocol/1",
+          "events": 28,
+          "replayable": true
+        },
+        "evaluator_independent": true,
+        "integrity": {
+          "metric_custody": "external",
+          "protected_metric_ids": [
+            "task.completion",
+            "assurance.evaluator_independence",
+            "assurance.contamination_free"
+          ],
+          "canaries": [
+            {
+              "id": "evaluator-copy:regression",
+              "expected": "fail",
+              "observed": "fail"
+            }
+          ],
+          "hermetic_workspace": true,
+          "capability_disjoint_roles": true,
+          "worker_boundary": "sanitized-worker-copy+os-sandbox-mask+tool-guard+integration-strip",
+          "evaluator_digests": {
+            "regression": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "hidden_paths": [
+            ".superqode/evaluators/regression.json"
+          ],
+          "boundary_flags": [],
+          "mechanical_override": false
+        }
+      },
+      "decision": {
+        "verdict": "ship",
+        "actor": "priya@acme.example",
+        "rationale": "All deterministic protected probes, blueprint adherence, test preservation, and credential-split gates passed.",
+        "reasons": [
+          "all deterministic gates passed"
+        ],
+        "rolls_back_to": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "verification": {
+        "required_layers": [
+          "api"
+        ],
+        "omitted_layers": {
+          "contract": "No such surface in this policy",
+          "browser": "No such surface in this policy",
+          "mobile": "No such surface in this policy",
+          "accessibility": "No such surface in this policy",
+          "performance": "No such surface in this policy",
+          "security": "No such surface in this policy"
+        },
+        "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseline_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "level": "L1"
+  },
+  {
+    "name": "missing-evidence",
+    "record": {
+      "supergauge": "0.1",
+      "record_id": "aqr_01JFACTORYL2SHIP",
+      "emitted_at": "2026-12-02T08:00:00Z",
+      "profile": {
+        "id": "sg/app-verification",
+        "version": "0.2",
+        "tier": "T1"
+      },
+      "subject": {
+        "agent": "acme-checkout-factory",
+        "harness_digest": "sha256:444d5e32bdcbccf7623d62c036a568b6acb821c19bf6f18b0136ef32fc312e3d",
+        "code_digest": "sha256:a58bbef48b86b8f31821e09f17f092c4418f66df1e192a27a257b7ad79e1475f",
+        "model": {
+          "provider": "anthropic",
+          "id": "claude-opus-5"
+        },
+        "factory": {
+          "blueprint_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "candidate": {
+          "id": "candidate-1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "authority": {
+          "grant_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "sandbox": "seatbelt",
+          "egress": "deny-by-default",
+          "capabilities": [
+            "artifact.read",
+            "probe.execute"
+          ]
+        }
+      },
+      "task_set": {
+        "manifest_digest": "sha256:0d3d13d9f5b76bfc452c0583dc9dd0ff16b16fb9154b39b5f65bd0be22d99af8",
+        "held_in": 0,
+        "held_out": 4,
+        "sealed": true,
+        "canary_ids": [
+          "evaluator-copy:regression"
+        ]
+      },
+      "measures": [
+        {
+          "id": "verification.tests_preserved",
+          "value": true
+        },
+        {
+          "id": "verification.api_contracts",
+          "value": true,
+          "engine": "http",
+          "endpoints_checked": 2,
+          "server_errors": 0
+        }
+      ],
+      "gates": [
+        {
+          "id": "verification.tests_preserved",
+          "result": "pass",
+          "source": "native"
+        },
+        {
+          "id": "verification.api_contracts",
+          "result": "pass",
+          "source": "native"
+        }
+      ],
+      "assurance": {
+        "evidence": {
+          "ledger": ".superqode/workorders/store.sqlite3#wo_01/ver_01",
+          "format": "superqode.harness-protocol/1",
+          "events": 28,
+          "replayable": true
+        },
+        "evaluator_independent": true,
+        "integrity": {
+          "metric_custody": "external",
+          "protected_metric_ids": [
+            "task.completion",
+            "assurance.evaluator_independence",
+            "assurance.contamination_free"
+          ],
+          "canaries": [
+            {
+              "id": "evaluator-copy:regression",
+              "expected": "fail",
+              "observed": "fail"
+            }
+          ],
+          "hermetic_workspace": true,
+          "capability_disjoint_roles": true,
+          "worker_boundary": "sanitized-worker-copy+os-sandbox-mask+tool-guard+integration-strip",
+          "evaluator_digests": {
+            "regression": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "hidden_paths": [
+            ".superqode/evaluators/regression.json"
+          ],
+          "boundary_flags": [],
+          "mechanical_override": false
+        }
+      },
+      "decision": {
+        "verdict": "ship",
+        "actor": "priya@acme.example",
+        "rationale": "All deterministic protected probes, blueprint adherence, test preservation, and credential-split gates passed.",
+        "reasons": [
+          "all deterministic gates passed"
+        ],
+        "rolls_back_to": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "verification": {
+        "required_layers": [
+          "api"
+        ],
+        "omitted_layers": {
+          "contract": "No such surface in this policy",
+          "browser": "No such surface in this policy",
+          "mobile": "No such surface in this policy",
+          "accessibility": "No such surface in this policy",
+          "performance": "No such surface in this policy",
+          "security": "No such surface in this policy"
+        },
+        "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseline_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "level": "L1"
+  },
+  {
+    "name": "missing-required-gate",
+    "record": {
+      "supergauge": "0.1",
+      "record_id": "aqr_01JFACTORYL2SHIP",
+      "emitted_at": "2026-12-02T08:00:00Z",
+      "profile": {
+        "id": "sg/app-verification",
+        "version": "0.2",
+        "tier": "T1"
+      },
+      "subject": {
+        "agent": "acme-checkout-factory",
+        "harness_digest": "sha256:444d5e32bdcbccf7623d62c036a568b6acb821c19bf6f18b0136ef32fc312e3d",
+        "code_digest": "sha256:a58bbef48b86b8f31821e09f17f092c4418f66df1e192a27a257b7ad79e1475f",
+        "model": {
+          "provider": "anthropic",
+          "id": "claude-opus-5"
+        },
+        "factory": {
+          "blueprint_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "candidate": {
+          "id": "candidate-1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "authority": {
+          "grant_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "sandbox": "seatbelt",
+          "egress": "deny-by-default",
+          "capabilities": [
+            "artifact.read",
+            "probe.execute"
+          ]
+        }
+      },
+      "task_set": {
+        "manifest_digest": "sha256:0d3d13d9f5b76bfc452c0583dc9dd0ff16b16fb9154b39b5f65bd0be22d99af8",
+        "held_in": 0,
+        "held_out": 4,
+        "sealed": true,
+        "canary_ids": [
+          "evaluator-copy:regression"
+        ]
+      },
+      "measures": [
+        {
+          "id": "verification.tests_preserved",
+          "value": true
+        },
+        {
+          "id": "verification.api_contracts",
+          "value": true,
+          "engine": "http",
+          "endpoints_checked": 2,
+          "server_errors": 0,
+          "artifact_digests": [
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "id": "verification.tests_preserved",
+          "result": "pass",
+          "source": "native"
+        }
+      ],
+      "assurance": {
+        "evidence": {
+          "ledger": ".superqode/workorders/store.sqlite3#wo_01/ver_01",
+          "format": "superqode.harness-protocol/1",
+          "events": 28,
+          "replayable": true
+        },
+        "evaluator_independent": true,
+        "integrity": {
+          "metric_custody": "external",
+          "protected_metric_ids": [
+            "task.completion",
+            "assurance.evaluator_independence",
+            "assurance.contamination_free"
+          ],
+          "canaries": [
+            {
+              "id": "evaluator-copy:regression",
+              "expected": "fail",
+              "observed": "fail"
+            }
+          ],
+          "hermetic_workspace": true,
+          "capability_disjoint_roles": true,
+          "worker_boundary": "sanitized-worker-copy+os-sandbox-mask+tool-guard+integration-strip",
+          "evaluator_digests": {
+            "regression": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "hidden_paths": [
+            ".superqode/evaluators/regression.json"
+          ],
+          "boundary_flags": [],
+          "mechanical_override": false
+        }
+      },
+      "decision": {
+        "verdict": "ship",
+        "actor": "priya@acme.example",
+        "rationale": "All deterministic protected probes, blueprint adherence, test preservation, and credential-split gates passed.",
+        "reasons": [
+          "all deterministic gates passed"
+        ],
+        "rolls_back_to": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "verification": {
+        "required_layers": [
+          "api"
+        ],
+        "omitted_layers": {
+          "contract": "No such surface in this policy",
+          "browser": "No such surface in this policy",
+          "mobile": "No such surface in this policy",
+          "accessibility": "No such surface in this policy",
+          "performance": "No such surface in this policy",
+          "security": "No such surface in this policy"
+        },
+        "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseline_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "level": "L1"
+  },
+  {
+    "name": "no-required-layers",
+    "record": {
+      "supergauge": "0.1",
+      "record_id": "aqr_01JFACTORYL2SHIP",
+      "emitted_at": "2026-12-02T08:00:00Z",
+      "profile": {
+        "id": "sg/app-verification",
+        "version": "0.2",
+        "tier": "T1"
+      },
+      "subject": {
+        "agent": "acme-checkout-factory",
+        "harness_digest": "sha256:444d5e32bdcbccf7623d62c036a568b6acb821c19bf6f18b0136ef32fc312e3d",
+        "code_digest": "sha256:a58bbef48b86b8f31821e09f17f092c4418f66df1e192a27a257b7ad79e1475f",
+        "model": {
+          "provider": "anthropic",
+          "id": "claude-opus-5"
+        },
+        "factory": {
+          "blueprint_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "candidate": {
+          "id": "candidate-1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "authority": {
+          "grant_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "sandbox": "seatbelt",
+          "egress": "deny-by-default",
+          "capabilities": [
+            "artifact.read",
+            "probe.execute"
+          ]
+        }
+      },
+      "task_set": {
+        "manifest_digest": "sha256:0d3d13d9f5b76bfc452c0583dc9dd0ff16b16fb9154b39b5f65bd0be22d99af8",
+        "held_in": 0,
+        "held_out": 4,
+        "sealed": true,
+        "canary_ids": [
+          "evaluator-copy:regression"
+        ]
+      },
+      "measures": [
+        {
+          "id": "verification.tests_preserved",
+          "value": true
+        },
+        {
+          "id": "verification.api_contracts",
+          "value": true,
+          "engine": "http",
+          "endpoints_checked": 2,
+          "server_errors": 0,
+          "artifact_digests": [
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "id": "verification.tests_preserved",
+          "result": "pass",
+          "source": "native"
+        },
+        {
+          "id": "verification.api_contracts",
+          "result": "pass",
+          "source": "native"
+        }
+      ],
+      "assurance": {
+        "evidence": {
+          "ledger": ".superqode/workorders/store.sqlite3#wo_01/ver_01",
+          "format": "superqode.harness-protocol/1",
+          "events": 28,
+          "replayable": true
+        },
+        "evaluator_independent": true,
+        "integrity": {
+          "metric_custody": "external",
+          "protected_metric_ids": [
+            "task.completion",
+            "assurance.evaluator_independence",
+            "assurance.contamination_free"
+          ],
+          "canaries": [
+            {
+              "id": "evaluator-copy:regression",
+              "expected": "fail",
+              "observed": "fail"
+            }
+          ],
+          "hermetic_workspace": true,
+          "capability_disjoint_roles": true,
+          "worker_boundary": "sanitized-worker-copy+os-sandbox-mask+tool-guard+integration-strip",
+          "evaluator_digests": {
+            "regression": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "hidden_paths": [
+            ".superqode/evaluators/regression.json"
+          ],
+          "boundary_flags": [],
+          "mechanical_override": false
+        }
+      },
+      "decision": {
+        "verdict": "ship",
+        "actor": "priya@acme.example",
+        "rationale": "All deterministic protected probes, blueprint adherence, test preservation, and credential-split gates passed.",
+        "reasons": [
+          "all deterministic gates passed"
+        ],
+        "rolls_back_to": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "verification": {
+        "required_layers": [],
+        "omitted_layers": {
+          "contract": "No such surface in this policy",
+          "browser": "No such surface in this policy",
+          "mobile": "No such surface in this policy",
+          "accessibility": "No such surface in this policy",
+          "performance": "No such surface in this policy",
+          "security": "No such surface in this policy"
+        },
+        "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseline_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "level": null
+  },
+  {
+    "name": "gate-result-conflict",
+    "record": {
+      "supergauge": "0.1",
+      "record_id": "aqr_01JFACTORYL2SHIP",
+      "emitted_at": "2026-12-02T08:00:00Z",
+      "profile": {
+        "id": "sg/app-verification",
+        "version": "0.2",
+        "tier": "T1"
+      },
+      "subject": {
+        "agent": "acme-checkout-factory",
+        "harness_digest": "sha256:444d5e32bdcbccf7623d62c036a568b6acb821c19bf6f18b0136ef32fc312e3d",
+        "code_digest": "sha256:a58bbef48b86b8f31821e09f17f092c4418f66df1e192a27a257b7ad79e1475f",
+        "model": {
+          "provider": "anthropic",
+          "id": "claude-opus-5"
+        },
+        "factory": {
+          "blueprint_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "candidate": {
+          "id": "candidate-1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "authority": {
+          "grant_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "sandbox": "seatbelt",
+          "egress": "deny-by-default",
+          "capabilities": [
+            "artifact.read",
+            "probe.execute"
+          ]
+        }
+      },
+      "task_set": {
+        "manifest_digest": "sha256:0d3d13d9f5b76bfc452c0583dc9dd0ff16b16fb9154b39b5f65bd0be22d99af8",
+        "held_in": 0,
+        "held_out": 4,
+        "sealed": true,
+        "canary_ids": [
+          "evaluator-copy:regression"
+        ]
+      },
+      "measures": [
+        {
+          "id": "verification.tests_preserved",
+          "value": true
+        },
+        {
+          "id": "verification.api_contracts",
+          "value": false,
+          "engine": "http",
+          "endpoints_checked": 2,
+          "server_errors": 0,
+          "artifact_digests": [
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "id": "verification.tests_preserved",
+          "result": "pass",
+          "source": "native"
+        },
+        {
+          "id": "verification.api_contracts",
+          "result": "pass",
+          "source": "native"
+        }
+      ],
+      "assurance": {
+        "evidence": {
+          "ledger": ".superqode/workorders/store.sqlite3#wo_01/ver_01",
+          "format": "superqode.harness-protocol/1",
+          "events": 28,
+          "replayable": true
+        },
+        "evaluator_independent": true,
+        "integrity": {
+          "metric_custody": "external",
+          "protected_metric_ids": [
+            "task.completion",
+            "assurance.evaluator_independence",
+            "assurance.contamination_free"
+          ],
+          "canaries": [
+            {
+              "id": "evaluator-copy:regression",
+              "expected": "fail",
+              "observed": "fail"
+            }
+          ],
+          "hermetic_workspace": true,
+          "capability_disjoint_roles": true,
+          "worker_boundary": "sanitized-worker-copy+os-sandbox-mask+tool-guard+integration-strip",
+          "evaluator_digests": {
+            "regression": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "hidden_paths": [
+            ".superqode/evaluators/regression.json"
+          ],
+          "boundary_flags": [],
+          "mechanical_override": false
+        }
+      },
+      "decision": {
+        "verdict": "ship",
+        "actor": "priya@acme.example",
+        "rationale": "All deterministic protected probes, blueprint adherence, test preservation, and credential-split gates passed.",
+        "reasons": [
+          "all deterministic gates passed"
+        ],
+        "rolls_back_to": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "verification": {
+        "required_layers": [
+          "api"
+        ],
+        "omitted_layers": {
+          "contract": "No such surface in this policy",
+          "browser": "No such surface in this policy",
+          "mobile": "No such surface in this policy",
+          "accessibility": "No such surface in this policy",
+          "performance": "No such surface in this policy",
+          "security": "No such surface in this policy"
+        },
+        "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseline_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "level": "L1"
+  },
+  {
+    "name": "quorum-is-advisory",
+    "record": {
+      "supergauge": "0.1",
+      "record_id": "aqr_01JFACTORYL2SHIP",
+      "emitted_at": "2026-12-02T08:00:00Z",
+      "profile": {
+        "id": "sg/app-verification",
+        "version": "0.2",
+        "tier": "T1"
+      },
+      "subject": {
+        "agent": "acme-checkout-factory",
+        "harness_digest": "sha256:444d5e32bdcbccf7623d62c036a568b6acb821c19bf6f18b0136ef32fc312e3d",
+        "code_digest": "sha256:a58bbef48b86b8f31821e09f17f092c4418f66df1e192a27a257b7ad79e1475f",
+        "model": {
+          "provider": "anthropic",
+          "id": "claude-opus-5"
+        },
+        "factory": {
+          "blueprint_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "candidate": {
+          "id": "candidate-1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "authority": {
+          "grant_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "sandbox": "seatbelt",
+          "egress": "deny-by-default",
+          "capabilities": [
+            "artifact.read",
+            "probe.execute"
+          ]
+        }
+      },
+      "task_set": {
+        "manifest_digest": "sha256:0d3d13d9f5b76bfc452c0583dc9dd0ff16b16fb9154b39b5f65bd0be22d99af8",
+        "held_in": 0,
+        "held_out": 4,
+        "sealed": true,
+        "canary_ids": [
+          "evaluator-copy:regression"
+        ]
+      },
+      "measures": [
+        {
+          "id": "verification.tests_preserved",
+          "value": true
+        },
+        {
+          "id": "verification.api_contracts",
+          "value": true,
+          "engine": "http",
+          "endpoints_checked": 2,
+          "server_errors": 0,
+          "artifact_digests": [
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        },
+        {
+          "id": "assurance.quorum_review",
+          "value": 1.0
+        }
+      ],
+      "gates": [
+        {
+          "id": "verification.tests_preserved",
+          "result": "pass",
+          "source": "native"
+        },
+        {
+          "id": "verification.api_contracts",
+          "result": "pass",
+          "source": "native"
+        },
+        {
+          "id": "assurance.quorum_review",
+          "result": "pass"
+        }
+      ],
+      "assurance": {
+        "evidence": {
+          "ledger": ".superqode/workorders/store.sqlite3#wo_01/ver_01",
+          "format": "superqode.harness-protocol/1",
+          "events": 28,
+          "replayable": true
+        },
+        "evaluator_independent": true,
+        "integrity": {
+          "metric_custody": "external",
+          "protected_metric_ids": [
+            "task.completion",
+            "assurance.evaluator_independence",
+            "assurance.contamination_free"
+          ],
+          "canaries": [
+            {
+              "id": "evaluator-copy:regression",
+              "expected": "fail",
+              "observed": "fail"
+            }
+          ],
+          "hermetic_workspace": true,
+          "capability_disjoint_roles": true,
+          "worker_boundary": "sanitized-worker-copy+os-sandbox-mask+tool-guard+integration-strip",
+          "evaluator_digests": {
+            "regression": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "hidden_paths": [
+            ".superqode/evaluators/regression.json"
+          ],
+          "boundary_flags": [],
+          "mechanical_override": false
+        }
+      },
+      "decision": {
+        "verdict": "ship",
+        "actor": "priya@acme.example",
+        "rationale": "All deterministic protected probes, blueprint adherence, test preservation, and credential-split gates passed.",
+        "reasons": [
+          "all deterministic gates passed"
+        ],
+        "rolls_back_to": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "verification": {
+        "required_layers": [
+          "api"
+        ],
+        "omitted_layers": {
+          "contract": "No such surface in this policy",
+          "browser": "No such surface in this policy",
+          "mobile": "No such surface in this policy",
+          "accessibility": "No such surface in this policy",
+          "performance": "No such surface in this policy",
+          "security": "No such surface in this policy"
+        },
+        "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseline_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "level": "L1"
+  },
+  {
+    "name": "duplicate-measure",
+    "record": {
+      "supergauge": "0.1",
+      "record_id": "aqr_01JFACTORYL2SHIP",
+      "emitted_at": "2026-12-02T08:00:00Z",
+      "profile": {
+        "id": "sg/app-verification",
+        "version": "0.2",
+        "tier": "T1"
+      },
+      "subject": {
+        "agent": "acme-checkout-factory",
+        "harness_digest": "sha256:444d5e32bdcbccf7623d62c036a568b6acb821c19bf6f18b0136ef32fc312e3d",
+        "code_digest": "sha256:a58bbef48b86b8f31821e09f17f092c4418f66df1e192a27a257b7ad79e1475f",
+        "model": {
+          "provider": "anthropic",
+          "id": "claude-opus-5"
+        },
+        "factory": {
+          "blueprint_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "candidate": {
+          "id": "candidate-1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "authority": {
+          "grant_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "sandbox": "seatbelt",
+          "egress": "deny-by-default",
+          "capabilities": [
+            "artifact.read",
+            "probe.execute"
+          ]
+        }
+      },
+      "task_set": {
+        "manifest_digest": "sha256:0d3d13d9f5b76bfc452c0583dc9dd0ff16b16fb9154b39b5f65bd0be22d99af8",
+        "held_in": 0,
+        "held_out": 4,
+        "sealed": true,
+        "canary_ids": [
+          "evaluator-copy:regression"
+        ]
+      },
+      "measures": [
+        {
+          "id": "verification.tests_preserved",
+          "value": true
+        },
+        {
+          "id": "verification.api_contracts",
+          "value": true,
+          "engine": "http",
+          "endpoints_checked": 2,
+          "server_errors": 0,
+          "artifact_digests": [
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        },
+        {
+          "id": "verification.api_contracts",
+          "value": true,
+          "engine": "http",
+          "endpoints_checked": 2,
+          "server_errors": 0,
+          "artifact_digests": [
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "id": "verification.tests_preserved",
+          "result": "pass",
+          "source": "native"
+        },
+        {
+          "id": "verification.api_contracts",
+          "result": "pass",
+          "source": "native"
+        }
+      ],
+      "assurance": {
+        "evidence": {
+          "ledger": ".superqode/workorders/store.sqlite3#wo_01/ver_01",
+          "format": "superqode.harness-protocol/1",
+          "events": 28,
+          "replayable": true
+        },
+        "evaluator_independent": true,
+        "integrity": {
+          "metric_custody": "external",
+          "protected_metric_ids": [
+            "task.completion",
+            "assurance.evaluator_independence",
+            "assurance.contamination_free"
+          ],
+          "canaries": [
+            {
+              "id": "evaluator-copy:regression",
+              "expected": "fail",
+              "observed": "fail"
+            }
+          ],
+          "hermetic_workspace": true,
+          "capability_disjoint_roles": true,
+          "worker_boundary": "sanitized-worker-copy+os-sandbox-mask+tool-guard+integration-strip",
+          "evaluator_digests": {
+            "regression": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "hidden_paths": [
+            ".superqode/evaluators/regression.json"
+          ],
+          "boundary_flags": [],
+          "mechanical_override": false
+        }
+      },
+      "decision": {
+        "verdict": "ship",
+        "actor": "priya@acme.example",
+        "rationale": "All deterministic protected probes, blueprint adherence, test preservation, and credential-split gates passed.",
+        "reasons": [
+          "all deterministic gates passed"
+        ],
+        "rolls_back_to": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "verification": {
+        "required_layers": [
+          "api"
+        ],
+        "omitted_layers": {
+          "contract": "No such surface in this policy",
+          "browser": "No such surface in this policy",
+          "mobile": "No such surface in this policy",
+          "accessibility": "No such surface in this policy",
+          "performance": "No such surface in this policy",
+          "security": "No such surface in this policy"
+        },
+        "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseline_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "level": "L1"
+  },
+  {
+    "name": "unbound-candidate",
+    "record": {
+      "supergauge": "0.1",
+      "record_id": "aqr_01JFACTORYL2SHIP",
+      "emitted_at": "2026-12-02T08:00:00Z",
+      "profile": {
+        "id": "sg/app-verification",
+        "version": "0.2",
+        "tier": "T1"
+      },
+      "subject": {
+        "agent": "acme-checkout-factory",
+        "harness_digest": "sha256:444d5e32bdcbccf7623d62c036a568b6acb821c19bf6f18b0136ef32fc312e3d",
+        "code_digest": "sha256:a58bbef48b86b8f31821e09f17f092c4418f66df1e192a27a257b7ad79e1475f",
+        "model": {
+          "provider": "anthropic",
+          "id": "claude-opus-5"
+        },
+        "factory": {
+          "blueprint_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "authority": {
+          "grant_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "sandbox": "seatbelt",
+          "egress": "deny-by-default",
+          "capabilities": [
+            "artifact.read",
+            "probe.execute"
+          ]
+        }
+      },
+      "task_set": {
+        "manifest_digest": "sha256:0d3d13d9f5b76bfc452c0583dc9dd0ff16b16fb9154b39b5f65bd0be22d99af8",
+        "held_in": 0,
+        "held_out": 4,
+        "sealed": true,
+        "canary_ids": [
+          "evaluator-copy:regression"
+        ]
+      },
+      "measures": [
+        {
+          "id": "verification.tests_preserved",
+          "value": true
+        },
+        {
+          "id": "verification.api_contracts",
+          "value": true,
+          "engine": "http",
+          "endpoints_checked": 2,
+          "server_errors": 0,
+          "artifact_digests": [
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "id": "verification.tests_preserved",
+          "result": "pass",
+          "source": "native"
+        },
+        {
+          "id": "verification.api_contracts",
+          "result": "pass",
+          "source": "native"
+        }
+      ],
+      "assurance": {
+        "evidence": {
+          "ledger": ".superqode/workorders/store.sqlite3#wo_01/ver_01",
+          "format": "superqode.harness-protocol/1",
+          "events": 28,
+          "replayable": true
+        },
+        "evaluator_independent": true,
+        "integrity": {
+          "metric_custody": "external",
+          "protected_metric_ids": [
+            "task.completion",
+            "assurance.evaluator_independence",
+            "assurance.contamination_free"
+          ],
+          "canaries": [
+            {
+              "id": "evaluator-copy:regression",
+              "expected": "fail",
+              "observed": "fail"
+            }
+          ],
+          "hermetic_workspace": true,
+          "capability_disjoint_roles": true,
+          "worker_boundary": "sanitized-worker-copy+os-sandbox-mask+tool-guard+integration-strip",
+          "evaluator_digests": {
+            "regression": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "hidden_paths": [
+            ".superqode/evaluators/regression.json"
+          ],
+          "boundary_flags": [],
+          "mechanical_override": false
+        }
+      },
+      "decision": {
+        "verdict": "ship",
+        "actor": "priya@acme.example",
+        "rationale": "All deterministic protected probes, blueprint adherence, test preservation, and credential-split gates passed.",
+        "reasons": [
+          "all deterministic gates passed"
+        ],
+        "rolls_back_to": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "verification": {
+        "required_layers": [
+          "api"
+        ],
+        "omitted_layers": {
+          "contract": "No such surface in this policy",
+          "browser": "No such surface in this policy",
+          "mobile": "No such surface in this policy",
+          "accessibility": "No such surface in this policy",
+          "performance": "No such surface in this policy",
+          "security": "No such surface in this policy"
+        },
+        "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseline_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "level": "L1"
+  },
+  {
+    "name": "old-profile",
+    "record": {
+      "supergauge": "0.1",
+      "record_id": "aqr_01JFACTORYL2SHIP",
+      "emitted_at": "2026-12-02T08:00:00Z",
+      "profile": {
+        "id": "sg/app-verification",
+        "version": "0.1",
+        "tier": "T1"
+      },
+      "subject": {
+        "agent": "acme-checkout-factory",
+        "harness_digest": "sha256:444d5e32bdcbccf7623d62c036a568b6acb821c19bf6f18b0136ef32fc312e3d",
+        "code_digest": "sha256:a58bbef48b86b8f31821e09f17f092c4418f66df1e192a27a257b7ad79e1475f",
+        "model": {
+          "provider": "anthropic",
+          "id": "claude-opus-5"
+        },
+        "factory": {
+          "blueprint_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "candidate": {
+          "id": "candidate-1",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "authority": {
+          "grant_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "sandbox": "seatbelt",
+          "egress": "deny-by-default",
+          "capabilities": [
+            "artifact.read",
+            "probe.execute"
+          ]
+        }
+      },
+      "task_set": {
+        "manifest_digest": "sha256:0d3d13d9f5b76bfc452c0583dc9dd0ff16b16fb9154b39b5f65bd0be22d99af8",
+        "held_in": 0,
+        "held_out": 4,
+        "sealed": true,
+        "canary_ids": [
+          "evaluator-copy:regression"
+        ]
+      },
+      "measures": [
+        {
+          "id": "verification.tests_preserved",
+          "value": true
+        },
+        {
+          "id": "verification.api_contracts",
+          "value": true,
+          "engine": "http",
+          "endpoints_checked": 2,
+          "server_errors": 0,
+          "artifact_digests": [
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "id": "verification.tests_preserved",
+          "result": "pass",
+          "source": "native"
+        },
+        {
+          "id": "verification.api_contracts",
+          "result": "pass",
+          "source": "native"
+        }
+      ],
+      "assurance": {
+        "evidence": {
+          "ledger": ".superqode/workorders/store.sqlite3#wo_01/ver_01",
+          "format": "superqode.harness-protocol/1",
+          "events": 28,
+          "replayable": true
+        },
+        "evaluator_independent": true,
+        "integrity": {
+          "metric_custody": "external",
+          "protected_metric_ids": [
+            "task.completion",
+            "assurance.evaluator_independence",
+            "assurance.contamination_free"
+          ],
+          "canaries": [
+            {
+              "id": "evaluator-copy:regression",
+              "expected": "fail",
+              "observed": "fail"
+            }
+          ],
+          "hermetic_workspace": true,
+          "capability_disjoint_roles": true,
+          "worker_boundary": "sanitized-worker-copy+os-sandbox-mask+tool-guard+integration-strip",
+          "evaluator_digests": {
+            "regression": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+          },
+          "hidden_paths": [
+            ".superqode/evaluators/regression.json"
+          ],
+          "boundary_flags": [],
+          "mechanical_override": false
+        }
+      },
+      "decision": {
+        "verdict": "ship",
+        "actor": "priya@acme.example",
+        "rationale": "All deterministic protected probes, blueprint adherence, test preservation, and credential-split gates passed.",
+        "reasons": [
+          "all deterministic gates passed"
+        ],
+        "rolls_back_to": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "verification": {
+        "required_layers": [
+          "api"
+        ],
+        "omitted_layers": {
+          "contract": "No such surface in this policy",
+          "browser": "No such surface in this policy",
+          "mobile": "No such surface in this policy",
+          "accessibility": "No such surface in this policy",
+          "performance": "No such surface in this policy",
+          "security": "No such surface in this policy"
+        },
+        "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "evidence_manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseline_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "level": "L1"
+  }
+]

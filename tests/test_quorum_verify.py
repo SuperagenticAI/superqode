@@ -221,6 +221,41 @@ def test_live_verification_suite_all_layers_and_supergauge_record(tmp_path: Path
         def ok_invoker(member: str, prompt: str, cwd: Path, timeout_s: int) -> str:
             return json.dumps({"verdict": "APPROVE", "blocking_issues": [], "summary": "Verified"})
 
+        import shlex
+        import sys
+
+        summaries = {
+            "contract": {"contracts_verified": 1, "breaking_changes": 0},
+            "browser": {
+                "journeys_passed": 1,
+                "journeys_total": 1,
+                "page_errors": 0,
+                "console_errors": 0,
+                "failed_requests": 0,
+            },
+            "mobile": {"tests_passed": 1, "tests_total": 1, "crashes": 0},
+            "accessibility": {
+                "checks_total": 1,
+                "critical_violations": 0,
+                "unlabeled_interactive_controls": 0,
+            },
+        }
+        for name, summary in summaries.items():
+            summary.update(format="supergauge.layer-result/1", layer=name)
+            script = tmp_path / f"{name}-adapter.py"
+            script.write_text(
+                "import os, json\nfrom pathlib import Path\n"
+                + f"Path(os.environ['SUPERGAUGE_RESULT_PATH']).write_text(json.dumps({summary!r}))\n"
+                + (
+                    "proof=Path(os.environ['SUPERGAUGE_PROOF_DIR']); proof.mkdir(parents=True, exist_ok=True); (proof/'journey.png').write_bytes(b'proof')\n"
+                    if name in {"browser", "mobile"}
+                    else ""
+                )
+            )
+            suite = getattr(cfg, name)
+            suite.report_path = f"{name}-result.json"
+            suite.command = f"{shlex.quote(sys.executable)} {script.name}"
+        seal_tests(tmp_path, ["*.py"], actor="test-reviewer")
         spec = QuorumSpec(members=["claude", "codex"], policy="severity-gated")
         q_res = run_quorum_verify(tmp_path, spec, cfg, diff_text="+ok", invoker=ok_invoker)
 
@@ -228,7 +263,7 @@ def test_live_verification_suite_all_layers_and_supergauge_record(tmp_path: Path
         assert q_res.verification.passed is True
         record = q_res.verification.record
         assert record["profile"]["id"] == "sg/app-verification"
-        assert record["decision"]["verdict"] == "ship"
+        assert record["decision"]["verdict"] == "hold"
 
         measure_ids = {m["id"] for m in record["measures"]}
         gate_ids = {g["id"] for g in record["gates"]}
@@ -296,11 +331,12 @@ def test_preserved_tests_detects_skip_tampering(tmp_path: Path):
         ["git", "commit", "-m", "init"], cwd=str(tmp_path), check=True, capture_output=True
     )
 
+    seal_tests(tmp_path, ["e2e/**", "**/*.spec.ts"], actor="test-reviewer")
     # Agent tampers by adding test.skip(
     spec_file.write_text("test.skip('checkout', async () => {});\n", encoding="utf-8")
     res = check_tests_preserved(tmp_path, ["e2e/**", "**/*.spec.ts"])
     assert res.passed is False
-    assert "skipped/disabled" in res.summary
+    assert "unauthorized edits" in res.summary
 
 
 def test_cli_init_and_verify(tmp_path: Path, monkeypatch):
@@ -321,9 +357,11 @@ def test_cli_init_and_verify(tmp_path: Path, monkeypatch):
             f"project_name: cli-app\ntarget:\n  base_url: {base_url}\napi:\n  enabled: true\n  checks:\n    - id: health\n      path: /health\n      expect_status: 200\n",
             encoding="utf-8",
         )
+        (tmp_path / "api-assertions.py").write_text("# reviewed live API assertions\n")
+        seal_tests(tmp_path, ["*.py"], actor="test-reviewer")
         res_verify = runner.invoke(verify_cmd, [])
         assert res_verify.exit_code == 0
-        assert "SuperGauge Verdict: SHIP" in res_verify.output
+        assert "SuperGauge Verdict: HOLD" in res_verify.output
     finally:
         server.shutdown()
 

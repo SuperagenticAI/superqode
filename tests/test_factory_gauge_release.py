@@ -214,7 +214,14 @@ def test_emitted_factory_aqr_validates_against_supergauge_schema(
     from pathlib import Path
     import sys
 
-    checker = Path("/Users/shashi/oss/supergauge/conformance/check.py")
+    import os
+
+    checker = Path(
+        os.environ.get(
+            "SUPERGAUGE_CHECKER",
+            str(Path(__file__).resolve().parents[2] / "supergauge/conformance/check.py"),
+        )
+    )
     try:
         available = checker.is_file()
     except OSError:

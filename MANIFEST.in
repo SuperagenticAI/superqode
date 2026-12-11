@@ -26,3 +26,6 @@ exclude scripts/prepare_harness_comparison.py
 exclude scripts/validate_harness_routes.py
 exclude tests/test_calibration_pack.py
 prune tests/fixtures/harness_calibration
+
+recursive-include src/superqode/gauge/schema *.json
+include tests/fixtures/gauge-app-verification.json

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SuperGauge A2A v1 request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "operation"
+  ],
+  "oneOf": [
+    {
+      "required": [
+        "record"
+      ],
+      "not": {
+        "required": [
+          "recordJson"
+        ]
+      }
+    },
+    {
+      "required": [
+        "recordJson"
+      ],
+      "not": {
+        "required": [
+          "record"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "operation": {
+      "enum": [
+        "audit-record",
+        "exchange-record"
+      ]
+    },
+    "record": {
+      "type": "object"
+    },
+    "recordJson": {
+      "type": "string",
+      "minLength": 2
+    },
+    "manifest": {
+      "type": "object"
+    },
+    "expectedCandidateDigest": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "expectedConfigDigest": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "manifestJson": {
+      "type": "string",
+      "minLength": 2
+    }
+  },
+  "allOf": [
+    {
+      "not": {
+        "required": [
+          "manifest",
+          "manifestJson"
+        ]
+      }
+    }
+  ]
+}

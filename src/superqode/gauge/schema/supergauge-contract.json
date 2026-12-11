@@ -1,0 +1,13 @@
+{
+  "source": "https://github.com/SuperagenticAI/supergauge",
+  "source_base_commit": "2dd2d02212561b8ac5d08adf0ac65504fa1e1b59",
+  "source_has_uncommitted_changes": false,
+  "files": {
+    "src/superqode/gauge/app_verification.py": "6d8fe52d039a35a415852a73eac0d966d10f092644a3db42dd4152f3e4c3aa9c",
+    "src/superqode/gauge/schema/agent-quality-record.schema.json": "88a562da0058bb1d150af24f24a0a7b8bd48f5094c26237feb2b0245a8968aa9",
+    "src/superqode/gauge/schema/a2a-request.schema.json": "862323d6876fb1c1e16f2a4fb429ec6ad730786693c4a24f3cfdd3c3db08b086",
+    "src/superqode/gauge/schema/layer-result.schema.json": "818fb9af50850a0834b3a328f9ad08a8b6677f631cb01d4a8ac90f41bb8d0b3e",
+    "tests/fixtures/gauge-app-verification.json": "a929749b6f49bd7be394489fa9538423a53012cae8314d231d5c85e5e5bdc56a",
+    "src/superqode/gauge/schema/measure-registry.json": "fc41d0fc490f7337aaeccd3bfe80865a1da4de52f5fba747572e9900c7b968f4"
+  }
+}

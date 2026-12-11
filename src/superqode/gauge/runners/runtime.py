@@ -32,8 +32,8 @@ class AppRuntime:
             shell=True,
             cwd=str(self.root),
             env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
 

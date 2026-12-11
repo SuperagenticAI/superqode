@@ -6,7 +6,7 @@
 
 1. **Native CLIs own their own loop & auth:** Quorum invokes the unmodified official binaries already installed on your machine (`claude`, `codex`, `gemini`, `opencode`). SuperQode never extracts, stores, or proxies vendor OAuth tokens.
 2. **Real-app verification over mocked unit tests:** SuperGauge (`sg/app-verification`) gates releases on deterministic checks against the real running application: Live HTTP APIs, Consumer-Driven Contracts (Pact/OpenAPI), Browser E2E (Playwright/Selenium), Mobile E2E (XCUITest/Appium/Android), plus optional Performance (`k6`), Shift-Left Security, and Human WCAG 2.2 AA + Agent Accessibility (ARIA).
-3. **Human-authorized test & contract seal:** AI coding agents cannot silently weaken or rewrite tests/contracts to match buggy code. Sealed tests and Pact contracts are cryptographically hashed in `.superqode/test-seal.json`; any unauthorized edit deterministically fails `verification.tests_preserved`.
+3. **Human-authorized test & contract seal:** The baseline detects changes to tests/contracts; stronger adversarial protection requires separately protected custody. Sealed tests and Pact contracts are cryptographically hashed in `.superqode/test-seal.json`; any edit against that baseline deterministically fails `verification.tests_preserved`.
 4. **Advisory Quorum, deterministic gates:** Cross-model peer review (`assurance.quorum_review`) is strictly advisory (`type: judged`) and may hold a candidate for human review, but only deterministic SuperGauge gates can clear a release (`ship`).
 
 ---
@@ -62,4 +62,20 @@ Enable only the layers that match your application surface:
 | **Performance *(optional)*** | `verification.performance` | Grafana `k6`, Gatling, or JMeter p95 latency and error-rate thresholds |
 | **Security *(optional)*** | `verification.security_scan` | Shift-left secret scanning, SCA, SAST, or OWASP DAST (`gitleaks`, `semgrep`, `npm audit`, OWASP ZAP) |
 
-Every run emits an **L2-conformant SuperGauge `AgentQualityRecord`** (`record.yaml`) that can be independently validated with `supergauge/conformance/check.py --level L2 --require-ship`.
+Runs emit `sg/app-verification@0.2` records, a digest-bound evidence manifest,
+and native reports. Local host checks do not establish sealed held-out tests or
+independent evaluation, so successful checks carry a `hold` decision and usually
+reach L1. Missing/stale reports, zero-test layers and missing baselines fail
+verification. A release requires separately established higher assurance.
+
+Command-based layers require a fresh `supergauge.layer-result/1` report at
+`report_path`. The command receives `SUPERGAUGE_RESULT_PATH`. Exit zero alone
+never supplies test counts or zero-error assertions. Native Playwright reports
+require runtime-listener attachments from the generated fixture.
+
+The test seal is hash-based change detection relative to a baseline. A baseline
+writable by the candidate worker does not authenticate human approval; protect
+that baseline outside the worker's write scope for stronger custody.
+
+See [SuperGauge over A2A](supergauge-a2a.md) for the independent extension,
+new adapter contract and the distinction between check success and release.

@@ -442,6 +442,11 @@ def serve_acp(
     envvar="SUPERQODE_A2A_MAX_REQUEST_BYTES",
     help="Pre-parse HTTP request body size cap in bytes (default 262144; 0 disables).",
 )
+@click.option(
+    "--supergauge-extension",
+    is_flag=True,
+    help="Enable independent SuperGauge record audit/exchange over A2A.",
+)
 def serve_a2a(
     spec_path: Optional[Path],
     provider: str,
@@ -465,6 +470,7 @@ def serve_a2a(
     task_credits: int,
     no_understand: bool,
     max_request_bytes: Optional[int],
+    supergauge_extension: bool,
 ):
     """Expose a HarnessSpec as an A2A 1.0 HTTP+JSON agent."""
     import asyncio
@@ -529,6 +535,7 @@ def serve_a2a(
     try:
         server = asyncio.run(
             create_a2a_server(
+                supergauge_extension_enabled=supergauge_extension,
                 spec=spec_path,
                 server_url=advertised_url,
                 provider=provider,

@@ -18,6 +18,8 @@ from typing import Any
 from superqode.gauge.record import sha256_bytes, sha256_file
 
 from .seal import verify_test_seal
+from .reporting import read_report
+from superqode.gauge.app_verification import LAYERS
 
 from .config import (
     AccessibilitySuiteConfig,
@@ -107,6 +109,13 @@ def check_tests_preserved(root: Path, preserved_paths: list[str]) -> LayerResult
 
     # 1) Hard cryptographic guardrail: human-authorized test seal (.superqode/test-seal.json)
     seal = verify_test_seal(root)
+    if not seal.sealed or seal.checked_count == 0:
+        return LayerResult(
+            "verification.tests_preserved",
+            False,
+            "A nonempty reviewed test/config baseline is required; run sq quorum seal.",
+            details={"sealed": seal.sealed},
+        )
     if seal.sealed and not seal.passed:
         return LayerResult(
             measure_id="verification.tests_preserved",
@@ -196,8 +205,11 @@ def run_api_checks(
 ) -> LayerResult:
     """Execute live HTTP API checks (zero mocks) and/or a custom API test command."""
     artifact_dir.mkdir(parents=True, exist_ok=True)
+    started_ns = time.time_ns()
     transcript: list[dict[str, Any]] = []
     failures: list[str] = []
+    if not suite.checks and not suite.command.strip():
+        failures.append("API layer has no checks or command")
     server_errors = 0
 
     for chk in suite.checks:
@@ -277,16 +289,30 @@ def run_api_checks(
         )
 
     cmd_output = ""
-    if suite.command.strip():
+    command_checks = 0
+    command_artifacts = []
+    if suite.command.strip() and not suite.report_path:
+        failures.append("API command requires report_path")
+    if suite.command.strip() and suite.report_path:
         rc, out, err = _run_shell(
             suite.command,
             root,
             suite.timeout_s,
-            extra_env={"BASE_URL": base_url} if base_url else None,
+            extra_env={
+                "BASE_URL": base_url,
+                "SUPERGAUGE_RESULT_PATH": str(root / suite.report_path),
+            },
         )
         cmd_output = (out + "\n" + err).strip()
         if rc != 0:
             failures.append(f"API command exited {rc}")
+        try:
+            result = read_report(root / suite.report_path, started_ns=started_ns, layer="api")
+            command_checks = result["endpoints_checked"]
+            server_errors += result["server_errors"]
+            command_artifacts = [str(root / suite.report_path)]
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            failures.append(f"API command evidence: {exc}")
 
     report_path = artifact_dir / "api-transcript.json"
     report_bytes = json.dumps(
@@ -306,360 +332,116 @@ def run_api_checks(
             else f"API verification failed: {'; '.join(failures[:5])}"
         ),
         details={
-            "endpoints_checked": len(transcript),
+            "endpoints_checked": len(transcript) + command_checks,
+            "engine": "http" if not suite.command.strip() else "custom",
             "server_errors": server_errors,
             "failures": failures,
         },
-        artifact_paths=[str(report_path)],
-        artifact_digests=[digest],
+        artifact_paths=[str(report_path), *command_artifacts],
+        artifact_digests=[digest, *(sha256_file(path) for path in command_artifacts)],
+    )
+
+
+def _run_reported_layer(
+    root: Path, base_url: str, suite: Any, artifact_dir: Path, layer: str
+) -> LayerResult:
+    """Run a trusted local command and validate its newly written result document."""
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    measure_id, count, zeros = LAYERS[layer]
+    engine = str(getattr(suite, "engine", "axe-aria"))
+    if not suite.command.strip() or not suite.report_path:
+        return LayerResult(
+            measure_id,
+            False,
+            f"{layer} requires command and report_path",
+            details={"engine": engine, "evidence_error": "Missing command or result report path"},
+        )
+    started_ns = time.time_ns()
+    env = {"BASE_URL": base_url, "SUPERGAUGE_RESULT_PATH": str(root / suite.report_path)}
+    proof_dir = getattr(suite, "proof_dir", "")
+    if proof_dir:
+        (root / proof_dir).mkdir(parents=True, exist_ok=True)
+        env["SUPERGAUGE_PROOF_DIR"] = str(root / proof_dir)
+    (root / suite.report_path).parent.mkdir(parents=True, exist_ok=True)
+    if layer == "browser" and engine == "playwright":
+        env["PLAYWRIGHT_JSON_OUTPUT_FILE"] = str(root / suite.report_path)
+    details: dict[str, Any] = {"engine": engine}
+    if layer == "mobile":
+        details["platform"] = suite.platform
+    if layer == "accessibility":
+        details["scope"] = suite.scope
+    try:
+        rc, out, err = _run_shell(suite.command, root, suite.timeout_s, extra_env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        rc, out, err = 1, "", str(exc)
+    log_path = artifact_dir / f"{layer}-{engine}.log"
+    log_bytes = (out + "\n" + err).encode("utf-8")
+    log_path.write_bytes(log_bytes)
+    paths = [str(log_path)]
+    digests = [sha256_bytes(log_bytes)]
+    error = ""
+    try:
+        if not suite.report_path:
+            raise ValueError("report_path is required")
+        report = root / suite.report_path
+        details.update(read_report(report, started_ns=started_ns, layer=layer))
+        paths.append(str(report))
+        digests.append(sha256_file(report))
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        error = str(exc)
+        details["evidence_error"] = error
+    passed = rc == 0 and not error and all(details.get(z) == 0 for z in zeros)
+    if layer in {"browser", "mobile"}:
+        passed = passed and details.get(
+            "journeys_passed" if layer == "browser" else "tests_passed"
+        ) == details.get(count)
+    if proof_dir:
+        proof_paths, proof_digests = _collect_proof_artifacts(root, proof_dir)
+        for path, digest in zip(proof_paths, proof_digests):
+            artifact = Path(path) if Path(path).is_absolute() else root / path
+            if artifact.stat().st_mtime_ns >= started_ns:
+                paths.append(path)
+                digests.append(digest)
+    details["exit_code"] = rc
+    return LayerResult(
+        measure_id,
+        passed,
+        f"{layer}: " + ("verified" if passed else error or f"checks failed (exit {rc})"),
+        details,
+        paths,
+        digests,
     )
 
 
 def run_contract_checks(
-    root: Path,
-    base_url: str,
-    suite: ContractSuiteConfig,
-    artifact_dir: Path,
+    root: Path, base_url: str, suite: ContractSuiteConfig, artifact_dir: Path
 ) -> LayerResult:
-    """Run Pact / OpenAPI / consumer-driven contract verification."""
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    if not suite.command.strip():
-        return LayerResult(
-            measure_id="verification.contract_tests",
-            passed=False,
-            summary="Contract testing enabled but no command configured.",
-            details={"engine": suite.engine, "contracts_verified": 0, "breaking_changes": 1},
-        )
-
-    rc, out, err = _run_shell(
-        suite.command,
-        root,
-        suite.timeout_s,
-        extra_env={"BASE_URL": base_url} if base_url else None,
-    )
-    combined = (out + "\n" + err).strip()
-    report_path = artifact_dir / f"contract-{suite.engine}.log"
-    report_bytes = combined.encode("utf-8")
-    report_path.write_bytes(report_bytes)
-
-    passed = rc == 0
-    return LayerResult(
-        measure_id="verification.contract_tests",
-        passed=passed,
-        summary=(
-            f"Contract verification ({suite.engine}) passed with zero breaking changes."
-            if passed
-            else f"Contract verification ({suite.engine}) failed (exit {rc})."
-        ),
-        details={
-            "engine": suite.engine,
-            "contracts_verified": 1 if passed else 0,
-            "breaking_changes": 0 if passed else 1,
-            "exit_code": rc,
-        },
-        artifact_paths=[str(report_path)],
-        artifact_digests=[sha256_bytes(report_bytes)],
-    )
-
-
-def _parse_playwright_json(report_file: Path) -> dict[str, int]:
-    """Extract journey counts & runtime error counters from a Playwright JSON report."""
-    stats = {
-        "journeys_passed": 0,
-        "journeys_total": 0,
-        "page_errors": 0,
-        "console_errors": 0,
-        "failed_requests": 0,
-    }
-    if not report_file.exists():
-        return stats
-    try:
-        data = json.loads(report_file.read_text(encoding="utf-8"))
-    except Exception:
-        return stats
-
-    def _walk(suites: list[dict[str, Any]]) -> None:
-        for s in suites:
-            for spec in s.get("specs") or []:
-                stats["journeys_total"] += 1
-                if spec.get("ok") is True:
-                    stats["journeys_passed"] += 1
-                for test in spec.get("tests") or []:
-                    for res in test.get("results") or []:
-                        for err in res.get("errors") or []:
-                            msg = str(err.get("message") or "").lower()
-                            if "pageerror" in msg:
-                                stats["page_errors"] += 1
-                            if "console.error" in msg:
-                                stats["console_errors"] += 1
-                            if "failed request" in msg or "status 5" in msg or "status 4" in msg:
-                                stats["failed_requests"] += 1
-            _walk(s.get("suites") or [])
-
-    if isinstance(data, dict):
-        _walk(data.get("suites") or [])
-    return stats
+    return _run_reported_layer(root, base_url, suite, artifact_dir, "contract")
 
 
 def run_browser_checks(
-    root: Path,
-    base_url: str,
-    suite: BrowserSuiteConfig,
-    artifact_dir: Path,
+    root: Path, base_url: str, suite: BrowserSuiteConfig, artifact_dir: Path
 ) -> LayerResult:
-    """Run real Playwright/Selenium browser journeys and bind traces/screenshots."""
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    if not suite.command.strip():
-        return LayerResult(
-            measure_id="verification.browser_e2e",
-            passed=False,
-            summary="Browser verification enabled but no command configured.",
-            details={"engine": suite.engine},
-        )
-
-    proof_dir = root / suite.proof_dir
-    proof_dir.mkdir(parents=True, exist_ok=True)
-    rc, out, err = _run_shell(
-        suite.command,
-        root,
-        suite.timeout_s,
-        extra_env={
-            "BASE_URL": base_url,
-            "SUPERGAUGE_PROOF_DIR": str(proof_dir),
-            "SUPERGAUGE_FAIL_ON_PAGE_ERROR": "1" if suite.fail_on_page_error else "0",
-            "SUPERGAUGE_FAIL_ON_CONSOLE_ERROR": "1" if suite.fail_on_console_error else "0",
-            "SUPERGAUGE_FAIL_ON_FAILED_REQUESTS": "1" if suite.fail_on_failed_requests else "0",
-        },
-    )
-    log_path = artifact_dir / f"browser-{suite.engine}.log"
-    log_bytes = (out + "\n" + err).encode("utf-8")
-    log_path.write_bytes(log_bytes)
-
-    stats = {
-        "journeys_passed": 1 if rc == 0 else 0,
-        "journeys_total": 1,
-        "page_errors": 0,
-        "console_errors": 0,
-        "failed_requests": 0,
-    }
-    if suite.report_path:
-        parsed = _parse_playwright_json(root / suite.report_path)
-        if parsed["journeys_total"] > 0:
-            stats = parsed
-
-    proof_paths, proof_digests = _collect_proof_artifacts(root, suite.proof_dir)
-    artifact_paths = [str(log_path), *proof_paths]
-    artifact_digests = [sha256_bytes(log_bytes), *proof_digests]
-
-    passed = (
-        rc == 0
-        and (not suite.fail_on_page_error or stats["page_errors"] == 0)
-        and (not suite.fail_on_console_error or stats["console_errors"] == 0)
-        and (not suite.fail_on_failed_requests or stats["failed_requests"] == 0)
-    )
-    return LayerResult(
-        measure_id="verification.browser_e2e",
-        passed=passed,
-        summary=(
-            f"Browser E2E ({suite.engine}) passed ({stats['journeys_passed']}/{stats['journeys_total']} journeys, {len(proof_paths)} proof artifacts)."
-            if passed
-            else f"Browser E2E ({suite.engine}) failed (exit {rc}, page_errors={stats['page_errors']}, console_errors={stats['console_errors']})."
-        ),
-        details={"engine": suite.engine, **stats, "exit_code": rc},
-        artifact_paths=artifact_paths,
-        artifact_digests=artifact_digests,
-    )
+    return _run_reported_layer(root, base_url, suite, artifact_dir, "browser")
 
 
-def run_mobile_checks(
-    root: Path,
-    suite: MobileSuiteConfig,
-    artifact_dir: Path,
-) -> LayerResult:
-    """Run real Mobile E2E tests (XCUITest, Appium, Android Espresso/Kotlin)."""
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    if not suite.command.strip():
-        return LayerResult(
-            measure_id="verification.mobile_e2e",
-            passed=False,
-            summary="Mobile verification enabled but no command configured.",
-            details={"platform": suite.platform, "engine": suite.engine},
-        )
-
-    proof_dir = root / suite.proof_dir
-    proof_dir.mkdir(parents=True, exist_ok=True)
-    rc, out, err = _run_shell(
-        suite.command,
-        root,
-        suite.timeout_s,
-        extra_env={"SUPERGAUGE_PROOF_DIR": str(proof_dir)},
-    )
-    combined = (out + "\n" + err).strip()
-    log_path = artifact_dir / f"mobile-{suite.platform}-{suite.engine}.log"
-    log_bytes = combined.encode("utf-8")
-    log_path.write_bytes(log_bytes)
-
-    crashes = 1 if re.search(r"(EXC_BAD_ACCESS|FATAL EXCEPTION|ANR in|SIGABRT)", combined) else 0
-    proof_paths, proof_digests = _collect_proof_artifacts(root, suite.proof_dir)
-    passed = rc == 0 and crashes == 0
-    return LayerResult(
-        measure_id="verification.mobile_e2e",
-        passed=passed,
-        summary=(
-            f"Mobile E2E ({suite.platform}/{suite.engine}) passed (0 crashes, {len(proof_paths)} artifacts)."
-            if passed
-            else f"Mobile E2E ({suite.platform}/{suite.engine}) failed (exit {rc}, crashes={crashes})."
-        ),
-        details={
-            "platform": suite.platform,
-            "engine": suite.engine,
-            "tests_passed": 1 if passed else 0,
-            "tests_total": 1,
-            "crashes": crashes,
-            "exit_code": rc,
-        },
-        artifact_paths=[str(log_path), *proof_paths],
-        artifact_digests=[sha256_bytes(log_bytes), *proof_digests],
-    )
+def run_mobile_checks(root: Path, suite: MobileSuiteConfig, artifact_dir: Path) -> LayerResult:
+    return _run_reported_layer(root, "", suite, artifact_dir, "mobile")
 
 
 def run_accessibility_checks(
-    root: Path,
-    base_url: str,
-    suite: AccessibilitySuiteConfig,
-    artifact_dir: Path,
+    root: Path, base_url: str, suite: AccessibilitySuiteConfig, artifact_dir: Path
 ) -> LayerResult:
-    """Optional deterministic Human (WCAG/axe-core) + Agent Accessibility (ARIA) gate."""
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    if not suite.command.strip():
-        return LayerResult(
-            measure_id="verification.accessibility",
-            passed=False,
-            summary="Accessibility verification enabled but no command configured.",
-            details={"scope": suite.scope},
-        )
-
-    rc, out, err = _run_shell(
-        suite.command,
-        root,
-        suite.timeout_s,
-        extra_env={"BASE_URL": base_url} if base_url else None,
-    )
-    log_path = artifact_dir / "accessibility.log"
-    log_bytes = (out + "\n" + err).encode("utf-8")
-    log_path.write_bytes(log_bytes)
-
-    critical = 0
-    serious = 0
-    unlabeled = 0
-    if suite.report_path and (root / suite.report_path).exists():
-        try:
-            data = json.loads((root / suite.report_path).read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                critical = int(data.get("critical_violations", 0))
-                serious = int(data.get("serious_violations", 0))
-                unlabeled = int(data.get("unlabeled_interactive_controls", 0))
-        except Exception:
-            pass
-
-    passed = (
-        rc == 0
-        and (not suite.fail_on_critical or critical == 0)
-        and (not suite.fail_on_unlabeled_controls or unlabeled == 0)
-    )
-    return LayerResult(
-        measure_id="verification.accessibility",
-        passed=passed,
-        summary=(
-            f"Accessibility ({suite.scope}) passed (0 critical, 0 unlabeled controls)."
-            if passed
-            else f"Accessibility ({suite.scope}) failed (exit {rc}, critical={critical}, unlabeled={unlabeled})."
-        ),
-        details={
-            "scope": suite.scope,
-            "critical_violations": critical,
-            "serious_violations": serious,
-            "unlabeled_interactive_controls": unlabeled,
-            "exit_code": rc,
-        },
-        artifact_paths=[str(log_path)],
-        artifact_digests=[sha256_bytes(log_bytes)],
-    )
+    return _run_reported_layer(root, base_url, suite, artifact_dir, "accessibility")
 
 
 def run_performance_checks(
-    root: Path,
-    base_url: str,
-    suite: PerformanceSuiteConfig,
-    artifact_dir: Path,
+    root: Path, base_url: str, suite: PerformanceSuiteConfig, artifact_dir: Path
 ) -> LayerResult:
-    """Optional deterministic load/performance gate (k6, Gatling, JMeter, Locust)."""
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    if not suite.command.strip():
-        return LayerResult(
-            measure_id="verification.performance",
-            passed=False,
-            summary="Performance verification enabled but no command configured.",
-            details={"engine": suite.engine},
-        )
-    rc, out, err = _run_shell(
-        suite.command,
-        root,
-        suite.timeout_s,
-        extra_env={"BASE_URL": base_url} if base_url else None,
-    )
-    log_path = artifact_dir / f"performance-{suite.engine}.log"
-    log_bytes = (out + "\n" + err).encode("utf-8")
-    log_path.write_bytes(log_bytes)
-    passed = rc == 0
-    return LayerResult(
-        measure_id="verification.performance",
-        passed=passed,
-        summary=(
-            f"Performance ({suite.engine}) passed all latency/error thresholds."
-            if passed
-            else f"Performance ({suite.engine}) breached thresholds (exit {rc})."
-        ),
-        details={"engine": suite.engine, "exit_code": rc},
-        artifact_paths=[str(log_path)],
-        artifact_digests=[sha256_bytes(log_bytes)],
-    )
+    return _run_reported_layer(root, base_url, suite, artifact_dir, "performance")
 
 
 def run_security_checks(
-    root: Path,
-    base_url: str,
-    suite: SecuritySuiteConfig,
-    artifact_dir: Path,
+    root: Path, base_url: str, suite: SecuritySuiteConfig, artifact_dir: Path
 ) -> LayerResult:
-    """Optional deterministic shift-left security gate (gitleaks, semgrep, SCA, OWASP ZAP)."""
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    if not suite.command.strip():
-        return LayerResult(
-            measure_id="verification.security_scan",
-            passed=False,
-            summary="Security scan enabled but no command configured.",
-            details={"engine": suite.engine},
-        )
-    rc, out, err = _run_shell(
-        suite.command,
-        root,
-        suite.timeout_s,
-        extra_env={"BASE_URL": base_url} if base_url else None,
-    )
-    log_path = artifact_dir / f"security-{suite.engine}.log"
-    log_bytes = (out + "\n" + err).encode("utf-8")
-    log_path.write_bytes(log_bytes)
-    passed = rc == 0
-    return LayerResult(
-        measure_id="verification.security_scan",
-        passed=passed,
-        summary=(
-            f"Security scan ({suite.engine}) passed with zero critical findings."
-            if passed
-            else f"Security scan ({suite.engine}) reported findings (exit {rc})."
-        ),
-        details={"engine": suite.engine, "exit_code": rc},
-        artifact_paths=[str(log_path)],
-        artifact_digests=[sha256_bytes(log_bytes)],
-    )
+    return _run_reported_layer(root, base_url, suite, artifact_dir, "security")

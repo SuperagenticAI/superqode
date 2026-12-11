@@ -725,3 +725,9 @@ Native RLM can delegate selected context through an optional `a2a` Python
 namespace. See [the routing and hosted credits guide](../advanced/rlm-a2a.md).
 Existing connections and the public shortlist pilot continue to work. Stored
 credentials alone do not enable automatic or paid RLM delegation.
+
+## Optional SuperGauge profile
+
+Enable `--supergauge-extension` for typed record audit/exchange on A2A 1.0.
+See [SuperGauge over A2A](../advanced/supergauge-a2a.md).
+The adapter is opt-in and does not execute submitted code or authorize releases.

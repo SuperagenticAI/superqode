@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "format",
+    "layer"
+  ],
+  "properties": {
+    "format": {
+      "const": "supergauge.layer-result/1"
+    },
+    "layer": {
+      "enum": [
+        "api",
+        "contract",
+        "browser",
+        "mobile",
+        "accessibility",
+        "performance",
+        "security"
+      ]
+    },
+    "endpoints_checked": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "server_errors": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "contracts_verified": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "breaking_changes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "journeys_total": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "page_errors": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "console_errors": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "failed_requests": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "journeys_passed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tests_total": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "crashes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tests_passed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "checks_total": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "critical_violations": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unlabeled_interactive_controls": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "thresholds_failed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "critical_findings": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "layer": {
+            "const": "api"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "endpoints_checked",
+          "server_errors"
+        ],
+        "properties": {
+          "endpoints_checked": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "layer": {
+            "const": "contract"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "contracts_verified",
+          "breaking_changes"
+        ],
+        "properties": {
+          "contracts_verified": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "layer": {
+            "const": "browser"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "journeys_total",
+          "page_errors",
+          "console_errors",
+          "failed_requests",
+          "journeys_passed"
+        ],
+        "properties": {
+          "journeys_total": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "layer": {
+            "const": "mobile"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "tests_total",
+          "crashes",
+          "tests_passed"
+        ],
+        "properties": {
+          "tests_total": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "layer": {
+            "const": "accessibility"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "checks_total",
+          "critical_violations",
+          "unlabeled_interactive_controls"
+        ],
+        "properties": {
+          "checks_total": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "layer": {
+            "const": "performance"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "checks_total",
+          "thresholds_failed"
+        ],
+        "properties": {
+          "checks_total": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "layer": {
+            "const": "security"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "checks_total",
+          "critical_findings"
+        ],
+        "properties": {
+          "checks_total": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    }
+  ]
+}

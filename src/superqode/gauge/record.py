@@ -15,7 +15,12 @@ SUPERGAUGE_VERSION = "0.1"
 
 # Measures graded by a model. The specification forbids these from backing a
 # gate, and `gates_from_policy` refuses to emit one.
-MODEL_GRADED = frozenset({"answer.grounded", "robustness.multi_turn", "assurance.quorum_review"})
+from .app_verification import JUDGED_MEASURES
+
+_registry = json.loads((Path(__file__).parent / "schema/measure-registry.json").read_text())
+MODEL_GRADED = JUDGED_MEASURES | frozenset(
+    key for key, value in _registry.items() if value == "judged"
+)
 
 
 def _now() -> str:
