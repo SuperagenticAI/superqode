@@ -265,7 +265,9 @@ nav:
     - Commands & Benchmark Reproduction: cli-reference/optimize-commands.md
     - HTTP, Python & MCP Service: cli-reference/serve-commands.md
     - Environment Variables: configuration/environment-variables.md
-  - 🔁 A2A: providers/a2a.md
+  - 🔁 A2A:
+    - A2A Agents: providers/a2a.md
+    - SuperGauge over A2A: advanced/supergauge-a2a.md
 
   - 📈 Evaluate & Optimise:
     - 📈 Run, Measure, Optimize: advanced/harness-optimization.md

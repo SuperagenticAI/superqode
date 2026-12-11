@@ -1,6 +1,6 @@
 {
-  "version": "0.3.0.dev0",
-  "status": "unreleased",
+  "version": "0.3.0",
+  "status": "stable",
   "recordFormatVersion": "0.1",
   "applicationProfileVersion": "0.2",
   "a2aExtensionVersion": "v1"

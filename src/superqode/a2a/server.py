@@ -46,7 +46,7 @@ from superqode.gauge.version import CHECKER_SPEC_ID, CHECKER_VERSION, CHECKER_SO
 #:
 #: Bump this by hand when the interface URL, capabilities, auth policy, or
 #: skills change.  Nothing else should move it.
-AGENT_CARD_VERSION = "1.3.dev0"
+AGENT_CARD_VERSION = "1.3"
 
 
 def _package_version() -> str:

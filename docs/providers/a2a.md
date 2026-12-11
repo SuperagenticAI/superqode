@@ -489,6 +489,7 @@ Generate the static discovery document from the same model used by the server. S
 superqode serve a2a \
   --host 0.0.0.0 --allow-remote \
   --public-url https://your-a2a-interface.example.com \
+  --supergauge-extension \
   --export-agent-card examples/a2a/agent-card.json
 ```
 
@@ -728,6 +729,7 @@ credentials alone do not enable automatic or paid RLM delegation.
 
 ## Optional SuperGauge profile
 
-Enable `--supergauge-extension` for typed record audit/exchange on A2A 1.0.
+The hosted agent enables the independent SuperGauge record audit/exchange
+extension on A2A 1.0. Local servers opt in with `--supergauge-extension`.
 See [SuperGauge over A2A](../advanced/supergauge-a2a.md).
-The adapter is opt-in and does not execute submitted code or authorize releases.
+The adapter does not execute submitted code or authorize releases.

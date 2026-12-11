@@ -1,19 +1,27 @@
-# SuperGauge over A2A (independent draft)
+# SuperGauge over A2A (independent)
 
 SuperQode implements the [SuperGauge A2A profile](https://github.com/SuperagenticAI/supergauge/blob/main/bindings/a2a/v1.md)
 for record auditing and evidence exchange. It uses existing SuperGauge profiles,
 including checked application coverage in `sg/app-verification@0.2`.
 
-Enable it explicitly from a source checkout with the A2A extra installed:
+The hosted agent at `https://a2a.superqode.dev` enables the extension. Confirm it
+from the public card:
+
+```bash
+curl -s https://a2a.superqode.dev/.well-known/agent-card.json \
+  | jq '.capabilities.extensions'
+```
+
+Enable it on a local server from a source checkout with the A2A extra installed:
 
 ```bash
 uv run --extra a2a superqode serve a2a --supergauge-extension
 ```
 
 Existing A2A skills and extension-unaware clients keep their previous behavior.
-The generated card advertises the extension only when enabled. This is an
-independent draft; deployment, domain documentation and upstream listing remain
-release steps.
+The generated card advertises the extension only when enabled. The extension is
+independent, versioned by URI, and does not claim A2A Experimental or Official
+status; a breaking wire change requires a new URI.
 
 ## Produce and exchange a local verification record
 

@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.38.0.dev0] - 2026-12-11
+## [2.38.0] - 2026-12-11
 
 ### Added
 
@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Missing/stale reports and zero-execution verification fail. Successful local checks produce hold records without asserting isolated release assurance.
-- Prepare checker 0.3.0.dev0 and engine 2.38.0.dev0 for local source validation. No release tag is created.
+- Bundle stable SuperGauge checker 0.3.0 and enable the SuperGauge extension on the hosted A2A endpoint.
 
 ### Fixed
 

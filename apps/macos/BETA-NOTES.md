@@ -2,7 +2,7 @@
 
 ## Main source validation (unreleased)
 
-Main prepares Python engine 2.38.0.dev0 and SuperGauge checker 0.3.0.dev0 for local tests. Rebuild the native app and its bundled engine from this source to exercise these changes; an existing downloaded app does not update from Git. No native app release or tag is created.
+Main prepares Python engine 2.38.0 and SuperGauge checker 0.3.0 for local tests. Rebuild the native app and its bundled engine from this source to exercise these changes; an existing downloaded app does not update from Git. No native app release or tag is created.
 
 
 ## 0.8.19 (build 96)

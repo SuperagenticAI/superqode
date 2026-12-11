@@ -397,6 +397,9 @@ expiry, and are verified without a database:
 superqode a2a-keys issue "Acme Corp" --tier one-off --days 30
 ```
 
+The hosted card also advertises the independent SuperGauge record audit/exchange
+extension; see [SuperGauge over A2A](docs/advanced/supergauge-a2a.md).
+
 Read the [A2A guide](docs/providers/a2a.md).
 
 ## Serve a Harness Over UHP

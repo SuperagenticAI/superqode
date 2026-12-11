@@ -52,10 +52,12 @@ EXPOSE 8080
 #
 # SUPERQODE_A2A_UNDERSTAND_REQUESTS=0 guarantees zero model spend even for keyed
 # shortlist calls. --no-task-store uses the bounded in-memory LRU/TTL task store
-# (single-turn, per-process trial behavior).
+# (single-turn, per-process trial behavior). --supergauge-extension advertises
+# the independent record audit/exchange profile on A2A 1.0.
 CMD exec superqode serve a2a \
     --host 0.0.0.0 \
     --port ${PORT} \
     --public-url ${SUPERQODE_A2A_PUBLIC_URL} \
     --allow-remote \
+    --supergauge-extension \
     --no-task-store

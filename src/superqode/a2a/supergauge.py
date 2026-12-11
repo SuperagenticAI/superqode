@@ -42,7 +42,7 @@ def _load_document(text: str) -> dict[str, Any]:
 def declaration() -> dict[str, Any]:
     return {
         "uri": URI,
-        "description": "SuperGauge record audit and evidence exchange (independent draft).",
+        "description": "SuperGauge record audit and evidence exchange (independent).",
         "required": False,
         "params": {
             "a2aVersions": ["1.0"],

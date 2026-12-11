@@ -21,7 +21,7 @@ The legacy A2A discovery alias `https://a2a.superqode.dev/.well-known/agent.json
 
 SuperQode separates public hosted endpoints from local repository execution:
 
-- **Hosted Cloud Run endpoints (`a2a.superqode.dev`, `mcp.superqode.dev`, `acp.superqode.dev`)** are 100% read-only and stateless. They expose Harness Hub shortlists, Software Factory blueprints, Factory Spec static validation, SuperGauge static audits, the curated read-only SuperTrace demo and local setup generator (`supertrace_demo`), and sandboxed Monty `code_mode`. They have zero shell access, zero host filesystem access, and zero model spend on the server.
+- **Hosted Cloud Run endpoints (`a2a.superqode.dev`, `mcp.superqode.dev`, `acp.superqode.dev`)** are 100% read-only and stateless. They expose Harness Hub shortlists, Software Factory blueprints, Factory Spec static validation, SuperGauge static audits, the independent SuperGauge record audit/exchange extension on A2A, the curated read-only SuperTrace demo and local setup generator (`supertrace_demo`), and sandboxed Monty `code_mode`. They have zero shell access, zero host filesystem access, and zero model spend on the server.
 - **Local stdio ACP (`superqode serve acp`)** runs the **Workbench** coding harness on your own machine with your own repository and BYOK provider keys (or local Ollama). See [ACP Agent Server](../advanced/acp-agent-server.md).
 - **Local MCP (`superqode mcp`)** exposes your repository's HarnessSpec workflows over local stdio or loopback HTTP. See [MCP Command](../cli-reference/mcp-command.md).
 
@@ -191,6 +191,17 @@ curl -s -X POST https://a2a.superqode.dev/ \
     }
   }' | jq
 ```
+
+The hosted card also advertises the independent SuperGauge audit/exchange
+extension:
+
+```bash
+curl -s https://a2a.superqode.dev/.well-known/agent-card.json \
+  | jq '.capabilities.extensions'
+```
+
+See [SuperGauge over A2A](../advanced/supergauge-a2a.md) for the activation
+header and `audit-record` / `exchange-record` requests.
 
 ### 5. Automated Smoke Test
 

@@ -22,11 +22,39 @@
     "url": "https://super-agentic.ai",
     "organization": "Superagentic AI"
   },
-  "version": "1.3.dev0",
+  "version": "1.3",
   "documentationUrl": "https://github.com/SuperagenticAI/superqode",
   "capabilities": {
     "streaming": true,
-    "pushNotifications": false
+    "pushNotifications": false,
+    "extensions": [
+      {
+        "uri": "https://superqode.dev/extensions/supergauge/v1",
+        "description": "SuperGauge record audit and evidence exchange (independent).",
+        "params": {
+          "supergaugeVersions": [
+            "0.1"
+          ],
+          "checkerVersion": "0.3.0",
+          "a2aVersions": [
+            "1.0"
+          ],
+          "operations": [
+            "audit-record",
+            "exchange-record"
+          ],
+          "profiles": [
+            {
+              "version": "0.2",
+              "id": "sg/app-verification"
+            }
+          ],
+          "checkerCommit": "906b74d20dca27cedb94113ccc24dcaa82efd5a7",
+          "execution": "none"
+        },
+        "required": false
+      }
+    ]
   },
   "defaultInputModes": [
     "text/plain",
@@ -89,7 +117,7 @@
     {
       "id": "supergauge-audit",
       "name": "SuperGauge Quality & Diff Integrity Audit",
-      "description": "Independent non-authorizing static audit using SuperGauge checker-v0.3.0.dev0: audit a submitted Agent Quality Record (L1-L4 conformance and RFC 0005 mechanical integrity) or inspect a unified git diff for test tampering, CI check bypasses, credential leaks, migration hazards, and sensitive blast radius.",
+      "description": "Independent non-authorizing static audit using SuperGauge checker-v0.3.0: audit a submitted Agent Quality Record (L1-L4 conformance and RFC 0005 mechanical integrity) or inspect a unified git diff for test tampering, CI check bypasses, credential leaks, migration hazards, and sensitive blast radius.",
       "tags": [
         "supergauge",
         "verification",
