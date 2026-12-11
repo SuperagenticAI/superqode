@@ -228,12 +228,13 @@ EXPECTED_COMMAND_COUNT = 491
 # Rebaselined for 11 subscription-only native CLI adapters (480 -> 491).
 # Regenerated with Click 8.5.1.
 # Factory work origin adds options to `factory trial` and `factory compile`.
+# The SuperGauge extension adds `serve a2a --supergauge-extension`.
 # Both Click renderers still expose 491 commands.
-EXPECTED_HELP_TREE_SHA256 = "32a737405e20f6aeea05778aa8243de209b6bf3ddedae6384dc87caab2208392"
+EXPECTED_HELP_TREE_SHA256 = "458ca7a36751dd75df615c570036bf97d0bacff40ad8d8b6223c3f44a82fdded"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "1cfff834570e19538756b3c14535b9230b46c0c06ea818e3575f29e17b8286f7"
+    "3f0891765f1b6bc51e74cd2bbc744cb413fd6b2550bb690005ab94c82617ae5d"
 )
 
 
