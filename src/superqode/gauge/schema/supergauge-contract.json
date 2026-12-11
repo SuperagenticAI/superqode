@@ -1,8 +1,9 @@
 {
   "source": "https://github.com/SuperagenticAI/supergauge",
-  "source_base_commit": "2dd2d02212561b8ac5d08adf0ac65504fa1e1b59",
+  "source_base_commit": "20dbc19ad10978f88fac71d7d39b0c1d0456e1cf",
   "source_has_uncommitted_changes": false,
   "files": {
+    "src/superqode/gauge/schema/checker-version.json": "36fd48b057188970f73c88b843603960c5dd0c10c1fc4bb481146e92fa5fa9a9",
     "src/superqode/gauge/app_verification.py": "6d8fe52d039a35a415852a73eac0d966d10f092644a3db42dd4152f3e4c3aa9c",
     "src/superqode/gauge/schema/agent-quality-record.schema.json": "88a562da0058bb1d150af24f24a0a7b8bd48f5094c26237feb2b0245a8968aa9",
     "src/superqode/gauge/schema/a2a-request.schema.json": "862323d6876fb1c1e16f2a4fb429ec6ad730786693c4a24f3cfdd3c3db08b086",

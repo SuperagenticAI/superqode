@@ -8,6 +8,7 @@ from typing import Any
 
 from superqode.gauge.app_verification import profile_failures
 from superqode.gauge.levels import SCHEMA_PATH, check_levels, highest_level
+from superqode.gauge.version import CHECKER_VERSION, CHECKER_SOURCE_COMMIT
 
 URI = "https://superqode.dev/extensions/supergauge/v1"
 OPERATIONS = ("audit-record", "exchange-record")
@@ -49,6 +50,8 @@ def declaration() -> dict[str, Any]:
             "supergaugeVersions": ["0.1"],
             "profiles": [{"id": "sg/app-verification", "version": "0.2"}],
             "execution": "none",
+            "checkerVersion": CHECKER_VERSION,
+            "checkerCommit": CHECKER_SOURCE_COMMIT,
         },
     }
 
@@ -117,6 +120,8 @@ def process(payload: dict[str, Any]) -> dict[str, Any]:
             manifest_status = "fail"
     result = {
         "resultSchemaVersion": "1.0",
+        "checkerVersion": CHECKER_VERSION,
+        "checkerCommit": CHECKER_SOURCE_COMMIT,
         "operation": operation,
         "recordDigest": digest(record),
         "highestLevelMet": highest_level(record) if not schema_errors else None,

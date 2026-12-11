@@ -65,3 +65,16 @@ def test_real_card_mismatch_still_fails(checker, monkeypatch, tmp_path):
     monkeypatch.setattr(checker, "fetch", lambda url: {"name": "Different"})
     monkeypatch.setattr("sys.argv", ["checker", "--artifact", str(artifact)])
     assert checker.main() == 1
+
+
+@pytest.mark.parametrize(
+    "version,expected",
+    [
+        ("2.38.0.dev0", "agent-card-published.json"),
+        ("2.38.0", "agent-card.json"),
+        ("2.38.0rc1", "agent-card.json"),
+    ],
+)
+def test_release_builds_require_candidate_card(checker, tmp_path, version, expected):
+    (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{version}"\n')
+    assert checker.default_artifact(tmp_path).name == expected

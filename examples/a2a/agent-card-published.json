@@ -1,0 +1,141 @@
+{
+  "name": "SuperQode",
+  "description": "Design a Software Factory, validate its spec, and audit submitted evidence over A2A. Free keyless trial (10 req/min, single-turn, no repository access, no code execution, no release authorization). Run protected SuperGauge verification locally in Factory Studio or contact hello@super-agentic.ai.",
+  "supportedInterfaces": [
+    {
+      "url": "https://a2a.superqode.dev",
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "1.0"
+    },
+    {
+      "url": "https://a2a.superqode.dev",
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "0.3"
+    },
+    {
+      "url": "https://a2a.superqode.dev",
+      "protocolBinding": "HTTP+JSON",
+      "protocolVersion": "1.0"
+    }
+  ],
+  "provider": {
+    "url": "https://super-agentic.ai",
+    "organization": "Superagentic AI"
+  },
+  "version": "1.2",
+  "documentationUrl": "https://github.com/SuperagenticAI/superqode",
+  "capabilities": {
+    "streaming": true,
+    "pushNotifications": false
+  },
+  "defaultInputModes": [
+    "text/plain",
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "text/plain",
+    "application/json"
+  ],
+  "skills": [
+    {
+      "id": "factory-blueprint",
+      "name": "Software Factory Blueprint",
+      "description": "Design a 7-layer, schema-validated .superqode/factory.yaml Software Factory blueprint (Issue-to-PR default, Amp Ship-to-Main, Parallel Security + QA, or 7-Stage Full Loop) with optional separate review harness, local setup checklist, and template evaluator scaffold ready to open as a draft in Factory Studio.",
+      "tags": [
+        "software-factory",
+        "workflow",
+        "blueprint",
+        "coding",
+        "ci-cd"
+      ],
+      "examples": [
+        "Design an Issue-to-PR software factory for a Python FastAPI repo with a human spec gate and a separate review harness.",
+        "Design an Amp-style Ship-to-Main software factory for a Python FastAPI repo with Claude Sonnet 4.6.",
+        "Build a parallel Security Audit + QA software factory for a TypeScript monorepo."
+      ],
+      "inputModes": [
+        "text/plain",
+        "application/json"
+      ],
+      "outputModes": [
+        "text/plain",
+        "application/json"
+      ]
+    },
+    {
+      "id": "factory-validate",
+      "name": "Factory Spec Validator & Governance Audit",
+      "description": "Statically validate a .superqode/factory.yaml definition across the 7 factory layers for schema errors, stage dependency cycles, permission leaks, missing pinned SuperGauge evaluators, and release-authority governance gaps.",
+      "tags": [
+        "software-factory",
+        "validation",
+        "governance",
+        "security",
+        "supergauge"
+      ],
+      "examples": [
+        "Validate this .superqode/factory.yaml for missing protected evaluators and stage cycles.",
+        "Audit my factory.yaml delivery governance before enabling direct_main shipping."
+      ],
+      "inputModes": [
+        "text/plain",
+        "application/json"
+      ],
+      "outputModes": [
+        "text/plain",
+        "application/json"
+      ]
+    },
+    {
+      "id": "supergauge-audit",
+      "name": "SuperGauge Quality & Diff Integrity Audit",
+      "description": "Independent non-authorizing static audit using SuperGauge checker-v0.2.0: audit a submitted Agent Quality Record (L1-L4 conformance and RFC 0005 mechanical integrity) or inspect a unified git diff for test tampering, CI check bypasses, credential leaks, migration hazards, and sensitive blast radius.",
+      "tags": [
+        "supergauge",
+        "verification",
+        "audit",
+        "code-review",
+        "testing"
+      ],
+      "examples": [
+        "Audit this unified git diff for deleted or skipped tests, CI bypasses, and merge risk.",
+        "Verify this sg/software-factory Agent Quality Record against SuperGauge L2 and RFC 0005."
+      ],
+      "inputModes": [
+        "text/plain",
+        "application/json"
+      ],
+      "outputModes": [
+        "text/plain",
+        "application/json"
+      ]
+    },
+    {
+      "id": "harness-shortlist",
+      "name": "Harness Shortlist",
+      "description": "Search the curated Harness Hub for third-party coding agents and harnesses matching stated constraints. Returns a ranked catalogue shortlist with licence and setup details. SuperQode's own harnesses are excluded from the ranking and disclosed separately",
+      "tags": [
+        "harness",
+        "recommendation",
+        "evaluation",
+        "discovery"
+      ],
+      "examples": [
+        "Which coding agents in the catalogue are open source?",
+        "Which harness should we shortlist for a Python monorepo?",
+        "Which coding harnesses pair best with multi-stage software factories?"
+      ],
+      "inputModes": [
+        "text/plain"
+      ],
+      "outputModes": [
+        "text/plain",
+        "application/json"
+      ]
+    }
+  ],
+  "iconUrl": "https://superqode.dev/assets/superqode.png",
+  "preferredTransport": "JSONRPC",
+  "protocolVersion": "0.3",
+  "url": "https://a2a.superqode.dev"
+}

@@ -32,6 +32,7 @@ from superqode.a2a.context import (
 from superqode.a2a.keys import ANONYMOUS_TIER, AccessDecision, decide_access
 from superqode.a2a.limits import RateLimiter, RateLimitPolicy
 from superqode.a2a.supergauge import declaration as supergauge_declaration
+from superqode.gauge.version import CHECKER_SPEC_ID, CHECKER_VERSION, CHECKER_SOURCE_COMMIT
 
 
 #: The version reported in the Agent Card.
@@ -45,7 +46,7 @@ from superqode.a2a.supergauge import declaration as supergauge_declaration
 #:
 #: Bump this by hand when the interface URL, capabilities, auth policy, or
 #: skills change.  Nothing else should move it.
-AGENT_CARD_VERSION = "1.2"
+AGENT_CARD_VERSION = "1.3.dev0"
 
 
 def _package_version() -> str:
@@ -1068,6 +1069,9 @@ class A2AServer:
             return {
                 "status": "ok",
                 "superqode_version": _package_version(),
+                "supergauge_checker_version": CHECKER_VERSION,
+                "supergauge_checker_commit": CHECKER_SOURCE_COMMIT,
+                "supergauge_extension_enabled": self.config.supergauge_extension_enabled,
                 "agent_card_version": self.config.version,
                 "a2a_protocol_version": "1.0",
                 "a2a_protocol_versions": ["1.0", "0.3"] if self.config.legacy_v0_3 else ["1.0"],
@@ -1487,7 +1491,7 @@ def _agent_card(
                     id="supergauge-audit",
                     name="SuperGauge Quality & Diff Integrity Audit",
                     description=(
-                        "Independent non-authorizing static audit using SuperGauge checker-v0.2.0: "
+                        f"Independent non-authorizing static audit using SuperGauge {CHECKER_SPEC_ID}: "
                         "audit a submitted Agent Quality Record (L1-L4 conformance and RFC 0005 "
                         "mechanical integrity) or inspect a unified git diff for test tampering, "
                         "CI check bypasses, credential leaks, migration hazards, and sensitive blast radius."

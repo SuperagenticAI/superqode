@@ -1,6 +1,6 @@
 [project]
 name = "superqode"
-version = "2.37.20"
+version = "2.38.0.dev0"
 description = "The harness layer for coding agents"
 readme = "README.md"
 license = "Apache-2.0"
@@ -351,6 +351,8 @@ known-first-party = ["superqode"]
 convention = "google"
 
 [tool.ruff.format]
+# This module is vendored byte-for-byte and validated by content locks.
+exclude = ["src/superqode/gauge/app_verification.py"]
 quote-style = "double"
 indent-style = "space"
 skip-magic-trailing-comma = false

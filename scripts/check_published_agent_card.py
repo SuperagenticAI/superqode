@@ -26,13 +26,23 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 DEFAULT_URL = "https://superqode.dev/.well-known/agent-card.json"
-DEFAULT_ARTIFACT = Path(__file__).resolve().parents[1] / "examples" / "a2a" / "agent-card.json"
+
+
+def default_artifact(root: Path) -> Path:
+    """Development main may precede deployment; release builds check their candidate."""
+    version = str(tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"])
+    name = "agent-card-published.json" if ".dev" in version else "agent-card.json"
+    return root / "examples" / "a2a" / name
+
+
+DEFAULT_ARTIFACT = default_artifact(Path(__file__).resolve().parents[1])
 TIMEOUT_SECONDS = 60
 # Some hosts answer a bare urllib request with a bot-filter page instead of
 # the file, so identify the checker the way an ordinary client would.

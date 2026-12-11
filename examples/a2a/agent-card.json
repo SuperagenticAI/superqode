@@ -22,7 +22,7 @@
     "url": "https://super-agentic.ai",
     "organization": "Superagentic AI"
   },
-  "version": "1.2",
+  "version": "1.3.dev0",
   "documentationUrl": "https://github.com/SuperagenticAI/superqode",
   "capabilities": {
     "streaming": true,
@@ -89,7 +89,7 @@
     {
       "id": "supergauge-audit",
       "name": "SuperGauge Quality & Diff Integrity Audit",
-      "description": "Independent non-authorizing static audit using SuperGauge checker-v0.2.0: audit a submitted Agent Quality Record (L1-L4 conformance and RFC 0005 mechanical integrity) or inspect a unified git diff for test tampering, CI check bypasses, credential leaks, migration hazards, and sensitive blast radius.",
+      "description": "Independent non-authorizing static audit using SuperGauge checker-v0.3.0.dev0: audit a submitted Agent Quality Record (L1-L4 conformance and RFC 0005 mechanical integrity) or inspect a unified git diff for test tampering, CI check bypasses, credential leaks, migration hazards, and sensitive blast radius.",
       "tags": [
         "supergauge",
         "verification",

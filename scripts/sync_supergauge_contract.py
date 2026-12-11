@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
+    "conformance/checker-version.json": "src/superqode/gauge/schema/checker-version.json",
     "conformance/app_verification.py": "src/superqode/gauge/app_verification.py",
     "schema/agent-quality-record.schema.json": "src/superqode/gauge/schema/agent-quality-record.schema.json",
     "schema/a2a-request.schema.json": "src/superqode/gauge/schema/a2a-request.schema.json",

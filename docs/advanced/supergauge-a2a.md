@@ -115,3 +115,8 @@ resulting files together. The fixture and vendored-content tests detect drift.
 The specification/schema change is proposed in SuperGauge RFC 0009 and requires
 that repository's normal core review. A working implementation is not standards
 approval.
+
+Development main keeps the last deployed discovery document in
+`examples/a2a/agent-card-published.json`; `agent-card.json` tracks the current
+runtime candidate. Stable and RC builds check the candidate against the public
+host, so the development baseline does not weaken release publication checks.

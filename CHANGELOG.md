@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.38.0.dev0] - 2026-12-11
+
+### Added
+
+- Independent SuperGauge A2A audit/exchange profile behind `--supergauge-extension`, with activation confirmation, record preservation, and checker provenance.
+- Checked application profile 0.2 with fresh native result reports, explicit coverage, candidate/configuration digests, and evidence manifests.
+
+### Changed
+
+- Missing/stale reports and zero-execution verification fail. Successful local checks produce hold records without asserting isolated release assurance.
+- Prepare checker 0.3.0.dev0 and engine 2.38.0.dev0 for local source validation. No release tag is created.
+
 ## [2.37.20] - 2026-12-11
 
 ### Added
