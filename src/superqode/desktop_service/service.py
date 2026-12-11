@@ -1319,6 +1319,10 @@ class DesktopService:
         return self._dispatch(method, params)
 
     def _dispatch(self, method: str, params: dict):
+        if method.startswith("ofs."):
+            from .ofs import handle as handle_ofs
+
+            return handle_ofs(self, method, params)
         if method.startswith("supertrace.mcp."):
             from .supertrace_mcp import handle as handle_supertrace_mcp
 

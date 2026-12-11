@@ -6,6 +6,7 @@ import Combine
   let operations = FactoryOperationsLibrary()
   let acceptance = FactoryAcceptanceLibrary()
   let portable = FactoryExportLibrary()
+  let ofs = FactoryOFSLibrary()
   let navigation = FactoryNavigation(initial: FactoryNavigation.initialTab)
   let modelSetup = FactoryModelSetupLibrary()
   @Published var text = "" { didSet { if text != oldValue { version += 1; review = [:]; acceptance.sourceChanged(text); modelSetup.invalidate(); setupGeneration += 1; gettingStarted = [:]; setupChecking = false } } }
@@ -268,6 +269,7 @@ import Combine
     operations.enter(identity)
     acceptance.enter(identity)
     portable.enter(identity)
+    ofs.enter(identity)
     navigation.enter(identity)
     if hadProject { drafts[project] = (text, description, expectedFileDigest) }
     operation = UUID(); sourceGeneration += 1; improvementGeneration += 1

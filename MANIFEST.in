@@ -2,6 +2,8 @@ include LICENSE
 include NOTICE
 include README.md
 include CHANGELOG.md
+include docs/advanced/open-factory-spec.md
+include docs/advanced/open-factory-spec-audit.md
 include scripts/check_release_metadata.py
 include scripts/benchmark_tui_responsiveness.py
 include scripts/check_tui_terminal.py

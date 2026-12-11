@@ -75,7 +75,7 @@ struct FactoryStudioView: View {
       Divider()
       VStack(alignment: .leading, spacing: 14) {
       headerBar
-      if showNextStepGuide && tab != "Stack" && library.navigation.group.id != "observe" {
+      if showNextStepGuide && tab != "Stack" && tab != "OFS" && library.navigation.group.id != "observe" {
         FactoryNextStepStrip(
           setup: setup,
           controlsHaveChanges: controlsHaveChanges,
@@ -123,6 +123,10 @@ struct FactoryStudioView: View {
       }
       ZStack(alignment: .topLeading) {
         if contentReady {
+        if library.navigation.mounted.contains("OFS") || tab == "OFS" {
+          FactoryOFSView(library: library.ofs, active: active && tab == "OFS")
+            .modifier(FactoryPaneVisibility(active: active && tab == "OFS"))
+        }
         if library.navigation.mounted.contains("Inbox") || tab == "Inbox" {
           FactoryInboxView(library: library, active: active && tab == "Inbox")
             .modifier(FactoryPaneVisibility(active: active && tab == "Inbox"))

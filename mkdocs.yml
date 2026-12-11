@@ -314,6 +314,8 @@ nav:
   - 📚 Reference:
     - 🔬 Advanced:
       - advanced/index.md
+      - Open Factory Spec: advanced/open-factory-spec.md
+      - OFS Architecture Audit: advanced/open-factory-spec-audit.md
       - 🔁 Engine Internals:
         - ⚙️ Inside the Agent Loop: advanced/agent-loop.md
         - 🐍 Python Runtimes API: advanced/python-runtimes.md

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.37.20] - 2026-12-11
+
+### Added
+
+- **Open Factory Spec preview.** `python -m superqode.ofs` validates and inspects OFS definitions against nine pinned upstream schemas, resolves inheritance and scoped skills, and prepares digest-bound execution plans. The supported local runtime executes nested workflows, human gates, scorers, automation intake, UTC schedules, and benchmark matrices with durable receipts. Unsupported execution capabilities fail preflight. See [the implementation guide](docs/advanced/open-factory-spec.md) for the supported profile and limits.
+- **Isolated OFS execution.** Explicit live execution uses the existing coding harness in a subprocess against a private repository clone and produces a candidate patch. Existing coding engine and harness implementations are unchanged. Approval, retry, cancellation, and source integrity checks remain explicit; OFS execution does not apply or publish a candidate automatically.
+- **macOS Open Factory Spec demonstration.** Factory Studio now includes an OFS page with a disposable local factory, a real native worker, a human approval gate, and definition, receipt, and candidate patch views. Demo decisions are labelled as scripted, and the selected project stays unchanged. macOS source version is prepared as 0.8.19 (build 96); its distribution is a separate release.
+
 ## [2.37.19] - 2026-12-10
 
 ### Added

@@ -268,7 +268,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
 
   init(recoveryStore: WorkspaceRecoveryStore? = nil, preferences: UserDefaults = .standard, engine: Engine? = nil) {
     let smokeRecovery = ProcessInfo.processInfo.environment["SUPERQODE_SMOKE_RECOVERY_DIRECTORY"].map { URL(fileURLWithPath: $0) }
-    let store = recoveryStore ?? ((ProcessInfo.processInfo.arguments.contains("--smoke-test") || ProcessInfo.processInfo.arguments.contains("--factory-smoke-test") || ProcessInfo.processInfo.arguments.contains("--factory-demo-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-suite-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-feedback-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-optimization-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-operations-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-navigation-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-guided-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-acceptance-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-export-inspect"))
+    let store = recoveryStore ?? ((ProcessInfo.processInfo.arguments.contains("--smoke-test") || ProcessInfo.processInfo.arguments.contains("--factory-smoke-test") || ProcessInfo.processInfo.arguments.contains("--factory-demo-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-suite-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-feedback-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-optimization-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-operations-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-navigation-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-guided-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-acceptance-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-export-inspect") || ProcessInfo.processInfo.arguments.contains("--factory-ofs-inspect"))
       ? WorkspaceRecoveryStore(directory: smokeRecovery) : .applicationStore())
     self.recoveryStore = store
     self.preferences = preferences
@@ -1019,6 +1019,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         }
       }
       if args.contains("--factory-smoke-test") { await smokeFactoryStudio() }
+      else if args.contains("--factory-ofs-inspect") { await inspectFactoryOFS() }
       else if args.contains("--factory-demo-inspect") { await inspectFactoryDemo() }
       else if args.contains("--factory-suite-inspect") { await inspectFactorySuite() }
       else if args.contains("--factory-feedback-inspect") { await inspectFactoryFeedback() }

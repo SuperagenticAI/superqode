@@ -22,7 +22,7 @@ import SwiftUI
   }
   static let groups: [Group] = [
     Group(id: "inbox", title: "Inbox", detail: "Triage gates, questions, SuperGauge releases (Ship/Show/Ask), and Learn proposals.", destinations: ["Inbox"]),
-    Group(id: "build", title: "Build", detail: "Describe, configure, visualize and review your binding Factory blueprint.", destinations: ["Stack", "Blueprint", "Configuration", "Workflow", "Acceptance", "Definition"]),
+    Group(id: "build", title: "Build", detail: "Describe, configure, visualize and review your binding Factory blueprint.", destinations: ["Stack", "Blueprint", "Configuration", "Workflow", "Acceptance", "Definition", "OFS"]),
     Group(id: "run", title: "Evaluate", detail: "Track milestones, run trials, and inspect delivery evidence.", destinations: ["Runs", "Milestones", "Economics", "Suites"]),
     Group(id: "observe", title: "Observe", detail: "Inspect traces, review findings, and manage export destinations.", destinations: ["SuperTrace", "TraceFindings", "TraceDestinations"]),
     Group(id: "improve", title: "Optimize", detail: "Compare proposals before adopting changes.", destinations: ["Improve", "ImproveCandidate", "ImproveEvidence", "Experiments", "Campaigns"]),
@@ -31,6 +31,7 @@ import SwiftUI
   static let tabs: [(id: String, title: String)] = [
     ("Inbox", "Attention Inbox"),
     ("Blueprint", "Live Blueprint"),
+    ("OFS", "Open Factory Spec"),
     ("Economics", "Economics"),
     ("Stack", "Describe"), ("Configuration", "Configuration"), ("Workflow", "Workflow"), ("Acceptance", "Acceptance checks"), ("Definition", "Definition & diff"),
     ("Runs", "Single trial"), ("SuperTrace", "SuperTrace"), ("TraceDestinations", "Destinations"), ("Revisions", "History"), ("Sources", "Source control"),
@@ -87,6 +88,7 @@ import SwiftUI
   }
   static var initialTab: String {
     let args = ProcessInfo.processInfo.arguments
+    if args.contains("--factory-ofs-inspect") { return "OFS" }
     if args.contains("--factory-operations-inspect") || args.contains("--factory-navigation-inspect") { return "Operations" }
     if args.contains("--factory-optimization-inspect") { return "ImproveEvidence" }
     if args.contains("--factory-suite-inspect") || args.contains("--factory-feedback-inspect") { return "Suites" }

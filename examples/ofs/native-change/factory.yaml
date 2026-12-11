@@ -1,0 +1,34 @@
+schemaVersion: "0.1"
+name: native-change
+description: Prepare a scope, ask a human, then edit a private candidate through the existing SuperQode harness.
+repositories: []
+workerDefaults:
+  model: auto
+networkPolicy: {}
+blueprint:
+  worker: foreman
+  start:
+    to: scope
+  stages:
+    scope:
+      worker: foreman
+      prompt: Describe the bounded change and verification plan. Identify missing decisions.
+      outputs: Proposed scope and verification plan.
+      gates:
+        scope-approval:
+          prompt: Present the proposal and ask for approved or revise with feedback.
+          outputs: An explicit approved or revise response. Questions do not constitute approval.
+      to:
+        - stage: scope
+          when: scope-approval requests revisions.
+        - stage: implement
+          when: scope-approval explicitly approves the scope.
+    implement:
+      worker: implementer
+      prompt: Implement the approved scope in the private repository. Read files before changing them. Report changes and limits. Shell execution is unavailable in this adapter.
+      outputs: Changed files, implementation summary and unverified behavior.
+      to: handoff
+    handoff:
+      worker: foreman
+      prompt: Summarize the implementation for human review. Clearly identify checks that were not executed. The result is a candidate patch; no release is authorized.
+      to: end

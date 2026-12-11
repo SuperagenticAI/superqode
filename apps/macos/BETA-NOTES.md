@@ -1,5 +1,13 @@
 # SuperQode for macOS public beta
 
+## 0.8.19 (build 96)
+
+This version is configured to bundle Python engine 2.37.20.
+
+- Open **Factory Studio → Build → Open Factory Spec** to create and run a disposable OFS factory, review its human gate, and inspect its definition, execution receipts, and candidate patch.
+- The demonstration uses a real native worker in a private repository clone, with clearly labelled scripted decisions and no API key requirement. It leaves the selected project unchanged and does not publish the candidate.
+- The Python package includes the OFS preview CLI, schema validation, supported local execution profile, automation intake, schedules, and benchmarks. See the OFS implementation guide for execution limits.
+
 ## 0.8.13 (build 90)
 
 This build bundles Python engine 2.37.13.
