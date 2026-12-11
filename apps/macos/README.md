@@ -54,15 +54,15 @@ you can explicitly create a disposable real sample and run a normal agent trial.
 
 ## SuperGauge A2A Extension
 
-Open **A2A → SuperGauge A2A Extension**. Choose **Load Example** and **Discover**
-to try the public agent, then **Audit Record** or **Exchange Record**. The example
-is synthetic and does not represent executed application checks. Sending to a
+Open **A2A → SuperGauge A2A Extension**. Choose **Try an Example**
+to load synthetic evidence and discover the selected agent, then **Audit Record**
+or **Exchange Record**. The example does not represent executed application checks. Sending to a
 remote agent requires confirmation of the destination and selected documents.
 
 For your own evidence, choose a JSON or YAML quality record and an optional
 manifest, each up to 256 KB. The expected candidate and configuration digests
 start with the record's values; replace them with independently known digests
-to check the change you expect. **Local agent** selects `http://127.0.0.1:8787`
+to check the change you expect. **On this Mac** selects `http://127.0.0.1:8787`
 for an already running A2A server. Discovery must confirm extension support
 before audit and exchange are enabled.
 

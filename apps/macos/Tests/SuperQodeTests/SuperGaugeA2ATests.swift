@@ -102,18 +102,25 @@ final class SuperGaugeA2ATests: XCTestCase {
     let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SUPERQODE_UI_SNAPSHOT_DIR"] ?? NSTemporaryDirectory()).appendingPathComponent("supergauge-a2a")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let workspace = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: folder.appendingPathComponent("recovery")), engine: engine)
-    for width in [1000, 600] {
-      let bounds = NSRect(x: 0, y: 0, width: width, height: 1800)
-      let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
-      let host = NSHostingView(rootView: SuperGaugeA2AView(library: library).environmentObject(workspace).padding(20))
-      host.frame = bounds; window.contentView = host; window.orderFront(nil)
-      try await Task.sleep(for: .milliseconds(100)); host.layoutSubtreeIfNeeded()
-      let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-      host.cacheDisplay(in: host.bounds, to: bitmap)
-      let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-      try png.write(to: folder.appendingPathComponent("panel-\(width).png"))
-      XCTAssertGreaterThan(png.count, 10_000)
-      window.orderOut(nil)
+    for dark in [false, true] {
+      for width in [1000, 600] {
+        let bounds = NSRect(x: 0, y: 0, width: width, height: 1800)
+        let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: ScrollView {
+          SuperGaugeA2AView(library: library).environmentObject(workspace).padding(20)
+        }.environment(\.colorScheme, dark ? .dark : .light))
+        host.sizingOptions = []
+        host.frame = bounds; window.contentView = host; window.orderFront(nil)
+        try await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: folder.appendingPathComponent("panel-\(width)-\(dark ? "dark" : "light").png"))
+        XCTAssertGreaterThan(png.count, 10_000)
+        XCTAssertEqual(host.bounds.width, CGFloat(width))
+        window.orderOut(nil)
+      }
     }
   }
 }
