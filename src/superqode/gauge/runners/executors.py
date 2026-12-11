@@ -323,16 +323,17 @@ def run_api_checks(
     digest = sha256_bytes(report_bytes)
 
     passed = len(failures) == 0 and server_errors == 0
+    total_checks = len(transcript) + command_checks
     return LayerResult(
         measure_id="verification.api_contracts",
         passed=passed,
         summary=(
-            f"All {len(transcript)} live API checks passed (0 server errors)."
+            f"All {total_checks} API checks passed (0 server errors)."
             if passed
             else f"API verification failed: {'; '.join(failures[:5])}"
         ),
         details={
-            "endpoints_checked": len(transcript) + command_checks,
+            "endpoints_checked": total_checks,
             "engine": "http" if not suite.command.strip() else "custom",
             "server_errors": server_errors,
             "failures": failures,

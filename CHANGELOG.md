@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Missing/stale reports and zero-execution verification fail. Successful local checks produce hold records without asserting isolated release assurance.
 - Prepare checker 0.3.0.dev0 and engine 2.38.0.dev0 for local source validation. No release tag is created.
 
+### Fixed
+
+- API verification summaries and coverage counts include command-based checks, not only the live HTTP transcript.
+- Duplicate evidence file digests are recorded once so generated measures stay schema-valid.
+- The generated Playwright runtime fixture treats completed downloads and navigation aborts as downloads instead of failed network requests.
+
 ## [2.37.20] - 2026-12-11
 
 ### Added

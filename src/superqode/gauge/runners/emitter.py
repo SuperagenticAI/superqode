@@ -288,7 +288,7 @@ def emit_verification_record(
         record.add_measure(
             layer.measure_id,
             layer.passed,
-            artifact_digests=layer.artifact_digests or None,
+            artifact_digests=list(dict.fromkeys(layer.artifact_digests)) or None,
             **details,
         )
         record.add_gate(layer.measure_id, "pass" if layer.passed else "fail", source="native")

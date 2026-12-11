@@ -140,12 +140,23 @@ export const test = base.extend<{
     const pageErrors: string[] = [];
     const consoleErrors: string[] = [];
     const failedRequests: string[] = [];
+    const abortedRequests: string[] = [];
+    const downloads = new Map<string, import('@playwright/test').Download[]>();
 
     page.on('pageerror', (err) => pageErrors.push(err.message));
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(msg.text());
     });
-    page.on('requestfailed', (req) => failedRequests.push(req.url()));
+    page.on('download', (download) => {
+      const pending = downloads.get(download.url()) || [];
+      pending.push(download);
+      downloads.set(download.url(), pending);
+    });
+    page.on('requestfailed', (req) => {
+      // Chromium aborts the navigation when a response becomes a download.
+      if (req.failure()?.errorText === 'net::ERR_ABORTED') abortedRequests.push(req.url());
+      else failedRequests.push(req.url());
+    });
     page.on('response', (resp) => {
       if (resp.status() >= 400 && !resp.url().includes('favicon.ico')) {
         failedRequests.push(`${resp.status()} ${resp.url()}`);
@@ -153,6 +164,10 @@ export const test = base.extend<{
     });
 
     await use({ pageErrors, consoleErrors, failedRequests });
+    for (const url of abortedRequests) {
+      const download = downloads.get(url)?.shift();
+      if (!download || (await download.failure()) !== null) failedRequests.push(url);
+    }
     await testInfo.attach('supergauge-runtime', {
       body: Buffer.from(JSON.stringify({page_errors: pageErrors.length, console_errors: consoleErrors.length, failed_requests: failedRequests.length})),
       contentType: 'application/json',

@@ -67,6 +67,11 @@ def test_local_results_do_not_claim_isolated_release(tmp_path):
     seal_tests(tmp_path, ["*.py"], actor="reviewer")
     run = run_verification_suite(tmp_path, config, artifact_dir=tmp_path / "out")
     assert run.passed
+    api_result = next(
+        layer for layer in run.layers if layer.measure_id == "verification.api_contracts"
+    )
+    assert api_result.details["endpoints_checked"] == 1
+    assert api_result.summary == "All 1 API checks passed (0 server errors)."
     assert run.record["decision"]["verdict"] == "hold"
     assert not run.record["task_set"]["sealed"]
     assert not run.record["assurance"]["evaluator_independent"]
@@ -83,6 +88,43 @@ def test_vendored_contract_content_matches_lock():
     lock = json.loads((root / "src/superqode/gauge/schema/supergauge-contract.json").read_text())
     for path, expected in lock["files"].items():
         assert hashlib.sha256((root / path).read_bytes()).hexdigest() == expected
+
+
+def test_identical_evidence_files_produce_schema_valid_measure(tmp_path):
+    from superqode.gauge.record import sha256_bytes
+    from superqode.gauge.runners.emitter import emit_verification_record
+    from superqode.gauge.runners.executors import LayerResult
+
+    paths = [tmp_path / "first.json", tmp_path / "second.json"]
+    for path in paths:
+        path.write_text('{"checks": 1}')
+    content_digest = sha256_bytes(paths[0].read_bytes())
+    layer = LayerResult(
+        "verification.api_contracts",
+        True,
+        "API checks passed",
+        {"endpoints_checked": 1, "server_errors": 0},
+        [str(path) for path in paths],
+        [content_digest, content_digest],
+    )
+    manifest = {
+        "candidate_digest": "sha256:" + "a" * 64,
+        "config_digest": "sha256:" + "b" * 64,
+        "required_layers": ["api"],
+    }
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+    record = emit_verification_record(
+        root_path=tmp_path,
+        config=VerifyConfig(api=ApiSuiteConfig(enabled=True)),
+        layers=[layer],
+        manifest_path=manifest_path,
+        manifest=manifest,
+    )
+    assert record["measures"][0]["artifact_digests"] == [content_digest]
+    assert highest_level(record) == "L1"
+    assert layer.artifact_paths == [str(path) for path in paths]
+    assert layer.artifact_digests == [content_digest, content_digest]
 
 
 @pytest.mark.parametrize(
