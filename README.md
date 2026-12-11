@@ -488,3 +488,9 @@ uv run pytest
 ## License
 
 [Apache-2.0](LICENSE), built by [Superagentic AI](https://super-agentic.ai/).
+
+## SuperGauge A2A local validation
+
+The 2.38.0.dev0 source prepares checker 0.3.0.dev0 and the optional independent
+SuperGauge A2A profile. See the [local agent handoff](docs/advanced/supergauge-local-handoff.md)
+for real application checks and A2A calls before tagging a release.

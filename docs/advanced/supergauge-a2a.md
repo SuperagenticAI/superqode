@@ -115,3 +115,14 @@ resulting files together. The fixture and vendored-content tests detect drift.
 The specification/schema change is proposed in SuperGauge RFC 0009 and requires
 that repository's normal core review. A working implementation is not standards
 approval.
+
+## Local release preparation
+
+Main uses engine 2.38.0.dev0 and checker 0.3.0.dev0 for source validation, without
+a release tag. Follow the [local agent handoff](supergauge-local-handoff.md) for
+real browser/API/contract calls, visible evidence and A2A round trips.
+
+Development main keeps the last deployed discovery document in
+`examples/a2a/agent-card-published.json`; `agent-card.json` tracks the current
+runtime candidate. Stable and RC builds check the candidate against the public
+host, so the development baseline does not weaken release publication checks.

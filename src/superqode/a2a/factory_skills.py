@@ -24,6 +24,8 @@ from typing import Any
 
 import yaml
 
+from superqode.gauge.version import CHECKER_SPEC_ID
+
 from superqode.factory.definition import (
     read_mapping,
     stage_task_role,
@@ -1009,7 +1011,7 @@ def _is_sha256_digest(value: Any) -> bool:
 
 
 def _audit_aqr_payload(record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    """Audit a SuperGauge Agent Quality Record using the official checker-v0.2.0 rules."""
+    """Audit a SuperGauge record using the bundled versioned checker rules."""
     from superqode.gauge.levels import LEVELS, check_levels, integrity_failures, release_failures
 
     level_failures = check_levels(record)
@@ -1165,7 +1167,7 @@ def _audit_aqr_payload(record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         "resultSchemaVersion": RESULT_SCHEMA_VERSION,
         "skill": SUPERGAUGE_AUDIT_SKILL_ID,
         "auditMode": "aqr-conformance",
-        "specVersion": "checker-v0.2.0",
+        "specVersion": CHECKER_SPEC_ID,
         "outcome": outcome,
         "authorizationGranted": False,
         "staticReleaseEligible": static_release_eligible,
@@ -1191,7 +1193,7 @@ def _audit_aqr_payload(record: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     }
 
     lines = [
-        f"# SuperGauge `checker-v0.2.0` AQR Audit: `{outcome}` (Static Level: `{highest_level_str}`)",
+        f"# SuperGauge `{CHECKER_SPEC_ID}` AQR Audit: `{outcome}` (Static Level: `{highest_level_str}`)",
         "",
         f"- **Outcome:** `{outcome}` | **Authorization Granted:** `false` (`signatureAuthenticated: false`)",
         f"- **Profile:** `{profile_id or 'unspecified'}` | **Record Verdict:** `{record_verdict or 'missing'}` | **Gates:** {len(gates)} | **Measures:** {len(measures)}",
@@ -1646,7 +1648,7 @@ def _audit_diff_payload(diff_text: str) -> tuple[str, dict[str, Any]]:
         "resultSchemaVersion": RESULT_SCHEMA_VERSION,
         "skill": SUPERGAUGE_AUDIT_SKILL_ID,
         "auditMode": "diff-integrity",
-        "specVersion": "checker-v0.2.0",
+        "specVersion": CHECKER_SPEC_ID,
         "outcome": outcome,
         "authorizationGranted": False,
         "testsPreserved": tests_preserved,
@@ -1756,7 +1758,7 @@ def audit_supergauge(request: str) -> tuple[str, dict[str, Any]]:
         "resultSchemaVersion": RESULT_SCHEMA_VERSION,
         "skill": SUPERGAUGE_AUDIT_SKILL_ID,
         "auditMode": "usage-guide",
-        "specVersion": "checker-v0.2.0",
+        "specVersion": CHECKER_SPEC_ID,
         "outcome": "insufficientInput",
         "authorizationGranted": False,
         "checksRun": [],
@@ -1766,7 +1768,7 @@ def audit_supergauge(request: str) -> tuple[str, dict[str, Any]]:
     }
     markdown = "\n".join(
         [
-            "# SuperGauge `checker-v0.2.0` Auditor (`insufficientInput`)",
+            f"# SuperGauge `{CHECKER_SPEC_ID}` Auditor (`insufficientInput`)",
             "",
             "Send either (as text or as a native A2A JSON data part):",
             '1. A **unified git diff** (`diff --git ...` or `{"diff": "..."}`) for static test-integrity, CI-bypass, secret-leak, and merge-risk checks.',
@@ -1802,7 +1804,7 @@ def render_capabilities_overview() -> tuple[str, dict[str, Any]]:
             "",
             "1. **`factory-blueprint`** — Design a 7-layer `.superqode/factory.yaml` blueprint (Issue-to-PR default, Amp Ship-to-Main, Parallel Security + QA, or 7-Stage Full Loop) ready to open as an unsaved draft in Factory Studio.",
             "2. **`factory-validate`** — Statically audit a `.superqode/factory.yaml` across the 7 factory layers for schema errors, DAG cycles, permission leaks, and missing protected SuperGauge evaluators.",
-            "3. **`supergauge-audit`** — Audit a SuperGauge `checker-v0.2.0` Agent Quality Record (`L1`–`L4` & RFC 0005 integrity) or inspect a unified git diff for test tampering, CI bypasses, secrets, and sensitive blast radius.",
+            f"3. **`supergauge-audit`** — Audit a SuperGauge `{CHECKER_SPEC_ID}` Agent Quality Record (`L1`–`L4` & RFC 0005 integrity) or inspect a unified git diff for test tampering, CI bypasses, secrets, and sensitive blast radius.",
             "4. **`harness-shortlist`** — Search the curated Harness Hub for third-party coding agents and harnesses to bind into `inference.harnesses`.",
             "",
             "Send a plain-English request, a native JSON data part, a `factory.yaml`, a git diff, or pass `metadata.superqodeSkill` to select a skill directly.",
