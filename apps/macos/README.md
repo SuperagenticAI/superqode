@@ -52,6 +52,24 @@ This is a scripted illustration with zero model calls and zero file changes.
 Its results do not create SuperGauge evidence or authorize a release. At the end,
 you can explicitly create a disposable real sample and run a normal agent trial.
 
+## SuperGauge A2A Extension
+
+Open **A2A → SuperGauge A2A Extension**. Choose **Load Example** and **Discover**
+to try the public agent, then **Audit Record** or **Exchange Record**. The example
+is synthetic and does not represent executed application checks. Sending to a
+remote agent requires confirmation of the destination and selected documents.
+
+For your own evidence, choose a JSON or YAML quality record and an optional
+manifest, each up to 256 KB. The expected candidate and configuration digests
+start with the record's values; replace them with independently known digests
+to check the change you expect. **Local agent** selects `http://127.0.0.1:8787`
+for an already running A2A server. Discovery must confirm extension support
+before audit and exchange are enabled.
+
+Results separate schema, profile, manifest and binding findings from unchecked
+signatures and evidence replay. Save the audit result or exchanged documents
+with the export buttons. An audit never grants release authorization.
+
 ## Start coding
 
 1. Open the DMG, drag SuperQode to Applications and launch it from Applications.

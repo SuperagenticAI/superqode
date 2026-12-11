@@ -1319,6 +1319,10 @@ class DesktopService:
         return self._dispatch(method, params)
 
     def _dispatch(self, method: str, params: dict):
+        if method.startswith("a2a.supergauge."):
+            from .supergauge_a2a import handle as handle_supergauge_a2a
+
+            return handle_supergauge_a2a(method, params)
         if method.startswith("ofs."):
             from .ofs import handle as handle_ofs
 

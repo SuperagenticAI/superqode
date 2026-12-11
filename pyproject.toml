@@ -250,6 +250,7 @@ superqode = [
     "acp/schema/*.json",
     "acp/schema/*.md",
     "gauge/schema/*.json",
+    "desktop_service/*.json",
     "agents/data/*.toml",
     "data/*.yaml",
     "data/themes/*.json",

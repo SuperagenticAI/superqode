@@ -17,6 +17,19 @@ struct A2AAgentCard: Decodable, Equatable {
   struct Capabilities: Decodable, Equatable {
     let streaming: Bool?
     let pushNotifications: Bool?
+    let extensions: [ExtensionDeclaration]?
+
+    init(streaming: Bool?, pushNotifications: Bool?, extensions: [ExtensionDeclaration]? = nil) {
+      self.streaming = streaming
+      self.pushNotifications = pushNotifications
+      self.extensions = extensions
+    }
+  }
+
+  struct ExtensionDeclaration: Decodable, Equatable {
+    let uri: String
+    let description: String?
+    let required: Bool?
   }
 
   struct Skill: Decodable, Equatable, Identifiable {
@@ -138,6 +151,7 @@ struct A2AView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
         headerSection
+        SuperGaugeA2AView()
         platformsSection
         agentCardSection
         skillsSection
