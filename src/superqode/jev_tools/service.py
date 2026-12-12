@@ -145,7 +145,9 @@ def create_jev_service_app(
     from superqode.mcp.jev_router_server import build_jev_mcp_server
 
     mcp_server = build_jev_mcp_server(shared)
-    mcp_app = mcp_server.http_app(path="/mcp", stateless_http=True, json_response=True)
+    mcp_app = mcp_server.streamable_http_app(
+        streamable_http_path="/mcp", stateless_http=True, json_response=True
+    )
 
     @asynccontextmanager
     async def lifespan(_app: Starlette):

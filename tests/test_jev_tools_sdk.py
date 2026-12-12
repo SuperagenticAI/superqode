@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import httpx
 import pytest
-from fastmcp import Client
+from mcp import Client
 
 from superqode.jev_tools import CodexDynamicToolsAdapter, JevToolRouting, JevToolRoutingClient
 from superqode.jev_tools.sdk import RoutingResult
@@ -133,6 +133,6 @@ async def test_mcp_server_exposes_same_routing_contract() -> None:
             {"request": "Search docs", "tools": _tools(), "turn_id": "turn-mcp"},
         )
 
-    assert [tool.name for tool in listed] == ["route_tools"]
-    assert result.data["selected_count"] == 1
-    assert result.data["tools"] == [_tools()[0]]
+    assert [tool.name for tool in listed.tools] == ["route_tools"]
+    assert result.structured_content["selected_count"] == 1
+    assert result.structured_content["tools"] == [_tools()[0]]

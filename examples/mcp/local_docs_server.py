@@ -2,14 +2,14 @@
 
 from pathlib import Path
 
-from fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 
 DOCS_ROOT = Path(__file__).resolve().parents[2] / "docs"
-mcp = FastMCP("superqode-local-docs")
+mcp = MCPServer("superqode-local-docs")
 
 
-@mcp.tool
+@mcp.tool()
 def search_docs(query: str, limit: int = 5) -> list[dict[str, str]]:
     """Search SuperQode Markdown documentation and return matching excerpts."""
     needle = query.strip().casefold()

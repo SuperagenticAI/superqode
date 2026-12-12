@@ -43,7 +43,7 @@ jobs:
         with:
           version: "0.13.0"
           python-version: "3.13"
-      - run: uv sync --locked --extra dev --python 3.13
+      - run: uv sync --locked --extra dev --extra a2a --python 3.13
       - name: Desktop and packaging regressions without accounts
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
