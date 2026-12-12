@@ -1,5 +1,16 @@
 # SuperQode for macOS public beta
 
+## 0.8.21 (build 98) — prepared for release
+
+This version is configured to bundle Python engine 2.38.0. Publication is manual.
+
+- Open **Evaluations → Security review · SuperClaw → Review reports…** to inspect a SuperClaw JSON report without adding another sidebar item.
+- Choose **Demo reports** for passing and failing offline mock reports generated in the cloud. The app checks their recorded hashes; the examples are labelled as demonstrations rather than vendor security results.
+- Review failed checks, severity, OWASP identifiers, evidence and remediation. Incomplete and not-run reports remain separate from passed checks.
+- Larger, colour-coded controls distinguish **Review reports** (purple), **Import report** (blue) and **Demo reports** (orange), with icons and text labels.
+- The reviewer does not launch agents, install SuperClaw, execute report commands, fetch URLs or open referenced trace files. Imported reports remain unverified advisory evidence.
+- Developer previews using `SUPERQODE_STATE_DIR` keep draft recovery beside their isolated engine state.
+
 ## Main source validation (unreleased)
 
 Main prepares Python engine 2.38.0 and SuperGauge checker 0.3.0 for local tests. Rebuild the native app and its bundled engine from this source to exercise these changes; an existing downloaded app does not update from Git. No native app release or tag is created.

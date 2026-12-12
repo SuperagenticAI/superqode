@@ -2,6 +2,46 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum SuperClawActionTone {
+  case review, importReport, demo
+  var color: Color {
+    switch self {
+    case .review: Color(red: 0.46, green: 0.24, blue: 0.76)
+    case .importReport: Color(red: 0.08, green: 0.37, blue: 0.80)
+    case .demo: Color(red: 0.65, green: 0.30, blue: 0.03)
+    }
+  }
+}
+
+private struct SuperClawActionLabel: View {
+  let title: String
+  let symbol: String
+  let tone: SuperClawActionTone
+  var body: some View {
+    Label(title, systemImage: symbol).font(.system(size: 14, weight: .semibold))
+      .foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 44)
+      .background(tone.color, in: RoundedRectangle(cornerRadius: 10))
+      .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.18)))
+  }
+}
+
+private struct SuperClawActionStyle: PrimitiveButtonStyle {
+  @Environment(\.isEnabled) private var enabled
+  let symbol: String
+  let tone: SuperClawActionTone
+  func makeBody(configuration: Configuration) -> some View {
+    Button(role: configuration.role, action: configuration.trigger) {
+      HStack(spacing: 8) {
+        Image(systemName: symbol)
+        configuration.label
+      }.font(.system(size: 14, weight: .semibold))
+        .foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 44)
+        .background(tone.color.opacity(enabled ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.18)))
+    }.buttonStyle(.plain).controlSize(.large)
+  }
+}
+
 @MainActor struct SuperClawMark: View {
   var size: CGFloat = 34
   var body: some View {
@@ -26,6 +66,7 @@ import UniformTypeIdentifiers
       }
       Spacer(minLength: 10)
       Button("Review reports…", action: open)
+        .buttonStyle(SuperClawActionStyle(symbol: "shield.lefthalf.filled", tone: .review))
         .accessibilityIdentifier("evaluations.superclaw.open")
     }.padding(16).outlinedSurface(radius: 10)
   }
@@ -43,13 +84,17 @@ import UniformTypeIdentifiers
           Text("Agent security evidence").font(.caption).foregroundStyle(.secondary)
         }
         Spacer()
-        Menu("Demo reports") {
+        Menu {
           ForEach(SuperClawDemo.allCases, id: \.self) { demo in
             Button(demo.title) { store.loadDemo(demo) }
           }
-        }.fixedSize().accessibilityIdentifier("superclaw.demos")
+        } label: {
+          SuperClawActionLabel(title: "Demo reports ▾", symbol: "play.rectangle.fill", tone: .demo)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+          .accessibilityIdentifier("superclaw.demos")
         Button("Import report…", action: importReport)
-          .buttonStyle(BrandButtonStyle()).disabled(picker != nil)
+          .buttonStyle(SuperClawActionStyle(symbol: "square.and.arrow.down", tone: .importReport))
+          .disabled(picker != nil)
           .accessibilityIdentifier("superclaw.import")
       }.padding(20)
       Divider()
@@ -74,7 +119,8 @@ import UniformTypeIdentifiers
             .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
             .frame(maxWidth: 460)
           Button("Explore demo findings") { store.loadDemo(.findings) }
-            .buttonStyle(BrandButtonStyle()).accessibilityIdentifier("superclaw.demo.findings")
+            .buttonStyle(SuperClawActionStyle(symbol: "play.rectangle.fill", tone: .demo))
+            .accessibilityIdentifier("superclaw.demo.findings")
           Text("This viewer reads JSON only. It does not launch an agent or execute report content.")
             .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             .frame(maxWidth: 460)
