@@ -5,6 +5,7 @@ from pathlib import Path
 
 def build_factory_mcp_server(project, *, allow_execution=False):
     from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
     from superqode.factory import improvement as imp
     from superqode.factory.definition import load_factory
     from superqode.factory.snapshot import resolve_factory
@@ -48,7 +49,7 @@ def build_factory_mcp_server(project, *, allow_execution=False):
         from superqode.factory.evidence import record_outcome
 
         if confirmed is not True:
-            raise ValueError("Confirm recording the attributed outcome")
+            raise ToolError("Confirm recording the attributed outcome")
         return record_outcome(
             root,
             work_order,
@@ -135,7 +136,7 @@ def build_factory_mcp_server(project, *, allow_execution=False):
         )
         if persist:
             if confirmed is not True:
-                raise ValueError("Confirm materializing the compiled plan")
+                raise ToolError("Confirm materializing the compiled plan")
             materialize_snapshot(plan)
         return plan.to_dict()
 
@@ -145,7 +146,7 @@ def build_factory_mcp_server(project, *, allow_execution=False):
         from superqode.factory.runtime import load_compiled_plan, admit_factory
 
         if confirmed is not True:
-            raise ValueError("Confirm submitting this exact compiled contract")
+            raise ToolError("Confirm submitting this exact compiled contract")
         compiled = load_compiled_plan(plan, root=root)
         order = admit_factory(compiled, request_id=request_id, actor="project-scoped MCP client")
         return {
@@ -159,7 +160,7 @@ def build_factory_mcp_server(project, *, allow_execution=False):
         """Inspect a pinned run; never approve a gate or execute models."""
         order = factory_store(root, read_only=True).get(work_order)
         if order.repository != str(root):
-            raise ValueError("Run belongs to a different project")
+            raise ToolError("Run belongs to a different project")
         validate_factory_order(order, check_baseline=False)
         return {
             "work_order_id": order.work_order_id,
@@ -228,7 +229,7 @@ def build_factory_mcp_server(project, *, allow_execution=False):
     ) -> dict:
         """Pin an experiment without model calls; requires explicit confirmation."""
         if confirmed is not True:
-            raise ValueError("Confirm preparing the pinned experiment")
+            raise ToolError("Confirm preparing the pinned experiment")
         return imp.prepare(
             root,
             binding=binding,
@@ -248,12 +249,12 @@ def build_factory_mcp_server(project, *, allow_execution=False):
     def factory_improvement_stage(plan: str, proposal: str, confirmed: bool = False) -> dict:
         """Stage a policy-audited proposal; this cannot authorize adoption."""
         if confirmed is not True:
-            raise ValueError("Confirm staging the proposal")
+            raise ToolError("Confirm staging the proposal")
         return imp.stage(root, plan, proposal)
 
     def authorize(confirmed):
         if not allow_execution or confirmed is not True:
-            raise ValueError("Start with --allow-execution and explicitly confirm this live action")
+            raise ToolError("Start with --allow-execution and explicitly confirm this live action")
 
     @server.tool()
     async def factory_run(work_order: str, confirmed: bool = False) -> dict:
@@ -263,7 +264,7 @@ def build_factory_mcp_server(project, *, allow_execution=False):
         authorize(confirmed)
         order = factory_store(root, read_only=True).get(work_order)
         if order.repository != str(root):
-            raise ValueError("Run belongs to a different project")
+            raise ToolError("Run belongs to a different project")
         validate_factory_order(order)
         worker = WorkOrderWorker(
             factory_store(root),
