@@ -13,18 +13,6 @@ enum SuperClawActionTone {
   }
 }
 
-private struct SuperClawActionLabel: View {
-  let title: String
-  let symbol: String
-  let tone: SuperClawActionTone
-  var body: some View {
-    Label(title, systemImage: symbol).font(.system(size: 14, weight: .semibold))
-      .foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 44)
-      .background(tone.color, in: RoundedRectangle(cornerRadius: 10))
-      .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.18)))
-  }
-}
-
 private struct SuperClawActionStyle: PrimitiveButtonStyle {
   @Environment(\.isEnabled) private var enabled
   let symbol: String
@@ -89,8 +77,14 @@ private struct SuperClawActionStyle: PrimitiveButtonStyle {
             Button(demo.title) { store.loadDemo(demo) }
           }
         } label: {
-          SuperClawActionLabel(title: "Demo reports ▾", symbol: "play.rectangle.fill", tone: .demo)
-        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+          Label("Demo reports ▾", systemImage: "play.rectangle.fill")
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden)
+          .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white).tint(.white)
+          .environment(\.colorScheme, .dark)
+          .padding(.horizontal, 16).frame(minHeight: 44)
+          .background(SuperClawActionTone.demo.color, in: RoundedRectangle(cornerRadius: 10))
+          .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.18)))
+          .fixedSize().accessibilityLabel("Demo reports")
           .accessibilityIdentifier("superclaw.demos")
         Button("Import report…", action: importReport)
           .buttonStyle(SuperClawActionStyle(symbol: "square.and.arrow.down", tone: .importReport))
