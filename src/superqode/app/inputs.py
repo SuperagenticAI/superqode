@@ -9,6 +9,7 @@ from rich.text import Text
 from textual import events
 from textual.binding import Binding
 from textual.content import Content
+from textual.geometry import Region
 from textual.strip import Strip
 from textual.widgets import Input, TextArea
 
@@ -82,6 +83,13 @@ class SelectionAwareInput(TextArea):
                 content = lines[y]
                 return Strip(content.render_segments(self.visual_style), content.cell_length)
         return super().render_line(y)
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        # A queued compositor frame may outlive removal of the composer. Its
+        # TextArea component styles have already been cleared at that point.
+        if not self.is_attached:
+            return [Strip.blank(crop.width) for _ in range(crop.height)]
+        return super().render_lines(crop)
 
     def _sync_working_animation(self) -> None:
         active = (
