@@ -3430,6 +3430,23 @@ class ConnectMixin:
         )
 
     def _connect_byok_mode(self, provider, model, log, resolved_role=None, **kwargs):
+        pure = getattr(self, "_pure_mode", None)
+        spec = getattr(pure, "_harness_spec", None)
+        if (
+            getattr(getattr(spec, "runtime", None), "backend", "") == "codegem"
+            and not getattr(self, "_codegem_api_setup_seen", False)
+            and hasattr(self, "push_screen")
+        ):
+            from superqode.widgets.codegem_api import CodeGemAPIScreen
+
+            self._codegem_api_setup_seen = True
+
+            def configured(result):
+                if result is not None:
+                    self._connect_byok_mode(provider, model, log, resolved_role, **kwargs)
+
+            self.push_screen(CodeGemAPIScreen(Path.cwd()), callback=configured)
+            return
         self._connection_retry_target = ("model", (provider, model))
         self._connection_attempt_state = "Connecting"
         pure = getattr(self, "_pure_mode", None)

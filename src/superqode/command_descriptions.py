@@ -587,6 +587,7 @@ COMMAND_DESCRIPTIONS = {
     ":recommend": "Recommend models for a coding task and budget",
     ":reject all": "Reject all pending file changes",
     ":retry": "Retry the last user message",
+    ":codegem": "Configure Gemini API tools and inspect CodeGem media/research jobs",
     ":rlm": "Show native RLM harness session and delegation commands",
     ":rlm a2a": "Open optional A2A setup, peer keys and credit limits",
     ":rlm agents": "List live recursive child agents",

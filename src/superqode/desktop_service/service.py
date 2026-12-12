@@ -2270,6 +2270,10 @@ class DesktopService:
             from .recursive import command
 
             return command(self, params)
+        if method.startswith("codegem.api."):
+            from .codegem_api import handle
+
+            return handle(self, method, params)
         if method == "connect.options":
             from .configuration import options
 

@@ -29,3 +29,5 @@ prune tests/fixtures/harness_calibration
 
 recursive-include src/superqode/gauge/schema *.json
 include tests/fixtures/gauge-app-verification.json
+
+recursive-include src/superqode/codegem/api/skills *.md
