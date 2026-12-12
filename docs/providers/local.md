@@ -647,6 +647,10 @@ providers:
     type: openai-compatible
 ```
 
+For LM Studio model detection, `LMSTUDIO_HOST` accepts either the server root
+(`http://localhost:1234`) or the OpenAI-compatible base URL
+(`http://localhost:1234/v1`).
+
 ### Tips
 
 - Keep LM Studio running in background
