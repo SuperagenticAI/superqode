@@ -4,6 +4,21 @@ import XCTest
 @testable import SuperQode
 
 final class WorkspaceRecoveryTests: XCTestCase {
+  func testExplicitPreviewStateKeepsRecoverySeparateFromOtherAppState() throws {
+    let first = try directory()
+    let second = try directory()
+    var snapshot = WorkspaceRecoverySnapshot()
+    snapshot.composers["preview"] = ComposerRecovery(text: "Only this preview's draft")
+    let store = WorkspaceRecoveryStore.applicationStore(stateDirectory: first.path)
+    try store.save(snapshot)
+    XCTAssertTrue(FileManager.default.fileExists(atPath:
+      first.appendingPathComponent("Recovery/workspace-v1.json").path))
+    XCTAssertEqual(WorkspaceRecoveryStore.applicationStore(stateDirectory: first.path)
+      .load().composers["preview"]?.text, "Only this preview's draft")
+    XCTAssertNil(WorkspaceRecoveryStore.applicationStore(stateDirectory: second.path)
+      .load().composers["preview"])
+  }
+
   private func directory() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

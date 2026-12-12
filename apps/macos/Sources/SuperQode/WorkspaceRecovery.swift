@@ -67,7 +67,15 @@ final class WorkspaceRecoveryStore {
     self.writer = writer
   }
 
-  static func applicationStore() -> WorkspaceRecoveryStore {
+  static func applicationStore(
+    stateDirectory: String? = ProcessInfo.processInfo.environment["SUPERQODE_STATE_DIR"]
+  ) -> WorkspaceRecoveryStore {
+    // A separately launched preview must not load or overwrite the main app's drafts.
+    // Keep recovery beside the engine state when an explicit state root is supplied.
+    if let stateDirectory, !stateDirectory.isEmpty {
+      return WorkspaceRecoveryStore(directory:
+        URL(fileURLWithPath: stateDirectory).appendingPathComponent("Recovery", isDirectory: true))
+    }
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
       .first!
     return WorkspaceRecoveryStore(

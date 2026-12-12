@@ -331,6 +331,7 @@ struct ExperimentView: View {
   @State private var historyError = ""
   @State private var workflow: String?
   @State private var showTuning = false
+  @State private var showSuperClaw = false
   @State private var configurationMode: String?
   private var candidates: [String] {
     variant.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -368,6 +369,9 @@ struct ExperimentView: View {
             Button("Roll back a revision…") { workflow = "harness promote rollback" }
           }
           Button("Open result…", action: importResult)
+        }
+        if !optimize {
+          SuperClawReviewEntry { showSuperClaw = true }
         }
         GroupBox {
           VStack(alignment: .leading, spacing: 18) {
@@ -495,6 +499,11 @@ struct ExperimentView: View {
         workflow = nil
         configurationMode = nil
         showTuning = false
+        showSuperClaw = false
+      }
+      .onChange(of: app.projectID) { _, _ in showSuperClaw = false }
+      .centeredDialog(isPresented: $showSuperClaw, title: "Security review · SuperClaw") {
+        SuperClawReviewView().id(app.projectID)
       }
       .task(id: inspectionKey) { await inspectSuite() }
       .task(id: app.projectID + app.selectedJob + String(app.active)) { await loadHistory() }

@@ -15,7 +15,8 @@ repos:
         # Vendored notices are checked against their original upstream hashes.
         exclude: ^apps/macos/third-party/
       - id: end-of-file-fixer
-        exclude: ^apps/macos/third-party/
+        # Preserve original bytes for hash-verified cloud demo reports as for notices.
+        exclude: ^(apps/macos/third-party/|apps/macos/Sources/SuperQode/Resources/SuperClaw/Demos/(passing|findings)\.json$)
       - id: check-yaml
         args: [--allow-multiple-documents]
         exclude: ^mkdocs\.yml$
@@ -23,6 +24,8 @@ repos:
       - id: check-json
       - id: check-added-large-files
         args: [--maxkb=1000]
+        # Retain the released SuperClaw brand mark without resampling the source asset.
+        exclude: ^apps/macos/Sources/SuperQode/Resources/SuperClaw/mark\.png$
       - id: check-merge-conflict
       - id: mixed-line-ending
         args: [--fix=lf]

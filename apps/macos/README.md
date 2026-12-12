@@ -52,6 +52,27 @@ This is a scripted illustration with zero model calls and zero file changes.
 Its results do not create SuperGauge evidence or authorize a release. At the end,
 you can explicitly create a disposable real sample and run a normal agent trial.
 
+## SuperClaw security report review
+
+In **Evaluations**, choose **Review reports…** on the **Security review · SuperClaw**
+card. The reviewer opens in a focused sheet; it does not add a sidebar item.
+
+Choose **Demo reports** for passing or failing offline mock reports generated in
+GitHub Actions. These are scripted examples, not vendor security results. The app
+verifies the bundled report hashes against their cloud generation record.
+
+Choose **Import report…** for a local `superclaw-report/v1` JSON report, up to 1 MB.
+Select a scenario to review failed checks, severity, OWASP identifiers, recorded
+evidence and suggested remediation. **Show passing checks** reveals the other
+observations. **Report details** contains the tool version, generation time,
+permission policy and file digest. Incomplete and not-run reports stay distinct
+from passed checks.
+
+The reviewer reads JSON as data. It does not launch SuperClaw or an agent, install
+packages, fetch report URLs, open referenced trace files or execute commands.
+Imported reports are labelled as unverified evidence; producer identity and log
+signatures are not verified. Reports do not authorize Factory release decisions.
+
 ## SuperGauge A2A Extension
 
 Open **A2A → SuperGauge A2A Extension**. Choose **Try an Example**
