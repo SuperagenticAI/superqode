@@ -93,6 +93,16 @@ def test_mcp_scope_and_execution_are_explicit(prepared):
                 {"binding": "coder", "tasks": plan["tasks"], "fixture": "fixture"},
             )
 
+        from mcp import Client
+
+        async with Client(server) as client:
+            denied = await client.call_tool(
+                "factory_improvement_search",
+                {"plan": plan["id"], "digest": plan["digest"], "confirmed": True},
+            )
+        assert denied.is_error
+        assert "allow-execution" in denied.content[0].text
+
     asyncio.run(check())
 
 

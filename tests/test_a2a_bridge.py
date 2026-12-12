@@ -1173,6 +1173,8 @@ def test_exported_agent_card_matches_checked_in_publication(tmp_path: Path):
             "--host",
             "0.0.0.0",
             "--allow-remote",
+            # The checked-in publication advertises this opt-in profile.
+            "--supergauge-extension",
             "--public-url",
             # The operational endpoint, not the discovery origin.  These
             # differ by design in A2A, and pointing the card at the static

@@ -5,6 +5,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from textual.geometry import Region
 
 from superqode.app.inputs import SelectionAwareInput
 from superqode.app.recipes import PromptCompletionCandidate
@@ -234,6 +235,8 @@ async def test_late_completion_ignores_an_unmounted_composer(monkeypatch):
         try:
             assert await asyncio.to_thread(started.wait, 2)
             await prompt.remove()
+            assert not prompt.is_attached
+            assert len(prompt.render_lines(Region(0, 0, 20, 1))) == 1
         finally:
             release.set()
         await asyncio.wait_for(worker.wait(), timeout=2)

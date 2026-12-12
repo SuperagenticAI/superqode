@@ -53,7 +53,7 @@ def test_deferred_schema_payload_does_not_scale_with_unused_catalog():
 
 def test_pipy_mcp_entry_schema_is_catalog_independent():
     bridge = PiPyMCPTools(MCPClientManager())
-    assert len(bridge.tools) == 2
+    assert {tool.name for tool in bridge.tools} == {"mcp_search", "mcp_call", "mcp_code_mode"}
     assert len(json.dumps([dict(t.parameters) for t in bridge.tools])) < 2000
 
 

@@ -27,8 +27,16 @@ jobs:
         run: uv sync --extra dev
       - name: Install CodeGem system tools
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes ripgrep bash
+          if ! command -v rg >/dev/null 2>&1; then
+            # Only Ubuntu indexes are needed; unrelated runner feeds may be unavailable.
+            ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+            if [ ! -f "$ubuntu_sources" ]; then ubuntu_sources=/etc/apt/sources.list; fi
+            test -f "$ubuntu_sources"
+            apt_options=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o "Dir::Etc::sourceparts=-")
+            sudo apt-get "${apt_options[@]}" update
+            sudo apt-get "${apt_options[@]}" install --yes ripgrep
+          fi
+          command -v bash
           rg --version
       - name: Ruff lint
         run: uv run ruff check .
@@ -142,11 +150,19 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
       - name: Install dependencies
-        run: uv sync --extra dev
+        run: uv sync --frozen --extra dev --extra a2a
       - name: Install CodeGem system tools
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes ripgrep bash
+          if ! command -v rg >/dev/null 2>&1; then
+            # Only Ubuntu indexes are needed; unrelated runner feeds may be unavailable.
+            ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+            if [ ! -f "$ubuntu_sources" ]; then ubuntu_sources=/etc/apt/sources.list; fi
+            test -f "$ubuntu_sources"
+            apt_options=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o "Dir::Etc::sourceparts=-")
+            sudo apt-get "${apt_options[@]}" update
+            sudo apt-get "${apt_options[@]}" install --yes ripgrep
+          fi
+          command -v bash
           rg --version
       - name: Pytest
         env:

@@ -118,7 +118,7 @@ async def test_failed_background_server_does_not_hold_first_prompt(tmp_path, mon
     monkeypatch.setattr(MCPClientManager, "connect", connect)
     write_config(tmp_path / ".superqode/mcp.json", {"slow": {"command": "fixture"}})
     bridge = await asyncio.wait_for(PiPyMCPTools.create({}, cwd=tmp_path), 0.2)
-    assert len(bridge.tools) == 2
+    assert {tool.name for tool in bridge.tools} == {"mcp_search", "mcp_call", "mcp_code_mode"}
     await started.wait()
     await bridge.close()
     assert cancelled.is_set() and not bridge._startup

@@ -26,11 +26,14 @@ def test_other_providers_and_models_keep_their_routes():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("model", ["gpt-4.1", "gpt-5.2"])
-async def test_existing_openai_models_still_call_chat_completions(monkeypatch, model):
+@pytest.mark.parametrize("disable_fast", [False, True])
+async def test_existing_openai_models_still_call_chat_completions(monkeypatch, model, disable_fast):
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
     monkeypatch.setenv("OPENAI_API_KEY", "offline-test-key")
+    monkeypatch.setenv("SUPERQODE_DISABLE_FAST_HTTP", "1" if disable_fast else "0")
     from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
     from openai import AsyncOpenAI
+    from superqode.providers.gateway import openai_fast
 
     gateway = LiteLLMGateway()
     monkeypatch.setattr(gateway, "_setup_provider_env", lambda provider: None)
@@ -61,6 +64,7 @@ async def test_existing_openai_models_still_call_chat_completions(monkeypatch, m
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http_client:
         monkeypatch.setattr(AsyncHTTPHandler, "create_client", lambda *args, **kwargs: http_client)
+        monkeypatch.setattr(openai_fast, "_shared_client", lambda: (http_client, True))
         client = AsyncOpenAI(api_key="offline-test-key", http_client=http_client)
         result = await gateway.chat_completion(
             [Message(role="user", content="Read README")],

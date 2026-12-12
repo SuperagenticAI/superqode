@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from acp import PROTOCOL_VERSION
+from acp.exceptions import RequestError
 from superqode.acp.server import text_block
 from acp.schema import (
     AgentMessageChunk,
@@ -22,6 +24,7 @@ from acp.schema import (
 from superqode.acp.server import (
     SuperQodeAcpAgent,
     _AcpSessionState,
+    _ToolCallTracker,
     _prompt_to_text,
     _tool_kind,
     _tool_locations,
@@ -558,3 +561,73 @@ async def test_close_session_drops_state():
     agent, _ = make_agent_with_session(session)
     await agent.close_session(session_id="sess-1")
     assert "sess-1" not in agent._sessions
+
+
+async def test_prompt_runtime_failure_is_a_protocol_error():
+    class BrokenSession(FakeSession):
+        async def stream(self, prompt, **kwargs):
+            yield HarnessEvent(type="delta", data={"text": "started"})
+            raise RuntimeError("runtime failed")
+
+    agent, client = make_agent_with_session(BrokenSession())
+    with pytest.raises(RequestError) as error:
+        await agent.prompt(prompt=[text_block("go")], session_id="sess-1")
+    assert error.value.code == -32603
+    assert any(
+        isinstance(update, AgentMessageChunk) and "runtime failed" in update.content.text
+        for update in client.updates
+    )
+
+
+@pytest.mark.parametrize("ending", ["complete", "cancel", "disconnect", "dispatch-error"])
+async def test_stream_context_survives_yields_and_closes_in_its_own_task(ending, monkeypatch):
+    marker = ContextVar("acp_stream_test", default=None)
+    dispatched = asyncio.Event()
+    closed = asyncio.Event()
+    contexts = []
+
+    class ScopedSession(FakeSession):
+        async def stream(self, prompt, **kwargs):
+            token = marker.set("active")
+            try:
+                for _ in range(2):
+                    contexts.append(marker.get())
+                    yield HarnessEvent(type="delta", data={"text": "working"})
+                if ending in {"cancel", "disconnect"}:
+                    await asyncio.Event().wait()
+            finally:
+                marker.reset(token)
+                closed.set()
+
+    agent, _ = make_agent_with_session(ScopedSession())
+
+    async def dispatch(*args):
+        contexts.append(marker.get())
+        dispatched.set()
+        if ending == "dispatch-error":
+            raise RuntimeError("client disconnected")
+
+    monkeypatch.setattr(agent, "_dispatch_event", dispatch)
+    task = asyncio.create_task(
+        agent._stream_turn(agent._sessions["sess-1"], "go", _ToolCallTracker())
+    )
+    try:
+        await asyncio.wait_for(dispatched.wait(), timeout=2)
+        if ending == "cancel":
+            await agent.cancel(session_id="sess-1")
+            assert await asyncio.wait_for(task, timeout=2) is True
+        elif ending == "disconnect":
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        elif ending == "dispatch-error":
+            with pytest.raises(RuntimeError, match="client disconnected"):
+                await task
+        else:
+            assert await asyncio.wait_for(task, timeout=2) is False
+        assert closed.is_set()
+        assert contexts and all(value == "active" for value in contexts)
+        assert marker.get() is None
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

@@ -16,10 +16,7 @@ from typing import Any, Callable, Optional
 
 from mcp.types import LATEST_PROTOCOL_VERSION
 
-try:
-    from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
-except ImportError:
-    SUPPORTED_PROTOCOL_VERSIONS = (LATEST_PROTOCOL_VERSION,)
+from mcp_types.version import SUPPORTED_PROTOCOL_VERSIONS
 
 from superqode import __version__
 from superqode.mcp.config import (

@@ -1,6 +1,6 @@
 """Deferred PiPy tools using SuperQode's shared MCP manager.
 
-The model sees two stable schemas, independent of catalogue size. Discovery
+The model sees three stable schemas, independent of catalogue size. Discovery
 returns schemas on demand; execution resolves and validates the current one.
 PiPy keeps its native permission semantics: server declarations are trusted
 process configuration, and tools execute with the process's permissions.

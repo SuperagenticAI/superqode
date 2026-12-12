@@ -168,8 +168,8 @@ async def test_real_monty_combines_native_calls_with_real_mcp(tmp_path, monkeypa
     from superqode.tools.mcp_tools import MCPSearchTool, MCPExecuteTool
 
     server = tmp_path / "datasets.py"
-    server.write_text("""from mcp.server.fastmcp import FastMCP
-m = FastMCP("datasets")
+    server.write_text("""from mcp.server.mcpserver import MCPServer
+m = MCPServer("datasets")
 @m.tool()
 def dataset() -> dict[str, list[int]]:
     return {"items": [3,4]}

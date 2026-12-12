@@ -96,3 +96,10 @@ superqode harness doctor --spec harness.yaml
 
 See [Omnigent Compatibility](../advanced/omnigent-compat.md) for field mapping
 and the interoperability boundary.
+
+## Benchmark trajectory validation
+
+Install `superqode[bench]` for the ATIF trajectory checker used with benchmark
+outputs. The extra installs `atif>=1.8.0,<2`. Install Harbor separately with
+`uv tool install "harbor==0.23.0"`; Harbor requires a newer LiteLLM range than
+SuperQode's shared environment supports. See [Benchmarking](../advanced/benchmarking.md).
