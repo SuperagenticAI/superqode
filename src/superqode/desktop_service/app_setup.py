@@ -29,7 +29,7 @@ EXTRAS: dict[str, tuple[str, ...]] = {
         "langchain-ollama>=0.3.0",
         "langchain-openai>=0.3.0",
     ),
-    "pydanticai": ("pydantic-ai>=1.98.0,<2.0.0",),
+    "pydanticai": ("pydantic-ai>=1.98.0,<=1.107.5",),
     "rlm-code": ("rlm-code[llm-all]>=0.1.11,<0.2.0",),
     "tau": ("tau-ai>=0.3.3,<0.4.0",),
     "deepseek-harness": (
