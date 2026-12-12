@@ -78,6 +78,8 @@ def build_factory_mcp_server(project, *, allow_execution=False):
         """Save exact reviewed verifier configuration; no execution or release activation."""
         from superqode.factory.verifiers import install
 
+        if confirmed is not True:
+            raise ToolError("Explicitly confirm saving the reviewed verifier configuration")
         return install(root, proposal, expected=digest, confirmed=confirmed)
 
     @server.tool()

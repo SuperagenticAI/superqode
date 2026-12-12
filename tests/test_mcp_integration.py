@@ -39,7 +39,7 @@ class TestMCPProtocolVersion:
 
     def test_supported_versions(self):
         """Supported versions are the SDK list, including the older handshake."""
-        from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS as sdk_versions
+        from mcp_types.version import SUPPORTED_PROTOCOL_VERSIONS as sdk_versions
 
         assert SUPPORTED_PROTOCOL_VERSIONS == sdk_versions
         assert "2025-03-26" in SUPPORTED_PROTOCOL_VERSIONS
