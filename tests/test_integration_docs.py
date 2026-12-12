@@ -134,6 +134,7 @@ def test_integrations_and_new_harness_guides_are_top_level_tabs():
         "🌐 Website",
         "🚀 Quick Start",
         "🔌 Connect",
+        "⚡ Native Harnesses",
         "⚓ Build Harness",
         "🧭 SystemOne Harness",
         "🧠 Jev Tool Routing",
@@ -148,7 +149,9 @@ def test_integrations_and_new_harness_guides_are_top_level_tabs():
     assert {
         "📘 Complete Getting Started Guide": "getting-started/complete-guide.md"
     } in quick_start_navigation
-    integration_navigation = navigation[9]["🔗 Integrations"]
+    integration_navigation = next(
+        entry["🔗 Integrations"] for entry in navigation if "🔗 Integrations" in entry
+    )
     assert integration_navigation == [
         {"🧭 Integration Overview": "integrations/index.md"},
         {"📋 All Integrations": "integrations/all.md"},
@@ -156,6 +159,7 @@ def test_integrations_and_new_harness_guides_are_top_level_tabs():
         {"🧠 Models & Inference": "integrations/models-inference.md"},
         {"⚙️ Runtimes & Harnesses": "integrations/runtimes-harnesses.md"},
         {"🔌 Protocols & Tools": "integrations/protocols-tools.md"},
+        {"🌐 Hosted Protocols (A2A, MCP, ACP)": "integrations/hosted-protocols.md"},
         {"📈 Optimization": "integrations/optimization.md"},
         {"🧠 Memory": "integrations/memory.md"},
         {"🏖️ Sandboxes": "integrations/sandboxes.md"},

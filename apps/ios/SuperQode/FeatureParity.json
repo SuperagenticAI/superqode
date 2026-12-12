@@ -504,5 +504,44 @@
     "mac_tools": [],
     "macRoute": "A2A",
     "parity": "mac_only"
+  },
+  {
+    "id": "acp",
+    "title": "ACP connections",
+    "group": "Connections and setup",
+    "status": "On Mac",
+    "detail": "Manage ACP connections in the Mac workspace. No dedicated phone configuration surface is provided.",
+    "mac_sections": [
+      "ACP"
+    ],
+    "mac_tools": [],
+    "macRoute": "ACP",
+    "parity": "mac_only"
+  },
+  {
+    "id": "mcp",
+    "title": "MCP connections",
+    "group": "Connections and setup",
+    "status": "On Mac",
+    "detail": "Configure and inspect MCP servers in the Mac workspace. No dedicated phone configuration surface is provided.",
+    "mac_sections": [
+      "MCP"
+    ],
+    "mac_tools": [],
+    "macRoute": "MCP",
+    "parity": "mac_only"
+  },
+  {
+    "id": "supertrace",
+    "title": "SuperTrace",
+    "group": "Connections and setup",
+    "status": "On Mac",
+    "detail": "Inspect SuperTrace in the Mac workspace. No dedicated phone SuperTrace surface is provided.",
+    "mac_sections": [
+      "SuperTrace"
+    ],
+    "mac_tools": [],
+    "macRoute": "SuperTrace",
+    "parity": "mac_only"
   }
 ]
