@@ -697,7 +697,9 @@ class SuperQodeAcpAgent:
                 session_id,
                 update_agent_message_text(f"SuperQode harness run failed: {exc}"),
             )
-            return PromptResponse(stop_reason="end_turn")
+            raise RequestError(
+                -32603, "Internal error", {"reason": "SuperQode harness run failed"}
+            ) from exc
         finally:
             state.active_task = None
         return PromptResponse(stop_reason="cancelled" if cancelled else "end_turn")
