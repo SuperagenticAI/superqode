@@ -599,4 +599,69 @@ SidebarTabs .tab.active {
 #history-view.-hidden {
     display: none;
 }
+
+/* Multi-Agent Multiplexer Attention Rail & Split Pane */
+#mux-rail {
+    width: 26;
+    height: 100%;
+    background: #07070b;
+    border-right: solid #27272a;
+    display: none;
+}
+#mux-rail-header {
+    height: auto;
+    padding: 1 1;
+    border-bottom: solid #1f1f24;
+}
+#mux-rail-list {
+    height: 1fr;
+    padding: 0 1;
+}
+#mux-rail-footer {
+    height: auto;
+    padding: 0 1;
+    color: #71717a;
+    border-top: solid #1f1f24;
+}
+.mux-rail-item {
+    height: auto;
+    padding: 1 1;
+    margin-top: 1;
+    background: #0c0c12;
+    border: solid #1f1f24;
+}
+.mux-rail-item:hover {
+    background: #171422;
+    border: solid #7c3aed;
+}
+.mux-rail-active {
+    background: #1b132b;
+    border-left: thick #a855f7;
+    border-top: solid #4c1d95;
+    border-right: solid #4c1d95;
+    border-bottom: solid #4c1d95;
+}
+.mux-rail-split {
+    border-left: thick #06b6d4;
+}
+.mux-rail-attention {
+    border-left: thick #f59e0b;
+}
+#mux-split-pane {
+    width: 1fr;
+    height: 100%;
+    border-left: solid #2a2a35;
+    background: #050508;
+    display: none;
+}
+#mux-split-header {
+    height: auto;
+    padding: 0 1;
+    background: #111118;
+    border-bottom: solid #27272a;
+}
+#mux-split-scroll {
+    height: 1fr;
+    padding: 1 1;
+}
 """

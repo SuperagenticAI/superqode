@@ -117,6 +117,7 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_RLM_SESSION_DIR` | path | `<rlm dir>/sessions` | Where the native RLM harness stores its session trees. |
 | `SUPERQODE_CODEGEM_API_HOME` | path | `~/.superqode/codegem-api` | Managed installation and state directory for CodeGem's Gemini API CLI helper (`gemini-api` binaries, jobs, and artifacts). |
 | `SUPERQODE_CODEGEM_API_CONTEXT` | JSON string | unset | Internal runtime context passed by CodeGem to `superqode-codegem-api` for credential and workspace resolution. |
+| `SUPERQODE_OSC7501` | `0`/`1` | `1` (on TTY) | Emit OSC 7501 terminal status sequences for outer terminals when agent panes change state (`needs_attention`, `running`, `done`, `error`). Set to `0` to disable. |
 | `SUPERQODE_PURE_PERMISSIONS_HEADLESS` | `1` to allow | unset | Allow a harness with no approvals or sandbox, such as PiPy, to run headless. Unattended runs have no reviewer, so this must be set deliberately. |
 | `SUPERQODE_NONINTERACTIVE` | `0`/`1` | unset | Marks the process as non-interactive. Accepts `1`, `true`, `yes` or `on`. SuperQode sets it itself for headless runs (a prompt, `--print` or JSON output) and for Mac app background jobs such as evaluations, checks and tuning. When set, the Alibaba Token Plan route refuses to start, because Token Plan is for interactive coding only. |
 | `SUPERQODE_CONNECT` | profile name | unset | Auto-connect a connection profile when the TUI starts (set by `--connect`). |

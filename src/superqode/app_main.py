@@ -180,12 +180,14 @@ from superqode.app.mixins.harness_hub import HarnessHubMixin
 from superqode.app.mixins.refinement import RefinementMixin
 from superqode.app.mixins.supervision import SupervisionMixin
 from superqode.app.mixins.composer_blocks import ComposerBlocksMixin
+from superqode.app.mixins.mux import MuxMixin
 
 
 class SuperQodeApp(
     AppearanceMixin,
     DeveloperExperienceMixin,
     ComposerBlocksMixin,
+    MuxMixin,
     SupervisionMixin,
     HarnessHubMixin,
     RefinementMixin,
@@ -486,9 +488,13 @@ class SuperQodeApp(
 
     def compose(self) -> ComposeResult:
         # Import resizable divider
+        from superqode.widgets.mux_rail import AttentionRail, MuxSplitPane
         from superqode.widgets.resizable_sidebar import ResizableDivider
 
         with Horizontal(id="main-grid"):
+            # Left Attention Rail for multi-agent TUI multiplexing (hidden until >=2 panes or :mux rail)
+            yield AttentionRail(id="mux-rail")
+
             # Collapsible Sidebar with Plan, Files, Preview panels
             yield CollapsibleSidebar(Path.cwd(), id="sidebar")
 
@@ -539,6 +545,7 @@ class SuperQodeApp(
                             max_width=None,
                         )
                         yield NewOutputIndicator("", id="new-output-indicator")
+                    yield MuxSplitPane(id="mux-split-pane")
 
                 # Pinned, auto-updating plan/todo checklist (from todo_write).
                 yield Static("", id="plan-review-panel")

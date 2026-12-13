@@ -62,6 +62,12 @@ def start(app) -> None:
 
 
 def sync(app) -> None:
+    sync_mux = getattr(app, "_sync_mux_state", None)
+    if callable(sync_mux):
+        try:
+            sync_mux()
+        except Exception:
+            pass
     reporter = getattr(app, "_herdr_reporter", None)
     if reporter is None:
         return
