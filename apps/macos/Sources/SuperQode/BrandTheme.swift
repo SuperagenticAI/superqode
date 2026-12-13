@@ -121,7 +121,9 @@ struct BrandWordmark: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.colorSchemeContrast) private var contrast
   var body: some View {
-    Text("SUPERQODE").font(.system(size: 16, weight: .bold)).tracking(0.8)
+    Text("SUPERQODE").font(.system(size: 15, weight: .bold)).tracking(0.6)
+      .lineLimit(1)
+      .minimumScaleFactor(0.78)
       .foregroundStyle(
         contrast == .increased
           ? AnyShapeStyle(Color.primary) : AnyShapeStyle(Brand.wordmarkGradient(scheme)))

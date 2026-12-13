@@ -1905,7 +1905,6 @@ struct EventStream: View {
   }
   private var transcript: some View {
     let rows = conversationEvents(app.events, includeDetails: false)
-    let activity = (rows.last(where: { string($0, "type") == "activity_group" })?["data"] as? [String: Any])?["events"] as? [[String: Any]] ?? []
     let stats = RunStats(detail: app.detail, response: string(app.detail, "status") == "completed" ? app.selectedResponseText : "")
     let isTask = string(app.detail, "kind") == "task"
     let plan = isTask ? app.selectedPlan : []
@@ -2086,7 +2085,7 @@ struct EventStream: View {
           }
         }
       }
-      if app.showsWorking || app.acpForegroundIdle || !activity.isEmpty {
+      if app.showsWorking || app.acpForegroundIdle {
         Divider()
         VStack(spacing: 4) {
           if app.active && app.acpProtocolStatus.negotiated == 2 {
@@ -2097,11 +2096,6 @@ struct EventStream: View {
               startedAt: RunStats.startDate(app.detail), waitingSince: RunStats.waitingSince(app.detail),
               planLine: PlanSnapshot.compactLine(plan),
               onStop: app.cancel, stopDisabled: app.busy)
-          }
-          // Folded until the person opens it, including while a run is active.
-          if !(app.active && app.acpProtocolStatus.negotiated == 2) {
-            AgentActivityView(events: activity, active: app.showsWorking)
-              .id(app.selectedJob)
           }
         }
         .frame(maxWidth: 1440).frame(maxWidth: .infinity)

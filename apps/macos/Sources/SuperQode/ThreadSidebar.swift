@@ -121,24 +121,22 @@ struct SidebarView: View {
     VStack(alignment: .leading, spacing: 0) {
       ScrollView {
         VStack(alignment: .leading, spacing: 10) {
-          HStack(alignment: .center, spacing: 8) {
-            BrandMark().frame(width: 22, height: 22)
+          HStack(alignment: .center, spacing: 6) {
+            BrandMark().frame(width: 19, height: 19)
             BrandWordmark()
             Spacer(minLength: 4)
             Button(action: app.toggleThreadsSidebar) {
-              HStack(spacing: 4) {
-                Image(systemName: "sidebar.left").font(.system(size: 11, weight: .semibold))
-                Text("Hide").font(.system(size: 11, weight: .medium))
-              }
-              .foregroundStyle(.secondary)
-              .padding(.horizontal, 8).padding(.vertical, 4)
-              .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-              .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                  .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                  .allowsHitTesting(false)
-              )
-              .contentShape(Rectangle())
+              Image(systemName: "sidebar.left")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 26, height: 24)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                  RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                    .allowsHitTesting(false)
+                )
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Hide threads sidebar (⌃⌘S) for more workspace")
