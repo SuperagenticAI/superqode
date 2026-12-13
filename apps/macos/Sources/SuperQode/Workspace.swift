@@ -1279,7 +1279,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     let codeGemAvailable = harnesses.contains { string($0, "id") == "codegem" }
     let defaultSwitchableHarness = isManaged || connectionDisconnected
       || harness.hasPrefix("local-harness:")
-      || ["core", "superqode", "codegem", "apple-local", "no-tool"].contains(harness)
+      || ["workbench", "core", "superqode", "codegem", "apple-local", "no-tool"].contains(harness)
     if !preserveHarness && provider == "apple-foundation" && !keepsAppleHarness {
       chooseHarness(interactionMode == "chat" ? "no-tool" : "apple-local", restoreRemembered: false)
     } else if !preserveHarness && interactionMode != "chat" && codeGemAvailable
@@ -1293,8 +1293,9 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         || (harness == "codegem" && !supportsCodeGem(provider: provider, model: model))
     ) {
       chooseHarness(
-        harnesses.first(where: { string($0, "id") == "core" })?.projectRowID
-          ?? harnesses.first(where: { string($0, "desktop_kind").isEmpty })?.projectRowID ?? "core")
+        harnesses.first(where: { string($0, "id") == "workbench" })?.projectRowID
+          ?? harnesses.first(where: { string($0, "id") == "core" })?.projectRowID
+          ?? harnesses.first(where: { string($0, "desktop_kind").isEmpty })?.projectRowID ?? "workbench")
     }
     self.provider = provider
     self.model = model

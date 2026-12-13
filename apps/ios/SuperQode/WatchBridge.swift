@@ -56,6 +56,40 @@ import WatchConnectivity
         replyHandler(store.watchSnapshot)
         return
       }
+      if input["action"] == "read" {
+        guard store.watchEnabled, !store.isPreview,
+          let id = input["id"], !id.isEmpty,
+          let api = store.api else {
+          replyHandler(["reply": "", "status": input["status"] ?? ""]); return
+        }
+        do {
+          if !store.reachable && store.paired { await store.refresh() }
+          let job = try await api.rpc("jobs.get", ["id": .string(id), "after": .number(0)]).object
+          let status = job.text("status")
+          let events = job.records("events")
+          var chunks: [String] = []
+          for ev in events {
+            let type = ev.text("type")
+            let data = ev.raw.object("data")
+            let payload = data.object("payload")
+            if type == "answer" || data.text("event") == "model_delta" {
+              let t = payload.text("text", data.text("text"))
+              if !t.isEmpty { chunks.append(t) }
+            }
+          }
+          let rawAnswer = chunks.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+          let cleaned = WatchBridge.compactForWatch(rawAnswer)
+          let filesCount = job.object("changes").records("files").count
+          replyHandler([
+            "reply": cleaned,
+            "status": status,
+            "files": filesCount > 0 ? "\(filesCount) file\(filesCount == 1 ? "" : "s") changed" : "",
+          ])
+        } catch {
+          replyHandler(["reply": "", "status": input["status"] ?? ""])
+        }
+        return
+      }
       do {
         if !store.reachable && store.paired { await store.refresh() }
         if input["action"] == "trial" {
@@ -115,6 +149,23 @@ import WatchConnectivity
         replyHandler(["error": input["action"] == "trial" ? "Check Factories on iPhone before retrying." : input["action"] == "send" ? "Check Activity on iPhone before retrying." : "Check this session and Drafts on iPhone."])
       }
     }
+  }
+
+  /// Strip fenced code blocks and compress whitespace so responses read cleanly on Apple Watch.
+  nonisolated static func compactForWatch(_ text: String, maxLength: Int = 900) -> String {
+    guard !text.isEmpty else { return "" }
+    let noCode = text.replacingOccurrences(
+      of: "```[\\s\\S]*?```",
+      with: "[code block — view on iPhone]",
+      options: .regularExpression
+    )
+    let collapsed = noCode
+      .components(separatedBy: .newlines)
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+      .filter { !$0.isEmpty }
+      .joined(separator: "\n")
+    if collapsed.count <= maxLength { return collapsed }
+    return String(collapsed.prefix(maxLength - 1)) + "…"
   }
 }
 

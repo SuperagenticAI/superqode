@@ -122,6 +122,10 @@ private struct ReplyScreen: View {
   @State private var saved = false
   @State private var confirming = false
   @State private var key = UUID().uuidString
+  @State private var latestReply = ""
+  @State private var liveStatus = ""
+  @State private var filesNote = ""
+  @State private var loadingReply = false
   private var trial: Bool { row["kind"] == "trial" }
   private var isNewSession: Bool { row["kind"] == "new" }
   private var invalid: Bool {
@@ -150,12 +154,70 @@ private struct ReplyScreen: View {
       }
     }
   }
+  private func loadLatestReply() {
+    guard !trial, !isNewSession, let id = row["id"], !id.isEmpty else { return }
+    loadingReply = true
+    link.send(["action": "read", "id": id, "project": row["project"] ?? "", "status": row["status"] ?? ""]) { reply in
+      loadingReply = false
+      let text = (reply["reply"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if !text.isEmpty { latestReply = text }
+      let st = reply["status"] as? String ?? ""
+      if !st.isEmpty {
+        if liveStatus == "running" && st == "completed" {
+          WKInterfaceDevice.current().play(.success)
+        }
+        liveStatus = st
+      }
+      filesNote = reply["files"] as? String ?? ""
+    }
+  }
+
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading) {
+      VStack(alignment: .leading, spacing: 8) {
         Text(row["title"] ?? "").font(.headline)
+        if !trial && !isNewSession {
+          HStack(spacing: 5) {
+            Circle()
+              .fill(statusColor(liveStatus.isEmpty ? (row["status"] ?? "") : liveStatus))
+              .frame(width: 6, height: 6)
+            Text((liveStatus.isEmpty ? (row["status"] ?? "") : liveStatus).replacingOccurrences(of: "_", with: " ").capitalized)
+              .font(.caption2).foregroundStyle(.secondary)
+            Spacer()
+            if loadingReply {
+              ProgressView().controlSize(.mini)
+            } else {
+              Button { loadLatestReply() } label: {
+                Image(systemName: "arrow.clockwise").font(.caption2)
+              }
+              .buttonStyle(.plain)
+              .foregroundStyle(.purple)
+            }
+          }
+          if !latestReply.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+              Text("LATEST RESPONSE")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.purple)
+              Text(latestReply)
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+              if !filesNote.isEmpty {
+                Text("\(filesNote) · View diff on iPhone")
+                  .font(.caption2)
+                  .foregroundStyle(.secondary)
+              }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.purple.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+          } else if !loadingReply && (liveStatus == "completed" || row["status"] == "completed") {
+            Text("Tap ↻ to load the latest response.")
+              .font(.caption2).foregroundStyle(.secondary)
+          }
+        }
         if !result.isEmpty { Text(result).font(.footnote) }
-        if row["status"] == "needs_approval" {
+        if (liveStatus.isEmpty ? row["status"] : liveStatus) == "needs_approval" {
           Label("Review this action on iPhone or Mac.", systemImage: "hand.raised").font(.footnote)
         }
         if !saved {
@@ -183,7 +245,10 @@ private struct ReplyScreen: View {
           if !trial && !isNewSession { Button("Save draft") { transfer("draft") }.disabled(invalid) }
         }
       }
-    }.onChange(of: text) { _, _ in key = UUID().uuidString }.navigationTitle(row["name"] ?? "Session")
+    }
+    .task { loadLatestReply() }
+    .onChange(of: text) { _, _ in key = UUID().uuidString }
+    .navigationTitle(row["name"] ?? "Session")
   }
 }
 

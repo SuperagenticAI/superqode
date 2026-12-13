@@ -579,6 +579,8 @@ struct CodingView: View {
   @State private var scope: ReviewScope = .turn
   @State private var showFullReview = false
   @State private var inspectorTab = "Changes"
+  @State private var splitVisible = false
+  @State private var splitJobID = ""
   private var reviewKey: String { app.projectID + "\n" + app.selectedJob + "\n" + scope.rawValue + "\n" + string(app.detail, "status") + "\n" + String(app.connected) + "\n" + String(app.inspectorVisible) + "\n" + inspectorTab + "\n" + String(WorkspaceNavigationGroup.usesCodingWorkspace(app.section)) }
   var body: some View {
     VStack(spacing: 0) {
@@ -643,6 +645,14 @@ struct CodingView: View {
           .opacity(!wide && app.inspectorVisible ? 0 : 1)
           .allowsHitTesting(wide || !app.inspectorVisible)
           .accessibilityHidden(!wide && app.inspectorVisible)
+        if splitVisible {
+          if wide { Divider() }
+          ParallelThreadSplitPane(splitJobID: $splitJobID) {
+            splitVisible = false
+          }
+          .frame(minWidth: wide ? 340 : nil, maxWidth: wide ? 440 : .infinity, maxHeight: .infinity)
+          .background(Color.qPanel.opacity(0.6))
+        }
         if app.inspectorVisible {
           if wide { Divider() }
           inspector.frame(width: wide ? 350 : nil).background(Color.qPanel)
@@ -738,19 +748,64 @@ struct CodingView: View {
           }
         }
         if string(app.detail, "kind") == "task" {
-          Button("View trace", systemImage: "waveform.path") {
+          Button {
             app.openSessionTrace(app.selectedJob, source: .coding, thread: app.selectedConversationID)
-          }.accessibilityIdentifier("toolbar.supertrace")
+          } label: {
+            Image(systemName: "waveform.path")
+          }
+          .help("View SuperTrace for this thread")
+          .accessibilityLabel("View trace")
+          .accessibilityIdentifier("toolbar.supertrace")
         }
       }
       Spacer(minLength: 0)
-      Button(app.inspectorVisible ? "Hide changes" : "Changes", systemImage: app.inspectorVisible ? "bubble.left" : "sidebar.right") {
-        app.toggleWorkbenchInspector()
-      }.help("Show the conversation and changes side by side when space allows")
-      ForEach(["Files", "Terminal", "Tasks", "Checkpoints"], id: \.self) { tool in
-        Button(tool) { app.toggleWorkbenchDrawer(tool) }
-          .fontWeight(app.workbenchDrawer == tool ? .semibold : .regular)
+      HStack(spacing: 4) {
+        Button {
+          withAnimation(.easeInOut(duration: 0.16)) { splitVisible.toggle() }
+        } label: {
+          Image(systemName: "rectangle.split.2x1")
+            .foregroundStyle(splitVisible ? Color.qAccent : .secondary)
+        }
+        .keyboardShortcut("\\", modifiers: .command)
+        .help(splitVisible ? "Close parallel split view (⌘\\)" : "Split view: watch 2 parallel agent threads side by side (⌘\\)")
+        .accessibilityLabel("Split view")
+
+        Button {
+          app.toggleWorkbenchInspector()
+        } label: {
+          Image(systemName: "sidebar.right")
+            .foregroundStyle(app.inspectorVisible ? Color.qAccent : .secondary)
+        }
+        .help(app.inspectorVisible ? "Hide changes panel" : "Show Changes, Checks & Evidence side by side")
+        .accessibilityLabel("Changes")
+
+        ForEach([
+          ("Files", "folder"),
+          ("Terminal", "terminal"),
+          ("Tasks", "checklist"),
+          ("Checkpoints", "clock.arrow.circlepath"),
+        ], id: \.0) { tool, symbol in
+          Button {
+            app.toggleWorkbenchDrawer(tool)
+          } label: {
+            Image(systemName: symbol)
+              .foregroundStyle(app.workbenchDrawer == tool ? Color.qAccent : .secondary)
+          }
+          .help(tool)
+          .accessibilityLabel(tool)
+        }
+
+        Button {
+          withAnimation(.easeInOut(duration: 0.16)) { app.toggleThreadsSidebar() }
+        } label: {
+          Image(systemName: app.threadsSidebarCollapsed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+            .foregroundStyle(app.threadsSidebarCollapsed ? Color.qAccent : .secondary)
+        }
+        .keyboardShortcut(".", modifiers: .command)
+        .help(app.threadsSidebarCollapsed ? "Exit focus mode: show sidebar (⌘.)" : "Focus mode: hide sidebar (⌘.)")
+        .accessibilityLabel("Focus mode")
       }
+      .buttonStyle(.borderless)
       Menu {
         if !app.repositoryPanels.isEmpty {
           ForEach(app.repositoryPanels, id: \.self) { section in Button(Sections.title(for: section)) { app.section = section } }
@@ -1181,6 +1236,10 @@ struct CodingComposer: View {
         Menu {
           Button(app.connectionDisconnected ? "Connect an agent…" : "Change agent or model…") { app.openConnections() }
             .disabled(!app.connected || app.active || app.busy)
+          if !app.connectionDisconnected {
+            Button("Switch harness…") { app.openHarnessSwitcher() }
+              .disabled(app.connectionPickerDisabled)
+          }
           Button("Connection and model options…") { showOptions = true }.disabled(app.connectionDisconnected)
           if app.isManaged { Button("Connection diagnostics…") { app.showConnectionInspector = true } }
           if !app.connectionDisconnected {
@@ -1209,17 +1268,6 @@ struct CodingComposer: View {
         }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
           .help(app.connectionDisconnected ? "No agent connected. Choose a connection for this new thread." : "Connection for your next message. Compatible sessions resume; other routes receive bounded thread context.")
           .popover(isPresented: $showOptions, arrowEdge: .top) { connectionOptions }
-        if !app.connectionDisconnected {
-          Button("Switch harness…") { app.openHarnessSwitcher() }
-            .buttonStyle(.borderless).font(.system(size: 12))
-            .disabled(app.connectionPickerDisabled)
-            .help("Applies from your next message.")
-            .accessibilityIdentifier("composer.switchHarness")
-        }
-        if app.connected && !app.projectID.isEmpty {
-          HandoffMenu(store: app.handoffTargets, identifier: "composer.sendTo")
-            .font(.system(size: 12))
-        }
         AntigravityQuotaBadge()
         WebSearchInUse()
         Spacer(minLength: 0)

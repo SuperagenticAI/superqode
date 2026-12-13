@@ -114,6 +114,11 @@ struct HandoffMenu: View {
 
   var body: some View {
     Menu {
+      Button("Hand off to another thread…", systemImage: "arrowshape.turn.up.right") {
+        app.openSendToThread(source: app.selectedJob)
+      }
+      .disabled(app.selectedJob.isEmpty || app.active || app.busy || app.loadingConversationDraft)
+      Divider()
       if let blocker { Text(blocker) }
       if store.loading && store.targets.isEmpty {
         Text("Checking targets…")
