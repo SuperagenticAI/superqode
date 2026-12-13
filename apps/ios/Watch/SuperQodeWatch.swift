@@ -205,18 +205,13 @@ private struct ReplyScreen: View {
           }
           if !text.isEmpty && !sending { Text(text).font(.footnote) }
           if row["send"] == "yes" {
-            Button(trial ? "Start trial on Mac" : isNewSession ? "Start on Mac" : "Send to Mac") { confirming = true }
-              .tint(.purple)
-              .disabled(invalid)
-              .confirmationDialog(
-                trial ? "Run trial on Mac? Model charges may apply." : isNewSession ? "Start this coding session on your Mac?" : "Run this reply on your Mac?",
-                isPresented: $confirming,
-                titleVisibility: .visible
-              ) {
-                Button("Run on Mac") { transfer(trial ? "trial" : isNewSession ? "new" : "send") }
-              } message: { Text(text) }
+            Button(trial ? "Start trial" : isNewSession ? "Start" : "Send") {
+              transfer(trial ? "trial" : isNewSession ? "new" : "send")
+            }
+            .tint(.purple)
+            .disabled(invalid)
           }
-          if !trial && !isNewSession { Button("Save on iPhone") { transfer("draft") }.disabled(invalid) }
+          if !trial && !isNewSession { Button("Save draft") { transfer("draft") }.disabled(invalid) }
         }
       }
     }.onChange(of: text) { _, _ in key = UUID().uuidString }.navigationTitle(row["name"] ?? "Session")

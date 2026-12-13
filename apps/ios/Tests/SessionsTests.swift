@@ -19,18 +19,18 @@ final class SessionsTests: XCTestCase {
   @MainActor func testWatchEnabledByDefaultForNewUsers() {
     let defaults = UserDefaults.standard
     let saved = (
-      defaults.object(forKey: "watchSessions"),
-      defaults.object(forKey: "watchSending"),
-      defaults.object(forKey: "watchFactories")
+      defaults.object(forKey: "watchSessionsV2"),
+      defaults.object(forKey: "watchSendingV2"),
+      defaults.object(forKey: "watchFactoriesV2")
     )
     defer {
-      for (k, v) in [("watchSessions", saved.0), ("watchSending", saved.1), ("watchFactories", saved.2)] {
+      for (k, v) in [("watchSessionsV2", saved.0), ("watchSendingV2", saved.1), ("watchFactoriesV2", saved.2)] {
         if let v { defaults.set(v, forKey: k) } else { defaults.removeObject(forKey: k) }
       }
     }
-    defaults.removeObject(forKey: "watchSessions")
-    defaults.removeObject(forKey: "watchSending")
-    defaults.removeObject(forKey: "watchFactories")
+    defaults.removeObject(forKey: "watchSessionsV2")
+    defaults.removeObject(forKey: "watchSendingV2")
+    defaults.removeObject(forKey: "watchFactoriesV2")
     let store = CompanionStore()
     XCTAssertTrue(store.watchEnabled)
     XCTAssertTrue(store.watchSending)

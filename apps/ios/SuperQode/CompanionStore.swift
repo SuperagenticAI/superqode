@@ -24,17 +24,17 @@ enum MacConnectionPhase: Equatable {
   @Published var address = ""
   @Published var pairingCode = ""
   @Published var deviceName = CompanionDevice.defaultDeviceName
-  @Published var watchSending = UserDefaults.standard.object(forKey: "watchSending") as? Bool ?? true {
+  @Published var watchSending = UserDefaults.standard.object(forKey: "watchSendingV2") as? Bool ?? true {
     didSet {
-      UserDefaults.standard.set(watchSending, forKey: "watchSending")
+      UserDefaults.standard.set(watchSending, forKey: "watchSendingV2")
       WatchBridge.shared.publish(force: true)
     }
   }
   @Published var watchDraftID: String?
-  @Published var watchEnabled = UserDefaults.standard.object(forKey: "watchSessions") as? Bool ?? true {
+  @Published var watchEnabled = UserDefaults.standard.object(forKey: "watchSessionsV2") as? Bool ?? true {
     didSet {
       if !watchEnabled { watchSending = false; watchFactories = false }
-      UserDefaults.standard.set(watchEnabled, forKey: "watchSessions")
+      UserDefaults.standard.set(watchEnabled, forKey: "watchSessionsV2")
       WatchBridge.shared.publish(force: true)
     }
   }
@@ -42,9 +42,9 @@ enum MacConnectionPhase: Equatable {
   @Published private(set) var factories: [FactoryPage] = []
   @Published private(set) var factoryIssue = ""
   @Published private(set) var fetchingFactories = false
-  @Published var watchFactories = UserDefaults.standard.object(forKey: "watchFactories") as? Bool ?? true {
+  @Published var watchFactories = UserDefaults.standard.object(forKey: "watchFactoriesV2") as? Bool ?? true {
     didSet {
-      UserDefaults.standard.set(watchFactories, forKey: "watchFactories")
+      UserDefaults.standard.set(watchFactories, forKey: "watchFactoriesV2")
       WatchBridge.shared.publish(force: true)
     }
   }
@@ -245,8 +245,10 @@ enum MacConnectionPhase: Equatable {
     let lower = value.lowercased()
     if (error as? CompanionError)?.status == 403 && (lower.contains("expired") || lower.contains("revoked")) {
       phase = .authorizationExpired
+      profiles = []; projects = []; jobs = []; factories = []
       message = value
       missedConnections = 0
+      WatchBridge.shared.publish(force: true)
       return
     }
     // The Mac answered with a real error, such as a project that is no longer shared
@@ -272,8 +274,6 @@ enum MacConnectionPhase: Equatable {
     pairingTask?.cancel()
     do {
       try await vault.remove()
-      watchFactories = false
-      watchEnabled = false
       watchDraftID = nil
       credential = nil
       paired = false
@@ -282,7 +282,8 @@ enum MacConnectionPhase: Equatable {
       profiles = []; projects = []; jobs = []; suites = []; permissions = []
       features = [:]
       deviceExpires = nil
-      message = "Disconnected. Revoke this device on the Mac to invalidate its authorization."
+      message = ""
+      WatchBridge.shared.publish(force: true)
     } catch { message = error.localizedDescription }
   }
 

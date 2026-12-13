@@ -33,7 +33,38 @@ struct CompanionRootView: View {
   }
   var body: some View {
     Group {
-      if store.paired {
+      if store.phase == .authorizationExpired {
+        NavigationStack {
+          VStack(spacing: 22) {
+            Spacer()
+            SuperQodeMark(size: 68)
+            Text("This \(CompanionDevice.name) was disconnected")
+              .font(.title2.bold())
+              .multilineTextAlignment(.center)
+            Text("Access was revoked or expired on your Mac. Scan a new QR code in Settings → Remote to reconnect.")
+              .font(.callout)
+              .foregroundStyle(.secondary)
+              .multilineTextAlignment(.center)
+              .padding(.horizontal, 12)
+            Button {
+              Task { await store.disconnect() }
+            } label: {
+              Label("Pair again with QR code", systemImage: "qrcode.viewfinder")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .padding(.top, 8)
+            Spacer()
+          }
+          .padding(28)
+          .frame(maxWidth: 460)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(CompanionTheme.background)
+        }
+      } else if store.paired {
         TabView(selection: $store.selectedTab) {
           NavigationStack { SessionsScreen() }.tabItem { Label("Sessions", systemImage: "bubble.left.and.bubble.right") }.tag(0)
           NavigationStack { FactoriesHome() }.tabItem { Label("Factories", systemImage: "building.2") }.tag(2)

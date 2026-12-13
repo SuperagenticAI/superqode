@@ -298,7 +298,7 @@ final class CompanionWorkflowTests: XCTestCase {
     XCTAssertThrowsError(try store.watchDraft(input))
     await store.disconnect()
     XCTAssertTrue(store.watchRows.isEmpty)
-    XCTAssertFalse(store.watchEnabled)
+    XCTAssertTrue(store.watchProjectRows.isEmpty)
   }
 
   @MainActor func testDisconnectedRequestsCannotRepopulateAnOldSession() async {
