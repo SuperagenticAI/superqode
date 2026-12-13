@@ -52,10 +52,17 @@ This is a scripted illustration with zero model calls and zero file changes.
 Its results do not create SuperGauge evidence or authorize a release. At the end,
 you can explicitly create a disposable real sample and run a normal agent trial.
 
+## Navigation
+
+Use **New thread** or ⌘N to start coding. **Harness Studio** opens the native catalogue. Choose **Connected** to browse other agents or **My harnesses** to edit definitions. Recursive agents and Local AI remain accessible from the studio. **Factory Studio** opens its dedicated workspace.
+
+**SuperTrace** opens MCP activity and links directly to factory traces. **Quality** groups Evaluations and Optimization with shortcuts to Benchmarks and SuperGauge. **Protocols** groups MCP, ACP and A2A. Search **Features** for a page or tool category and pin up to three additional pages.
+
+To allow mobile trials, save and review the factory in the active project. Open **Settings → Remote** and expand **Factory trials** under the paired device. Review the revision and model list, then allow the phone alone or the phone and Watch. This grant permits new goals and model spend under the saved factory configuration. Local only shares cannot authorize factory execution. To withdraw access, choose **Disable trial launches**. Unsharing the project also removes the grant.
+
 ## SuperClaw security report review
 
-In **Evaluations**, choose **Review reports…** on the **Security review · SuperClaw**
-card. The reviewer opens in a focused sheet; it does not add a sidebar item.
+Open **SuperClaw** in the sidebar or choose **Review reports…** in **Quality → Evaluations**.
 
 Choose **Demo reports** for passing or failing offline mock reports generated in
 GitHub Actions. These are scripted examples, not vendor security results. The app

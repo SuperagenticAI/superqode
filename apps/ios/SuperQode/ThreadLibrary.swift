@@ -72,7 +72,7 @@ struct ProjectScreen: View {
           .disabled(!store.permissions.contains("tasks"))
         if library.loading && library.items.isEmpty { ProgressView("Loading conversations…") }
         ForEach(library.items) { thread in
-          NavigationLink { JobScreen(identity: thread.id) } label: { JobRow(job: thread) }
+          NavigationLink { JobScreen(identity: thread.id, following: thread.sessionKey) } label: { JobRow(job: thread) }
             .contextMenu {
               Button { renaming = thread; renameTitle = thread.text("conversation_title", thread.text("title")) } label: { Label("Rename", systemImage: "pencil") }.disabled(!canOrganize)
               Button { Task { await update(thread, ["pinned": .bool(!thread.flag("pinned"))]) } } label: { Label(thread.flag("pinned") ? "Unpin" : "Pin", systemImage: "pin") }.disabled(!canOrganize)
@@ -151,6 +151,7 @@ struct DraftsScreen: View {
           VStack(alignment: .leading, spacing: 8) {
             Label(draft.attempt == nil ? "Unsent draft" : "Saved request", systemImage: draft.attempt == nil ? "square.and.pencil" : "arrow.triangle.2.circlepath")
               .font(.caption).foregroundStyle(draft.attempt == nil ? CompanionTheme.accent : .orange)
+            Text(store.projectLabel(draft.project)).font(.caption).foregroundStyle(.secondary)
             Text(draft.fileEdit?.path ?? (draft.prompt.isEmpty ? "Image draft" : draft.prompt)).lineLimit(3)
             Text(draft.updated, style: .relative).font(.caption).foregroundStyle(.secondary)
           }.padding(.vertical, 6)

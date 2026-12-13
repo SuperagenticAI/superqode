@@ -139,14 +139,17 @@ struct SuperTraceMCPView: View {
       Spacer()
       HStack(spacing: 8) {
         Picker("Window", selection: $selectedWindow) {
-          Text("All").tag(0)
-          Text("15m").tag(900)
-          Text("1h").tag(3600)
-          Text("24h").tag(86400)
-          Text("7d").tag(604800)
+          Text("All time").tag(0)
+          Text("Last 15m").tag(900)
+          Text("Last 1h").tag(3600)
+          Text("Last 24h").tag(86400)
+          Text("Last 7d").tag(604800)
         }
+        .labelsHidden()
         .pickerStyle(.menu)
-        .frame(width: 78)
+        .controlSize(.small)
+        .fixedSize()
+        .help("Filter traces by time window")
         .onChange(of: selectedWindow) { _, _ in Task { await refresh() } }
 
         Button {

@@ -303,7 +303,12 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   @Published var showWelcome = true { didSet { persistDestination() } }
   @Published var starterTourRequested = false
   @Published var showLearningGuide = false
-  @Published var showFeatureBrowser = false
+  @Published var settingsPage = 0
+  var requestedToolArea: String?
+  func openTools(_ area: String) {
+    requestedToolArea = area
+    section = "Tools"
+  }
   @Published var showCommandPalette = false
   private weak var commandPaletteWindow: NSWindow?
   private weak var commandPaletteHostWindow: NSWindow?

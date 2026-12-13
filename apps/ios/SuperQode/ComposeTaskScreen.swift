@@ -64,7 +64,18 @@ struct ComposeTaskScreen: View {
         if !issue.isEmpty { Label(issue, systemImage: "exclamationmark.triangle").font(.subheadline).foregroundStyle(CompanionTheme.warning).textSelection(.enabled) }
         pendingRequestCard
       } else {
-        connectionCard
+        if let parent, let turn = store.jobs.first(where: { $0.id == parent }) {
+          Text(turn.text("conversation_title", turn.text("title", "Continue session")))
+            .font(.headline).lineLimit(2)
+        }
+        if !store.isPreview, profiles.count == 1, draft.profile == profiles.first?.id {
+          DisclosureGroup {
+            connectionCard
+          } label: {
+            Text(draft.mode.capitalized + " · " + companionConnectionTitle(profiles[0]))
+              .font(.subheadline).lineLimit(1)
+          }
+        } else { connectionCard }
         DisclosureGroup("Reference files and images · \((draft.contextFiles ?? []).count + (draft.images ?? []).count)", isExpanded: $showingAttachments) {
           contextCard
           MobileImageAttachments(draft: $draft, frozen: frozen || submitting)
@@ -115,7 +126,10 @@ struct ComposeTaskScreen: View {
         guard draft.profile.isEmpty, !store.isPreview, profiles.count == 1 else { return }
         draft.profile = profiles[0].id
       }
-      .navigationDestination(item: $startedRun) { JobScreen(identity: $0.id) }
+      .navigationDestination(item: $startedRun) { run in
+        let key = store.jobs.first(where: { $0.id == run.id })?.sessionKey ?? SessionKey(project: project, conversation: run.id)
+        JobScreen(identity: run.id, following: key)
+      }
       .task {
         if draft.origin.isEmpty { draft.origin = store.address }
       }
@@ -143,7 +157,7 @@ struct ComposeTaskScreen: View {
   private var promptField: some View {
     ZStack(alignment: .topLeading) {
       if draft.prompt.isEmpty {
-        Text("Describe the change")
+        Text(parent == nil ? "What would you like to build?" : "What should change next?")
           .foregroundStyle(.secondary)
           .padding(.horizontal, 6)
           .padding(.vertical, 8)
@@ -191,7 +205,7 @@ struct ComposeTaskScreen: View {
   }
 
   private var workspaceName: String {
-    store.projects.first { $0.id == project }?.text("name") ?? ""
+    store.projectLabel(project)
   }
   /// The workspace was already chosen. Show its folder name, not the short share name.
   private var connectionCard: some View {

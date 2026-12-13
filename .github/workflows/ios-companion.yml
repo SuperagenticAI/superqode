@@ -59,14 +59,14 @@ jobs:
           xcrun simctl launch --terminate-running-process "$device_id" dev.superqode.companion
           sleep 2
           xcrun simctl io "$device_id" screenshot "$RUNNER_TEMP/superqode-ios-pairing.png"
-          for scenario in projects conversation evaluation lab; do
+          for scenario in sessions conversation evaluation factories; do
             xcrun simctl launch --terminate-running-process "$device_id" dev.superqode.companion --design-preview "$scenario" -companionAppearance dark
             sleep 2
             xcrun simctl io "$device_id" screenshot "$RUNNER_TEMP/superqode-ios-$scenario.png"
           done
-          xcrun simctl launch --terminate-running-process "$device_id" dev.superqode.companion --design-preview projects -companionAppearance light
+          xcrun simctl launch --terminate-running-process "$device_id" dev.superqode.companion --design-preview sessions -companionAppearance light
           sleep 2
-          xcrun simctl io "$device_id" screenshot "$RUNNER_TEMP/superqode-ios-projects-light.png"
+          xcrun simctl io "$device_id" screenshot "$RUNNER_TEMP/superqode-ios-sessions-light.png"
           cp apps/ios/SuperQode/Assets.xcassets/AppIcon.appiconset/AppIcon.png "$RUNNER_TEMP/superqode-ios-icon.png"
       - name: Compile the iPhone release configuration without distribution credentials
         shell: bash

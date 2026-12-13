@@ -86,6 +86,12 @@ if not worker.is_file():
     raise SystemExit("The bundled Monty worker is missing.")
 launcher.unlink(missing_ok=True)
 launcher.symlink_to(os.path.relpath(worker, launcher.parent))
+codegem_api = Path(sysconfig.get_path("scripts")) / "superqode-codegem-api"
+codegem_api.write_text(
+    '#!/bin/sh\nexec "$(dirname "$0")/python3" -m superqode.codegem.api.cli "$@"\n',
+    encoding="utf-8",
+)
+codegem_api.chmod(0o755)
 PY
 # Source and distribution metadata must agree even with an older base payload.
 python3 "$APP_DIR/scripts/refresh-engine-metadata.py" "$DEST/Contents/Resources/runtime"

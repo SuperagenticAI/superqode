@@ -2,7 +2,17 @@
 
 The companion controls SuperQode running on your own Mac over private Tailscale HTTPS. It uses no hosted SuperQode backend. The Mac keeps execution, provider credentials, project files and recorded job history. Prompts and results travel between authorized devices over the private connection. Cloud agents still use their configured providers.
 
-Version 0.1.0 (build 3) is prepared for App Store submission. It needs a SuperQode Mac build that includes Private remote access. The app runs on iOS 17 or newer, on iPhone and iPad. Building it needs Xcode 26 or newer with the iOS 26 SDK, which App Store Connect requires for uploads. See [APP_STORE.md](APP_STORE.md) for store metadata, review notes, screenshots and signing.
+Version 0.2.0 (build 4) is in development. It needs a SuperQode Mac build that includes Private remote access. The app runs on iOS 17 or newer, on iPhone and iPad. Building it needs Xcode 26 or newer with the iOS 26 SDK, which App Store Connect requires for uploads. See [APP_STORE.md](APP_STORE.md) for store metadata, review notes, screenshots and signing.
+
+## Sessions and Apple Watch
+
+Open Settings → Remote on your Mac, scan the QR code in SuperQode on your phone and approve the device on your Mac. No project is required. Each phone only receives explicitly shared projects.
+
+Sessions groups recent tasks by project and conversation, preferring active work. Search by title or project and use the project filter to narrow the list. For full history, archived threads and project tools, choose **Browse all projects and older sessions** in Sessions. Activity opens a particular run. Sessions follows the latest turn while the app is active and preserves typed replies for review if the Mac moves ahead.
+
+**Factories** lists active trials, authorized revisions and project run history. The Mac grants access to its current saved definition per project and device. Authorize trial launches under **Settings → Remote → Factory trials**. Choose a goal on the phone and tap **Start trial on Mac**. The Mac validates the snapshot, admits a WorkOrder and starts the existing worker. If admission succeeds but execution cannot start, open that trial in Factory Studio. Avoid creating a duplicate. Signing and applying releases stay on the Mac.
+
+The embedded watchOS 10+ app uses WatchConnectivity. On iPhone, tap the Mac name in Sessions and turn on Show recent sessions. Up to six session titles, project names, IDs and statuses sync to the paired Watch. Refresh requests an update through the unlocked iPhone. The Watch can save a dictated draft on the phone. A separate opt-in allows a confirmed reply to a completed Code session when the Mac advertises watch_reply and the original connection still matches. Check Activity on iPhone if delivery is unclear. No direct Watch-to-Mac connection or push service is used.
 
 ## Build
 
@@ -23,23 +33,23 @@ Choose an installed simulator name using `xcrun simctl list devices available`. 
 ## Pair a Mac and iPhone
 
 1. Install [Tailscale](https://tailscale.com/download) on both devices and join your own private network. Review tailnet access rules so only the intended people/devices can reach the Mac's service. Do not use a shared SuperQode-operated tailnet.
-2. In the SuperQode Mac app, open Settings, Private remote access, Set up iPhone companion.
-3. Click **Connect this Mac**. SuperQode starts Tailscale when it is already installed and you are signed in, then publishes the private link. Install Tailscale first when the Mac says it is missing. No Terminal command is required. Public Funnel stays off, and another app's Tailscale service is left unchanged. The private address shown by the Mac is the one the iPhone uses. Agent work continues while the Mac app is open; a restart, logout or sleeping Mac can still interrupt access. Keeping access after you quit SuperQode is optional and reconnects the Mac app.
-4. Share at least one project, enable private remote access, turn on the projects this phone may open and create a five-minute invitation. Scan the QR in the companion or enter the private address and code manually. Camera permission is requested only when Scan is tapped.
+2. In SuperQode on your Mac, open **Settings → Remote** and choose **Show QR code** if a code is not already visible. This starts private remote access over Tailscale. If another device is connected, choose **Pair another device**.
+3. On the phone, tap **Scan QR code**. Scanning submits the request. For manual pairing, choose **Enter a code instead** on both devices.
+4. Check the phone name and Tailscale identity on the Mac. Choose **Approve and share** to include the open project, or **Pair without sharing**. You can later open any project on your Mac and click **Share** beside the paired device. For custom invitations, local-only inference and revocation, expand **Advanced settings**.
 5. Share each project once. Later harness, provider and model changes on the Mac update that project for the phone. The phone can switch to the harnesses you allow for that project on the Mac, and that change updates the Mac while the project is open. A project shared after pairing appears on a phone you already paired when you turn Show on iPhone on for that project. Rebuilding the iPhone app does not add it. Local inference only starts off. Turn it on only for Core or No-tool with a verified loopback model binding created through Local AI.
-6. Approve the pending request on the Mac, checking the Tailscale identity and device name. The invitation is single-use, and a separate secret is required to claim its outcome. Device credentials expire after 30 days, are hashed on the Mac and stored in this iPhone's device-only Keychain. Tokens never appear in URLs or normal preferences.
+6. The five-minute invitation is single-use, and a separate secret is required to claim its outcome. Device credentials expire after 30 days, are hashed on the Mac and stored in this iPhone's device-only Keychain. Tokens never appear in URLs or normal preferences.
 7. Disable iPhone Wi-Fi and verify over mobile data with Tailscale enabled. Create a task, check it appears on the Mac, inspect output, approve/deny an exact action and stop the same job from either device. Close/reopen the phone app and verify the recorded state returns without resubmitting the task. Revoke the device on the Mac and confirm access is refused.
 
 Keep the Mac awake, online and logged in. SuperQode does not silently change sleep settings or install a login helper. Tailscale Serve must add user identity headers, so tagged nodes are intentionally unsupported. Public Funnel lacks those headers and is refused even if enabled after initial setup. Loopback is the proxy trust boundary; other processes already running as the same Mac user remain within that local trust boundary.
 
 ## Implemented surfaces
 
-Code, Review, Evaluate and Optimize are prominent workspace actions. The in-app **What you can do on iPhone** list links to working phone surfaces only. See [PARITY.md](PARITY.md) for the source audit covering all 14 Mac navigation areas and 24 Tools categories. This coverage is an inventory, not a claim of full feature parity.
+Code, Review, Evaluate and Optimize are prominent workspace actions. The in-app **What you can do on iPhone** list links to working phone surfaces only. See [PARITY.md](PARITY.md) for the source audit covering all 23 Mac navigation areas and 24 Tools categories. This coverage is an inventory, not a claim of full feature parity.
 
 | Capability | Companion behavior |
 | --- | --- |
-| Projects | Only projects the Mac shared and turned on for this phone. The phone can switch a project's harness only to the harnesses allowed on the Mac: by default the shared harness plus SuperQode's built-in harnesses, which keep the Mac's model. Paid subscriptions and cloud agents stay off until allowed on the Mac. |
-| New tasks and conversations | Code, Direct Chat for local/API model connections, and supported Plan mode; each new composer starts with no selected connection |
+| Projects | Only projects the Mac shared and turned on for this phone. The phone follows the Mac’s Connect catalogue unless the Mac owner narrows the allowed harnesses for the project. Readiness and model availability are checked on the Mac. |
+| New tasks and conversations | Code, Direct Chat for local/API model connections, and supported Plan mode; a single shared connection is selected automatically. Controlled Code sessions use Auto-edit for routine edits and ask before shell commands. External agents use their own Mac permissions |
 | Conversation library | Search, pagination, pinned/archived views and scoped rename/pin/archive |
 | Protected drafts | Device-only unsent text, file edits, protected image attachments and experiment requests, explicit resume, original request ID retained after interrupted submission |
 | Presentation | Original branding, light/dark themes, native markdown, selectable highlighted code and colored diffs |

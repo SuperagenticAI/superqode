@@ -170,6 +170,9 @@ class RemoteAccess:
             """CREATE TABLE IF NOT EXISTS companion_devices(
               id TEXT PRIMARY KEY,name TEXT,token_hash TEXT UNIQUE,profiles TEXT,
               permissions TEXT,created REAL,expires REAL,revoked REAL,principal TEXT);
+            CREATE TABLE IF NOT EXISTS companion_factories(
+              device TEXT,project TEXT,revision TEXT,name TEXT,stages INTEGER,mode TEXT,
+              PRIMARY KEY(device,project));
             CREATE TABLE IF NOT EXISTS companion_audit(
               seq INTEGER PRIMARY KEY AUTOINCREMENT,device TEXT,action TEXT,project TEXT,
               job TEXT,created REAL);
@@ -219,6 +222,7 @@ class RemoteAccess:
                     for p in self.config.get("profiles", [])
                 ],
                 "issue": self.issue,
+                "factory_grants": self.service._all("SELECT * FROM companion_factories"),
                 "pairings": [
                     {
                         k: v
@@ -231,6 +235,7 @@ class RemoteAccess:
                             "expires",
                             "state",
                             "profiles",
+                            "choose_on_approval",
                             "permissions",
                         }
                     }
@@ -342,9 +347,18 @@ class RemoteAccess:
             if method == "remote.profiles.choices":
                 project = text(params.get("project"), "a project")
                 return {"choices": self.connection_choices(project)}
+            if method == "remote.factory.grant":
+                from .remote_factory import configure
+
+                return configure(self, params)
             if method == "remote.devices.grant":
                 return self._set_device_grant(params)
             if method == "remote.profiles.remove":
+                for item in self.config.get("profiles", []):
+                    if item["id"] == params["id"]:
+                        self.service._write(
+                            "DELETE FROM companion_factories WHERE project=?", (item["project"],)
+                        )
                 self.config["profiles"] = [
                     p for p in self.config.get("profiles", []) if p["id"] != params["id"]
                 ]
@@ -354,6 +368,11 @@ class RemoteAccess:
                 return {"ok": True}
             if method == "remote.start":
                 return self.start()
+            if method == "remote.pairing.cancel":
+                self.invitations.pop(
+                    digest(text(params.get("code"), "the pairing code", 100)), None
+                )
+                return {"ok": True}
             if method == "remote.pairing.create":
                 if not self.server or not self.server.running:
                     raise ValueError("Enable private remote access before pairing a phone")
@@ -361,7 +380,10 @@ class RemoteAccess:
                 profiles = params.get("profiles")
                 allowed = {p["id"] for p in self.config.get("profiles", [])}
                 permissions = params.get("permissions", DEFAULT_PERMISSIONS)
-                if isinstance(profiles, list) and not profiles:
+                deferred = params.get("choose_on_approval") is True
+                if deferred and profiles != []:
+                    raise ValueError("Quick pairing starts without project access")
+                if profiles == [] and not deferred:
                     raise ValueError("Share a project and choose it for this phone before pairing")
                 if (
                     not isinstance(profiles, list)
@@ -380,6 +402,7 @@ class RemoteAccess:
                 code = secrets.token_urlsafe(24)
                 invitation = {
                     "profiles": profiles,
+                    "choose_on_approval": deferred,
                     "permissions": sorted(set(permissions) | {"read"}),
                     "expires": time.time() + PAIR_TTL,
                 }
@@ -394,6 +417,15 @@ class RemoteAccess:
                 pairing = self.pairings.get(params.get("id"))
                 if not pairing or pairing["state"] != "pending":
                     raise ValueError("This pairing request has expired or was already handled")
+                # Only the local approval can attach a project to a quick invitation.
+                # No project is a valid choice, including on an empty Mac.
+                if method.endswith("approve") and "profile" in params:
+                    profile = params["profile"]
+                    if not pairing.get("choose_on_approval") or profile not in {
+                        p["id"] for p in self.config.get("profiles", [])
+                    }:
+                        raise ValueError("Choose a shared project for quick pairing")
+                    pairing["profiles"] = [profile]
                 pairing["state"] = "denied"
                 if method.endswith("approve"):
                     identity = uuid.uuid4().hex
@@ -416,6 +448,9 @@ class RemoteAccess:
                     self._audit(identity, "paired")
                 return {"ok": True}
             if method == "remote.devices.revoke":
+                self.service._write(
+                    "DELETE FROM companion_factories WHERE device=?", (params["id"],)
+                )
                 self.service._write(
                     "UPDATE companion_devices SET revoked=? WHERE id=?", (time.time(), params["id"])
                 )
@@ -592,6 +627,8 @@ class RemoteAccess:
         )
         if unchanged:
             return existing
+        if profile["local_only"]:
+            self.service._write("DELETE FROM companion_factories WHERE project=?", (project,))
         profile["source"] = source
         profile["revision"] = int((existing or {}).get("revision") or 0) + 1
         if existing:
@@ -826,6 +863,13 @@ class RemoteAccess:
             if allow
             else [item for item in current if item != profile_id]
         )
+        if not allow:
+            for item in self.config.get("profiles", []):
+                if item["id"] == profile_id:
+                    self.service._write(
+                        "DELETE FROM companion_factories WHERE device=? AND project=?",
+                        (device_id, item["project"]),
+                    )
         if updated != current:
             self.service._write(
                 "UPDATE companion_devices SET profiles=? WHERE id=?",

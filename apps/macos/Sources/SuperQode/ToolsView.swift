@@ -20,7 +20,7 @@ struct ToolsView: View {
   @State private var failure = ""
   @State private var preparing = false
   @State private var showWorkBoard = false
-  private let categories = [
+  static let categories = [
     "work": "WorkOrders", "harness": "Harness workflows", "memory": "Memory", "mcp": "MCP servers",
     "skills": "Skills", "skillopt": "Skill optimization", "optimize": "Optimization",
     "local": "Local engines", "models": "Model registry", "runtime": "Runtime diagnostics",
@@ -54,8 +54,8 @@ struct ToolsView: View {
       )
       HSplitView {
         VStack(alignment: .leading, spacing: 14) {
-          CatalogPopup(label: "Area", options: categories.keys.sorted().map {
-            CatalogPopupOption(id: $0, title: categories[$0]!)
+          CatalogPopup(label: "Area", options: Self.categories.keys.sorted().map {
+            CatalogPopupOption(id: $0, title: Self.categories[$0]!)
           }, selection: $category)
           if category == "work" {
             Button("Live WorkOrder board…") { showWorkBoard = true }.buttonStyle(BrandButtonStyle())
@@ -141,7 +141,13 @@ struct ToolsView: View {
       flags = [:]
       failure = ""
     }.task(id: app.projectID + "\n" + String(active)) {
-      guard active, catalog.isEmpty else { return }
+      guard active else { return }
+      if workflow == nil, let area = app.requestedToolArea {
+        category = area
+        query = ""
+        app.requestedToolArea = nil
+      }
+      guard catalog.isEmpty else { return }
       do {
         catalog = try await app.engine.call("tools.catalog") as? [[String: Any]] ?? []
         if let workflow, let row = catalog.first(where: { string($0, "id") == workflow }) {

@@ -320,9 +320,9 @@ struct HarnessChoiceSection: Identifiable {
 enum HarnessChoiceGroup {
   /// Connect on the Mac: subscription, your model, SuperQode harnesses, ACP, then protocols.
   static let order: [(id: String, title: String, subtitle: String)] = [
-    ("subscription", "Subscriptions", "Vendor plans you sign in to with your own account."),
+    ("harness", "SuperQode native", "Uses a model already connected on your Mac."),
+    ("subscription", "Connected subscriptions", "Vendor plans you sign in to with your own account."),
     ("model", "Connect a model", "Open harnesses. Connect with your API key or a local model."),
-    ("harness", "SuperQode harnesses", "Uses a model already connected on your Mac."),
     ("acp", "ACP agents", "Agents that speak Agent Client Protocol."),
     ("protocol", "Agent protocols", "Reach a remote agent with A2A or UHP."),
   ]

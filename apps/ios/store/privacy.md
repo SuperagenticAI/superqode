@@ -10,12 +10,16 @@ The app does not collect any data. We, Superagentic AI, receive nothing from it:
 
 ## How the app works
 
-The app is a remote control for SuperQode running on your own macOS computer. It talks only to that computer, over your own Tailscale private network. SuperQode does not run a server or relay between your mobile device and your computer.
+The app is a remote control for SuperQode running on your own macOS computer. The phone connects to that computer, over your own Tailscale private network. SuperQode does not run a server or relay between your mobile device and your computer.
 
-- **Your prompts, files and results** travel only between your mobile device and your computer, over an encrypted connection.
+- **Your prompts, files and results** travel between your mobile device and your computer, over an encrypted connection.
 - **Your projects, provider keys and job history** stay on your computer.
 - **Cloud models.** If you set up a cloud model or agent provider in SuperQode on your computer, it sends prompts and project context to that provider under your own account with them. Their privacy terms apply to that data. Choose a Local only connection when you want a local model to do the work.
 - **Tailscale** provides the private network and may relay encrypted traffic. Your use of Tailscale is covered by Tailscale's own privacy policy.
+
+## Optional Apple Watch companion
+
+If you enable Watch sharing, the iPhone sends your paired Watch recent project names, session titles, identifiers and status through Apple’s WatchConnectivity. Session summaries include the harness identifier. If you also enable Show factories on Watch, your paired Watch receives factory names, revision IDs, trial goals and progress. Confirmed trial goals pass through your phone to the Mac and may be processed by the model providers configured in the factory. The Watch may retain the last snapshot while offline. Replies travel back to the iPhone as text. System dictation uses your Apple device settings. You can save a draft for review or separately enable confirmed replies that run on the Mac. The app keeps the Mac authorization on the iPhone. Turning sharing off requests that the paired Watch clear its snapshot on the next connection.
 
 ## What is stored on your device
 

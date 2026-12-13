@@ -203,6 +203,9 @@ def test_project_and_parent_authorization_precedes_dispatch(companion, tmp_path)
         other = service.open_project(str(tmp_path / "other"))
     add_run(service, project, "local-run")
     add_run(service, other, "foreign-run")
+    for index in range(101):
+        add_run(service, other, f"private-{index}", updated=10 + index)
+    assert [row["id"] for row in access.rpc(device, "jobs.list", {})] == ["local-run"]
     assert [p["id"] for p in access.rpc(device, "projects.list", {})] == [project["id"]]
     assert "foreign-run" not in {j["id"] for j in access.rpc(device, "jobs.list", {})}
     for method, params in [
@@ -300,7 +303,7 @@ def test_idempotency_prevents_duplicate_launch_and_rejects_changed_request(compa
     assert access.rpc(device, "tasks.start", params, "stable") == {"id": "new-run"}
     assert access.rpc(device, "tasks.start", params, "stable") == {"id": "new-run"}
     assert len(recorded) == 1
-    assert recorded[0]["permission_mode"] == "full"
+    assert recorded[0]["permission_mode"] == "auto-edit"
     assert recorded[0]["remote_origin"]["device"] == device["id"]
     with pytest.raises(ValueError, match="already used"):
         access.rpc(device, "tasks.start", {**params, "prompt": "different"}, "stable")
@@ -974,3 +977,88 @@ def test_phone_connection_list_follows_the_mac_connect_ladder():
     assert ordered[4]["group"] == "acp"
     assert ordered[4]["icon_key"] == "opencode"
     assert ordered[5]["group"] == "protocol"
+
+
+def test_phone_cannot_reply_to_superseded_turn(companion):
+    service, project, _, profile, access = companion
+    _, device = pair(access, profile)
+    add_run(service, project, "first")
+    add_run(service, project, "second", parent="first", updated=2)
+    tip = access.rpc(device, "threads.get", {"project": project["id"], "id": "first"})
+    assert tip["id"] == "second"
+    with pytest.raises(ValueError, match="Session advanced"):
+        access.rpc(
+            device,
+            "tasks.start",
+            {"profile": profile["id"], "parent_id": "first", "prompt": "late reply"},
+            "late-reply",
+        )
+    assert len(service.job_summaries()) == 2
+
+
+def test_watch_reply_requires_same_completed_code_route_and_is_idempotent(companion, monkeypatch):
+    service, project, _, profile, access = companion
+    _, device = pair(access, profile)
+    add_run(service, project, "watch-parent")
+    request = {
+        "profile": profile["id"],
+        "prompt": "check the layout",
+        "parent_id": "watch-parent",
+        "watch_reply": True,
+    }
+    starts = []
+
+    def start(project, kind, params):
+        starts.append(params)
+        return {"id": "followup"}
+
+    monkeypatch.setattr(service, "start", start)
+    for mode in ("plan", "code"):
+        original = {k: profile[k] for k in ("harness", "provider", "model")}
+        original["interaction_mode"] = mode
+        service._write("UPDATE jobs SET request=? WHERE id='watch-parent'", (json.dumps(original),))
+        if mode == "plan":
+            with pytest.raises(ValueError, match="Review the session"):
+                access.rpc(device, "tasks.start", request, "watch-1")
+    for _ in range(2):
+        assert access.rpc(device, "tasks.start", request, "watch-1")["id"] == "followup"
+    assert len(starts) == 1
+    assert starts[0]["remote_origin"]["source"] == "watch"
+
+
+def test_quick_pairing_without_project_stays_empty_until_explicit_grant(companion):
+    service, project, _, profile, access = companion
+    add_run(service, project, "not-shared")
+    invite = access.handle("remote.pairing.create", {"profiles": [], "choose_on_approval": True})
+    pending = access.request_pairing(invite["code"], "Phone", PRINCIPAL)
+    assert access.status()["pairings"][0]["choose_on_approval"]
+    access.handle("remote.pairing.approve", {"id": pending["id"]})
+    token = access.claim_pairing(pending["id"], pending["claim"], PRINCIPAL)["token"]
+    phone = access.authenticate(token, PRINCIPAL)
+    assert access.rpc(phone, "companion.catalog", {})["profiles"] == []
+    assert access.rpc(phone, "projects.list", {}) == []
+    assert access.rpc(phone, "jobs.list", {}) == []
+    with pytest.raises(PermissionError):
+        access.rpc(phone, "jobs.get", {"id": "not-shared"})
+    access.handle(
+        "remote.devices.grant", {"id": phone["id"], "profile": profile["id"], "allow": True}
+    )
+    assert (
+        access.rpc(access.authenticate(token, PRINCIPAL), "jobs.list", {})[0]["id"] == "not-shared"
+    )
+
+
+def test_quick_pairing_mac_approval_and_cancellation(companion):
+    _, _, _, profile, access = companion
+    options = {"profiles": [], "choose_on_approval": True}
+    invite = access.handle("remote.pairing.create", options)
+    access.handle("remote.pairing.cancel", {"code": invite["code"]})
+    with pytest.raises(PermissionError):
+        access.request_pairing(invite["code"], "Phone", PRINCIPAL)
+    invite = access.handle("remote.pairing.create", options)
+    pending = access.request_pairing(invite["code"], "Phone", PRINCIPAL)
+    with pytest.raises(ValueError):
+        access.handle("remote.pairing.approve", {"id": pending["id"], "profile": "unknown"})
+    access.handle("remote.pairing.approve", {"id": pending["id"], "profile": profile["id"]})
+    token = access.claim_pairing(pending["id"], pending["claim"], PRINCIPAL)["token"]
+    assert access.profiles(access.authenticate(token, PRINCIPAL))[0]["id"] == profile["id"]

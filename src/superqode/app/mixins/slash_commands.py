@@ -901,6 +901,11 @@ class SlashCommandMixin:
     def _dispatch_pipy(self, args, log, cmd, c):
         self._pipy_cmd(args, log)
 
+    def _dispatch_codegem(self, args, log, cmd, c):
+        from superqode.widgets.codegem_api import CodeGemAPIScreen
+
+        self.push_screen(CodeGemAPIScreen(Path.cwd()))
+
     def _dispatch_rlm(self, args, log, cmd, c):
         self._rlm_cmd(args, log)
 

@@ -24,7 +24,52 @@ enum MacConnectionPhase: Equatable {
   @Published var address = ""
   @Published var pairingCode = ""
   @Published var deviceName = CompanionDevice.defaultDeviceName
+  @Published var watchSending = UserDefaults.standard.bool(forKey: "watchSending") {
+    didSet {
+      UserDefaults.standard.set(watchSending, forKey: "watchSending")
+      WatchBridge.shared.publish(force: true)
+    }
+  }
+  @Published var watchDraftID: String?
+  @Published var watchEnabled = UserDefaults.standard.bool(forKey: "watchSessions") {
+    didSet {
+      if !watchEnabled { watchSending = false; watchFactories = false }
+      UserDefaults.standard.set(watchEnabled, forKey: "watchSessions")
+      WatchBridge.shared.publish(force: true)
+    }
+  }
   @Published var selectedTab = 0
+  @Published private(set) var factories: [FactoryPage] = []
+  @Published private(set) var factoryIssue = ""
+  @Published private(set) var fetchingFactories = false
+  @Published var watchFactories = UserDefaults.standard.bool(forKey: "watchFactories") {
+    didSet {
+      UserDefaults.standard.set(watchFactories, forKey: "watchFactories")
+      WatchBridge.shared.publish(force: true)
+    }
+  }
+
+  func refreshFactories() async {
+    guard let api, reachable, !fetchingFactories else { return }
+    let request = generation
+    let scope = projects
+    fetchingFactories = true
+    defer { fetchingFactories = false }
+    var pages = [FactoryPage]()
+    var missing = [String]()
+    for project in scope {
+      guard !Task.isCancelled, request == generation else { return }
+      do {
+        let page = try await api.rpc("factory.list", ["project": .string(project.id)])
+        pages.append(FactoryPage(id: project.id, data: page.object))
+      } catch { missing.append(projectLabel(project.id)) }
+    }
+    guard !Task.isCancelled, request == generation, scope == projects, reachable else { return }
+    factories = pages
+    factoryIssue = missing.isEmpty ? "" : "Couldn’t refresh " + missing.joined(separator: ", ")
+    WatchBridge.shared.publish()
+  }
+
   @Published var activityFilter = "All"
   let drafts: DraftRepository
   private let vault: any DeviceCredentialVault
@@ -80,13 +125,19 @@ enum MacConnectionPhase: Equatable {
     pairingTask = Task { await pair() }
   }
   func cancelPairing() { pairingTask?.cancel() }
-  func acceptInvitation(_ url: URL) {
+  func acceptInvitation(_ url: URL, scanned: Bool = false) {
     do {
       guard !paired, !connecting else { throw CompanionError("Finish the current connection before pairing another Mac.") }
       let invitation = try PrivateMacAddress.invitation(url)
       address = invitation.0.absoluteString
       pairingCode = invitation.1
-      message = "Invitation ready. Request approval to connect."
+      if scanned {
+        deviceName = CompanionDevice.defaultDeviceName
+        beginPairing()
+      } else {
+        // External links still require a tap on this phone.
+        message = "Check the Mac name before connecting."
+      }
     } catch { message = error.localizedDescription }
   }
 
@@ -120,7 +171,7 @@ enum MacConnectionPhase: Equatable {
         }
         try await Task.sleep(for: .seconds(2))
       }
-      throw CompanionError("The invitation expired. Create a new one in your Mac's Private remote access settings.")
+      throw CompanionError("The invitation expired. Choose Show QR code in Settings → Remote on your Mac.")
     } catch is CancellationError {
       if savedCredential { try? await vault.remove() }
       message = "Pairing cancelled. Create a new invitation on the Mac to try again."
@@ -144,7 +195,7 @@ enum MacConnectionPhase: Equatable {
       let nextProjects = projectResult.array.map { RemoteRecord(raw: $0.object) }
       let nextJobs = jobResult.array.map { RemoteRecord(raw: $0.object) }
       if profiles != nextProfiles { profiles = nextProfiles }
-      if projects != nextProjects { projects = nextProjects }
+      if projects != nextProjects { projects = nextProjects; factories = [] }
       if jobs != nextJobs { jobs = nextJobs }
       let nextSuites = catalog.records("suites")
       if suites != nextSuites { suites = nextSuites }
@@ -176,9 +227,12 @@ enum MacConnectionPhase: Equatable {
       let nextProjects = projectResult.array.map { RemoteRecord(raw: $0.object) }
       let next = jobResult.array.map { RemoteRecord(raw: $0.object) }
       if profiles != nextProfiles { profiles = nextProfiles }
-      if projects != nextProjects { projects = nextProjects }
+      if projects != nextProjects { projects = nextProjects; factories = [] }
       if jobs != next { jobs = next }
+      permissions = Set((catalog["permissions"]?.array ?? []).map(\.text))
+      features = catalog.object("features")
       missedConnections = 0
+      lastConnected = Date()
       if phase != .connected { await refresh() }
     } catch is CancellationError { }
     catch { if request == generation { connectionFailed(error) } }
@@ -216,8 +270,12 @@ enum MacConnectionPhase: Equatable {
     pairingTask?.cancel()
     do {
       try await vault.remove()
+      watchFactories = false
+      watchEnabled = false
+      watchDraftID = nil
       credential = nil
       paired = false
+      factories = []; factoryIssue = ""; selectedTab = 0
       phase = .unpaired
       profiles = []; projects = []; jobs = []; suites = []; permissions = []
       features = [:]
@@ -246,6 +304,7 @@ enum MacConnectionPhase: Equatable {
     guard isPreview else { return }
     generation += 1
     isPreview = false
+    factories = []; factoryIssue = ""
     paired = false
     phase = .unpaired
     address = ""; pairingCode = ""; message = ""

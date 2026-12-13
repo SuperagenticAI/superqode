@@ -109,6 +109,7 @@ struct HarnessStudioView: View {
       }.pickerStyle(.segmented)
       if !library.failure.isEmpty { Text(library.failure).foregroundStyle(.orange).textSelection(.enabled) }
       if !library.message.isEmpty { Text(library.message).font(.caption).foregroundStyle(.secondary) }
+      if preset == "codegem" || app.harness == "codegem" { CodeGemAPIView().environmentObject(app) }
       if tab == "Definition" { definition }
       else if tab == "Revisions" { revisions }
       else { evidence }

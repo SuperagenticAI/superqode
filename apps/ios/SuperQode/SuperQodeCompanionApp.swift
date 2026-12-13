@@ -16,7 +16,9 @@ import SwiftUI
     WindowGroup {
       CompanionRootView().environmentObject(store)
         .preferredColorScheme((CompanionAppearance(rawValue: appearance) ?? .system).scheme)
-        .task { await store.restore() }
+        .task { WatchBridge.shared.start(store); await store.restore(); WatchBridge.shared.publish() }
+        .onChange(of: store.lastConnected) { _, _ in WatchBridge.shared.publish() }
+        .onChange(of: store.phase) { _, _ in WatchBridge.shared.publish() }
         .onOpenURL { store.acceptInvitation($0) }
     }
   }
@@ -27,31 +29,33 @@ struct CompanionRootView: View {
   @Environment(\.scenePhase) private var scenePhase
   private var pendingApprovals: Int {
     store.jobs.filter { $0.text("status") == "needs_approval" }.count
+      + store.factories.flatMap { $0.runs }.filter { $0.needsFactoryReview }.count
   }
   var body: some View {
     Group {
       if store.paired {
         TabView(selection: $store.selectedTab) {
-          NavigationStack { ProjectsScreen() }.tabItem { Label("Workspaces", systemImage: "square.grid.2x2") }.tag(0)
+          NavigationStack { SessionsScreen() }.tabItem { Label("Sessions", systemImage: "bubble.left.and.bubble.right") }.tag(0)
+          NavigationStack { FactoriesHome() }.tabItem { Label("Factories", systemImage: "building.2") }.tag(2)
           NavigationStack { ActivityScreen() }
             .tabItem { Label("Activity", systemImage: "waveform.path") }
             .badge(pendingApprovals)
             .tag(1)
-          NavigationStack { HarnessLabScreen() }.tabItem { Label("Harness lab", systemImage: "sparkles") }.tag(2)
-          NavigationStack { CompanionSettingsScreen() }.tabItem { Label("Settings", systemImage: "slider.horizontal.3") }.tag(3)
+
         }
       } else if store.restoring {
-        VStack(spacing: 20) { SuperQodeMark(size: 64); ProgressView("Opening your workspace…") }
+        VStack(spacing: 20) { SuperQodeMark(size: 64); ProgressView("Opening sessions…") }
           .frame(maxWidth: .infinity, maxHeight: .infinity).background(CompanionTheme.background)
       } else { NavigationStack { PairMacScreen() } }
     }.tint(CompanionTheme.accent)
       .task(id: "\(scenePhase)-\(store.paired)-\(store.selectedTab)") {
         guard scenePhase == .active, store.paired else { return }
         await store.refresh()
-        guard store.selectedTab == 0 || store.selectedTab == 1 else { return }
+        if store.selectedTab != 0 || store.watchFactories { await store.refreshFactories() }
         while !Task.isCancelled {
           do { try await Task.sleep(for: .seconds(5)) } catch { break }
           await store.refreshActivity()
+          if store.selectedTab != 0 || store.watchFactories { await store.refreshFactories() }
         }
       }
   }
@@ -93,33 +97,15 @@ struct ProjectsScreen: View {
   @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var showingDrafts = false
   @State private var draftCount = 0
-  private var working: Int { store.jobs.filter(\.active).count }
-  private var attention: Int { store.jobs.filter { $0.text("status") == "needs_approval" }.count }
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
-        VStack(alignment: .leading, spacing: 8) {
-          Text("The harness layer for coding agents")
-            .font(.system(.title, design: .rounded, weight: .bold))
-          Text("Your Mac. Your models. Your harnesses.")
-            .font(.subheadline).foregroundStyle(.secondary)
-        }.padding(.top, 12)
-        macCard
-        if attention > 0 {
-          Button { store.activityFilter = "Approvals"; store.selectedTab = 1 } label: {
-            HStack {
-              Image(systemName: "hand.raised.fill").foregroundStyle(CompanionTheme.warning)
-              VStack(alignment: .leading, spacing: 3) {
-                Text("\(attention) action\(attention == 1 ? "" : "s") waiting for you").font(.subheadline.bold())
-                Text("Review the exact action before it runs.").font(.caption).foregroundStyle(.secondary)
-              }
-              Spacer(); Image(systemName: "chevron.right").font(.caption)
-            }.padding(16).background(Color.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
-          }.buttonStyle(.plain)
+        NavigationLink { HarnessLabScreen() } label: {
+          Label("Harness Lab", systemImage: "flask").font(.headline)
         }
         DeveloperShortcuts()
         HStack {
-          Text("Workspaces").font(.title3.bold())
+          Text("Projects").font(.title3.bold())
           Spacer()
           Button { showingDrafts = true } label: { Label(draftCount > 0 ? "Drafts · \(draftCount)" : "Drafts", systemImage: "square.and.pencil") }.font(.subheadline)
         }
@@ -142,32 +128,22 @@ struct ProjectsScreen: View {
         }
         if store.projects.isEmpty {
           ContentUnavailableView("A workspace of your own", systemImage: "folder.badge.plus",
-            description: Text("Share a project connection in your Mac's Private remote access settings. It will appear here."))
+            description: Text("Open a project on your Mac and choose Share in Settings → Remote."))
+        }
+        DisclosureGroup("More on your Mac") {
+          VStack(alignment: .leading, spacing: 10) {
+            Text("Open SuperClaw on your Mac to review agent security reports.")
+            Text("Build custom harnesses in Harness Studio or connect local models in Local AI.")
+          }.font(.subheadline).foregroundStyle(.secondary)
         }
         Text("Projects and API keys stay on your Mac. Cloud models still receive prompts from the providers you configure. Your phone receives the conversations and results you request.")
           .font(.caption).foregroundStyle(.secondary)
       }.padding(20).frame(maxWidth: 1000).frame(maxWidth: .infinity)
-    }.background(CompanionTheme.background).navigationTitle("Workspaces").companionNavigationBrand()
+    }.background(CompanionTheme.background).navigationTitle("Explore").companionNavigationBrand()
       .toolbar { ToolbarItem(placement: .topBarTrailing) { NavigationLink { AllFeaturesScreen() } label: { Image(systemName: "square.grid.2x2") }.accessibilityLabel(CompanionDevice.whatYouCanDoTitle).accessibilityIdentifier("features.toolbar") } }
       .sheet(isPresented: $showingDrafts, onDismiss: { Task { await refreshDraftCount() } }) { NavigationStack { DraftsScreen() } }
       .task { await refreshDraftCount() }
       .refreshable { await store.refresh(); await refreshDraftCount() }
-  }
-  private var macCard: some View {
-    CompanionCard {
-      HStack(spacing: 14) {
-        Image(systemName: "desktopcomputer").font(.title2).foregroundStyle(CompanionTheme.accent)
-          .frame(width: 48, height: 48).background(CompanionTheme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-        VStack(alignment: .leading, spacing: 4) {
-          Text(store.macName).font(.headline)
-          Text(working > 0 ? "\(working) active run\(working == 1 ? "" : "s")" : "Ready when you are").font(.subheadline).foregroundStyle(.secondary)
-        }
-        Spacer()
-        if store.reachable { Circle().fill(store.isPreview ? CompanionTheme.accent : Color.green).frame(width: 8, height: 8).accessibilityLabel(store.isPreview ? "Sample workspace" : "Connected") }
-        else { Button { Task { await store.refresh() } } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reconnect to Mac") }
-      }
-      ConnectionStatus()
-    }
   }
   private func projectCard(_ project: RemoteRecord) -> some View {
     CompanionCard {
@@ -204,10 +180,19 @@ struct ActivityScreen: View {
       Picker("Filter", selection: $store.activityFilter) {
         Text("All").tag("All"); Text("Running").tag("Running"); Text("Approvals").tag("Approvals")
       }.pickerStyle(.segmented).listRowBackground(Color.clear)
+      if query.isEmpty && store.activityFilter != "Running" {
+        ForEach(store.factories) { page in
+          ForEach(page.runs.filter { $0.needsFactoryReview }) { run in
+            NavigationLink { FactoryRunDetailScreen(project: page.id, runID: run.id) } label: {
+              Label(run.text("goal"), systemImage: "hand.raised").lineLimit(2)
+            }
+          }
+        }
+      }
       ForEach(jobs) { job in
         NavigationLink { JobScreen(identity: job.id) } label: { JobRow(job: job) }.listRowBackground(CompanionTheme.panel)
       }
-      if jobs.isEmpty { ContentUnavailableView("All caught up", systemImage: "checkmark.circle", description: Text("Matching activity from your shared workspaces will appear here.")) }
+      if jobs.isEmpty && (!query.isEmpty || store.activityFilter == "Running" || !store.factories.contains(where: { $0.runs.contains(where: { $0.needsFactoryReview }) })) { ContentUnavailableView("All caught up", systemImage: "checkmark.circle", description: Text("Matching activity from your shared workspaces will appear here.")) }
       Section { Text("Recent runs across shared workspaces. Open a workspace to search its complete conversation history.").font(.caption).foregroundStyle(.secondary) }.listRowBackground(Color.clear)
     }.scrollContentBackground(.hidden).background(CompanionTheme.background)
       .navigationTitle("Activity").searchable(text: $query, prompt: "Search recent activity")
@@ -263,6 +248,25 @@ struct CompanionSettingsScreen: View {
       Section {
         HStack { SuperQodeMark(size: 46); VStack(alignment: .leading, spacing: 4) { Text("SuperQode").font(.title3.bold()); Text("Your private coding companion").font(.caption).foregroundStyle(.secondary) } }.padding(.vertical, 6)
       }.listRowBackground(CompanionTheme.panel)
+      Section("Explore") {
+        NavigationLink("Projects and developer tools") { ProjectsScreen() }
+        NavigationLink("Harnesses") { HarnessLabScreen(initialSection: "Connections") }
+        NavigationLink("All mobile features") { AllFeaturesScreen() }
+      }
+      if !store.isPreview && UIDevice.current.userInterfaceIdiom == .phone {
+        Section("Apple Watch") {
+          Toggle("Show recent sessions", isOn: $store.watchEnabled)
+          Text("Share project names, session titles and status with your paired Watch. Save dictated replies to Drafts on iPhone.").font(.caption).foregroundStyle(.secondary)
+          if store.watchEnabled {
+            Toggle("Show factories on Watch", isOn: $store.watchFactories)
+            Text("Share trial goals and progress. To start trials, also allow Watch launches in Remote on your Mac.").font(.caption).foregroundStyle(.secondary)
+          }
+          if store.watchEnabled && store.features.flag("watch_reply") && store.permissions.contains("tasks") {
+            Toggle("Allow Watch replies to run on Mac", isOn: $store.watchSending)
+            Text("When your iPhone is unlocked, confirmed replies can run code on your Mac using the same connection as the completed coding session.").font(.caption).foregroundStyle(.secondary)
+          }
+        }
+      }
       Section("Connection") {
         ConnectionStatus()
         LabeledContent("Mac", value: store.macName)

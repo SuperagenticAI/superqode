@@ -38,7 +38,7 @@ enum ExploreWorkspace {
     "id": .string(profile), "name": .string("Qwen · Local"), "project": .string(project),
     "harness": .string("core"), "provider": .string("ollama"), "model": .string("qwen3-coder:30b"),
     "local_only": .bool(true), "evaluation": .bool(true), "optimization": .bool(false), "chat": .bool(true),
-    "enforces_controls": .bool(true), "permission_note": .string("Ask before edits and commands"),
+    "enforces_controls": .bool(true), "permission_note": .string("Auto-edit · Ask before shell commands"),
   ])
   static let jobs: [RemoteRecord] = [
     RemoteRecord(raw: ["id": .string(conversation), "project": .string(project), "kind": .string("task"),
@@ -169,11 +169,12 @@ struct ExploreTransport: CompanionTransport {
       ])
     case "factory.list":
       return .object([
+        "launch": .object(["name": .string("Feature Factory"), "stages": .number(3), "revision": .string("sample")]),
         "revision_count": .number(3),
         "runs_truncated": .bool(false),
         "runs": .array([
           .object([
-            "id": .string("sample-factory-run"),
+            "id": .string("sample-factory-run"), "completed_count": .number(2), "stage_count": .number(3),
             "goal": .string("Harden request queue reconnects and verify held-out checks"),
             "status": .string("needs_review"),
             "factory_digest": .string("a94f2c1b8e7d"),
@@ -246,8 +247,8 @@ enum CompanionPreview {
     if let index = args.firstIndex(of: "--design-preview"), args.count > index + 1 {
       switch args[index + 1] {
       case "activity", "conversation", "approval", "evaluation", "failed": store.selectedTab = 1
-      case "lab": store.selectedTab = 2
-      case "settings": store.selectedTab = 3
+      case "factories": store.selectedTab = 2
+      case "settings": store.selectedTab = 0
       default: break
       }
     }

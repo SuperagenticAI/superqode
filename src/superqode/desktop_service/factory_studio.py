@@ -419,6 +419,14 @@ def handle(service, method, params):
                             "goal": order.goal,
                             "status": order.status.value,
                             "factory_digest": order.metadata["factory"]["snapshot_digest"],
+                            "stage_count": len(order.tasks),
+                            "completed_count": sum(
+                                t.status.value in {"succeeded", "skipped"} for t in order.tasks
+                            ),
+                            "needs_review": any(
+                                t.status.value == "waiting_for_human" for t in order.tasks
+                            ),
+                            "updated": order.updated_at,
                             "verification_valid": verified_trial(order),
                             "origin_kind": origin.get("origin_kind", ""),
                             "origin_locator": origin.get("origin_locator", ""),

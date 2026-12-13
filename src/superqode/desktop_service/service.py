@@ -783,6 +783,15 @@ class DesktopService:
             if kind == "task" and params.get("parent_id"):
                 from .conversations import prepare_continuation
 
+                # Check inside the same writer lock as insertion, after command deduplication.
+                if params.get("remote_origin"):
+                    from .threads import get_thread
+
+                    tip = get_thread(self, {"project": project_id, "id": params["parent_id"]})
+                    if tip["id"] != params["parent_id"]:
+                        raise ValueError(
+                            "Session advanced. Review the latest turn before replying."
+                        )
                 prepare_continuation(self, params, project_id, root)
                 if self._all(
                     "SELECT conversation FROM thread_metadata WHERE project=? AND conversation=? AND archived=1",
@@ -2270,6 +2279,10 @@ class DesktopService:
             from .recursive import command
 
             return command(self, params)
+        if method.startswith("codegem.api."):
+            from .codegem_api import handle
+
+            return handle(self, method, params)
         if method == "connect.options":
             from .configuration import options
 

@@ -49,7 +49,7 @@ final class LocalHarnessNavigationTests: XCTestCase {
     XCTAssertEqual(group.sections, ["Recursive agents"])
     XCTAssertEqual(WorkspaceNavigationGroup.containing("Local harnesses").sections, ["Local harnesses"])
     XCTAssertFalse(WorkspaceNavigationGroup.usesCodingWorkspace("Recursive agents"))
-    XCTAssertTrue(WorkspaceNavigationRail.starterSections.contains("Recursive agents"))
+    XCTAssertTrue(WorkspaceNavigationRail.families["Harness Hub"]?.contains("Recursive agents") == true)
     XCTAssertFalse(WorkspaceNavigationRail.starterSections.contains("Local harnesses"))
   }
 

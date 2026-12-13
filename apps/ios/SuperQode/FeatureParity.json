@@ -456,8 +456,8 @@
     "id": "factory_studio",
     "title": "Factory Studio & SuperGauge",
     "group": "Harness quality",
-    "status": "Inspect & gates",
-    "detail": "Inspect shared milestones, Factory runs, SuperGauge verification and team decision history. Review assigned workflow gates with approval permission. Factory authoring, verification runs and cryptographic release signing remain on the Mac.",
+    "status": "Trials and gates",
+    "detail": "Monitor trials in Factories. Start trials from revisions authorized for this device on the Mac. Review SuperGauge results and approve workflow gates with permission. Authoring and release signing stay on the Mac.",
     "workflow": "Factory",
     "mac_sections": [
       "Factory Studio"
@@ -535,13 +535,40 @@
     "id": "supertrace",
     "title": "SuperTrace",
     "group": "Connections and setup",
-    "status": "On Mac",
-    "detail": "Inspect SuperTrace in the Mac workspace. No dedicated phone SuperTrace surface is provided.",
+    "status": "Factory evidence",
+    "detail": "View acceptance traces on a factory run. Full MCP and factory trace dashboards stay on Mac.",
     "mac_sections": [
       "SuperTrace"
     ],
     "mac_tools": [],
     "macRoute": "SuperTrace",
+    "parity": "partial",
+    "workflow": "Factory"
+  },
+  {
+    "id": "superclaw",
+    "title": "SuperClaw",
+    "group": "Connections and setup",
+    "status": "On Mac",
+    "detail": "Review imported security reports and examples on Mac.",
+    "mac_sections": [
+      "SuperClaw"
+    ],
+    "mac_tools": [],
+    "macRoute": "SuperClaw",
+    "parity": "mac_only"
+  },
+  {
+    "id": "features",
+    "title": "Features",
+    "group": "Connections and setup",
+    "status": "On Mac",
+    "detail": "Browse and pin Mac tools. The phone has a separate mobile feature list.",
+    "mac_sections": [
+      "Features"
+    ],
+    "mac_tools": [],
+    "macRoute": "Features",
     "parity": "mac_only"
   }
 ]

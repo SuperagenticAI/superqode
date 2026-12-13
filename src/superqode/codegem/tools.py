@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import codecs
 import fnmatch
+import json
 import os
 import re
 import shutil
@@ -89,7 +90,7 @@ def _iter_search_files(root: Path):
             yield Path(current) / filename
 
 
-async def _process(argv, cwd, args, signal=None, on_update=None):
+async def _process(argv, cwd, args, signal=None, on_update=None, *, extra_env=None):
     """Drain without unbounded RAM; kill the process group on timeout/cancel."""
     timeout = min(300.0, max(0.1, float(args.get("timeout", 60))))
     if is_aborted(signal):
@@ -103,6 +104,7 @@ async def _process(argv, cwd, args, signal=None, on_update=None):
         env=child_env(
             {
                 **os.environ,
+                **(extra_env or {}),
                 "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""),
             }
         ),
@@ -303,7 +305,42 @@ def create_tools(cwd: Path, *, config: dict | None = None) -> list[AgentTool]:
                         args.get("path", "."),
                     ]
             try:
-                return await _process(argv, cwd, args, signal, on_update)
+                from superqode.codegem.api.config import CONTEXT_ENV
+                from superqode.codegem.api.store import Store
+
+                before = time.time()
+                bin_dir = str(Path(sys.executable).resolve().parent)
+                current_path = os.environ.get("PATH", "")
+                path_env = (
+                    f"{bin_dir}{os.pathsep}{current_path}"
+                    if bin_dir not in current_path.split(os.pathsep)
+                    else current_path
+                )
+                result = await _process(
+                    argv,
+                    cwd,
+                    args,
+                    signal,
+                    on_update,
+                    extra_env={
+                        "PATH": path_env,
+                        CONTEXT_ENV: json.dumps(
+                            {
+                                "cwd": str(cwd.resolve()),
+                                "config": config.get("gemini_api", {}),
+                                "session_id": config.get("api_session_id", "codegem"),
+                                "run_id": config.get(
+                                    "api_run_id", config.get("api_session_id", "codegem")
+                                ),
+                            }
+                        ),
+                    },
+                )
+                if tool_name == "bash":
+                    jobs = Store(cwd).since(before, config.get("api_session_id", "codegem"))
+                    if jobs:
+                        result.details = {**(result.details or {}), "gemini_api_jobs": jobs}
+                return result
             except RuntimeError as exc:
                 if tool_name == "python" and (
                     "IndentationError" in str(exc) or "SyntaxError" in str(exc)

@@ -2,13 +2,13 @@
 
 Generated from `SuperQode/FeatureParity.json`. The iOS app lists only the Available and Partial entries, on its What you can do on iPhone screen.
 
-The inventory accounts for all 21 Mac navigation areas and 24 typed Tools categories. This is inventory coverage, not a claim of complete mobile functionality.
+The inventory accounts for all 23 Mac navigation areas and 24 typed Tools categories. This is inventory coverage, not a claim of complete mobile functionality.
 
 ## Finding
 
 Full macOS parity is not implemented. Daily coding, contextual review, explicit approvals, reference files, images, file editing, queue controls, checkpoint restoration, evidence export, evaluation and staged optimization are implemented on the phone. Several are partial: custom evaluation/candidate setup, local-model lifecycle, harness authoring, routing/tuning, WorkOrder management, terminal/Git administration and notifications still require additional work.
 
-The home screen promotes Code, Review, Evaluate and Optimize. Harness Lab opens on Evaluate & improve, with separate evaluation and optimization setup. WorkOrders, queues and checkpoints are discoverable in project tools; every workflow the phone supports is searchable in What you can do on iPhone.
+Sessions, Factories and Activity are the main tabs. The project browser includes Code, Review, Evaluate and Optimize. Harness Lab opens on Evaluate & improve, with separate evaluation and optimization setup. WorkOrders, queues and checkpoints are discoverable in project tools; every workflow the phone supports is searchable in What you can do on iPhone.
 
 ## Workflow comparison
 
@@ -38,7 +38,7 @@ The home screen promotes Code, Review, Evaluate and Optimize. Harness Lab opens 
 | Candidate promotion | Mac only | Review adoption gates, stage, canary, activate or roll back candidates on the Mac. Evidence on the phone never authorizes promotion. | Optimization → adoption / Tools → Harness workflows |
 | Skill optimization | Mac only | Use the Mac Tools forms for skill optimization and its evidence. This is separate from staged harness optimization. | Tools → Skill optimization |
 | Agent factory and Creator Mode | Mac preview | Author, inspect, save and enable reviewed agent drafts on the Mac. Experimental Creator/Super Agent interfaces are not finished mobile features. | Super Agent / Tools → Agent factory |
-| Factory Studio & SuperGauge | Partial | Inspect shared milestones, Factory runs, SuperGauge verification and team decision history. Review assigned workflow gates with approval permission. Factory authoring, verification runs and cryptographic release signing remain on the Mac. | Factory Studio |
+| Factory Studio & SuperGauge | Partial | Monitor trials in Factories. Start trials from revisions authorized for this device on the Mac. Review SuperGauge results and approve workflow gates with permission. Authoring and release signing stay on the Mac. | Factory Studio |
 | Recursive agents | Mac only | Inspect recursive agent trees, child runs and RLM budgets in the Mac workspace. | Recursive agents |
 
 ### Execution and recovery
@@ -71,7 +71,9 @@ The home screen promotes Code, Review, Evaluate and Optimize. Harness Lab opens 
 | A2A Agent Card & Marketplace | Mac only | Inspect SuperQode's live A2A Agent Card, open A2A Market and Microsoft Foundry, and test stateless A2A JSON-RPC calls from the Mac workspace. | A2A |
 | ACP connections | Mac only | Manage ACP connections in the Mac workspace. No dedicated phone configuration surface is provided. | ACP |
 | MCP connections | Mac only | Configure and inspect MCP servers in the Mac workspace. No dedicated phone configuration surface is provided. | MCP |
-| SuperTrace | Mac only | Inspect SuperTrace in the Mac workspace. No dedicated phone SuperTrace surface is provided. | SuperTrace |
+| SuperTrace | Partial | View acceptance traces on a factory run. Full MCP and factory trace dashboards stay on Mac. | SuperTrace |
+| SuperClaw | Mac only | Review imported security reports and examples on Mac. | SuperClaw |
+| Features | Mac only | Browse and pin Mac tools. The phone has a separate mobile feature list. | Features |
 
 ## Next implementation priorities
 

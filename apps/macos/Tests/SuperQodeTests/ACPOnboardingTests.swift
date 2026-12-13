@@ -113,10 +113,16 @@ final class ACPOnboardingTests: XCTestCase {
     XCTAssertEqual(terminals.exitCodes[id], 0)
     XCTAssertTrue(terminals.output(id).contains("codex plugin add"))
 
-    terminals.start(id, path: NSTemporaryDirectory(), arguments: [binary, "--no-daemon", "--sandbox", "read-only"])
+    terminals.start(id, path: NSTemporaryDirectory(), arguments: [binary, "--no-daemon", "--sandbox", "read-only", "-c", "check_for_update_on_startup=false"])
     let terminal = try XCTUnwrap(terminals.view(id))
     for _ in 0..<300 where !terminals.output(id).contains("OpenAI Codex") {
       try await Task.sleep(for: .milliseconds(20))
+    }
+    // Never send Return to a startup prompt such as a package update.
+    guard terminals.output(id).contains("OpenAI Codex"),
+      !terminals.output(id).localizedCaseInsensitiveContains("update available") else {
+      XCTFail("Codex did not reach its interactive prompt")
+      return
     }
     for character in "/model\r" {
       terminal.send(txt: String(character))

@@ -1,0 +1,18 @@
+version: 1
+name: codegem-with-gemini-api-tools
+inherits: codegem
+description: CodeGem with lazily installed latest Gemini API tools.
+runtime:
+  config:
+    gemini_api:
+      enabled: true
+      binary: managed
+      credential: google-provider
+      channel: latest
+      update_check: before_job
+      install: on_first_use
+      capabilities: [create, understand, files, research]
+      output_dir: .superqode/codegem/assets
+      max_concurrent_jobs: 2
+      max_submissions_per_run: 10
+      foreground_timeout_seconds: 45

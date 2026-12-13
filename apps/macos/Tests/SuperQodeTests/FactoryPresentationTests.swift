@@ -145,6 +145,26 @@ final class FactoryPresentationTests: XCTestCase {
     XCTAssertEqual(engine.pendingRequestCount, 0)
   }
 
+  @MainActor func testUnifiedWorkspaceFeaturesAndNavigation() throws {
+    _ = NSApplication.shared
+    let pipe = Pipe()
+    let engine = Engine(input: pipe.fileHandleForWriting)
+    let suite = "sidebar-preview-" + UUID().uuidString
+    let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { engine.stop(); preferences.removePersistentDomain(forName: suite) }
+    let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil), preferences: preferences, engine: engine)
+    app.connected = true
+    app.project = ["id": "fixture", "name": "Storefront"]
+    app.section = "Features"
+    let view = HStack(spacing: 0) {
+      SidebarView().frame(width: 260)
+      Divider()
+      FeatureBrowserView()
+    }.environmentObject(app)
+    try render(view, name: "workspace-dark", width: 1180, height: 820)
+    try render(view, name: "workspace", width: 1024, height: 740)
+  }
+
   @MainActor private func render<V: View>(_ view: V, name: String, width: CGFloat, height: CGFloat) throws {
     let content = view.frame(width: width, height: height, alignment: .topLeading)
       .background(Color(nsColor: .windowBackgroundColor))

@@ -89,6 +89,28 @@ def test_uploaded_images_are_idempotent_private_and_bound_to_device_and_project(
     )["ok"]
 
 
+def test_remote_queue_refuses_mac_full_access_override(companion):
+    service, project, _, profile, access = companion
+    _, phone = pair(access, profile, ["read", "tasks", "queue"])
+    service.dispatch(
+        "queue.add",
+        {
+            "project": project["id"],
+            "prompt": "Mac only",
+            "harness": profile["harness"],
+            "provider": profile["provider"],
+            "model": profile["model"],
+            "permission_mode": "full",
+        },
+    )
+    current = access.rpc(phone, "queue.list", {"project": project["id"]})
+    with pytest.raises(PermissionError, match="permission override"):
+        access.rpc(
+            phone, "queue.run", {"project": project["id"], "revision": current["revision"]}, "run"
+        )
+    assert not service._all("SELECT id FROM jobs")
+
+
 def test_queue_edits_refuse_stale_revision_and_cannot_start_unshared_routes(companion):
     service, project, _, profile, access = companion
     _, phone = pair(access, profile, ["read", "tasks", "queue"])
@@ -97,7 +119,7 @@ def test_queue_edits_refuse_stale_revision_and_cannot_start_unshared_routes(comp
         phone, "queue.add", {"profile": profile["id"], "prompt": "A scoped queued task"}, "enqueue"
     )
     request = service.task_queues.list(project["id"])["items"][0]["request"]
-    assert request["permission_mode"] == "full"
+    assert request["permission_mode"] == "auto-edit"
     assert request["model"] == profile["model"]
     with pytest.raises(ValueError, match="queue changed"):
         access.rpc(

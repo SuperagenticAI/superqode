@@ -1,10 +1,61 @@
 import XCTest
 
 final class CompanionExperienceTests: XCTestCase {
+  private func openProjects(_ app: XCUIApplication) {
+    let projects = element(app, "sessions.projects")
+    XCTAssertTrue(reveal(projects, in: app))
+    projects.tap()
+  }
+
+  func testFactoryRunAndReadOnlyTrial() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--design-preview", "factories"]
+    app.launch()
+    let trial = app.buttons["factory.new.sample-workspace"]
+    XCTAssertTrue(trial.waitForExistence(timeout: 10))
+    trial.tap()
+    XCTAssertTrue(app.buttons["trial.start"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["trial.start"].isEnabled)
+    app.buttons["Done"].tap()
+    app.buttons["factory.live.sample-factory-run"].tap()
+    XCTAssertTrue(app.staticTexts["Stages"].waitForExistence(timeout: 5))
+  }
+
+  func testPairingStartsWithScanAndKeepsManualEntryOptional() {
+    let app = XCUIApplication()
+    app.launch()
+    XCTAssertTrue(app.buttons["pair.scan"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.textFields["pair.address"].exists)
+    app.buttons["Enter a code instead"].tap()
+    XCTAssertTrue(app.textFields["pair.address"].waitForExistence(timeout: 5))
+  }
+
+  func testContinueOpensTheSelectedSession() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--design-preview", "sessions"]
+    app.launch()
+    let session = app.buttons["session.sample-approval"]
+    XCTAssertTrue(session.waitForExistence(timeout: 10))
+    session.tap()
+    XCTAssertTrue(app.buttons["approval.action-details"].waitForExistence(timeout: 10))
+  }
+
+  func testSessionsHomeOpensComposerWithoutWorkspaceSetup() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--design-preview", "sessions"]
+    app.launch()
+    XCTAssertTrue(app.navigationBars["Sessions"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["session.sample-approval"].waitForExistence(timeout: 5))
+    app.buttons["sessions.new"].tap()
+    XCTAssertTrue(app.textViews["composer.prompt"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["composer.send"].isEnabled)
+  }
+
   func testFileEditingIsInspectableButCannotSaveSampleData() {
     let app = XCUIApplication()
     app.launchArguments = ["--design-preview", "projects"]
     app.launch()
+    openProjects(app)
     XCTAssertTrue(app.buttons["workflow.code"].waitForExistence(timeout: 10))
     openSampleWorkspace(app)
     let files = app.buttons["project.files"]
@@ -22,6 +73,7 @@ final class CompanionExperienceTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--design-preview", "projects", "-companionAppearance", "dark"]
     app.launch()
+    openProjects(app)
     for action in ["code", "review", "evaluate", "optimize"] {
       let shortcut = element(app, "workflow." + action)
       XCTAssertTrue(reveal(shortcut, in: app))
@@ -62,6 +114,7 @@ final class CompanionExperienceTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--design-preview", "projects", "-companionAppearance", "dark"]
     app.launch()
+    openProjects(app)
     XCTAssertTrue(app.buttons["workflow.code"].waitForExistence(timeout: 10))
     openSampleWorkspace(app)
     app.buttons["New thread"].tap()

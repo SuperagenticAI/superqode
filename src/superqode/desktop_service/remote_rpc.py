@@ -62,7 +62,15 @@ WRITES = {
     "threads.update": ("tasks", {"project", "id", "title", "pinned", "archived"}),
     "tasks.start": (
         "tasks",
-        {"profile", "prompt", "parent_id", "interaction_mode", "context_files", "image_ids"},
+        {
+            "profile",
+            "prompt",
+            "parent_id",
+            "interaction_mode",
+            "context_files",
+            "image_ids",
+            "watch_reply",
+        },
     ),
     "evaluations.start": ("evaluate", {"profile", "tasks", "tasks_hash", "live", "split"}),
     "optimizations.start": (
@@ -72,6 +80,7 @@ WRITES = {
     "jobs.approve": ("approve", {"id", "request_id", "allow"}),
     "jobs.cancel": ("cancel", {"id"}),
     "jobs.steer": ("steer", {"id", "text"}),
+    "factory.launch": ("tasks", {"project", "revision", "goal", "source", "confirmed"}),
     "factory.gate": ("approve", {"project", "run", "stage", "gate_digest", "decision", "reason"}),
     "jobs.acp.control": ("cancel", {"id", "action", "session_id", "item_id"}),
 }
@@ -99,7 +108,7 @@ def available_profiles(access, device):
                 and p["optimizer_model"]
             ),
             "enforces_controls": p["enforces_controls"],
-            "permission_note": "Ask before edits and commands"
+            "permission_note": "Auto-edit · Ask before shell commands"
             if p["enforces_controls"]
             else "This agent manages its own permissions on the Mac",
         }
@@ -158,6 +167,7 @@ def dispatch(access, device, method, params, key):
             ],
             "features": {
                 "request_reconciliation": True,
+                "watch_reply": True,
                 "threads": ["search", "pagination", "rename", "pin", "archive"],
                 "tasks": True,
                 "evaluations": True,
@@ -169,6 +179,7 @@ def dispatch(access, device, method, params, key):
                 "project_inspection": ["review", "checkpoints", "queue", "workorders", "factory"],
                 "turn_changes": True,
                 "factory_gates": True,
+                "factory_launch": True,
                 "factory_team_inbox": True,
                 "context_files": True,
                 "editing": True,
@@ -185,7 +196,21 @@ def dispatch(access, device, method, params, key):
             if p["id"] in projects
         ]
     if method == "jobs.list":
-        return [j for j in service.dispatch(method, {}) if j["project"] in projects]
+        if not projects:
+            return []
+        # Apply the device scope before the recency limit. Private runs must
+        # never displace shared sessions from the phone and Watch.
+        slots = ",".join("?" for _ in projects)
+        rows = service._all(
+            f"SELECT id FROM jobs WHERE project IN ({slots}) AND "
+            "(status IN ('running','needs_approval','queued','cancelling') OR "
+            f"id IN (SELECT id FROM jobs WHERE project IN ({slots}) ORDER BY updated DESC LIMIT 100)) "
+            "ORDER BY updated DESC",
+            (*projects, *projects),
+        )
+        summaries = service.job_summaries(identities=[row["id"] for row in rows])
+        visible = {row["id"]: row for row in summaries if row["project"] in projects}
+        return [visible[row["id"]] for row in rows if row["id"] in visible]
     if method not in READS and method not in WRITES:
         raise PermissionError("This action is not available through the companion API")
     allowed = READS.get(method) if method in READS else WRITES[method][1]
@@ -228,6 +253,7 @@ def dispatch(access, device, method, params, key):
             "queue.list",
             "workorders.snapshot",
             "factory.list",
+            "factory.launch",
             "factory.run.inspect",
             "factory.evidence.trace",
             "factory.gate",
@@ -352,7 +378,25 @@ def dispatch(access, device, method, params, key):
                         "Direct Chat requires a local or API model connection. Use Code for conversations with this agent."
                     )
                 if profile["enforces_controls"]:
-                    request["permission_mode"] = "full"
+                    request["permission_mode"] = "auto-edit"
+                if "watch_reply" in request:
+                    if request.pop("watch_reply") is not True or not request.get("parent_id"):
+                        raise ValueError("Choose a completed coding session on the watch")
+                    prior = service._all(
+                        "SELECT request FROM jobs WHERE id=? AND project=? AND kind='task' AND status='completed'",
+                        (request["parent_id"], profile["project"]),
+                    )
+                    original = json.loads(prior[0]["request"]) if prior else {}
+                    if (
+                        mode != "code"
+                        or original.get("interaction_mode", "code") != "code"
+                        or not prior
+                        or any(
+                            original.get(k) != profile[k] for k in ("harness", "provider", "model")
+                        )
+                    ):
+                        raise ValueError("Review the session and connection on your iPhone first")
+                    request["remote_origin"]["source"] = "watch"
                 if request.get("parent_id"):
                     parent = service._all(
                         "SELECT project FROM jobs WHERE id=?", (request["parent_id"],)
@@ -389,6 +433,10 @@ def dispatch(access, device, method, params, key):
     try:
         if method == "project.connection":
             result = access.update_connection(device, request)
+        elif method == "factory.launch":
+            from .remote_factory import launch
+
+            result = launch(access, device, request, key)
         elif method in {"factory.team.inbox", "factory.gate"}:
             from . import factory_team
 
@@ -448,7 +496,11 @@ def dispatch(access, device, method, params, key):
     elif method == "turns.changes" and isinstance(result, dict):
         result = turn_changes_snapshot(result)
     elif method == "factory.list" and isinstance(result, dict):
+        from .remote_factory import grant
+
         result = factory_list_snapshot(result)
+        if "tasks" in permissions and (factory := grant(access, device, request["project"])):
+            result["launch"] = factory
     elif method == "factory.run.inspect" and isinstance(result, dict):
         result = factory_run_snapshot(result)
     elif method == "factory.evidence.trace" and isinstance(result, dict):

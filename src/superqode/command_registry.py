@@ -8,6 +8,7 @@ from superqode.command_descriptions import COMMAND_DESCRIPTIONS
 from superqode.codex_commands import CODEX_COMMANDS
 
 COMMANDS = [
+    ":codegem",
     ":connect",
     ":free",
     ":free ready",
@@ -1643,6 +1644,7 @@ COMMAND_ROUTES = {
     "tau": "_dispatch_tau",
     "pipy": "_dispatch_pipy",
     "pi": "_dispatch_pipy",
+    "codegem": "_dispatch_codegem",
     "rlm": "_dispatch_rlm",
     "claude": "_dispatch_claude",
     "grok": "_dispatch_grok",

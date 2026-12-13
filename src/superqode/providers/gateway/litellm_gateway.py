@@ -1229,8 +1229,19 @@ class LiteLLMGateway(GatewayInterface):
         model: str,
         request_kwargs: Dict[str, Any],
     ) -> None:
-        """Apply the fixed sampling contract of Moonshot's Kimi K3 API."""
-        if provider != "moonshot" or (model or "").lower().split("/")[-1] != "kimi-k3":
+        """Apply the fixed sampling contract of Moonshot's Kimi K3 and Kimi Code APIs."""
+        if provider != "moonshot":
+            return
+        model_name = (model or "").lower().split("/")[-1]
+        if model_name in {"kimi-k2.7-code", "kimi-k2.7-code-highspeed"}:
+            # Moonshot's Kimi 2.7 Code endpoints reject temperatures other than 1.
+            if (
+                request_kwargs.get("temperature") is not None
+                and request_kwargs.get("temperature") != 1
+            ):
+                request_kwargs["temperature"] = 1.0
+            return
+        if model_name != "kimi-k3":
             return
 
         for key in ("temperature", "top_p", "n", "presence_penalty", "frequency_penalty"):

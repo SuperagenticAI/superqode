@@ -121,7 +121,7 @@ import UserNotifications
       CommandMenu("Agent Space") {
         Button("Command Palette…", action: workspace.presentCommandPalette)
           .keyboardShortcut("k").disabled(workspace.showCommandPalette)
-        Button("All Features…") { workspace.showWelcome = false; workspace.showFeatureBrowser = true }
+        Button("All Features…") { workspace.showWelcome = false; workspace.section = "Features" }
           .disabled(workspace.openingProject || workspace.restoringNavigation)
         Divider()
         Button("Next Conversation Tab") { workspace.cycleThreadTab(by: 1) }
@@ -180,12 +180,12 @@ enum Sections {
   static let names = [
     "Workspace", "Harness Hub", "Models", "Evaluations", "Optimization", "Files", "Tools",
     "Terminal", "Checkpoints", "Review", "Threads", "Agent activity", "Harness Studio", "Super Agent", "Local harnesses",
-    "Recursive agents", "Factory Studio", "A2A", "MCP", "ACP", "SuperTrace",
+    "Recursive agents", "Factory Studio", "A2A", "MCP", "ACP", "SuperTrace", "SuperClaw", "Features",
   ]
   static let icons = [
     "chevron.left.forwardslash.chevron.right", "square.stack.3d.up", "cpu", "checkmark.seal",
     "slider.horizontal.3", "folder", "wrench.and.screwdriver", "terminal", "clock.arrow.circlepath", "text.magnifyingglass", "bubble.left.and.bubble.right", "square.stack.3d.up", "hammer",
-    "arrow.triangle.2.circlepath", "cpu.fill", "arrow.triangle.branch", "building.2", "point.3.connected.trianglepath.dotted", "puzzlepiece.extension", "terminal.fill", "eye",
+    "arrow.triangle.2.circlepath", "cpu.fill", "arrow.triangle.branch", "building.2", "point.3.connected.trianglepath.dotted", "puzzlepiece.extension", "terminal.fill", "eye", "shield.lefthalf.filled", "square.grid.2x2",
   ]
 }
 extension Color {
@@ -301,6 +301,8 @@ struct RootView: View {
     case "MCP": MCPView()
     case "ACP": ACPView()
     case "SuperTrace": SuperTraceMCPView()
+    case "SuperClaw": SuperClawReviewView().id(app.projectID)
+    case "Features": FeatureBrowserView()
     case "Evaluations", "Optimization":
       ExperimentView(optimize: app.section == "Optimization").id(app.projectID)
     default: EmptyView()
@@ -308,7 +310,7 @@ struct RootView: View {
   }
   @ViewBuilder private func topToolbar(factoryMode: Bool) -> some View {
     HStack(spacing: 12) {
-      if !factoryMode { ThreadsSidebarToggle() }
+      if !factoryMode && app.threadsSidebarCollapsed { ThreadsSidebarToggle() }
       Button {
         if factoryMode {
           app.showWelcome = false
@@ -351,7 +353,7 @@ struct RootView: View {
       } label: {
         Image(systemName: "questionmark.circle")
       }.help("Getting started & learning (⌘?)")
-      Pill(title: "ON YOUR MAC", color: .green)
+      SessionDevicePresencePill()
       Button {
         if !app.project.isEmpty {
           NSWorkspace.shared.open(URL(fileURLWithPath: string(app.project, "path")))
@@ -390,8 +392,6 @@ struct RootView: View {
     let isFactory = app.section == "Factory Studio"
     return ZStack(alignment: .topLeading) {
       HStack(spacing: 0) {
-        WorkspaceNavigationRail()
-        Divider()
         if !app.threadsSidebarCollapsed {
           SidebarView().frame(width: CGFloat(min(max(sidebarWidth, 200), 440))).background(Color.qPanel)
             .disabled(app.openingProject || app.restoringNavigation)
@@ -400,7 +400,8 @@ struct RootView: View {
         }
         VStack(spacing: 0) {
           topToolbar(factoryMode: false)
-          if app.project.isEmpty && !["Agent activity", "Models", "A2A"].contains(app.section) {
+          DestinationTabs()
+          if app.project.isEmpty && !WorkspaceNavigationGroup.available(app.section, hasProject: false) {
             GettingStartedView(draftStore: app.draftStore)
           } else {
             GeometryReader { geometry in

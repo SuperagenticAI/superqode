@@ -2,23 +2,12 @@ import AppKit
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-struct PrivateRemoteAccessControls: View {
-  @State private var showing = false
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Button { showing = true } label: {
-        Label("Set up iPhone companion…", systemImage: "iphone.and.arrow.forward")
-      }
-      Text("Reach this Mac over your private Tailscale connection. No hosted SuperQode service. Devices and projects require your approval.")
-        .font(.caption).foregroundStyle(.secondary)
-    }
-    .sheet(isPresented: $showing) { RemoteAccessSettingsView() }
-  }
-}
-
 struct RemoteAccessSettingsView: View {
   @EnvironmentObject private var app: Workspace
-  @Environment(\.dismiss) private var dismiss
+  @State private var showAdvanced = false
+  @State private var showManual = false
+  @State private var factoryReviews: [String: [String: Any]] = [:]
+  @State private var prepared = false
   @State private var status: [String: Any] = [:]
   @State private var network: [String: Any] = [:]
   @State private var invitation: [String: Any] = [:]
@@ -42,52 +31,260 @@ struct RemoteAccessSettingsView: View {
     devices.filter { !($0["revoked"] is Double) && ($0["expires"] as? Double ?? 0) > Date().timeIntervalSince1970 }
   }
 
+  private var currentProject: String { string(app.project, "name", app.projectID) }
+  private var canShare: Bool {
+    !app.projectID.isEmpty && (profiles.contains { string($0, "project") == app.projectID }
+      || (!app.harness.isEmpty && !app.connectionDisconnected))
+  }
+
   var body: some View {
-    VStack(spacing: 0) {
-      HStack(spacing: 14) {
-        Image(systemName: "iphone.gen3.radiowaves.left.and.right")
-          .font(.system(size: 30)).foregroundStyle(Color.qAccent)
-        VStack(alignment: .leading, spacing: 4) {
-          Text("Your Mac. Anywhere.").font(.title2.bold())
-          Text("Private remote access").foregroundStyle(.secondary)
+    ScrollView {
+      VStack(spacing: 18) {
+        if !error.isEmpty {
+          Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).textSelection(.enabled)
+          Button("Try again") { action { try await refreshStatus() } }
+        }
+        if !prepared {
+          if error.isEmpty { ProgressView("Checking remote access…") }
+        } else if !pairings.isEmpty {
+          ForEach(pairings, id: \.remoteID) { approval($0) }
+        } else if !invitation.isEmpty {
+          scanCode
+        } else {
+          if !activeDevices.isEmpty { connectedPhones }
+          if !running && network["installed"] as? Bool == false {
+            Label("Install Tailscale on both devices", systemImage: "network").font(.headline)
+            Link("Get Tailscale for Mac", destination: URL(string: "https://tailscale.com/download")!)
+            Button("Check again") { action { try await refreshStatus() } }
+          } else {
+            if activeDevices.isEmpty {
+              HStack(spacing: 12) {
+                Image(systemName: "iphone.and.arrow.forward").font(.system(size: 40)).foregroundStyle(Color.qAccent)
+                Image(systemName: "applewatch").font(.system(size: 32)).foregroundStyle(.secondary)
+              }
+              Text("Take SuperQode on iPhone & Apple Watch").font(.title2.bold())
+              Text("Continue coding sessions, launch authorized Software Factory trials, and dictate updates from your wrist while everything runs privately on your Mac.")
+                .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420)
+              VStack(alignment: .leading, spacing: 6) {
+                Label("1. Sign in to the same Tailscale account on your Mac and iPhone.", systemImage: "1.circle.fill")
+                Label("2. Open SuperQode on iPhone, tap Scan QR code, then approve here.", systemImage: "2.circle.fill")
+                Label("3. Optional: enable Apple Watch in iPhone Settings → Mac name.", systemImage: "3.circle.fill")
+              }
+              .font(.callout)
+              .padding(12)
+              .frame(maxWidth: 420, alignment: .leading)
+              .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+            }
+            Button(activeDevices.isEmpty ? "Show QR code" : "Pair another device") {
+              action { try await makeInvitation() }
+            }.buttonStyle(.borderedProminent).controlSize(.large)
+              .accessibilityIdentifier("remote.showQR")
+            if !running {
+              Text("This turns on private remote access. You choose what to share after scanning.")
+                .font(.callout).foregroundStyle(.secondary)
+            }
+          }
+        }
+        if working { ProgressView().controlSize(.small) }
+        if prepared && invitation.isEmpty && pairings.isEmpty {
+          Divider()
+          DisclosureGroup("Advanced settings", isExpanded: $showAdvanced) {
+            VStack(alignment: .leading, spacing: 16) {
+              networkSection
+              activationSection
+              sharingSection
+              pairingSection
+              devicesSection
+            }.padding(.top, 12)
+          }
+        }
+      }.padding(24).frame(maxWidth: .infinity).disabled(working)
+    }
+    .background(Color.qPanel)
+    .onChange(of: string(invitation, "code")) { _, _ in
+      pairingImage = makeQRImage()
+      showManual = false
+    }
+    .onChange(of: running) { _, value in app.remoteAccessRunning = value }
+    .task {
+      do {
+        try await refreshStatus()
+        if running && network["ready"] as? Bool == true && activeDevices.isEmpty && pairings.isEmpty && invitation.isEmpty {
+          try await makeInvitation()
+        }
+      } catch is CancellationError { return }
+      catch { self.error = error.localizedDescription }
+      while !Task.isCancelled {
+        do {
+          try await Task.sleep(for: .seconds(invitation.isEmpty ? 3 : 1))
+          guard running && !working else { continue }
+          let latest = try await call("remote.status")
+          guard !working else { continue }
+          status = latest
+          if !running || !pairings.isEmpty { invitation = [:] }
+        } catch is CancellationError { return }
+        catch { self.error = error.localizedDescription }
+      }
+    }
+    .onDisappear {
+      let code = string(invitation, "code")
+      invitation = [:]
+      if !code.isEmpty { Task { _ = try? await call("remote.pairing.cancel", ["code": code]) } }
+    }
+  }
+
+  private func refreshStatus() async throws {
+    status = try await call("remote.status")
+    network = try await call("remote.network.check")
+    prepared = true
+  }
+
+  private func makeInvitation() async throws {
+    if !running || network["ready"] as? Bool != true {
+      network = try await call("remote.network.connect")
+      guard network["ready"] as? Bool == true else {
+        error = string(network, "issue", "Open Tailscale and sign in, then try again.")
+        return
+      }
+      status = try await call("remote.start")
+    }
+    try Task.checkCancellation()
+    invitation = try await call("remote.pairing.create", ["profiles": [String](), "choose_on_approval": true])
+  }
+
+  private var scanCode: some View {
+    VStack(spacing: 12) {
+      Text("Scan to connect").font(.title.bold())
+      Text("Sign in to the same Tailscale account on both devices. In SuperQode on your phone, tap Scan QR code.").foregroundStyle(.secondary)
+        .multilineTextAlignment(.center).frame(maxWidth: 380)
+      TimelineView(.periodic(from: .now, by: 1)) { context in
+        let expiry = Date(timeIntervalSince1970: invitation["expires"] as? Double ?? 0)
+        if expiry > context.date {
+          if let image = pairingImage {
+            Image(nsImage: image).interpolation(.none).resizable().frame(width: 200, height: 200)
+              .padding(18).background(.white, in: RoundedRectangle(cornerRadius: 16))
+              .accessibilityLabel("SuperQode pairing QR code")
+          }
+          Text("Expires in \(expiry, style: .timer)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+          DisclosureGroup("Enter a code instead", isExpanded: $showManual) {
+            VStack(alignment: .leading) {
+              Text(string(invitation, "private_url"))
+              Text(string(invitation, "code")).monospaced()
+            }.textSelection(.enabled)
+          }.frame(maxWidth: 400)
+        } else {
+          Text("This code expired.")
+          Button("Show a new QR code") { invitation = [:]; action { try await makeInvitation() } }
+        }
+      }
+      Button("Cancel") { action {
+        _ = try await call("remote.pairing.cancel", ["code": string(invitation, "code")])
+        invitation = [:]
+      } }
+    }
+  }
+
+  private func currentProfile() async throws -> String {
+    if let existing = profiles.first(where: { string($0, "project") == app.projectID }) {
+      return string(existing, "id")
+    }
+    let profile = try await call("remote.profiles.save", [
+      "project": app.projectID, "name": currentProject, "harness": app.harness,
+      "provider": app.provider, "model": app.model, "local_only": false,
+    ])
+    return string(profile, "id")
+  }
+
+  private func approval(_ pending: [String: Any]) -> some View {
+    let id = string(pending, "id")
+    let quick = pending["choose_on_approval"] as? Bool == true
+    let permissions = pending["permissions"] as? [String] ?? []
+    let selected = pending["profiles"] as? [String] ?? []
+    return VStack(spacing: 14) {
+      Image(systemName: "iphone").font(.largeTitle).foregroundStyle(Color.qAccent)
+      Text("Connect \(string(pending, "name"))?").font(.title2.bold())
+      Text(string(pending, "principal")).textSelection(.enabled)
+      if quick {
+        Text("All sessions in shared projects sync automatically. This device can run tasks and evaluations, approve actions and stop work.")
+          .multilineTextAlignment(.center).frame(maxWidth: 400)
+        if canShare {
+          Button("Approve and share \(currentProject)") { action {
+            let profile = try await currentProfile()
+            _ = try await call("remote.pairing.approve", ["id": id, "profile": profile])
+            invitation = [:]
+          } }.buttonStyle(.borderedProminent).controlSize(.large)
+          Text("Uses the Mac connection. Cloud providers may receive prompts.").font(.caption).foregroundStyle(.secondary)
+        }
+      } else {
+        Text(profiles.filter { selected.contains(string($0, "id")) }.map { string($0, "name") }.joined(separator: ", "))
+        Text(permissions.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary)
+      }
+      HStack {
+        Button(quick ? "Pair without sharing" : "Approve") { action {
+          _ = try await call("remote.pairing.approve", ["id": id])
+          invitation = [:]
+        } }
+        Button("Deny", role: .destructive) { action {
+          _ = try await call("remote.pairing.deny", ["id": id])
+          invitation = [:]
+        } }
+      }
+    }
+  }
+
+  private var connectedPhones: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        HStack(spacing: 8) {
+          Circle().fill(running ? Color.green : Color.red).frame(width: 9, height: 9)
+          Text("Paired devices").font(.title2.bold())
         }
         Spacer()
-        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-      }.padding(24)
-      Divider()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 24) {
-          if !error.isEmpty {
-            Label(error, systemImage: "exclamationmark.triangle.fill")
-              .foregroundStyle(.orange).textSelection(.enabled)
-          }
-          networkSection
-          sharingSection
-          activationSection
-          pairingSection
-          devicesSection
-          Text("Tasks, approvals, read-only project review, evaluations and supported staged optimization. Provider setup, raw terminals and candidate adoption stay on the Mac. Other apps require a supported protocol; private app sessions are not automatically controllable.")
-            .font(.caption).foregroundStyle(.secondary)
-        }.padding(24).disabled(working)
-      }
-      if working { ProgressView().controlSize(.small).padding(8) }
-    }.frame(width: 740, height: 760).background(Color.qPanel)
-      .onChange(of: string(invitation, "code")) { _, _ in pairingImage = makeQRImage() }
-      .onChange(of: running) { _, value in app.remoteAccessRunning = value }
-      .task {
-        do { status = try await call("remote.status"); network = try await call("remote.network.check") }
-        catch { self.error = error.localizedDescription }
-        while !Task.isCancelled {
-          // Poll only while remote access is on; the initial read above covers the off state.
-          do { try await Task.sleep(for: .seconds(3)); if running { status = try await call("remote.status") } }
-          catch is CancellationError { break }
-          catch { self.error = error.localizedDescription; break }
+        if running {
+          Button("Turn off remote", role: .destructive) { action {
+            _ = try await call("remote.stop")
+            invitation = [:]
+          } }.buttonStyle(.bordered).controlSize(.small)
+        } else {
+          Button("Resume remote access") { action {
+            network = try await call("remote.network.connect")
+            status = try await call("remote.start")
+          } }.buttonStyle(.borderedProminent).controlSize(.small)
         }
       }
+      ForEach(activeDevices, id: \.remoteID) { device in
+        let shared = device["profiles"] as? [String] ?? []
+        let current = profiles.first { string($0, "project") == app.projectID }
+        let hasAccess = current.map { shared.contains(string($0, "id")) } ?? false
+        HStack(spacing: 10) {
+          Label(string(device, "name"), systemImage: "iphone").font(.headline)
+          Spacer()
+          if hasAccess {
+            Label(currentProject, systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
+          } else if canShare {
+            Button("Share \(currentProject)") { action {
+              let profile = try await currentProfile()
+              _ = try await call("remote.devices.grant", ["id": string(device, "id"), "profile": profile, "allow": true])
+            } }.controlSize(.small)
+          } else if shared.isEmpty {
+            Text("Open a project and connect an agent to share it.").foregroundStyle(.secondary).font(.caption)
+          }
+          Button("Disconnect", role: .destructive) { action {
+            _ = try await call("remote.devices.revoke", ["id": string(device, "id")])
+          } }
+          .buttonStyle(.bordered)
+          .controlSize(.small)
+          .help("Disconnect and revoke access for " + string(device, "name"))
+        }
+        if hasAccess {
+          factoryGrant(device: string(device, "id"), project: app.projectID)
+        }
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private var networkSection: some View {
-    GroupBox("1. Private connection") {
+    GroupBox("Private connection") {
       VStack(alignment: .leading, spacing: 10) {
         Label(running ? "Remote access is running" : "Remote access is off",
           systemImage: running ? "checkmark.shield.fill" : "shield.lefthalf.filled")
@@ -134,7 +331,7 @@ struct RemoteAccessSettingsView: View {
   }
 
   private var sharingSection: some View {
-    GroupBox("2. Share a project connection") {
+    GroupBox("Project access") {
       VStack(alignment: .leading, spacing: 10) {
         Text("Share a project once. Changing its harness or model on the Mac updates the phone. A phone can switch only to the harnesses you allow below, and only phones you choose can open the project. Credentials stay on the Mac.").font(.caption).foregroundStyle(.secondary)
         if !app.projectID.isEmpty {
@@ -205,7 +402,7 @@ struct RemoteAccessSettingsView: View {
   }
 
   private var pairingSection: some View {
-    GroupBox("3. Pair your iPhone") {
+    GroupBox("Custom invitation") {
       VStack(alignment: .leading, spacing: 12) {
         Text("Choose the shared projects this phone may open, create a five-minute invitation and scan it in the companion. Approve the phone here. Projects shared later reach a phone only when you turn that phone on for them.")
         Toggle("Allow staged optimization", isOn: $allowOptimization)
@@ -226,30 +423,6 @@ struct RemoteAccessSettingsView: View {
         } }.disabled(!running || selectedProfiles.isEmpty)
         if running && selectedProfiles.isEmpty {
           Text("Share a project above and turn it on for this invitation first.").font(.caption).foregroundStyle(.secondary)
-        }
-        if let expires = invitation["expires"] as? Double, Date(timeIntervalSince1970: expires) > Date() {
-          HStack(alignment: .top, spacing: 18) {
-            if let image = pairingImage { Image(nsImage: image).interpolation(.none).resizable().frame(width: 150, height: 150).padding(8).background(.white, in: RoundedRectangle(cornerRadius: 12)) }
-            VStack(alignment: .leading, spacing: 8) {
-              Text("Scan with the SuperQode companion").font(.headline)
-              Text(string(invitation, "private_url")).textSelection(.enabled)
-              Text("Manual pairing code").font(.caption).foregroundStyle(.secondary)
-              Text(string(invitation, "code")).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-              Text("Expires \(Date(timeIntervalSince1970: expires).formatted(date: .omitted, time: .shortened))").font(.caption)
-            }
-          }
-        }
-        ForEach(pairings, id: \.remoteID) { pending in
-          VStack(alignment: .leading, spacing: 8) {
-            Label(string(pending, "name"), systemImage: "iphone").font(.headline)
-            Text("Tailscale identity: \(string(pending, "principal"))").font(.caption).textSelection(.enabled)
-            Text("\((pending["profiles"] as? [String] ?? []).count) shared connections · \((pending["permissions"] as? [String] ?? []).joined(separator: ", "))").font(.caption).foregroundStyle(.secondary)
-            HStack {
-              Button("Approve this phone") { action { _ = try await call("remote.pairing.approve", ["id": string(pending, "id")]); invitation = [:] } }
-                .buttonStyle(.borderedProminent)
-              Button("Deny", role: .destructive) { action { _ = try await call("remote.pairing.deny", ["id": string(pending, "id")]) } }
-            }
-          }.padding(12).background(Color.qAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
         }
       }.padding(10)
     }
@@ -273,6 +446,43 @@ struct RemoteAccessSettingsView: View {
         }
       }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
     }
+  }
+
+  private func factoryGrant(device: String, project: String) -> some View {
+    let token = device + ":" + project
+    let saved = (status["factory_grants"] as? [[String: Any]])?.first {
+      string($0, "device") == device && string($0, "project") == project
+    }
+    let params = ["id": device, "project": project]
+    func set(_ mode: String, revision: String = "") {
+      action {
+        _ = try await call("remote.factory.grant", params.merging(["mode": mode, "revision": revision]) { _, new in new })
+        factoryReviews[token] = nil
+      }
+    }
+    return DisclosureGroup("Factory trials · " + (saved.map { string($0, "mode") == "watch" ? "Phone and Watch" : "Phone" } ?? "View only")) {
+      VStack(alignment: .leading, spacing: 8) {
+        if let saved {
+          Text(string(saved, "name") + " · " + String(string(saved, "revision").prefix(10))).font(.caption.monospaced())
+          Button("Disable trial launches", role: .destructive) { set("off") }
+        }
+        if let review = factoryReviews[token] {
+          let revision = string(review, "revision")
+          Text(string(review, "name") + " · " + String(revision.prefix(10))).font(.headline)
+          Text((review["models"] as? [String] ?? []).joined(separator: ", ")).font(.caption)
+          Text("Allow new goals on this saved revision. Trials run on this Mac and may spend model credits. Changes require a new review.").font(.callout)
+          HStack {
+            Button("Allow phone") { set("phone", revision: revision) }
+            Button("Allow phone and Watch") { set("watch", revision: revision) }
+            Button("Cancel") { factoryReviews[token] = nil }
+          }
+        } else {
+          Button("Review saved factory…") { action {
+            factoryReviews[token] = try await call("remote.factory.grant", params)
+          } }
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+    }.id(token)
   }
 
   private func loadChoices(_ profile: [String: Any]) {
@@ -309,9 +519,10 @@ struct RemoteAccessSettingsView: View {
     guard let payload = pairingURL?.data(using: .utf8) else { return nil }
     let filter = CIFilter.qrCodeGenerator()
     filter.message = payload
-    guard let image = filter.outputImage,
+    // Rasterize at an integer multiple before AppKit scales the QR for Retina displays.
+    guard let image = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 12, y: 12)),
       let cgImage = CIContext().createCGImage(image, from: image.extent) else { return nil }
-    return NSImage(cgImage: cgImage, size: NSSize(width: 150, height: 150))
+    return NSImage(cgImage: cgImage, size: NSSize(width: 200, height: 200))
   }
   private var pairingURL: String? {
     guard !string(invitation, "code").isEmpty else { return nil }

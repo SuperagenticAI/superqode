@@ -11,17 +11,24 @@ Publish this text at https://superqode.dev/support.
 
 ## What you need
 
-- SuperQode for macOS, with Private remote access available in Settings.
+- SuperQode for macOS, with the Remote tab in Settings.
 - The free Tailscale app on both your desktop and your mobile device, signed in to the same account.
 - iOS or iPadOS 17 or newer.
 
+## Continue a session
+
+Open Settings → Remote on your Mac. Choose Show QR code, scan it in SuperQode on your phone and approve on the Mac. You can pair without a project.
+
+Choose Sessions to pick up recent work. Search by name or filter by project. Choose Browse all projects and older sessions to open project tools and Harness Lab. Tap the computer at the top of Sessions for settings.
+
+On iPhone, enable Show recent sessions to share titles and status with a paired Apple Watch. Keep your phone unlocked and reachable when refreshing or saving a reply. To run a confirmed follow-up from the Watch, enable Watch replies separately. This needs a completed Code session, an unchanged Mac connection and a compatible Mac build. If the Watch loses contact, check Activity on iPhone before trying again.
+
 ## Connect your device
 
-1. On your desktop, install Tailscale and sign in.
-2. In SuperQode, open Settings, Private remote access, and click Connect this Mac.
-3. Share at least one project, choose which projects this device may open, and create an invitation.
-4. On your mobile device, install Tailscale and sign in to the same account. Open SuperQode and tap Scan invitation, or enter the invitation by hand.
-5. Approve the device in SuperQode on your desktop.
+1. Connect both devices to the same Tailscale network.
+2. On your Mac, open SuperQode → Settings → Remote. Choose Show QR code or Pair another device if needed.
+3. On the phone, tap Scan QR code. For manual pairing, choose Enter a code instead on both devices.
+4. Verify the phone name and Tailscale identity on the Mac. Choose Approve and share for the current project or Pair without sharing.
 
 ## Common questions
 
@@ -29,14 +36,20 @@ Publish this text at https://superqode.dev/support.
 
 **The invitation expired.** Invitations last five minutes and work once. Create a new one in SuperQode on your desktop.
 
-**I don't see a project.** In SuperQode on your desktop, share the project and enable mobile access for it.
+**I don't see a project.** Open the project on your Mac, connect an agent and choose Share beside your device in Settings → Remote.
 
 **A harness or model is missing.** The companion lists what your desktop has connected and allowed. Set it up in SuperQode on your desktop.
 
-**How do I remove a device?** Revoke it in SuperQode under Private remote access, or tap Disconnect in the mobile app's Settings.
+**How do I remove a device?** Revoke it in SuperQode under Settings → Remote → Advanced settings, or tap Disconnect in the mobile app's Settings.
 
 **Can I try the app without pairing first?** Yes. On the first screen, tap Explore the app with sample data.
 
 ## Privacy
 
 See the [privacy policy](https://superqode.dev/privacy). The app collects no data.
+
+## Start a factory trial
+
+On your Mac, open a shared project with a saved factory. In Settings → Remote, expand Factory trials under your phone. Review the saved revision and choose which devices may start trials. Projects restricted to Local only can still display runs. After changing the factory, review the new revision on the Mac.
+
+On iPhone, open Factories, select the factory, describe your goal and tap Start trial on Mac. Model charges may apply. For Watch access, tap your Mac name in Sessions and enable Show recent sessions and Show factories on Watch. Starting a trial from the Watch also requires a phone and Watch grant on the Mac. Keep your iPhone nearby and unlocked. If a request is interrupted, check run history before starting another trial.

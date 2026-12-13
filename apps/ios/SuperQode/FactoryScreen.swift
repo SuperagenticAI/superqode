@@ -620,6 +620,27 @@ struct FactoryRunDetailScreen: View {
             }
           }
 
+          if !tasks.isEmpty {
+            CompanionCard {
+              Label("Stages", systemImage: "list.bullet.indent").font(.headline)
+              ForEach(Array(tasks.enumerated()), id: \.offset) { _, task in
+                HStack {
+                  let done = task.text("status") == "succeeded"
+                  Image(systemName: done ? "checkmark.circle.fill" : task.text("status") == "running" ? "circle.dotted" : "circle")
+                    .foregroundStyle(done ? Color.green : CompanionTheme.accent)
+                  VStack(alignment: .leading, spacing: 3) {
+                    Text(task.text("title", task.text("task_id"))).font(.subheadline.weight(.medium))
+                    Text(task.text("role")).font(.caption).foregroundStyle(.secondary)
+                    if !task.text("error").isEmpty {
+                      Text(task.text("error")).font(.caption).foregroundStyle(CompanionTheme.warning)
+                    }
+                  }
+                  Spacer()
+                  Text(task.factoryStatus).font(.caption).foregroundStyle(.secondary)
+                }
+              }
+            }
+          }
           SuperGaugeVerdictCard(snapshot: gauge)
 
           let gatedTasks = tasks.filter { task in
@@ -673,27 +694,6 @@ struct FactoryRunDetailScreen: View {
             traceCard
           }
 
-          if !tasks.isEmpty {
-            CompanionCard {
-              Label("Stages", systemImage: "point.3.connected.trianglepath.dotted").font(.headline)
-              ForEach(Array(tasks.enumerated()), id: \.offset) { _, task in
-                HStack(alignment: .top) {
-                  VStack(alignment: .leading, spacing: 3) {
-                    Text(task.text("title", task.text("task_id"))).font(.subheadline.weight(.medium))
-                    Text(task.text("role")).font(.caption).foregroundStyle(.secondary)
-                  }
-                  Spacer()
-                  Text(task.text("status").replacingOccurrences(of: "_", with: " ").capitalized)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(task.text("status") == "succeeded" || task.text("status") == "completed" ? Color.green : CompanionTheme.accent)
-                }
-                if !task.text("error").isEmpty {
-                  Text(task.text("error")).font(.caption).foregroundStyle(CompanionTheme.warning)
-                }
-              }
-            }
-          }
-
           let diff = detail.text("candidate_diff")
           if !diff.isEmpty {
             CompanionCard {
@@ -719,7 +719,13 @@ struct FactoryRunDetailScreen: View {
     .navigationTitle("Factory run")
     .navigationBarTitleDisplayMode(.inline)
     .refreshable { await load() }
-    .task { await load() }
+    .task {
+      await load()
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(6)) } catch { return }
+        if !acting && !loading && pendingGate == nil && store.reachable { await load() }
+      }
+    }
     .confirmationDialog(
       pendingGate?.decision == "approve" ? "Approve Factory gate?" : "Hold Factory gate?",
       isPresented: Binding(get: { pendingGate != nil }, set: { if !$0 { pendingGate = nil } }),
@@ -743,7 +749,7 @@ struct FactoryRunDetailScreen: View {
     let checks = trace.records("application_checks")
     return CompanionCard {
       HStack {
-        Label("Acceptance trace", systemImage: "checklist.checked").font(.headline)
+        Label("SuperTrace · Acceptance", systemImage: "checklist.checked").font(.headline)
         Spacer()
         if trace.flag("verification_bound_to_current") {
           Text("Bound").font(.caption2.weight(.semibold)).foregroundStyle(.green)

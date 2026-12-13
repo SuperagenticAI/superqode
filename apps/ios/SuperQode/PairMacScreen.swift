@@ -10,100 +10,69 @@ struct PairMacScreen: View {
   private var invitationReady: Bool { !store.pairingCode.isEmpty && !store.address.isEmpty }
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 24) {
-        VStack(alignment: .leading, spacing: 16) {
-          SuperQodeMark(size: 72).padding(.top, 12)
-          Text("The harness layer for coding agents")
-            .font(.system(.largeTitle, design: .rounded, weight: .bold))
-          Text("Discover, build, run, evaluate and optimize coding-agent harnesses.")
-            .font(.subheadline).foregroundStyle(.secondary)
-          Text("Your Mac. Your models. Your harnesses.")
-            .font(.title3.weight(.semibold))
-          Text("Private by design. This \(CompanionDevice.name) connects straight to your own Mac over your own Tailscale network. SuperQode runs no cloud relay for your prompts, files or results.")
-            .font(.subheadline).foregroundStyle(.secondary)
-        }
-        if store.waitingForApproval {
-          approvalWaiting
-        } else {
-          CompanionCard {
-            Label("Connect your workspace", systemImage: "lock.shield").font(.headline)
-            Text("Install Tailscale on this \(CompanionDevice.name) and on your Mac, then sign in to the same account on both.")
-              .font(.subheadline).foregroundStyle(.secondary)
-            Link("Get Tailscale", destination: URL(string: "https://apps.apple.com/app/tailscale/id1470499037")!)
-              .font(.subheadline)
-            Text("On your Mac, open SuperQode Settings → Private remote access, click Connect this Mac, and create an invitation.")
-              .font(.subheadline).foregroundStyle(.secondary)
-            if invitationReady {
-              Label("Invitation ready", systemImage: "checkmark.circle.fill").foregroundStyle(CompanionTheme.accent)
-              Text(store.address).font(.caption.monospaced()).textSelection(.enabled)
-              TextField("Name this \(CompanionDevice.name)", text: $store.deviceName).textFieldStyle(.roundedBorder)
-              Button { store.beginPairing() } label: { HStack { if store.connecting { ProgressView().tint(.white) }; Text(store.connecting ? "Connecting…" : "Request Mac approval") } }
-                .buttonStyle(CompanionPrimaryButton()).disabled(store.connecting || store.deviceName.trimmingCharacters(in: .whitespaces).isEmpty)
-            } else {
-              Button { Task { await openScanner() } } label: { Label("Scan Mac invitation", systemImage: "qrcode.viewfinder") }
-                .buttonStyle(CompanionPrimaryButton()).disabled(store.connecting)
-            }
-            DisclosureGroup("Enter an invitation manually", isExpanded: $manual) {
-              VStack(alignment: .leading, spacing: 12) {
-                TextField("https://your-mac.tailnet.ts.net:47832", text: $store.address)
-                  .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                  .accessibilityLabel("Private Mac address")
-                SecureField("Pairing invitation code", text: $store.pairingCode)
-                  .textInputAutocapitalization(.never).autocorrectionDisabled()
-                  .accessibilityLabel("Pairing invitation code")
-                Text("Copy the exact address and five-minute code shown by your Mac. The address includes a port number.")
-                  .font(.caption).foregroundStyle(.secondary)
-              }.textFieldStyle(.roundedBorder).padding(.top, 8).disabled(store.connecting)
-            }.font(.subheadline)
-            if !scanIssue.isEmpty { Text(scanIssue).font(.caption).foregroundStyle(CompanionTheme.warning) }
+      VStack(spacing: 24) {
+        SuperQodeMark(size: 76).padding(.top, 18)
+        if store.connecting {
+          ProgressView()
+          Text(store.waitingForApproval ? "Approve on your Mac" : "Connecting to \(store.macName)…")
+            .font(.title2.bold())
+          if store.waitingForApproval {
+            Text("In Settings → Remote on \(store.macName), approve \(store.deviceName) and share a project. Its sessions will appear here automatically.")
+              .foregroundStyle(.secondary).multilineTextAlignment(.center)
           }
+          Button("Cancel pairing") { store.cancelPairing() }
+        } else {
+          VStack(spacing: 12) {
+            Text("Connect your Mac").font(.system(.largeTitle, design: .rounded, weight: .bold))
+            Text("Sign in to the same Tailscale account on your Mac and this \(CompanionDevice.name). Then open SuperQode on your Mac and choose Settings → Remote → Show QR code.")
+              .foregroundStyle(.secondary)
+          }.multilineTextAlignment(.center)
+          Button { Task { await openScanner() } } label: {
+            Label("Scan QR code", systemImage: "qrcode.viewfinder")
+          }.buttonStyle(CompanionPrimaryButton()).accessibilityIdentifier("pair.scan")
+          Link("Get Tailscale", destination: URL(string: "https://apps.apple.com/app/id1470499037")!)
+            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+          if !scanIssue.isEmpty { Text(scanIssue).font(.subheadline).foregroundStyle(CompanionTheme.warning) }
+          if !store.message.isEmpty {
+            Label(store.message, systemImage: "info.circle").font(.subheadline).foregroundStyle(.secondary)
+          }
+          DisclosureGroup("Enter a code instead", isExpanded: $manual) {
+            VStack(alignment: .leading, spacing: 12) {
+              Text("On the Mac, choose Enter a code instead under the QR code.").font(.caption).foregroundStyle(.secondary)
+              TextField("Private Mac address", text: $store.address)
+                .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                .accessibilityIdentifier("pair.address")
+              SecureField("Pairing code", text: $store.pairingCode)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            }.textFieldStyle(.roundedBorder).padding(.top, 8)
+          }.font(.subheadline)
+          if invitationReady || manual {
+            Button(invitationReady ? "Connect to \(store.macName)" : "Connect") { store.beginPairing() }
+              .buttonStyle(.bordered).disabled(!invitationReady)
+          }
+          Divider()
+          NavigationLink { CompanionSetupGuide() } label: { Label("Connection help", systemImage: "questionmark.circle") }
+          Button { store.enterExploreMode() } label: { Label("Explore the app with sample data", systemImage: "eye") }
+            .accessibilityIdentifier("pair.preview")
         }
-        if !store.message.isEmpty {
-          Label(store.message, systemImage: "info.circle").font(.subheadline).foregroundStyle(.secondary)
-        }
-        Button { store.enterExploreMode() } label: { Label("Explore the app with sample data", systemImage: "eye") }.font(.subheadline)
-          .disabled(store.connecting)
-        VStack(alignment: .leading, spacing: 14) {
-          setupStep("1", "Create a Tailscale account", "The companion uses your own Tailscale network. Tailscale's free plan covers personal use; business use follows Tailscale's terms. SuperQode does not put you on a shared network.")
-          setupStep("2", "Install Tailscale", "Install it on your Mac and on this \(CompanionDevice.name).")
-          setupStep("3", "Sign in on both devices", "The Mac and this \(CompanionDevice.name) must join the same private Tailscale network. Use the same account, or share the Mac with this \(CompanionDevice.name).")
-          setupStep("4", "Create an invitation", "On the Mac, open Private remote access and create an invitation.")
-          setupStep("5", "Approve this \(CompanionDevice.name)", "Scan the invitation here, then approve this \(CompanionDevice.name) on the Mac.")
-          setupStep("6", "Confirm mobile data", "Turn off Wi-Fi once to confirm it works on mobile data.")
-        }
-        NavigationLink { CompanionSetupGuide() } label: { Label("Setup guide and account help", systemImage: "questionmark.circle") }.font(.subheadline)
-      }.padding(24).frame(maxWidth: 620).frame(maxWidth: .infinity)
-    }.background(CompanionTheme.background).navigationTitle("SuperQode").companionNavigationBrand()
+      }.padding(24).frame(maxWidth: 460).frame(maxWidth: .infinity)
+    }.background(CompanionTheme.background)
       .scrollDismissesKeyboard(.interactively)
       .sheet(isPresented: $scanner) {
         NavigationStack {
           InvitationScanner { value in
             scanner = false
-            if let url = URL(string: value) { store.acceptInvitation(url) }
+            if let url = URL(string: value) { store.acceptInvitation(url, scanned: true) }
             else { scanIssue = "This QR code is not a valid Mac invitation." }
-          } failure: { message in scanner = false; scanIssue = message }
+          } failure: { message in scanner = false; scanIssue = message; manual = true }
           .ignoresSafeArea(edges: .bottom).navigationTitle("Scan your Mac invitation")
           .navigationBarTitleDisplayMode(.inline)
           .toolbar { Button("Cancel") { scanner = false } }
         }
       }
   }
-  private var approvalWaiting: some View {
-    CompanionCard {
-      HStack(spacing: 12) { ProgressView(); Text("One last approval on your Mac").font(.headline) }
-      Text("Check the Tailscale identity and phone name in Private remote access, then choose Approve. Keep this screen open while your Mac responds.")
-        .font(.subheadline).foregroundStyle(.secondary)
-      Button("Cancel pairing") { store.cancelPairing() }
-    }
-  }
-  private func setupStep(_ number: String, _ title: String, _ description: String) -> some View {
-    HStack(alignment: .top, spacing: 12) {
-      Text(number).font(.caption.bold()).foregroundStyle(CompanionTheme.accent)
-        .frame(width: 24, height: 24).background(CompanionTheme.accent.opacity(0.1), in: Circle())
-      VStack(alignment: .leading, spacing: 4) { Text(title).font(.subheadline.weight(.semibold)); Text(description).font(.caption).foregroundStyle(.secondary) }
-    }
-  }
   private func openScanner() async {
+    scanIssue = ""
     guard DataScannerViewController.isSupported else {
       scanIssue = "QR scanning is unavailable on this device. Enter the address and pairing code manually."
       manual = true
@@ -129,13 +98,13 @@ struct CompanionSetupGuide: View {
         Text("Cloud models still receive prompts from the providers you configure.")
       }
       Section("On the Mac") {
-        Text("Install Tailscale on the Mac and sign in. Open Private remote access and click Connect this Mac. Keep the Mac awake, online and signed in; closing the lid can make it unavailable.")
+        Text("Install Tailscale on the Mac and sign in. In SuperQode, open Settings → Remote and choose Show QR code. Keep the Mac awake, online and signed in; closing the lid can make it unavailable.")
         Link("Get Tailscale for Mac", destination: URL(string: "https://tailscale.com/download")!)
       }
       Section(CompanionDevice.onThisDeviceTitle) {
-        Text("Install Tailscale on this \(CompanionDevice.name) and sign in to the same account as the Mac. Then scan the invitation, request access, and approve this \(CompanionDevice.name) on the Mac. Camera permission is only requested when you tap Scan.")
+        Text("Install Tailscale on this \(CompanionDevice.name) and sign in to the same account as the Mac. Then scan the QR code and approve this \(CompanionDevice.name) on the Mac. Camera permission is only requested when you tap Scan.")
         Link("Get Tailscale", destination: URL(string: "https://apps.apple.com/app/tailscale/id1470499037")!)
-        Text("If an invitation expires or a camera is unavailable, enter a fresh invitation manually. A new conversation always asks you to choose a connection.")
+        Text("If an invitation expires or a camera is unavailable, enter a fresh invitation manually. New sessions use the shared Mac connection by default.")
       }
       Section("Accounts and credentials") {
         Text("The companion works with your Tailscale account. Personal noncommercial use can qualify for its free plan; business use follows Tailscale's terms.")

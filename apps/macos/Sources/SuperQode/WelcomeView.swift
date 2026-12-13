@@ -4,6 +4,7 @@ import SwiftUI
 /// Opening a project is explicit; returning home never discards its drafts.
 struct WelcomeView: View {
   @EnvironmentObject var app: Workspace
+  @Environment(\.openSettings) private var openSettings
   @State private var showBetaGuide = false
   @State private var showFactoryTour = false
   var body: some View {
@@ -36,6 +37,7 @@ struct WelcomeView: View {
               }
             }
           }.frame(maxWidth: 860)
+          remoteTailscaleBanner.frame(maxWidth: 860)
           HStack(spacing: 24) {
             Button {
               app.showLearningGuide = true
@@ -82,6 +84,44 @@ struct WelcomeView: View {
           }
         )
       }
+  }
+  private var remoteTailscaleBanner: some View {
+    HStack(spacing: 16) {
+      HStack(spacing: 6) {
+        Image(systemName: "laptopcomputer").foregroundStyle(.green)
+        Image(systemName: "iphone").foregroundStyle(Color.qAccent)
+        Image(systemName: "applewatch").foregroundStyle(Color.qAccent)
+      }
+      .font(.system(size: 16, weight: .semibold))
+      .padding(.horizontal, 12).padding(.vertical, 10)
+      .background(Color.qAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+      VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 8) {
+          Text("iPhone & Apple Watch Companion").font(.headline)
+          Text("Bring your own Tailscale")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Color.qAccent)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(Color.qAccent.opacity(0.14), in: Capsule())
+        }
+        Text("All remote sessions connect privately over your own Tailscale network with zero cloud relay. Sign in to the same Tailscale account on your Mac and iPhone to continue coding or launch Software Factories on the go.")
+          .font(.callout).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 12)
+      HStack(spacing: 8) {
+        Link("Get Tailscale", destination: URL(string: "https://tailscale.com/download")!)
+          .buttonStyle(.bordered).controlSize(.small)
+        Button("Set up Remote") {
+          app.settingsPage = 2
+          openSettings()
+        }
+        .buttonStyle(.borderedProminent).controlSize(.small)
+      }
+      .fixedSize()
+    }
+    .padding(18)
+    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 16))
+    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.qAccent.opacity(0.22), lineWidth: 1))
   }
   private var startCard: some View {
     Button(action: app.chooseProject) {

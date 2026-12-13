@@ -28,7 +28,7 @@ The iPhone and the Mac use the same full-bleed SuperQode icon. Light mode uses t
 2. Open the project, select the SuperQodeCompanion target, then Signing & Capabilities.
 3. Select your team, enable automatic signing and choose a bundle ID registered to that team. The supplied ID is `dev.superqode.companion`; choose your own if it is unavailable.
 4. Connect the iPhone, enable Developer Mode if iOS asks, select it in Xcode and Run.
-5. Pair to the matching Mac build using its Private remote access settings. Test over mobile data with Tailscale enabled.
+5. Pair to the matching Mac build using Settings → Remote. Test over mobile data with Tailscale enabled.
 
 An Apple Developer Program membership is needed for TestFlight and App Store distribution. A personal team can be used for development subject to Apple's device and expiry limits.
 
@@ -42,7 +42,7 @@ bash apps/ios/scripts/archive.sh --team YOURTEAMID --bundle-id your.registered.b
 
 Replace `YOURTEAMID` with your actual 10-character Team ID, not an account password. Configure signing once in Xcode, or explicitly add `--allow-provisioning` if you want Xcode to contact Apple to create/update provisioning profiles. The script preserves existing archives and never uploads or publishes a build.
 
-Open the `.xcarchive` in Organizer, Validate App, and choose your distribution option. In App Store Connect, create the app using the same bundle ID and supply store metadata, support/privacy URLs, age rating and release notes. `ITSAppUsesNonExemptEncryption` is `NO` in Info.plist: the app uses only Apple's HTTPS and Keychain, so no export compliance document is needed. The full checklist, metadata draft and review notes are in [APP_STORE.md](APP_STORE.md).
+Open the `.xcarchive` in Organizer, Validate App, and choose your distribution option. In App Store Connect, use the existing SuperQode listing for the same bundle ID and supply store metadata, support/privacy URLs, age rating and release notes. `ITSAppUsesNonExemptEncryption` is `NO` in Info.plist: the app uses only Apple's HTTPS and Keychain, so no export compliance document is needed. The full checklist, metadata draft and review notes are in [APP_STORE.md](APP_STORE.md).
 
 ## Review and release checks
 
@@ -56,7 +56,7 @@ Read [PARITY.md](PARITY.md) before describing mobile capabilities. The app highl
 - Verify cellular access, Mac engine restart, sleep/wake behavior, approvals, stop, grant expiry and revocation with a real Tailscale account.
 - Check a real installed local model and any vendor harnesses you intend to list as supported. No universal control of other apps' private sessions is claimed.
 - Resolve failing Mac-side release checks before submitting the companion.
-- Review the app's privacy disclosures against the actual distribution. App preferences use UserDefaults for appearance. Device grants are not synced; draft files are protected and excluded from backups. Requested output is displayed on the phone; cloud agents can contact their providers.
+- Review the app's privacy disclosures against the actual distribution. App preferences use UserDefaults for appearance and optional Watch controls. Device grants are not synced; draft files are protected and excluded from backups. Requested output is displayed on the phone; cloud agents can contact their providers.
 
 For App Review, explain that this is a companion to a user-owned Mac with private Tailscale access. Reviewers can inspect the interface using the labelled, read-only Explore mode without accounts. Supply any additional hardware demonstration, access or video Apple requests through App Store Connect. Explore mode is not evidence that real-device networking has been verified.
 

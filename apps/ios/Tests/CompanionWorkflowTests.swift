@@ -35,6 +35,20 @@ private actor WorkflowTransport: CompanionTransport {
     return .object(["state": .string("denied")])
   }
   func rpc(_ method: String, _ params: [String: JSONValue], key: String?) async throws -> JSONValue {
+    if method == "factory.list" {
+      var page = try await ExploreTransport().rpc(method, params, key: key).object
+      var grant = page.object("launch")
+      grant["mode"] = .string("watch")
+      page["launch"] = .object(grant)
+      return .object(page)
+    }
+    if method == "factory.launch" {
+      guard params.flag("confirmed"), params.text("revision") == "sample",
+        params.text("project") == ExploreWorkspace.project, key?.hasPrefix("trial-") == true else {
+        throw CompanionError("Wrong trial target")
+      }
+      return .object(["run": .string("test"), "source": .string(params.text("source"))])
+    }
     if revoked { throw CompanionError("Device authorization expired or was revoked", status: 403) }
     if method == "projects.list", blockProjects {
       projectEntered = true
@@ -237,6 +251,56 @@ final class CompanionWorkflowTests: XCTestCase {
   private var credential: DeviceCredential {
     DeviceCredential(address: ExploreWorkspace.address, token: "fixture-only", device: "fixture-device")
   }
+  @MainActor func testFactoryLaunchRequiresCurrentRevisionAndWatchSharing() async throws {
+    let api = WorkflowTransport()
+    let store = CompanionStore(vault: MemoryVault(credential), makeTransport: { _, _ in api })
+    await store.restore()
+    store.watchEnabled = true
+    store.watchFactories = false
+    defer { store.watchEnabled = false }
+    await store.refreshFactories()
+    XCTAssertTrue(store.watchFactoryRows.isEmpty)
+    func launch(_ revision: String, watch: Bool) async throws -> String {
+      try await store.launchTrial(project: ExploreWorkspace.project, revision: revision, goal: "Test", watch: watch,
+        key: UUID().uuidString).text("source")
+    }
+    let phone = try await launch("sample", watch: false)
+    XCTAssertEqual(phone, "phone")
+    do { _ = try await launch("sample", watch: true); XCTFail("Watch sharing is off") } catch {}
+    store.watchFactories = true
+    XCTAssertTrue(store.watchFactoryRows.contains { $0["kind"] == "progress" })
+    let watch = try await launch("sample", watch: true)
+    XCTAssertEqual(watch, "watch")
+    do { _ = try await launch("old", watch: true); XCTFail("Outdated revision") } catch {}
+    await store.disconnect()
+    XCTAssertTrue(store.factories.isEmpty)
+    XCTAssertTrue(store.watchFactoryRows.isEmpty)
+  }
+
+  @MainActor func testWatchSharingIsScopedAndNeverGrantsExecutionByDefault() async throws {
+    let api = WorkflowTransport()
+    let store = CompanionStore(vault: MemoryVault(credential), makeTransport: { _, _ in api })
+    await store.restore()
+    store.watchEnabled = false
+    XCTAssertTrue(store.watchRows.isEmpty)
+    store.watchEnabled = true
+    defer { store.watchEnabled = false }
+    let row = try XCTUnwrap(store.watchRows.first)
+    XCTAssertEqual(row["send"], "no")
+    XCTAssertNil(row["prompt"])
+    XCTAssertNil(row["token"])
+    var input = ["action": "draft", "id": row["id"]!, "project": row["project"]!, "text": "  Check tests  "]
+    let draft = try store.watchDraft(input)
+    XCTAssertEqual(draft.parent, row["id"])
+    XCTAssertEqual(draft.prompt, "Check tests")
+    XCTAssertEqual(draft.origin, store.address)
+    input["project"] = "another"
+    XCTAssertThrowsError(try store.watchDraft(input))
+    await store.disconnect()
+    XCTAssertTrue(store.watchRows.isEmpty)
+    XCTAssertFalse(store.watchEnabled)
+  }
+
   @MainActor func testDisconnectedRequestsCannotRepopulateAnOldSession() async {
     let vault = MemoryVault(credential)
     let api = WorkflowTransport()
@@ -263,6 +327,23 @@ final class CompanionWorkflowTests: XCTestCase {
     let removals = await vault.removals
     XCTAssertEqual(removals, 0)
   }
+  @MainActor func testScanStartsOnlyOneRequestButExternalLinksNeedConfirmation() async throws {
+    let api = WorkflowTransport()
+    let store = CompanionStore(vault: MemoryVault(), makeTransport: { _, _ in api })
+    let url = try XCTUnwrap(URL(string: "superqode-companion://pair?server=https://home.example-tailnet.ts.net#fixture"))
+    store.acceptInvitation(url)
+    XCTAssertFalse(store.connecting)
+    store.acceptInvitation(URL(string: "https://example.org")!, scanned: true)
+    XCTAssertFalse(store.connecting)
+    store.acceptInvitation(url, scanned: true)
+    XCTAssertTrue(store.connecting)
+    store.acceptInvitation(url, scanned: true)
+    for _ in 0..<100 where store.connecting { try await Task.sleep(for: .milliseconds(5)) }
+    let calls = await api.pairCalls
+    XCTAssertEqual(calls, 1)
+    XCTAssertFalse(store.paired)
+  }
+
   @MainActor func testPairingDoubleTapCreatesOneRequest() async throws {
     let api = WorkflowTransport()
     let store = CompanionStore(vault: MemoryVault(), makeTransport: { _, _ in api })

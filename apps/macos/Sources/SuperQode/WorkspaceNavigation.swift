@@ -56,6 +56,8 @@ struct WorkspaceNavigationGroup: Identifiable {
   let sections: [String]
 
   static let all: [Self] = [
+    .init(id: "inspect", title: "Security", symbol: "shield", sections: ["SuperClaw"]),
+    .init(id: "features", title: "Explore", symbol: "square.grid.2x2", sections: ["Features"]),
     .init(id: "build", title: "Build", symbol: "chevron.left.forwardslash.chevron.right",
       sections: ["Workspace", "Review", "Files", "Terminal", "Checkpoints"]),
     .init(id: "harness", title: "Harnesses", symbol: "square.stack.3d.up",
@@ -87,105 +89,214 @@ struct WorkspaceNavigationGroup: Identifiable {
     Sections.icons[Sections.names.firstIndex(of: section) ?? 0]
   }
   static func available(_ section: String, hasProject: Bool) -> Bool {
-    hasProject || ["Models", "A2A", "MCP", "ACP", "SuperTrace", "Agent activity", "Workspace"].contains(section)
+    hasProject || ["Features", "SuperClaw", "Models", "A2A", "MCP", "ACP", "SuperTrace", "Agent activity", "Workspace"].contains(section)
   }
 }
 
 struct WorkspaceNavigationRail: View {
-  /// Main left-hand tabs. Super Agent, Tools and Local harnesses stay in Features.
-  static let starterSections = [
-    "Workspace", "Harness Hub", "Harness Studio", "Factory Studio", "Recursive agents",
-    "Evaluations", "Optimization", "SuperTrace", "Models", "A2A", "MCP", "ACP",
+  static let starterSections = ["Workspace", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"]
+  static let titles = ["Workspace": "Threads", "Harness Hub": "Harness Studio", "Evaluations": "Quality", "MCP": "Protocols"]
+  static let families = [
+    "Workspace": ["Workspace", "Threads", "Agent activity", "Files", "Review", "Terminal", "Checkpoints"],
+    "Harness Hub": ["Harness Hub", "Harness Studio", "Super Agent", "Recursive agents", "Local harnesses", "Models"],
+    "Evaluations": ["Evaluations", "Optimization"], "MCP": ["MCP", "ACP", "A2A"]
   ]
-  @EnvironmentObject var app: Workspace
+  @EnvironmentObject private var app: Workspace
+  @AppStorage("sidebarPins") private var pins = ""
   var body: some View {
-    VStack(spacing: 4) {
-      Button { app.showWelcome = true } label: { BrandMark().frame(width: 30, height: 30).padding(.vertical, 10) }
-        .buttonStyle(.plain).accessibilityLabel("Welcome to SuperQode")
-      ScrollView {
-        VStack(spacing: 4) {
-          ForEach(Self.starterSections, id: \.self) { section in
-            let selected = section == "Workspace"
-              ? WorkspaceNavigationGroup.isWorkbench(app.section) || ["Threads", "Agent activity"].contains(app.section)
-              : app.section == section
-            Button { app.section = section } label: {
-              VStack(spacing: 5) {
-                Image(systemName: section == "Workspace" ? "bubble.left.and.bubble.right" : WorkspaceNavigationGroup.symbol(for: section))
-                  .font(.system(size: 17, weight: .medium))
-                Text(section == "Workspace" ? "Threads" : Sections.title(for: section))
-                  .font(.system(size: section == "Recursive agents" ? 10 : 11, weight: .medium))
-                  .lineLimit(section == "Recursive agents" ? 2 : 1)
-                  .multilineTextAlignment(.center)
-                  .fixedSize(horizontal: section != "Recursive agents", vertical: false)
-              }.frame(width: 104, height: section == "Recursive agents" ? 64 : 52)
-                .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.65))
-                .background(selected ? Color.primary.opacity(0.07) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-            }.buttonStyle(.plain).help(Sections.title(for: section))
-              .accessibilityLabel(section == "Workspace" ? "Threads workspace" : Sections.title(for: section))
-              .accessibilityAddTraits(selected ? .isSelected : [])
-              .disabled(!WorkspaceNavigationGroup.available(section, hasProject: !app.projectID.isEmpty))
+    VStack(alignment: .leading, spacing: 2) {
+      Button { app.runWorkspaceCommand(.newTask) } label: {
+        HStack { Image(systemName: "plus"); Text("New thread"); Spacer(); Text("⌘N").opacity(0.8) }
+          .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).frame(height: 35)
+          .foregroundStyle(.white).background(LinearGradient(colors: [Brand.purple, Color(red: 0.69, green: 0.08, blue: 0.53)], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 9))
+      }.buttonStyle(.plain).disabled(app.workspaceCommand(.newTask)?.isEnabled != true)
+      ForEach(Self.starterSections + pins.split(separator: "|").map(String.init).filter { Sections.names.contains($0) }, id: \.self) { section in
+        if let label = ["Workspace": "Build", "SuperTrace": "Inspect", "Evaluations": "Tools"][section] {
+          Text(label.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(1.1)
+            .foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 9)
+        }
+        let selected = (Self.families[section] ?? [section]).contains(app.section)
+          && (section == app.section || !pins.split(separator: "|").contains(Substring(app.section)))
+        let isFeatures = section == "Features"
+        Button { app.section = section } label: {
+          HStack(spacing: 10) {
+            Image(systemName: section == "Workspace" ? "bubble.left.and.bubble.right" : WorkspaceNavigationGroup.symbol(for: section))
+              .frame(width: 17).foregroundStyle(selected || isFeatures ? Color.qAccent : Color.secondary)
+            Text(Self.titles[section] ?? Sections.title(for: section))
+              .font(.system(size: 13, weight: selected || isFeatures || ["Workspace", "Harness Hub", "Factory Studio"].contains(section) ? .semibold : .regular))
+              .foregroundStyle(isFeatures && !selected ? Color.qAccent : Color.primary)
+            Spacer()
+            if isFeatures && !selected {
+              Text("Explore")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(Color.qAccent)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Color.qAccent.opacity(0.14), in: Capsule())
+            }
+          }.padding(.horizontal, 9).frame(height: 29).contentShape(Rectangle())
+            .background(
+              selected
+                ? Color.qAccent.opacity(0.14)
+                : isFeatures ? Color.qAccent.opacity(0.07) : Color.clear,
+              in: RoundedRectangle(cornerRadius: 7)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(isFeatures && !selected ? Color.qAccent.opacity(0.24) : Color.clear, lineWidth: 1)
+            )
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+          .disabled(!WorkspaceNavigationGroup.available(section, hasProject: !app.projectID.isEmpty))
+      }
+    }
+  }
+}
+
+struct DestinationTabs: View {
+  @EnvironmentObject private var app: Workspace
+  private let titles = ["Harness Hub": "Discover", "Harness Studio": "My harnesses", "Super Agent": "Super Agent", "Models": "Local AI"]
+  var body: some View {
+    let family = WorkspaceNavigationRail.families.first { $0.value.contains(app.section) }?.key
+    if family == "MCP" {
+      let protocolIcons = [
+        "MCP": "puzzlepiece.extension",
+        "ACP": "terminal",
+        "A2A": "point.3.connected.trianglepath.dotted",
+      ]
+      HStack(spacing: 10) {
+        Spacer(minLength: 0)
+        HStack(spacing: 6) {
+          ForEach(WorkspaceNavigationRail.families["MCP"] ?? [], id: \.self) { item in
+            let active = app.section == item
+            Button { app.section = item } label: {
+              Label(item, systemImage: protocolIcons[item] ?? "network")
+                .font(.callout.weight(active ? .semibold : .medium))
+                .foregroundStyle(active ? Color.white : Color.primary)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(
+                  active
+                    ? AnyShapeStyle(LinearGradient(colors: [Brand.purple, Color(red: 0.69, green: 0.08, blue: 0.53)], startPoint: .leading, endPoint: .trailing))
+                    : AnyShapeStyle(Color.clear),
+                  in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(!WorkspaceNavigationGroup.available(item, hasProject: !app.projectID.isEmpty))
           }
         }
-      }.scrollIndicators(.hidden)
-      Button { app.showFeatureBrowser.toggle() } label: {
-        VStack(spacing: 6) {
-          Image(systemName: "square.grid.2x2").font(.system(size: 18))
-          Text("Features").font(.system(size: 9, weight: .medium))
-        }.frame(width: 104, height: 50)
-      }.buttonStyle(.plain).help("Explore all SuperQode features").accessibilityLabel("All features")
-        .popover(isPresented: $app.showFeatureBrowser, arrowEdge: .trailing) {
-          FeatureBrowserView().environmentObject(app)
+        .padding(4)
+        .background(Color.primary.opacity(0.06), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+        Spacer(minLength: 0)
+        Button { app.openConnections("menu:protocols") } label: {
+          Label("Connect…", systemImage: "plus")
         }
-      SettingsLink {
-        VStack(spacing: 6) {
-          Image(systemName: "gearshape").font(.system(size: 18))
-          Text("Settings").font(.system(size: 9, weight: .medium))
-        }.frame(width: 104, height: 50)
-      }.buttonStyle(.plain).help("Settings")
-    }.padding(.horizontal, 4).padding(.bottom, 12).frame(width: 112)
-      .background(Color.qPanel).disabled(app.openingProject || app.restoringNavigation)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+      }
+      .padding(.horizontal, 20).padding(.vertical, 8)
+    } else if let family, family != "Workspace" {
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack {
+          ForEach(WorkspaceNavigationRail.families[family] ?? [], id: \.self) { item in
+            Button(titles[item] ?? item) { app.section = item }
+              .buttonStyle(.plain).font(.callout.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 6)
+              .background(app.section == item ? Color.qAccent.opacity(0.14) : Color.clear, in: Capsule())
+              .disabled(!WorkspaceNavigationGroup.available(item, hasProject: !app.projectID.isEmpty))
+          }
+          if family == "MCP" {
+            Button("Connect…") { app.openConnections("menu:protocols") }
+              .buttonStyle(.bordered).controlSize(.small)
+          }
+          if family == "Evaluations" {
+            Button("Benchmarks") { app.openTools("benchmark") }
+              .buttonStyle(.plain).font(.callout.weight(.medium)).foregroundStyle(.secondary)
+              .padding(.horizontal, 10).padding(.vertical, 6)
+            Button("SuperGauge") { app.openTools("gauge") }
+              .buttonStyle(.plain).font(.callout.weight(.medium)).foregroundStyle(.secondary)
+              .padding(.horizontal, 10).padding(.vertical, 6)
+          }
+        }.padding(.horizontal, 14).padding(.bottom, 8)
+      }.fixedSize(horizontal: false, vertical: true)
+    } else if app.section == "SuperTrace" {
+      HStack {
+        Label("MCP activity", systemImage: "waveform.path.ecg").font(.headline)
+        Spacer()
+        Button("Inspect factory traces") { app.runWorkspaceCommand(.openSuperTrace) }.disabled(app.projectID.isEmpty)
+      }.padding(.horizontal, 22).padding(.bottom, 10)
+    }
   }
 }
 
 struct FeatureBrowserView: View {
-  @EnvironmentObject var app: Workspace
+  @EnvironmentObject private var app: Workspace
+  @State private var query = ""
+  @AppStorage("sidebarPins") private var pins = ""
+  private var pinned: [String] { pins.split(separator: "|").map(String.init) }
+  private let details = [
+    "Review": "Inspect changes and record feedback", "Files": "Browse and edit project files",
+    "Terminal": "Open a project shell", "Checkpoints": "Review and restore saved changes",
+    "Agent activity": "Follow work across projects", "Threads": "Find pinned and archived conversations",
+    "Super Agent": "Explore agent creation workflows", "Workspace": "Write code with an agent", "Harness Hub": "Native harnesses and connected agents",
+    "Harness Studio": "Create and customize a harness", "Factory Studio": "Design factories and run trials",
+    "SuperTrace": "Inspect MCP and factory traces", "SuperClaw": "Review agent security reports",
+    "Tools": "Skills, memory, WorkOrders, plugins and SuperGauge",
+    "Recursive agents": "Delegate work across agents", "Local harnesses": "Run agents with local models",
+    "Models": "Manage local AI runtimes", "Evaluations": "Test your harness on a suite",
+    "Optimization": "Improve a harness with evidence", "MCP": "Connect tools and servers",
+    "ACP": "Connect agent clients", "A2A": "Agent-to-agent communication"
+  ]
   var body: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      HStack {
-        VStack(alignment: .leading, spacing: 5) {
-          Text("Explore SuperQode").font(.title2.weight(.semibold))
-          Text("Build, verify and improve your coding agents.").font(.caption).foregroundStyle(.secondary)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        Text("Features").font(.largeTitle.bold())
+        TextField("Search features and tools", text: $query).textFieldStyle(.roundedBorder).controlSize(.large)
+        let featured = ["Harness Studio", "Factory Studio", "SuperTrace", "SuperClaw", "Harness Hub", "Recursive agents"]
+        let items = (featured + Sections.names.filter { !featured.contains($0) }).filter { $0 != "Features" && (query.isEmpty ||
+          [$0, Sections.title(for: $0), details[$0] ?? "", WorkspaceNavigationGroup.containing($0).title]
+            .joined(separator: " ").localizedCaseInsensitiveContains(query)) }
+        let areas = ToolsView.categories.keys.sorted().filter { query.isEmpty ||
+          (ToolsView.categories[$0] ?? "").localizedCaseInsensitiveContains(query) }
+        if items.isEmpty && areas.isEmpty { Text("No matching features").foregroundStyle(.secondary) }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 225), spacing: 12)], spacing: 12) {
+          ForEach(items, id: \.self) { section in tile(section) }
         }
-        Spacer()
-        Button { app.showFeatureBrowser = false } label: { Image(systemName: "xmark").padding(6) }
-          .buttonStyle(.plain).accessibilityLabel("Close all features")
-      }
-      LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 18) {
-        ForEach(WorkspaceNavigationGroup.all) { group in
-          VStack(alignment: .leading, spacing: 6) {
-            Text(group.title.uppercased()).font(.system(size: 10, weight: .bold)).tracking(1.2).foregroundStyle(.secondary)
-            ForEach(group.sections, id: \.self) { section in
-              Button {
-                app.section = section; app.showFeatureBrowser = false
-              } label: {
-                HStack(spacing: 9) {
-                  Image(systemName: WorkspaceNavigationGroup.symbol(for: section)).frame(width: 22).foregroundStyle(.secondary)
-                  Text(Sections.title(for: section)).font(.system(size: 12, weight: .medium))
-                  if section == "Super Agent" { Text("PREVIEW").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary) }
+        if !areas.isEmpty {
+          Text("Tool library").font(.title2.bold())
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 190))], spacing: 8) {
+            ForEach(areas, id: \.self) { area in
+              Button { app.openTools(area) } label: {
+                HStack {
+                  Text(ToolsView.categories[area] ?? area)
                   Spacer()
-                  if app.section == section { Image(systemName: "checkmark").font(.caption).foregroundStyle(.primary) }
-                }.padding(9).foregroundStyle(.primary)
-                  .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 7))
-                  .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.primary.opacity(0.12)))
-              }.buttonStyle(.plain).disabled(!WorkspaceNavigationGroup.available(section, hasProject: !app.projectID.isEmpty))
+                  Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
+                }.padding(12).background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+              }.buttonStyle(.plain).disabled(app.projectID.isEmpty)
             }
-          }.frame(maxHeight: .infinity, alignment: .top)
+          }
         }
+      }.padding(24)
+    }
+  }
+  private func tile(_ section: String) -> some View {
+    let enabled = WorkspaceNavigationGroup.available(section, hasProject: !app.projectID.isEmpty)
+    let saved = pinned.contains(section)
+    return HStack(alignment: .top) {
+      Button { app.section = section } label: {
+        VStack(alignment: .leading, spacing: 7) {
+          Image(systemName: WorkspaceNavigationGroup.symbol(for: section)).font(.title3)
+            .foregroundStyle(["SuperClaw": Color.green, "SuperTrace": Color.blue, "Factory Studio": Color.orange, "Harness Studio": Color.purple][section] ?? Color.secondary)
+          Text(Sections.title(for: section)).font(.headline)
+          Text(enabled ? details[section] ?? WorkspaceNavigationGroup.containing(section).title : "Open a project to use this feature")
+            .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+        }.frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading).contentShape(Rectangle())
+      }.buttonStyle(.plain).disabled(!enabled)
+      if !WorkspaceNavigationRail.starterSections.contains(section) {
+        Button {
+          pins = (saved ? pinned.filter { $0 != section } : pinned + [section]).joined(separator: "|")
+        } label: { Image(systemName: saved ? "pin.fill" : "pin") }
+          .buttonStyle(.plain).disabled(!saved && pinned.count >= 3)
+          .help(saved ? "Unpin from sidebar" : "Pin to sidebar (up to three)")
       }
-      Divider()
-      Button { app.showFeatureBrowser = false; app.presentCommandPalette() } label: {
-        HStack { Label("Search actions", systemImage: "command"); Spacer(); Text("⌘K").foregroundStyle(.secondary) }.font(.caption)
-      }.buttonStyle(.plain)
-    }.padding(22).frame(width: 550).background(Color.qPanel)
+    }.padding(14).background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
   }
 }

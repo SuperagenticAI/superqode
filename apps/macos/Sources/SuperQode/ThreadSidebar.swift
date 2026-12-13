@@ -87,116 +87,141 @@ struct ThreadStatusIndicator: View {
 
 struct SidebarView: View {
   @EnvironmentObject var app: Workspace
+  @Environment(\.openSettings) private var openSettings
   @State private var search = ""
   @State private var filter: ThreadListFilter = .all
   @FocusState private var searchFocused: Bool
+  @State private var remoteRunning = false
+  @State private var remoteDeviceCount = 0
+  @State private var remoteBusy = false
   private var rows: [[String: Any]] {
     app.recentConversations.filter { filter.matches($0) && ThreadListFilter.search(search, in: $0) }
   }
+  private func refreshRemoteStatus() async {
+    guard app.connected else { remoteRunning = false; remoteDeviceCount = 0; return }
+    guard let status = try? await app.engine.call("remote.status", [:]) as? [String: Any] else { return }
+    remoteRunning = status["running"] as? Bool == true
+    let devices = status["devices"] as? [[String: Any]] ?? []
+    let now = Date().timeIntervalSince1970
+    remoteDeviceCount = devices.filter { !($0["revoked"] is Double) && ($0["expires"] as? Double ?? 0) > now }.count
+  }
+  private func toggleRemote(_ on: Bool) async {
+    guard !remoteBusy else { return }
+    remoteBusy = true
+    defer { remoteBusy = false }
+    if on {
+      _ = try? await app.engine.call("remote.network.connect", [:])
+      _ = try? await app.engine.call("remote.start", [:])
+    } else {
+      _ = try? await app.engine.call("remote.stop", [:])
+    }
+    await refreshRemoteStatus()
+  }
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      VStack(alignment: .leading, spacing: 14) {
-        HStack(alignment: .center, spacing: 8) {
-          BrandWordmark()
-          Spacer(minLength: 4)
-          Button(action: app.toggleThreadsSidebar) {
-            HStack(spacing: 4) {
-              Image(systemName: "sidebar.left").font(.system(size: 11, weight: .semibold))
-              Text("Hide").font(.system(size: 11, weight: .medium))
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(
-              RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                .allowsHitTesting(false)
-            )
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .help("Hide threads sidebar (⌃⌘S) for more workspace")
-          .accessibilityLabel("Hide threads sidebar")
-          .accessibilityIdentifier("sidebar.hide")
-        }.padding(.top, 8)
-        if app.project.isEmpty {
-          Button(action: app.chooseProject) {
-            Label("Open project", systemImage: "folder")
-              .font(.system(size: 12, weight: .semibold)).lineLimit(1)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .disabled(!app.connected || app.openingProject)
-          .accessibilityIdentifier("sidebar.openProject")
-          .accessibilityLabel("Open project")
-        } else {
-          HStack(spacing: 8) {
-            Menu {
-              Button("Open project…", action: app.chooseProject)
-              Divider()
-              ForEach(app.projects, id: \.projectRowID) { row in
-                Button(string(row, "name", URL(fileURLWithPath: string(row, "path")).lastPathComponent)) {
-                  app.openProjectInAgentSpace(string(row, "path"))
-                }
-              }
-            } label: {
-              Label(string(app.project, "name", "Open project"), systemImage: "folder")
-                .font(.system(size: 12, weight: .semibold)).lineLimit(1)
-            }.menuStyle(.borderlessButton)
-            Spacer(minLength: 0)
-            Button(action: app.chooseProject) { Image(systemName: "folder.badge.plus") }
-              .buttonStyle(.plain).help("Open another project").accessibilityLabel("Open another project")
-          }
-        }
-        HStack {
-          Text("THREADS").font(.system(size: 10, weight: .bold)).tracking(1.4).foregroundStyle(.secondary)
-          Text("\(app.recentConversations.count)").font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
-          Spacer()
-          Button { app.section = "Threads" } label: { Image(systemName: "list.bullet") }
-            .buttonStyle(.plain).help("Open the full thread library").accessibilityLabel("All threads")
-          Button { app.runWorkspaceCommand(.newTask) } label: { Image(systemName: "square.and.pencil") }
-            .buttonStyle(.plain).disabled(app.workspaceCommand(.newTask)?.isEnabled != true).help("New thread (⌘N)").accessibilityLabel("New thread")
-        }
-        HStack(spacing: 6) {
-          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField("Search threads or harnesses", text: $search).textFieldStyle(.plain).font(.system(size: 11))
-            .focused($searchFocused)
-            .onChange(of: app.threadSearchFocusRequest) { _, _ in searchFocused = true }
-            .onExitCommand { search = ""; searchFocused = false }
-            .help("Search threads (⌘G)")
-            .accessibilityLabel("Search threads or harnesses")
-          if !search.isEmpty {
-            Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("Clear thread search")
-          }
-        }.padding(8).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
-        HStack(spacing: 3) {
-          ForEach(ThreadListFilter.allCases, id: \.self) { item in
-            let count = (item == .working || item == .needsYou)
-              ? app.recentConversations.filter { item.matches($0) }.count
-              : 0
-            Button { filter = item } label: {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 10) {
+          HStack(alignment: .center, spacing: 8) {
+            BrandMark().frame(width: 22, height: 22)
+            BrandWordmark()
+            Spacer(minLength: 4)
+            Button(action: app.toggleThreadsSidebar) {
               HStack(spacing: 4) {
-                Text(item.rawValue).font(.system(size: 10, weight: filter == item ? .semibold : .regular))
-                if count > 0 {
-                  Text("\(count)")
-                    .font(.system(size: 9, weight: .bold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 4.5)
-                    .padding(.vertical, 1)
-                    .background(item == .needsYou ? Brand.orange : Brand.purple, in: Capsule())
-                }
+                Image(systemName: "sidebar.left").font(.system(size: 11, weight: .semibold))
+                Text("Hide").font(.system(size: 11, weight: .medium))
               }
-                .padding(.horizontal, 7).padding(.vertical, 5.5)
-                .foregroundStyle(filter == item ? Color.primary : .secondary)
-                .background(filter == item ? Color.primary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-            }.buttonStyle(.plain).accessibilityAddTraits(filter == item ? .isSelected : [])
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 8).padding(.vertical, 4)
+              .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+              .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                  .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                  .allowsHitTesting(false)
+              )
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Hide threads sidebar (⌃⌘S) for more workspace")
+            .accessibilityLabel("Hide threads sidebar")
+            .accessibilityIdentifier("sidebar.hide")
+          }.padding(.top, 4)
+          WorkspaceNavigationRail()
+          Divider()
+          if app.project.isEmpty {
+            Button(action: app.chooseProject) {
+              Label("Open project", systemImage: "folder")
+                .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!app.connected || app.openingProject)
+            .accessibilityIdentifier("sidebar.openProject")
+            .accessibilityLabel("Open project")
+          } else {
+            HStack(spacing: 8) {
+              Menu {
+                Button("Open project…", action: app.chooseProject)
+                Divider()
+                ForEach(app.projects, id: \.projectRowID) { row in
+                  Button(string(row, "name", URL(fileURLWithPath: string(row, "path")).lastPathComponent)) {
+                    app.openProjectInAgentSpace(string(row, "path"))
+                  }
+                }
+              } label: {
+                Label(string(app.project, "name", "Open project"), systemImage: "folder")
+                  .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+              }.menuStyle(.borderlessButton)
+              Spacer(minLength: 0)
+              Button(action: app.chooseProject) { Image(systemName: "folder.badge.plus") }
+                .buttonStyle(.plain).help("Open another project").accessibilityLabel("Open another project")
+            }
           }
-        }
-      }.padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 10)
-      Divider().padding(.horizontal, 16)
-      ScrollViewReader { scroll in
-        ScrollView {
+          HStack {
+            Text("THREADS").font(.system(size: 10, weight: .bold)).tracking(1.4).foregroundStyle(.secondary)
+            Text("\(app.recentConversations.count)").font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
+            Spacer()
+            Button { app.section = "Threads" } label: { Image(systemName: "list.bullet") }
+              .buttonStyle(.plain).help("Open the full thread library").accessibilityLabel("All threads")
+
+          }
+          HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search threads or harnesses", text: $search).textFieldStyle(.plain).font(.system(size: 11))
+              .focused($searchFocused)
+              .onChange(of: app.threadSearchFocusRequest) { _, _ in searchFocused = true }
+              .onExitCommand { search = ""; searchFocused = false }
+              .help("Search threads (⌘G)")
+              .accessibilityLabel("Search threads or harnesses")
+            if !search.isEmpty {
+              Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("Clear thread search")
+            }
+          }.padding(8).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
+          HStack(spacing: 3) {
+            ForEach(ThreadListFilter.allCases, id: \.self) { item in
+              let count = (item == .working || item == .needsYou)
+                ? app.recentConversations.filter { item.matches($0) }.count
+                : 0
+              Button { filter = item } label: {
+                HStack(spacing: 4) {
+                  Text(item.rawValue).font(.system(size: 10, weight: filter == item ? .semibold : .regular))
+                  if count > 0 {
+                    Text("\(count)")
+                      .font(.system(size: 9, weight: .bold).monospacedDigit())
+                      .foregroundStyle(.white)
+                      .padding(.horizontal, 4.5)
+                      .padding(.vertical, 1)
+                      .background(item == .needsYou ? Brand.orange : Brand.purple, in: Capsule())
+                  }
+                }
+                  .padding(.horizontal, 7).padding(.vertical, 5.5)
+                  .foregroundStyle(filter == item ? Color.primary : .secondary)
+                  .background(filter == item ? Color.primary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+              }.buttonStyle(.plain).accessibilityAddTraits(filter == item ? .isSelected : [])
+            }
+          }
+        }.padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 10)
+        Divider().padding(.horizontal, 16)
           LazyVStack(spacing: 4) {
             if rows.isEmpty {
               VStack(alignment: .leading, spacing: 8) {
@@ -212,14 +237,82 @@ struct SidebarView: View {
               ThreadSidebarRow(row: row).id(string(row, "conversation_id", string(row, "id")))
             }
           }.padding(10)
-        }.onChange(of: app.selectedConversationID) { _, identity in scroll.scrollTo(identity, anchor: .center) }
       }
       Divider().padding(.horizontal, 16)
-      Button(action: app.presentCommandPalette) {
-        HStack {
-          Image(systemName: "command"); Text("Search actions"); Spacer(); Text("⌘K").foregroundStyle(.tertiary)
-        }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.vertical, 12)
-      }.buttonStyle(.plain)
+      VStack(spacing: 8) {
+        HStack(spacing: 8) {
+          Button { app.settingsPage = 2; openSettings() } label: {
+            HStack(spacing: 9) {
+              ZStack(alignment: .bottomTrailing) {
+                RoundedRectangle(cornerRadius: 7)
+                  .fill((remoteRunning ? Color.green : Color.qAccent).opacity(0.14))
+                  .frame(width: 28, height: 28)
+                Image(systemName: "iphone.and.arrow.forward")
+                  .font(.system(size: 13, weight: .semibold))
+                  .foregroundStyle(remoteRunning ? Color.green : Color.qAccent)
+                Circle()
+                  .fill(remoteRunning ? Color.green : Color.red)
+                  .frame(width: 7, height: 7)
+                  .overlay(Circle().stroke(Color.qPanel, lineWidth: 1.5))
+                  .offset(x: 2, y: 2)
+              }
+              VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                  Text("📱 iPhone & ⌚️ Watch").font(.system(size: 11.5, weight: .semibold)).lineLimit(1)
+                }
+                Text(
+                  remoteRunning
+                    ? (remoteDeviceCount > 0 ? "Connected · \(remoteDeviceCount) paired" : "On · Ready to pair")
+                    : (remoteDeviceCount > 0 ? "Disconnected · \(remoteDeviceCount) paired" : "Off · Pair over Tailscale")
+                )
+                .font(.system(size: 10))
+                .foregroundStyle(remoteRunning ? Color.green : .secondary)
+                .lineLimit(1)
+              }
+              Spacer(minLength: 2)
+            }
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .help("Open iPhone & Apple Watch pairing and disconnect controls")
+          if remoteRunning || remoteDeviceCount > 0 {
+            Toggle("", isOn: Binding(
+              get: { remoteRunning },
+              set: { value in Task { await toggleRemote(value) } }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .labelsHidden()
+            .disabled(remoteBusy || !app.connected)
+            .help(remoteRunning ? "Turn off iPhone & Watch remote access" : "Turn on iPhone & Watch remote access")
+          } else {
+            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+          }
+        }
+        .padding(.horizontal, 9).padding(.vertical, 7)
+        .background((remoteRunning ? Color.green : Color.qAccent).opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder((remoteRunning ? Color.green : Color.qAccent).opacity(0.22), lineWidth: 1))
+        HStack(spacing: 10) {
+          SettingsLink {
+            Label("Settings", systemImage: "gearshape")
+              .font(.system(size: 12, weight: .medium))
+          }
+          .buttonStyle(.plain)
+          .help("Open SuperQode Settings (⌘,)")
+          Spacer()
+          Button(action: app.presentCommandPalette) {
+            Text("⌘K")
+              .font(.system(size: 11, weight: .medium, design: .monospaced))
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 6).padding(.vertical, 2)
+              .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+          }
+          .buttonStyle(.plain)
+          .help("Command Palette (⌘K)")
+        }
+        .padding(.horizontal, 4)
+      }
+      .padding(.horizontal, 14).padding(.vertical, 10)
       HStack(spacing: 7) {
         Circle().fill(app.connected ? Color(red: 0.14, green: 0.64, blue: 0.42) : Brand.orange).frame(width: 6, height: 6)
         Text(app.connected ? "Local engine ready" : "Engine offline").font(.system(size: 10)).foregroundStyle(.secondary)
@@ -227,7 +320,8 @@ struct SidebarView: View {
         FactorySoundToggleButton()
       }.padding(.horizontal, 18).padding(.bottom, 12)
     }.frame(maxHeight: .infinity).background(Color.qPanel)
-      .onChange(of: app.projectID) { _, _ in search = ""; filter = .all }
+      .onChange(of: app.projectID) { _, _ in search = ""; filter = .all; Task { await refreshRemoteStatus() } }
+      .task(id: app.connected) { await refreshRemoteStatus() }
   }
 }
 
@@ -306,6 +400,24 @@ struct ThreadSidebarRow: View {
     }.padding(.leading, 10).padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
       .contentShape(Rectangle())
   }
+  private var remoteOriginBadge: (String, String)? {
+    guard let origin = row["remote_origin"] as? [String: Any], !origin.isEmpty else { return nil }
+    let source = string(origin, "source").lowercased()
+    let name = string(origin, "name", "iPhone")
+    if source == "watch" { return ("⌚️", "Sent from Apple Watch via \(name)") }
+    return ("📱", "Synced with \(name)")
+  }
+  private var statusEmoji: String {
+    switch status {
+    case "needs_approval": return "✋"
+    case "running": return "⚡️"
+    case "completed": return "✅"
+    case "failed": return "⚠️"
+    case "queued": return "⏳"
+    case "cancelled", "cancelling": return "⏹️"
+    default: return ""
+    }
+  }
   private var titleLine: some View {
     HStack(spacing: 5) {
       if unread {
@@ -313,6 +425,9 @@ struct ThreadSidebarRow: View {
       }
       Text(title).font(.system(size: 12, weight: selected || unread ? .semibold : .regular)).lineLimit(1)
       Spacer(minLength: 0)
+      if let badge = remoteOriginBadge {
+        Text(badge.0).font(.system(size: 10)).help(badge.1)
+      }
       if pinned { Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(.secondary) }
     }
   }
@@ -320,17 +435,98 @@ struct ThreadSidebarRow: View {
     HStack(spacing: 5) {
       Text(harnessLabel).lineLimit(1).foregroundStyle(.secondary).help("Last used harness: " + harnessLabel)
       Spacer(minLength: 2)
-      ThreadStatusIndicator(status: status)
-      Group {
-        if status == "running", let started = RunStats.startDate(row) {
-          LiveElapsedText(prefix: "Working for ", since: started)
-        } else if let waiting = RunStats.waitingSince(row) {
-          LiveElapsedText(prefix: "Waiting for you ", since: waiting, compact: true)
-        } else {
-          Text(statusTitle)
+      if status == "needs_approval" {
+        HStack(spacing: 3) {
+          Text("✋")
+          if let waiting = RunStats.waitingSince(row) {
+            LiveElapsedText(prefix: "Needs you · ", since: waiting, compact: true)
+          } else {
+            Text("Needs you")
+          }
         }
-      }.foregroundStyle(ThreadStatusIndicator.color(status)).lineLimit(1).layoutPriority(1)
+        .font(.system(size: 9.5, weight: .semibold))
+        .foregroundStyle(Brand.orange)
+        .padding(.horizontal, 6).padding(.vertical, 1.5)
+        .background(Brand.orange.opacity(0.14), in: Capsule())
+        .lineLimit(1).layoutPriority(1)
+      } else {
+        ThreadStatusIndicator(status: status)
+        Group {
+          if status == "running", let started = RunStats.startDate(row) {
+            LiveElapsedText(prefix: "⚡️ ", since: started)
+          } else {
+            Text(statusEmoji.isEmpty ? statusTitle : "\(statusEmoji) \(statusTitle)")
+          }
+        }.foregroundStyle(ThreadStatusIndicator.color(status)).lineLimit(1).layoutPriority(1)
+      }
     }.font(.system(size: 10))
+  }
+}
+
+struct SessionDevicePresencePill: View {
+  @EnvironmentObject private var app: Workspace
+  @Environment(\.openSettings) private var openSettings
+  @State private var remoteRunning = false
+  @State private var phoneSynced = false
+  @State private var watchEnabled = false
+
+  private func refresh() async {
+    guard app.connected else { remoteRunning = false; phoneSynced = false; watchEnabled = false; return }
+    guard let status = try? await app.engine.call("remote.status", [:]) as? [String: Any] else { return }
+    let running = status["running"] as? Bool == true
+    let now = Date().timeIntervalSince1970
+    let devices = (status["devices"] as? [[String: Any]] ?? []).filter {
+      !($0["revoked"] is Double) && ($0["expires"] as? Double ?? 0) > now
+    }
+    let profiles = status["profiles"] as? [[String: Any]] ?? []
+    let projectProfileID = profiles.first { string($0, "project") == app.projectID }.map { string($0, "id") }
+    let sharedToDevice = projectProfileID.map { pid in
+      devices.contains { ($0["profiles"] as? [String] ?? []).contains(pid) }
+    } ?? false
+    remoteRunning = running
+    phoneSynced = running && (sharedToDevice || (app.projectID.isEmpty && !devices.isEmpty))
+    watchEnabled = phoneSynced
+  }
+
+  private var tooltip: String {
+    if phoneSynced {
+      return "Active on Mac · Synced with iPhone & Apple Watch over Tailscale. Click to manage or disconnect."
+    }
+    if remoteRunning {
+      return "Active on Mac · Share this project in Remote settings to continue on iPhone & Apple Watch."
+    }
+    return "Active on Mac only · iPhone & Apple Watch are off. Click to enable over Tailscale."
+  }
+
+  var body: some View {
+    Button {
+      app.settingsPage = 2
+      openSettings()
+    } label: {
+      HStack(spacing: 6) {
+        HStack(spacing: 4) {
+          Circle().fill(Color.green).frame(width: 6, height: 6)
+          Image(systemName: "laptopcomputer")
+          Text("MAC")
+        }
+        .foregroundStyle(.green)
+        Text("·").foregroundStyle(.tertiary)
+        Image(systemName: "iphone")
+          .foregroundStyle(phoneSynced ? Color.green : Color.secondary.opacity(0.4))
+        Image(systemName: "applewatch")
+          .foregroundStyle(watchEnabled ? Color.green : Color.secondary.opacity(0.4))
+      }
+      .font(.system(size: 10.5, weight: .semibold))
+      .padding(.horizontal, 9).padding(.vertical, 4)
+      .background((phoneSynced ? Color.green : Color.primary).opacity(0.08), in: Capsule())
+      .overlay(
+        Capsule().strokeBorder((phoneSynced ? Color.green : Color.primary).opacity(0.18), lineWidth: 1)
+      )
+    }
+    .buttonStyle(.plain)
+    .help(tooltip)
+    .accessibilityLabel(tooltip)
+    .task(id: "\(app.connected)-\(app.projectID)-\(app.section)") { await refresh() }
   }
 }
 

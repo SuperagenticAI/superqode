@@ -8,6 +8,8 @@ private struct PendingSend: Identifiable, Equatable {
 
 struct JobScreen: View {
   let identity: String
+  let following: SessionKey?
+  @State private var newerTurn = ""
   @EnvironmentObject private var store: CompanionStore
   @Environment(\.scenePhase) private var scenePhase
   @State private var shownID: String
@@ -22,7 +24,8 @@ struct JobScreen: View {
   @State private var modelChoices: [RemoteRecord] = []
   @State private var pendingHarness: RemoteRecord?
   @State private var detail: [String: JSONValue] = [:]
-  init(identity: String) {
+  init(identity: String, following: SessionKey? = nil) {
+    self.following = following
     self.identity = identity
     _shownID = State(initialValue: identity)
   }
@@ -398,12 +401,15 @@ struct JobScreen: View {
       .task(id: "\(shownID)-\(scenePhase)") {
         guard scenePhase == .active else { return }
         events = []; eventCursor = 0; earlier = []; historyCursor = ""; detail = [:]
+        if await followLatest() { return }
         await load()
         if job.text("kind") == "task" || detail.isEmpty, earlier.isEmpty { await loadHistory() }
         await loadConnections()
         if store.isPreview && !approvalRequest.isEmpty { return }
         while !Task.isCancelled {
           do { try await Task.sleep(for: .seconds(job.active || !pending.isEmpty ? 1 : 8)) } catch { break }
+          if let following, store.sessions.first(where: { $0.sessionKey == following })?.id != shownID,
+            await followLatest() { return }
           await load()
         }
       }
@@ -440,8 +446,41 @@ struct JobScreen: View {
       }
   }
 
+  // Only session destinations follow. An Activity link identifies a specific historical run.
+  private func followLatest() async -> Bool {
+    guard let following, !store.isPreview, let api = store.api, !acting else { return false }
+    let current = shownID
+    guard let value = try? await api.rpc("threads.get", ["id": .string(current), "project": .string(following.project)]),
+      !Task.isCancelled, shownID == current, !acting else { return false }
+    let tip = RemoteRecord(raw: value.object)
+    guard tip.sessionKey == following, !tip.flag("archived"), !tip.text("id").isEmpty, tip.id != current else { return false }
+    if !pending.isEmpty || !reply.isEmpty || composing || confirmApproval || confirmStop || !steering.isEmpty {
+      newerTurn = tip.id
+      return false
+    }
+    showTurn(tip.id)
+    return true
+  }
+
+  private func showTurn(_ id: String) {
+    newerTurn = ""
+    scrolledInitial = false
+    nextConnection = nil
+    detail = [:]
+    shownID = id
+  }
+
   private var replyBar: some View {
     VStack(alignment: .leading, spacing: 8) {
+      if !newerTurn.isEmpty {
+        Button("New turn on Mac · Review before sending") {
+          reply = (pending.map(\.text) + [reply]).filter { !$0.isEmpty }.joined(separator: "\n")
+          pending = []
+          pendingHold = false
+          issue = ""
+          showTurn(newerTurn)
+        }.disabled(acting || confirmApproval || confirmStop)
+      }
       Menu {
         if connections.isEmpty {
           Button("Open the Mac once so its harnesses can be listed") {}.disabled(true)
@@ -481,7 +520,7 @@ struct JobScreen: View {
         .keyboardShortcut(.return, modifiers: .command)
         .accessibilityLabel("Send")
         .accessibilityIdentifier("thread.send")
-        .disabled(acting || detail.isEmpty || !store.canMutate || !store.permissions.contains("tasks") || reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .disabled(!newerTurn.isEmpty || acting || detail.isEmpty || !store.canMutate || !store.permissions.contains("tasks") || reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
       if pendingHold && !issue.isEmpty {
         Button("Try again") {
@@ -612,7 +651,7 @@ struct JobScreen: View {
   }
 
   private func deliverPending() async {
-    guard !acting, !pendingHold, let item = pending.first, !detail.isEmpty, !job.active else { return }
+    guard newerTurn.isEmpty, !acting, !pendingHold, let item = pending.first, !detail.isEmpty, !job.active else { return }
     guard let api = store.api else { return }
     guard let profile = store.profiles.first(where: { $0.text("project") == job.text("project") }) else {
       issue = "Share this project on the Mac before sending."
@@ -737,7 +776,9 @@ struct JobScreen: View {
     do {
       var params: [String: JSONValue] = ["id": .string(shownID)]
       if let before { params["before"] = .string(before) }
+      let generation = loadGeneration
       let history = try await api.rpc("conversations.get", params).object
+      guard !Task.isCancelled, generation == loadGeneration else { return }
       earlier = history.records("turns") + earlier
       historyCursor = history.text("earlier")
     } catch is CancellationError { }

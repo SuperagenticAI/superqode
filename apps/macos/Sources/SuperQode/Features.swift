@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 struct HubView: View {
   @EnvironmentObject var app: Workspace
   @State private var search = ""
-  @State private var filter = "All"
+  @State private var filter = "Native"
   @State private var selected: [String: Any]?
   @State private var spec: [String: Any] = [:]
   @State private var pendingACPSetup: String?
@@ -49,6 +49,7 @@ struct HubView: View {
       }
       switch filter {
       case "All": return true
+      case "Connected": return !["native", "preset"].contains(string(row, "integration_level"))
       case "Native": return ["native", "preset"].contains(string(row, "integration_level"))
       case "Ready":
         return ["ready", "Session ready"].contains(readiness(row, definition: definition(row, index: index)).0)
@@ -74,31 +75,47 @@ struct HubView: View {
   var body: some View {
     let index = harnessIndex()
     let displayedRows = filteredRows(index: index)
-    VStack(alignment: .leading, spacing: 24) {
-      PageTitle(
-        eyebrow: "One Agent Space. Many ways to build.", title: "Harness Hub",
-        subtitle:
-          "Discover runtimes, inspect capabilities and choose how your agent works. Compare and improve the harnesses you use."
-      )
-      HStack {
-        Button("Harness Studio", systemImage: "hammer.fill") { app.section = "Harness Studio" }
-        Button("Build a harness…", systemImage: "hammer") { app.openConnections("builder") }
-        Button("Agent runtimes…", systemImage: "cpu") { app.openConnections("runtimes") }
-        Button("ACP agents…", systemImage: "link") { app.openConnections("acp") }
-        Button("Protocols…", systemImage: "network") { app.openConnections("menu:protocols") }
-          .help("Connect over ACP, A2A, or Unified Harness Protocol")
-      }.disabled(app.project.isEmpty || app.busy || app.active)
-      Button("Advanced: Harnesses on local models", systemImage: "cpu.fill") {
-        app.section = "Local harnesses"
-      }.disabled(app.projectID.isEmpty || app.busy || app.active)
-      HStack {
+    VStack(alignment: .leading, spacing: 18) {
+      HStack(alignment: .bottom, spacing: 16) {
+        PageTitle(
+          eyebrow: "Harness Studio", title: filter == "Native" ? "Native harnesses" : filter == "Connected" ? "Connected agents" : "Harness Hub",
+          subtitle:
+            "Discover native harnesses and connected agents. Compare, evaluate and improve how your agents work."
+        )
+        Spacer(minLength: 12)
+        HStack(spacing: 8) {
+          Menu {
+            Button("Existing subscriptions…", systemImage: "person.crop.circle") { app.openConnections("menu:vendors") }
+            Divider()
+            Button("Agent runtimes…", systemImage: "cpu") { app.openConnections("runtimes") }
+            Button("ACP agents…", systemImage: "link") { app.openConnections("acp") }
+            Button("Protocols…", systemImage: "network") { app.openConnections("menu:protocols") }
+            Divider()
+            Button("Harnesses on local models", systemImage: "cpu.fill") { app.section = "Local harnesses" }
+              .disabled(app.projectID.isEmpty)
+          } label: {
+            Label("Connect…", systemImage: "link")
+          }
+          .menuStyle(.borderedButton)
+          .disabled(app.project.isEmpty || app.busy || app.active)
+          Button {
+            app.openConnections("builder")
+          } label: {
+            Label("Create harness", systemImage: "plus")
+          }
+          .buttonStyle(.borderedProminent)
+          .disabled(app.project.isEmpty || app.busy || app.active)
+        }
+        .fixedSize()
+      }
+      HStack(spacing: 12) {
+        Picker("Source", selection: $filter) {
+          ForEach(["Native", "Connected", "All", "Ready", "Needs setup"], id: \.self) { Text($0) }
+        }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
+        Spacer()
         TextField("Search harnesses, runtimes, capabilities", text: $search).textFieldStyle(
           .roundedBorder
-        ).frame(maxWidth: 400)
-        Spacer()
-        Picker("Filter", selection: $filter) {
-          ForEach(["All", "Native", "Ready", "Needs setup"], id: \.self) { Text($0) }
-        }.frame(width: 170)
+        ).frame(maxWidth: 300)
         Pill(title: "\(displayedRows.count) HARNESSES", color: .qAccent)
       }
       ScrollView {
@@ -180,6 +197,9 @@ struct HubView: View {
               .disabled(app.projectID.isEmpty || app.busy || app.active)
             Spacer(minLength: 0)
           } else if let def {
+            if string(row, "id").lowercased() == "codegem" || string(row, "runtime").lowercased() == "codegem" {
+              CodeGemAPIView().environmentObject(app)
+            }
             CodeBlock(text: pretty(spec))
             HStack {
               Button(string(def, "desktop_kind").isEmpty ? "Use harness" : "Use connection") {
@@ -1115,13 +1135,13 @@ struct SettingsView: View {
   @EnvironmentObject var app: Workspace
 
   var body: some View {
-    TabView {
+    TabView(selection: $app.settingsPage) {
       generalTab
-        .tabItem { Label("General", systemImage: "gearshape") }
+        .tabItem { Label("General", systemImage: "gearshape") }.tag(0)
       WebSearchSettingsView()
-        .tabItem { Label("Web Search", systemImage: "magnifyingglass") }
-      remoteTab
-        .tabItem { Label("Remote & Pro", systemImage: "iphone.and.arrow.forward") }
+        .tabItem { Label("Web Search", systemImage: "magnifyingglass") }.tag(1)
+      RemoteAccessSettingsView()
+        .tabItem { Label("Remote", systemImage: "iphone.and.arrow.forward") }.tag(2)
     }
     .background(Color.qPanel)
   }
@@ -1170,20 +1190,6 @@ struct SettingsView: View {
                 .appendingPathComponent("SuperQode"))
           }
         }
-      }
-    }
-    .formStyle(.grouped)
-    .scrollContentBackground(.hidden)
-    .background(Color.qPanel)
-  }
-
-  private var remoteTab: some View {
-    Form {
-      Section("Private remote access") {
-        PrivateRemoteAccessControls()
-      }
-      Section("SuperQode Pro") {
-        ProPreviewView()
       }
     }
     .formStyle(.grouped)

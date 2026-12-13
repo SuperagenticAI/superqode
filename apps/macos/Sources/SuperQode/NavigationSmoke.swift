@@ -110,7 +110,7 @@ import Foundation
       let sections = [
         "Workspace", "Files", "Review", "Terminal", "Checkpoints", "Workspace",
         "Harness Hub", "Harness Studio", "Factory Studio", "Super Agent", "Evaluations", "Optimization",
-        "Models", "Tools", "Threads", "Workspace", "Harness Studio", "Workspace",
+        "Models", "Tools", "SuperClaw", "Features", "Threads", "Workspace", "Harness Studio", "Workspace",
       ]
       var worstTick = 0.0
       var currentPhase = section
@@ -142,6 +142,16 @@ import Foundation
           let started = ProcessInfo.processInfo.systemUptime
           section = destination
           try await Task.sleep(for: .milliseconds(30))
+          // SwiftUI can attach the AppKit control on a later layout pass.
+          // Include that wait in the measured first-open latency.
+          if destination == "Models", initialModelsSwitcher == nil {
+            while mountedModelsSwitcher() == nil && ProcessInfo.processInfo.systemUptime - started < 0.24 {
+              try await Task.sleep(for: .milliseconds(5))
+            }
+            guard ProcessInfo.processInfo.systemUptime - started < 0.25, mountedModelsSwitcher()?.isEnabled == true else {
+              throw EngineError(message: "Local AI controls were not ready within 250 ms")
+            }
+          }
           timings.append(["section": destination, "input_resume_ms": (ProcessInfo.processInfo.systemUptime - started) * 1000])
           if initialComposer == nil && destination == "Workspace" { initialComposer = mountedComposer() }
           if destination == "Models" {

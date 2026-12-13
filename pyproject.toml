@@ -236,6 +236,7 @@ sq = "superqode.main:cli_main"
 supertrace = "superqode.commands.trace:trace"
 superqode-pydantic-coder = "superqode.pydantic_coder.launcher:main"
 superqode-codegem-index = "superqode.codegem.index_cli:main"
+superqode-codegem-api = "superqode.codegem.api.cli:main"
 superqode-codegem-download = "superqode.codegem.download_cli:main"
 
 [build-system]
@@ -264,6 +265,7 @@ superqode = [
     "local/data/*.json",
     "local/data/model-packs/*.yaml",
     "supertrace/assets/*.png",
+    "codegem/api/skills/**/*.md",
     "py.typed",
 ]
 

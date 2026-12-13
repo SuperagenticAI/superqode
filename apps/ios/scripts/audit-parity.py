@@ -23,7 +23,7 @@ def inventory():
     names = re.search(r"static let names = \[(.*?)\]", source, re.S)
     sections = set(re.findall(r'"([^"]+)"', names[1]))
     tools = (MAC / "ToolsView.swift").read_text()
-    categories = re.search(r"private let categories = \[(.*?)\]", tools, re.S)
+    categories = re.search(r"static let categories = \[(.*?)\]", tools, re.S)
     tool_names = set(re.findall(r'"([^"]+)"\s*:', categories[1]))
     workflows = (
         (IOS / "SuperQode/CompanionFeatures.swift")
@@ -58,7 +58,7 @@ def document(entries, sections, tools):
         "",
         "Full macOS parity is not implemented. Daily coding, contextual review, explicit approvals, reference files, images, file editing, queue controls, checkpoint restoration, evidence export, evaluation and staged optimization are implemented on the phone. Several are partial: custom evaluation/candidate setup, local-model lifecycle, harness authoring, routing/tuning, WorkOrder management, terminal/Git administration and notifications still require additional work.",
         "",
-        "The home screen promotes Code, Review, Evaluate and Optimize. Harness Lab opens on Evaluate & improve, with separate evaluation and optimization setup. WorkOrders, queues and checkpoints are discoverable in project tools; every workflow the phone supports is searchable in What you can do on iPhone.",
+        "Sessions, Factories and Activity are the main tabs. The project browser includes Code, Review, Evaluate and Optimize. Harness Lab opens on Evaluate & improve, with separate evaluation and optimization setup. WorkOrders, queues and checkpoints are discoverable in project tools; every workflow the phone supports is searchable in What you can do on iPhone.",
         "",
         "## Workflow comparison",
         "",

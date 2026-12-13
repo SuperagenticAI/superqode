@@ -171,6 +171,7 @@ struct ProviderConnectionView: View {
 
   var body: some View {
     Group {
+      if app.harness == "codegem" { CodeGemAPIView().environmentObject(app) }
       if let choice {
         if credentialOnly { credentialUpdate(choice.name) }
         else { detail(choice) }

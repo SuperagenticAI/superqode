@@ -17,7 +17,7 @@ def test_mobile_inventory_covers_current_mac_navigation_and_tools():
     assert names is not None
     sections = set(re.findall(r'"([^"]+)"', names[1]))
     categories = re.search(
-        r"private let categories = \[(.*?)\]", (mac / "ToolsView.swift").read_text(), re.S
+        r"static let categories = \[(.*?)\]", (mac / "ToolsView.swift").read_text(), re.S
     )
     assert categories is not None
     tools = set(re.findall(r'"([^"]+)"\s*:', categories[1]))

@@ -49,7 +49,7 @@ fi
 mkdir -p "$(dirname "$output")"
 archive_args=(archive -project "$root/SuperQodeCompanion.xcodeproj" \
   -scheme SuperQodeCompanion -configuration Release -destination 'generic/platform=iOS' \
-  -archivePath "$output" DEVELOPMENT_TEAM="$team" PRODUCT_BUNDLE_IDENTIFIER="$bundle" \
+  -archivePath "$output" DEVELOPMENT_TEAM="$team" SQ_COMPANION_ID="$bundle" \
   CODE_SIGN_STYLE=Automatic)
 if [[ "$allow_provisioning" == true ]]; then
   archive_args+=(-allowProvisioningUpdates)

@@ -111,6 +111,17 @@ class CodeGemHarnessProtocolAdapter(PiPyHarnessProtocolAdapter):
             model.context_window // 4 if model.context_window else default_reserve,
         )
         keep_recent = min(int(config.get("keep_recent_tokens", default_keep_recent)), reserve)
+        from superqode.codegem.api.config import resolve as api_settings, skill_directories
+
+        from uuid import uuid4
+
+        config["api_session_id"] = request.session_id or "codegem"
+        config["api_run_id"] = uuid4().hex
+        api_enabled = (
+            not config.get("no_tools")
+            and config.get("execution_policy", {}).get("allow_shell", True)
+            and api_settings(working_directory, config.get("gemini_api"))["enabled"]
+        )
         tools = [] if config.get("no_tools") else create_tools(working_directory, config=config)
         policy = config.get("execution_policy", {})
         guarded = []
@@ -149,15 +160,28 @@ class CodeGemHarnessProtocolAdapter(PiPyHarnessProtocolAdapter):
             tool_transform=guard_pipy_tools,
             custom_prompt=build_prompt(
                 working_directory,
-                extra=config.get("append_system_prompt", ""),
+                extra="\n\n".join(
+                    filter(
+                        None,
+                        [
+                            config.get("append_system_prompt", ""),
+                            "For media, document analysis or research, read the codegem-gemini-api skill. "
+                            "Use superqode-codegem-api via bash (timeout 300 for installation). "
+                            "It installs the latest Gemini API CLI (gemini-api) only when an API task needs it. "
+                            "Never call the unrelated `gemini` CLI or silently fall back to `agy`, SVG, or `sips` "
+                            "when the user asks for Gemini API CLI; if superqode-codegem-api is disabled or missing "
+                            "a Google API key, stop and tell the user clearly."
+                            if api_enabled
+                            else "",
+                        ],
+                    )
+                ),
                 context_files=config.get("context_files", True),
             ),
             include_context_files=False,
             include_system_prompt_files=False,
-            skill_directories=(
-                tuple(Path(p).expanduser().resolve() for p in config["skill_directories"])
-                if "skill_directories" in config
-                else None
+            skill_directories=skill_directories(
+                working_directory, config.get("skill_directories"), enabled=api_enabled
             ),
             include_prompt_templates=config.get("include_prompt_templates", True),
             session_root=Path(
@@ -236,6 +260,14 @@ class CodeGemHarnessProtocolAdapter(PiPyHarnessProtocolAdapter):
                 continue
             for translated in translate_event(event, runtime="codegem"):
                 yield translated
+            details = getattr(getattr(event, "result", None), "details", None)
+            if isinstance(details, dict):
+                for job in details.get("gemini_api_jobs", []):
+                    yield HarnessEvent(type="codegem.api.job", data=job)
+                    for artifact in job.get("artifacts", []):
+                        yield HarnessEvent(
+                            type="artifact.created", data={**artifact, "job_id": job["job_id"]}
+                        )
 
     async def close(self, session):
         coding = self._sessions.get(session.session_id)

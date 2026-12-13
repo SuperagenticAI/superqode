@@ -40,6 +40,14 @@ context size the running server reports (vLLM `max_model_len` from
 `/v1/models`, llama.cpp `n_ctx` from `/props`) when `context_window` is unset. Local EmbeddingGemma inference runs in a
 worker thread so semantic search keeps the terminal responsive.
 
+## Create media and run research with Gemini API tools
+
+CodeGem includes default-on, optional Gemini API tools through its existing
+bash tool. The latest Google CLI installs only when first needed; use `:codegem`
+or CodeGem's desktop panel to turn it off or manage jobs. See
+[Gemini API tools](codegem-api.md) for setup, images/audio/video, documents,
+transcription, research, automatic updates and billing boundaries.
+
 ## Use Gemini through the Google API
 
 Create a Gemini Developer API key in [Google AI Studio](https://aistudio.google.com/apikey).
