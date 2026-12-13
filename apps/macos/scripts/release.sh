@@ -59,6 +59,10 @@ if [ -n "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=no)" ]; then
 fi
 
 cd "$ROOT_DIR"
+if [ "${SKIP_ENGINE:-0}" = "1" ] && ! python3 "$APP_DIR/scripts/check-runtime-lock.py" "$APP_DIR/runtime" "$ROOT_DIR/uv.lock"; then
+    step "Existing engine dependencies are stale; rebuilding the locked payload"
+    SKIP_ENGINE=0
+fi
 if [ "${SKIP_ENGINE:-0}" != "1" ]; then
     step "Building the engine payload"
     UV_PROJECT_ENVIRONMENT=apps/macos/.build-venv uv sync --frozen --no-dev --no-editable --python 3.13

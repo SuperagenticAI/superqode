@@ -87,9 +87,10 @@ if not worker.is_file():
 launcher.unlink(missing_ok=True)
 launcher.symlink_to(os.path.relpath(worker, launcher.parent))
 PY
-"$RUNTIME_PYTHON" "$APP_DIR/scripts/check-runtime-dependencies.py"
 # Source and distribution metadata must agree even with an older base payload.
 python3 "$APP_DIR/scripts/refresh-engine-metadata.py" "$DEST/Contents/Resources/runtime"
+# Validate against the current engine's requirements, not stale base metadata.
+PYTHONPATH="$DEST/Contents/Resources/runtime/backend" "$RUNTIME_PYTHON" "$APP_DIR/scripts/check-runtime-dependencies.py"
 python3 "$APP_DIR/scripts/stamp-runtime.py" "$DEST/Contents/Resources/runtime"
 python3 "$APP_DIR/scripts/collect-runtime-notices.py" "$DEST/Contents/Resources/runtime"
 IDENTITY="${SIGNING_IDENTITY:--}"
