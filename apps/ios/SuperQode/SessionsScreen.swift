@@ -75,17 +75,11 @@ struct SessionsScreen: View {
             Label("Review pending actions", systemImage: "hand.raised.fill").foregroundStyle(CompanionTheme.warning)
           }
         }
-        if !choices.isEmpty && store.permissions.contains("tasks") {
-          if choices.count == 1 {
-            Button { composing = choices.first } label: { newLabel }
-              .accessibilityIdentifier("sessions.new")
-          } else {
-            Menu {
-              ForEach(choices) { item in
-                Button(store.projectLabel(item.id)) { composing = item }
-              }
-            } label: { newLabel }.accessibilityIdentifier("sessions.new")
-          }
+        if store.permissions.contains("tasks") {
+          Button {
+            composing = choices.first ?? RemoteRecord(raw: ["id": .string("")])
+          } label: { newLabel }
+            .accessibilityIdentifier("sessions.new")
         }
       }.listRowBackground(CompanionTheme.panel)
       if store.projects.count > 1 {

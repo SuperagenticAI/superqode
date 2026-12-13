@@ -371,29 +371,137 @@ enum HarnessChoiceGroup {
   }
 }
 
+enum CompanionVisuals {
+  static func providerEmoji(_ provider: String) -> String {
+    let p = provider.lowercased()
+    if p.contains("ollama") || p.contains("lmstudio") || p.contains("llamacpp") || p.contains("vllm") || p == "local" { return "🦙" }
+    if p.contains("alibaba") || p.contains("qwen") || p.contains("dashscope") { return "☁️" }
+    if p.contains("doubleword") { return "⚡️" }
+    if p.contains("moonshot") || p.contains("kimi") { return "🌙" }
+    if p.contains("google") || p.contains("gemini") { return "🔵" }
+    if p.contains("anthropic") || p.contains("claude") { return "🟠" }
+    if p.contains("openai") || p.contains("codex") { return "🟢" }
+    if p.contains("antigravity") { return "🟣" }
+    if p.contains("deepseek") { return "🐋" }
+    if p.contains("copilot") || p.contains("github") { return "🐙" }
+    if p.contains("openrouter") || p.contains("opencode") { return "🌐" }
+    return "✨"
+  }
+}
+
+struct MacModelChoiceList: View {
+  let choices: [RemoteRecord]
+  var currentProvider = ""
+  var currentModel = ""
+  let onPick: (RemoteRecord) -> Void
+  @State private var query = ""
+
+  private struct ProviderSection: Identifiable {
+    let id: String
+    let title: String
+    let emoji: String
+    let local: Bool
+    let rows: [RemoteRecord]
+  }
+
+  private var filtered: [RemoteRecord] {
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !q.isEmpty else { return choices }
+    return choices.filter {
+      $0.text("model").localizedCaseInsensitiveContains(q)
+        || $0.text("provider").localizedCaseInsensitiveContains(q)
+        || $0.text("provider_name").localizedCaseInsensitiveContains(q)
+        || $0.text("name").localizedCaseInsensitiveContains(q)
+    }
+  }
+
+  private var sections: [ProviderSection] {
+    var order: [String] = []
+    var buckets: [String: [RemoteRecord]] = [:]
+    for row in filtered {
+      let key = row.text("provider", "other")
+      if buckets[key] == nil { order.append(key) }
+      buckets[key, default: []].append(row)
+    }
+    let built = order.compactMap { key -> ProviderSection? in
+      guard let rows = buckets[key], let first = rows.first else { return nil }
+      let label = first.text("provider_name").isEmpty
+        ? key.replacingOccurrences(of: "-", with: " ").capitalized
+        : first.text("provider_name")
+      return ProviderSection(
+        id: key,
+        title: label,
+        emoji: CompanionVisuals.providerEmoji(key),
+        local: first.flag("local"),
+        rows: rows
+      )
+    }
+    return built.sorted { a, b in
+      if a.local != b.local { return a.local }
+      return false
+    }
+  }
+
+  var body: some View {
+    List {
+      if sections.isEmpty {
+        ContentUnavailableView(
+          query.isEmpty ? "No models connected on Mac" : "No matching models",
+          systemImage: "cpu",
+          description: Text(query.isEmpty ? "Configure a provider API key or Ollama model in SuperQode on your Mac." : "Try another provider or model name.")
+        )
+      } else {
+        ForEach(sections) { section in
+          Section {
+            ForEach(section.rows) { choice in
+              let isSelected = choice.text("provider") == currentProvider && choice.text("model") == currentModel
+              Button { onPick(choice) } label: {
+                HStack(spacing: 10) {
+                  Text(section.emoji).font(.body)
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(choice.text("model")).foregroundStyle(.primary).font(.body.weight(isSelected ? .semibold : .regular))
+                    Text(section.local ? "Runs locally on Mac" : section.title).font(.caption).foregroundStyle(.secondary)
+                  }
+                  Spacer(minLength: 8)
+                  if isSelected {
+                    Image(systemName: "checkmark").foregroundStyle(CompanionTheme.accent).fontWeight(.semibold)
+                  }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityElement(children: .combine)
+              .accessibilityHint("Uses this model for the conversation")
+              .accessibilityIdentifier("model.choice." + choice.text("model"))
+            }
+          } header: {
+            Text("\(section.emoji) \(section.title)")
+          }
+        }
+      }
+    }
+    .searchable(text: $query, prompt: "Search providers or models")
+    .accessibilityIdentifier("model.list")
+    .navigationTitle("Model & Provider")
+    .navigationBarTitleDisplayMode(.inline)
+  }
+}
+
 struct MacModelChoiceSheet: View {
   let choices: [RemoteRecord]
+  var currentProvider = ""
+  var currentModel = ""
   let onPick: (RemoteRecord) -> Void
   @Environment(\.dismiss) private var dismiss
   var body: some View {
     NavigationStack {
-      List(choices) { choice in
-        Button { onPick(choice) } label: {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(choice.text("name")).foregroundStyle(.primary)
-            Text(choice.text("model")).font(.caption).foregroundStyle(.secondary)
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Uses this model for the conversation")
-        .accessibilityIdentifier("model.choice." + choice.text("model"))
-      }
-      .accessibilityIdentifier("model.list")
-      .navigationTitle("Model")
-      .navigationBarTitleDisplayMode(.inline)
+      MacModelChoiceList(
+        choices: choices,
+        currentProvider: currentProvider,
+        currentModel: currentModel,
+        onPick: onPick
+      )
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
       }

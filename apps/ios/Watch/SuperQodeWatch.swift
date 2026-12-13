@@ -9,37 +9,6 @@ import WatchKit
     WindowGroup {
       NavigationStack {
         List {
-          if !link.projects.isEmpty {
-            Section {
-              if link.projects.count == 1, let first = link.projects.first {
-                NavigationLink {
-                  ReplyScreen(link: link, row: first)
-                } label: {
-                  Label("New session", systemImage: "mic.fill")
-                    .foregroundStyle(.purple)
-                    .font(.headline)
-                }
-              } else {
-                NavigationLink {
-                  List {
-                    Section("Choose project") {
-                      ForEach(link.projects, id: \.self) { proj in
-                        NavigationLink {
-                          ReplyScreen(link: link, row: proj)
-                        } label: {
-                          Label(proj["name"] ?? "Project", systemImage: "folder")
-                        }
-                      }
-                    }
-                  }.navigationTitle("New session")
-                } label: {
-                  Label("New session", systemImage: "mic.fill")
-                    .foregroundStyle(.purple)
-                    .font(.headline)
-                }
-              }
-            }
-          }
           if !link.factories.isEmpty {
             let activeRuns = link.factories.filter { $0["kind"] == "progress" }.count
             Section {

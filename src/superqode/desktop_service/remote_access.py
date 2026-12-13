@@ -464,6 +464,14 @@ class RemoteAccess:
                 return self.service._all(
                     "SELECT * FROM companion_audit ORDER BY seq DESC LIMIT 100"
                 )
+            if method == "remote.roots.status":
+                from . import remote_workspaces
+
+                return remote_workspaces.roots_status(self)
+            if method == "remote.roots.set":
+                from . import remote_workspaces
+
+                return remote_workspaces.configure_roots(self, params)
         raise ValueError("Unknown remote management action")
 
     def start(self):
@@ -726,7 +734,7 @@ class RemoteAccess:
                 return row
             return None
 
-        def add(provider, model, name, local):
+        def add(provider, model, name, local, provider_name=""):
             if local_only and not local:
                 return
             if not _usable_model(provider, model):
@@ -739,6 +747,7 @@ class RemoteAccess:
                 {
                     "id": provider + "/" + model,
                     "provider": provider,
+                    "provider_name": provider_name or provider.replace("-", " ").title(),
                     "model": model,
                     "name": name,
                     "local": bool(local),
@@ -755,6 +764,7 @@ class RemoteAccess:
                     source.get("model") or "",
                     row["name"] + " · " + str(source.get("model") or ""),
                     row["local"],
+                    row["name"],
                 )
         settings = {
             row["key"]: json.loads(row["value"])
@@ -772,6 +782,7 @@ class RemoteAccess:
                 settings.get("model") or "",
                 saved["name"] + " · " + str(settings.get("model") or ""),
                 saved["local"],
+                saved["name"],
             )
         ollama = known("ollama")
         if ollama and ollama.get("local"):
@@ -782,8 +793,8 @@ class RemoteAccess:
                     name = item.bare_id
                     if not name or any(word in name.lower() for word in ("embed", "rerank")):
                         continue
-                    add("ollama", name, "Ollama · " + name, True)
-                    if len(choices) >= 24:
+                    add("ollama", name, "Ollama · " + name, True, "Ollama (Local)")
+                    if len(choices) >= 32:
                         break
             except (OSError, ValueError):
                 pass
@@ -791,12 +802,12 @@ class RemoteAccess:
             for row in catalog:
                 if row.get("local") or not row.get("credential_configured"):
                     continue
-                for model in (row.get("example_models") or [])[:4]:
+                for model in (row.get("example_models") or [])[:6]:
                     if isinstance(model, str):
-                        add(row["id"], model, row["name"] + " · " + model, False)
-                    if len(choices) >= 40:
+                        add(row["id"], model, row["name"] + " · " + model, False, row["name"])
+                    if len(choices) >= 120:
                         return choices
-        return choices[:40]
+        return choices[:120]
 
     def _builtin_route(self, grant, params):
         """A SuperQode harness runs a model the Mac already connected."""

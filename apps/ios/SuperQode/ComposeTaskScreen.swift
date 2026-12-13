@@ -8,6 +8,7 @@ struct ComposeTaskScreen: View {
   @EnvironmentObject private var store: CompanionStore
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
+  @State private var activeProject: String
   @State private var draft: LocalDraft
   @State private var submitting = false
   @State private var issue = ""
@@ -22,20 +23,27 @@ struct ComposeTaskScreen: View {
   @State private var harnessChoice = ""
   @State private var choosingHarness = false
   @State private var showHarnesses = false
+  @State private var harnessTab = 0
+  @State private var harnessQuery = ""
+  @State private var showUnavailableHarnesses = false
+  @State private var harnessNotice = ""
+  @State private var pushModelForHarnessID: String?
   @State private var showModels = false
   @State private var modelChoices: [RemoteRecord] = []
-  @State private var pendingHarness: RemoteRecord?
+  @State private var showProjectPicker = false
   @FocusState private var editing: Bool
   init(project: String, parent: String? = nil, restored: LocalDraft? = nil, enqueue: Bool = false, onSubmitted: @escaping () -> Void = {}) {
     self.project = project
     self.parent = parent
     self.onSubmitted = onSubmitted
-    var initial = restored ?? LocalDraft(project: project, parent: parent)
+    let initialProject = restored?.project ?? project
+    _activeProject = State(initialValue: initialProject)
+    var initial = restored ?? LocalDraft(project: initialProject, parent: parent)
     if restored == nil { initial.enqueue = enqueue }
     _draft = State(initialValue: initial)
   }
-  private var profiles: [RemoteRecord] { store.profiles.filter { $0.text("project") == project } }
-  private var profile: RemoteRecord? { profiles.first { $0.id == draft.profile } }
+  private var profiles: [RemoteRecord] { store.profiles.filter { $0.text("project") == activeProject } }
+  private var profile: RemoteRecord? { profiles.first { $0.id == draft.profile } ?? profiles.first }
   private var frozen: Bool { draft.attempt != nil || submitted }
   private var wrongMac: Bool { !draft.origin.isEmpty && draft.origin != store.address }
   private var supportedMode: Bool {
@@ -49,7 +57,7 @@ struct ComposeTaskScreen: View {
       && !draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.prompt.count <= 32000
   }
 
-  var body: some View {
+  @ViewBuilder private var composerContent: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         Button("Close") { dismiss() }.disabled(submitting).accessibilityIdentifier("composer.close")
@@ -68,15 +76,9 @@ struct ComposeTaskScreen: View {
           Text(turn.text("conversation_title", turn.text("title", "Continue session")))
             .font(.headline).lineLimit(2)
         }
-        if !store.isPreview, profiles.count == 1, draft.profile == profiles.first?.id {
-          DisclosureGroup {
-            connectionCard
-          } label: {
-            Text(draft.mode.capitalized + " · " + companionConnectionTitle(profiles[0]))
-              .font(.subheadline).lineLimit(1)
-          }
-        } else { connectionCard }
-        DisclosureGroup("Reference files and images · \((draft.contextFiles ?? []).count + (draft.images ?? []).count)", isExpanded: $showingAttachments) {
+        connectionCard
+        let attachmentCount = (draft.contextFiles?.count ?? 0) + (draft.images?.count ?? 0)
+        DisclosureGroup("Reference files and images · \(attachmentCount)", isExpanded: $showingAttachments) {
           contextCard
           MobileImageAttachments(draft: $draft, frozen: frozen || submitting)
         }.font(.subheadline)
@@ -100,34 +102,65 @@ struct ComposeTaskScreen: View {
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if !frozen && !submitted { sendBar }
     }
+  }
+
+  var body: some View {
+    composerContent
     .navigationTitle(workspaceName.isEmpty ? (draft.enqueue == true ? "Queue a task" : parent == nil ? "New thread" : "Continue conversation") : workspaceName)
       .navigationBarTitleDisplayMode(.inline)
       .interactiveDismissDisabled(submitting)
       .sheet(isPresented: $showHarnesses) { harnessSheet }
       .sheet(isPresented: $showModels) {
-        MacModelChoiceSheet(choices: modelChoices) { model in
-          let harness = pendingHarness
+        MacModelChoiceSheet(
+          choices: modelChoices,
+          currentProvider: profile?.text("provider") ?? "",
+          currentModel: profile?.text("model") ?? ""
+        ) { model in
           showModels = false
-          guard let harness else { return }
+          guard let harness = selectedHarness else { return }
           Task { await commitHarness(harness, model: model) }
+        }
+      }
+      .sheet(isPresented: $showProjectPicker) {
+        MacWorkspaceBrowserSheet(currentProjectID: activeProject) { pickedID, pickedProfileID in
+          showProjectPicker = false
+          activeProject = pickedID
+          var next = LocalDraft(project: pickedID, parent: parent)
+          next.prompt = draft.prompt
+          next.mode = draft.mode
+          next.profile = pickedProfileID
+          next.origin = draft.origin
+          draft = next
+          harnessChoice = ""
+          Task {
+            await store.refresh()
+            if draft.profile.isEmpty { draft.profile = profiles.first?.id ?? "" }
+            await loadConnections()
+          }
         }
       }
       .sheet(isPresented: $showFiles) { NavigationStack { ContextFilesScreen(profile: draft.profile, initial: draft.contextFiles ?? []) { draft.contextFiles = $0 } } }
       .sheet(isPresented: $showContext) { NavigationStack { ContextPreviewScreen(params: ["profile": .string(draft.profile), "prompt": .string(draft.prompt), "interaction_mode": .string(draft.mode), "context_files": .array((draft.contextFiles ?? []).map(JSONValue.string))]) } }
       .task {
-        // A follow-up keeps the conversation's connection. A new thread uses the
-        // one connection already chosen with the workspace. Preview stays blank.
-        if draft.profile.isEmpty, parent != nil || (!store.isPreview && profiles.count == 1) {
+        if activeProject.isEmpty, let first = store.projects.first {
+          activeProject = first.id
+          var next = LocalDraft(project: first.id, parent: parent)
+          next.prompt = draft.prompt
+          next.mode = draft.mode
+          next.origin = draft.origin
+          draft = next
+        }
+        if draft.profile.isEmpty, parent != nil || (!store.isPreview && profiles.count >= 1) {
           draft.profile = profiles.first?.id ?? ""
         }
         await loadConnections()
       }
       .onChange(of: profiles.map(\.id)) { _, _ in
-        guard draft.profile.isEmpty, !store.isPreview, profiles.count == 1 else { return }
-        draft.profile = profiles[0].id
+        guard draft.profile.isEmpty, !store.isPreview, let first = profiles.first else { return }
+        draft.profile = first.id
       }
       .navigationDestination(item: $startedRun) { run in
-        let key = store.jobs.first(where: { $0.id == run.id })?.sessionKey ?? SessionKey(project: project, conversation: run.id)
+        let key = store.jobs.first(where: { $0.id == run.id })?.sessionKey ?? SessionKey(project: activeProject, conversation: run.id)
         JobScreen(identity: run.id, following: key)
       }
       .task {
@@ -205,53 +238,105 @@ struct ComposeTaskScreen: View {
   }
 
   private var workspaceName: String {
-    store.projectLabel(project)
+    activeProject.isEmpty ? "" : store.projectLabel(activeProject)
   }
-  /// The workspace was already chosen. Show its folder name, not the short share name.
+  private var isNativeHarness: Bool {
+    guard let selected = selectedHarness else { return false }
+    return HarnessChoiceGroup.groupID(selected) == "harness"
+  }
+  private var projectPickerPill: some View {
+    Button { showProjectPicker = true } label: {
+      HStack(spacing: 8) {
+        Image(systemName: "folder.fill").foregroundStyle(CompanionTheme.accent)
+        Text(workspaceName.isEmpty ? "Choose or create Mac folder…" : workspaceName)
+          .font(.subheadline.weight(.semibold))
+          .foregroundStyle(.primary)
+          .lineLimit(1)
+        Spacer()
+        Text(workspaceName.isEmpty ? "Browse" : "Change")
+          .font(.caption.weight(.medium))
+          .foregroundStyle(CompanionTheme.accent)
+        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+      }
+      .padding(.horizontal, 12).padding(.vertical, 9)
+      .background(CompanionTheme.panel, in: RoundedRectangle(cornerRadius: 12))
+      .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.10)))
+    }
+    .buttonStyle(.plain)
+    .disabled(frozen || submitting)
+    .accessibilityIdentifier("composer.connection")
+  }
+
+  private var harnessPillButton: some View {
+    Button {
+      harnessNotice = ""
+      if let selected = selectedHarness {
+        harnessTab = HarnessChoiceGroup.groupID(selected) == "harness" ? 1 : 0
+      } else {
+        let hasReadyCLI = connections.contains {
+          HarnessChoiceGroup.groupID($0) != "harness" && HarnessChoiceGroup.readyOnMac($0)
+        }
+        harnessTab = hasReadyCLI ? 0 : 1
+      }
+      showHarnesses = true
+    } label: {
+      HStack(spacing: 6) {
+        if let selected = selectedHarness {
+          if HarnessChoiceGroup.groupID(selected) == "harness" {
+            SuperQodeMark(size: 16)
+          } else {
+            Text(CompanionVisuals.providerEmoji(selected.id + " " + selected.text("name"))).font(.caption)
+          }
+          Text(selected.text("name")).font(.subheadline.weight(.medium)).lineLimit(1)
+        } else if let profile {
+          Text(companionConnectionTitle(profile)).font(.subheadline.weight(.medium)).lineLimit(1)
+        } else {
+          Text("Choose harness").font(.subheadline.weight(.medium))
+        }
+        Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+      }
+      .padding(.horizontal, 11).padding(.vertical, 8)
+      .background(CompanionTheme.panel, in: Capsule())
+      .overlay(Capsule().strokeBorder(CompanionTheme.accent.opacity(0.30)))
+    }
+    .buttonStyle(.plain)
+    .disabled(frozen || submitting || choosingHarness || connections.isEmpty)
+    .accessibilityIdentifier("composer.harness")
+  }
+
+  private var modelPillButton: some View {
+    let prov = profile?.text("provider") ?? ""
+    let mod = profile?.text("model") ?? ""
+    let title = (mod.isEmpty || prov == "agent") ? "Choose model" : mod
+    return Button {
+      Task { await openStandaloneModelPicker() }
+    } label: {
+      HStack(spacing: 5) {
+        Text(CompanionVisuals.providerEmoji(prov)).font(.caption)
+        Text(title).font(.subheadline.weight(.medium)).lineLimit(1)
+        Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+      }
+      .padding(.horizontal, 11).padding(.vertical, 8)
+      .background(CompanionTheme.panel, in: Capsule())
+      .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14)))
+    }
+    .buttonStyle(.plain)
+    .disabled(frozen || submitting || choosingHarness)
+    .accessibilityIdentifier("composer.model")
+  }
+
   private var connectionCard: some View {
     VStack(alignment: .leading, spacing: 10) {
-      if !store.isPreview, profiles.count == 1, let only = profiles.first, draft.profile == only.id {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(workspaceName.isEmpty ? only.text("name") : workspaceName)
-            .font(.headline)
-            .lineLimit(1)
-          Text(companionConnectionTitle(only))
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("composer.connection")
-        .accessibilityLabel(workspaceName.isEmpty ? only.text("name") : workspaceName)
-      } else {
-        Picker("Harness connection", selection: $draft.profile) {
-          Text("Choose a connection").tag("")
-          ForEach(profiles) { Text($0.text("name")).tag($0.id) }
-        }
-        .disabled(frozen || submitting)
-        .accessibilityIdentifier("composer.connection")
-        .accessibilityLabel(draft.profile.isEmpty ? "Choose a connection" : "Harness connection")
+      if parent == nil && !store.isPreview {
+        projectPickerPill
       }
-      if !connections.isEmpty {
-        Button { showHarnesses = true } label: {
-          HStack(spacing: 10) {
-            if let selected = selectedHarness {
-              HarnessMark(name: selected.text("name"), iconKey: selected.text("icon_key"), size: 22)
-              Text(harnessButtonTitle(selected)).lineLimit(1)
-            } else {
-              Text("Choose a harness")
-            }
-            Spacer()
-            Image(systemName: "chevron.up.chevron.down").foregroundStyle(.secondary)
-          }
+      if !connections.isEmpty || profile != nil {
+        HStack(spacing: 8) {
+          harnessPillButton
+          if isNativeHarness { modelPillButton }
+          Spacer(minLength: 0)
+          if choosingHarness { ProgressView().controlSize(.small) }
         }
-        .buttonStyle(.plain)
-        .disabled(frozen || submitting || choosingHarness)
-        .accessibilityIdentifier("composer.harness")
-        .accessibilityLabel("Harness")
-        .accessibilityValue(selectedHarness.map { harnessButtonTitle($0) } ?? "None chosen")
-        .accessibilityHint("Choose the harness and model for this conversation")
       }
       Picker("Mode", selection: $draft.mode) {
         Text("Code").tag("code")
@@ -298,35 +383,87 @@ struct ComposeTaskScreen: View {
   }
 
   private var harnessSheet: some View {
-    NavigationStack {
+    let q = harnessQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let matching = connections.filter { row in
+      q.isEmpty || row.text("name").localizedCaseInsensitiveContains(q)
+        || row.id.localizedCaseInsensitiveContains(q)
+        || row.text("description").localizedCaseInsensitiveContains(q)
+    }
+    let nativeRows = matching.filter { HarnessChoiceGroup.groupID($0) == "harness" }
+    let cliRows = matching.filter { HarnessChoiceGroup.groupID($0) != "harness" }
+    let readyCLIs = cliRows.filter { HarnessChoiceGroup.readyOnMac($0) }
+    let unavailableCLIs = cliRows.filter { !HarnessChoiceGroup.readyOnMac($0) }
+
+    return NavigationStack {
       List {
-        ForEach(HarnessChoiceGroup.sections(connections)) { section in
+        Section {
+          Picker("Type", selection: $harnessTab) {
+            Text("Installed CLIs (\(readyCLIs.count))").tag(0)
+            Text("Native Harnesses (\(nativeRows.count))").tag(1)
+          }
+          .pickerStyle(.segmented)
+          .listRowBackground(Color.clear)
+          .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        }
+        if !harnessNotice.isEmpty {
           Section {
-            ForEach(section.rows) { choice in
-              Button {
-                let picked = choice.id
-                showHarnesses = false
-                guard picked != profile?.text("harness") else { return }
-                harnessChoice = picked
-                Task { await selectHarness(picked) }
-              } label: {
-                HarnessChoiceLabel(choice: choice, selected: choice.id == (selectedHarness?.id ?? ""))
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                  .contentShape(Rectangle())
+            Label(harnessNotice, systemImage: "info.circle")
+              .font(.caption)
+              .foregroundStyle(CompanionTheme.warning)
+          }
+        }
+        if harnessTab == 0 {
+          Section {
+            if readyCLIs.isEmpty {
+              Text("No external CLIs detected as ready on your Mac. Switch to Native Harnesses to use your API keys or Ollama models.")
+                .font(.callout).foregroundStyle(.secondary)
+            } else {
+              ForEach(readyCLIs) { choice in
+                harnessPickerRow(choice, ready: true, native: false)
               }
-              .buttonStyle(.plain)
-              .accessibilityIdentifier("harness.choice." + choice.id)
-              .disabled(choosingHarness || !HarnessChoiceGroup.readyOnMac(choice))
             }
           } header: {
-            Text(section.title)
+            Text("Ready on your Mac")
           } footer: {
-            Text(section.subtitle)
+            Text("Drives the subscription CLI installed on your Mac directly. No API key needed.")
+          }
+          if !unavailableCLIs.isEmpty {
+            Section {
+              DisclosureGroup("Not installed on Mac (\(unavailableCLIs.count))", isExpanded: $showUnavailableHarnesses) {
+                ForEach(unavailableCLIs) { choice in
+                  harnessPickerRow(choice, ready: false, native: false)
+                }
+              }
+            }
+          }
+        } else {
+          Section {
+            ForEach(nativeRows) { choice in
+              harnessPickerRow(choice, ready: HarnessChoiceGroup.readyOnMac(choice), native: true)
+            }
+          } header: {
+            Text("SuperQode Native Harnesses")
+          } footer: {
+            Text("Uses your Mac's connected API providers (Alibaba, Doubleword, Moonshot, Google, OpenAI, Anthropic) or local Ollama models.")
           }
         }
       }
-      .navigationTitle("Harness")
+      .searchable(text: $harnessQuery, prompt: "Search CLIs or harnesses")
+      .navigationTitle("Choose Harness")
       .navigationBarTitleDisplayMode(.inline)
+      .navigationDestination(item: $pushModelForHarnessID) { harnessID in
+        MacModelChoiceList(
+          choices: modelChoices,
+          currentProvider: profile?.text("provider") ?? "",
+          currentModel: profile?.text("model") ?? ""
+        ) { model in
+          pushModelForHarnessID = nil
+          showHarnesses = false
+          if let harness = connections.first(where: { $0.id == harnessID }) {
+            Task { await commitHarness(harness, model: model) }
+          }
+        }
+      }
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Close") { showHarnesses = false }
@@ -335,65 +472,112 @@ struct ComposeTaskScreen: View {
     }
   }
 
+  private func harnessPickerRow(_ choice: RemoteRecord, ready: Bool, native: Bool) -> some View {
+    let isSelected = choice.id == (selectedHarness?.id ?? "")
+    let subtitleText: String = {
+      if !ready { return "Set up on your Mac first" }
+      let desc = choice.text("description")
+      if !desc.isEmpty { return desc }
+      return native ? "SuperQode native · BYOK or local" : "Ready on Mac"
+    }()
+    return Button {
+      guard ready else {
+        harnessNotice = "Install or sign in to \(choice.text("name")) on your Mac first."
+        return
+      }
+      harnessNotice = ""
+      if native {
+        Task { await handleNativePickInSheet(choice) }
+      } else {
+        showHarnesses = false
+        harnessChoice = choice.id
+        Task { await commitHarness(choice, model: nil) }
+      }
+    } label: {
+      HStack(spacing: 12) {
+        if native {
+          SuperQodeMark(size: 24)
+        } else {
+          Text(CompanionVisuals.providerEmoji(choice.id + " " + choice.text("name"))).font(.title3)
+        }
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            Text(choice.text("name"))
+              .foregroundStyle(ready ? .primary : .secondary)
+              .font(.body.weight(isSelected ? .semibold : .regular))
+              .lineLimit(1)
+            if ready && !native {
+              Circle().fill(Color.green).frame(width: 7, height: 7)
+            }
+          }
+          Text(subtitleText)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+        }
+        Spacer(minLength: 8)
+        if isSelected {
+          Image(systemName: "checkmark").foregroundStyle(CompanionTheme.accent).fontWeight(.semibold)
+        } else if native && ready {
+          Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("harness.choice." + choice.id)
+  }
+
   private func loadConnections() async {
-    guard let api = store.api, !store.isPreview else { return }
+    guard let api = store.api, !store.isPreview, !activeProject.isEmpty else { return }
     do {
-      connections = try await api.rpc("project.connections", ["project": .string(project)]).array.map { RemoteRecord(raw: $0.object) }
+      connections = try await api.rpc("project.connections", ["project": .string(activeProject)]).array.map { RemoteRecord(raw: $0.object) }
       if harnessChoice.isEmpty { harnessChoice = profile?.text("harness") ?? "" }
     } catch { }
   }
 
-  private func harnessButtonTitle(_ selected: RemoteRecord) -> String {
-    let model = profile?.text("model") ?? ""
-    if HarnessChoiceGroup.groupID(selected) == "harness", !model.isEmpty, profile?.text("provider") != "agent" {
-      return selected.text("name") + " · " + model
-    }
-    return selected.text("name")
-  }
-
-  private func selectHarness(_ choice: String) async {
-    guard let selected = connections.first(where: { $0.id == choice }), !choosingHarness else { return }
-    guard HarnessChoiceGroup.readyOnMac(selected) else {
-      issue = "Set up this harness or connection on the Mac first"
-      return
-    }
-    if HarnessChoiceGroup.needsConnectedModel(selected, profile: profile) {
-      await presentModels(for: selected)
-      return
-    }
-    await commitHarness(selected, model: nil)
-  }
-
-  private func presentModels(for choice: RemoteRecord) async {
-    guard let api = store.api, !choosingHarness else { return }
+  private func handleNativePickInSheet(_ choice: RemoteRecord) async {
+    guard let api = store.api else { return }
     choosingHarness = true
     defer { choosingHarness = false }
     do {
-      let models = try await api.rpc("project.models", ["project": .string(project)]).array.map { RemoteRecord(raw: $0.object) }
+      let models = try await api.rpc("project.models", ["project": .string(activeProject)]).array.map { RemoteRecord(raw: $0.object) }
       if models.isEmpty {
-        issue = "Connect a model on the Mac first. SuperQode harnesses use a model already set up there."
+        harnessNotice = "Connect an API provider or Ollama model on your Mac first."
         return
       }
-      if models.count == 1 {
-        choosingHarness = false
-        await commitHarness(choice, model: models[0])
+      modelChoices = models
+      pushModelForHarnessID = choice.id
+    } catch {
+      harnessNotice = error.localizedDescription
+    }
+  }
+
+  private func openStandaloneModelPicker() async {
+    guard let api = store.api, !activeProject.isEmpty else { return }
+    choosingHarness = true
+    defer { choosingHarness = false }
+    do {
+      let models = try await api.rpc("project.models", ["project": .string(activeProject)]).array.map { RemoteRecord(raw: $0.object) }
+      if models.isEmpty {
+        issue = "Connect an API provider or Ollama model on your Mac first."
         return
       }
-      pendingHarness = choice
       modelChoices = models
       showModels = true
     } catch { issue = error.localizedDescription }
   }
 
   private func commitHarness(_ choice: RemoteRecord, model: RemoteRecord?) async {
-    guard let api = store.api, !choosingHarness else { return }
+    guard let api = store.api, !choosingHarness, !activeProject.isEmpty else { return }
     choosingHarness = true
     defer { choosingHarness = false }
     do {
       let provider = model?.text("provider") ?? choice.text("provider", "agent")
       let modelID = model?.text("model") ?? choice.text("model")
       _ = try await api.rpc("project.connection", [
-        "project": .string(project), "harness": .string(choice.id),
+        "project": .string(activeProject), "harness": .string(choice.id),
         "provider": .string(provider), "model": .string(modelID),
       ], key: "connection-" + UUID().uuidString)
       await store.refresh()
@@ -429,7 +613,7 @@ struct ComposeTaskScreen: View {
         for index in (draft.images ?? []).indices {
           guard let image = draft.images?[index], image.macID == nil else { continue }
           let bytes = try await store.drafts.imageData(draft: draft.id, image: image)
-          let result = try await api.rpc("images.upload", ["project": .string(project), "name": .string(image.name), "data": .string(bytes.base64EncodedString())], key: image.id).object
+          let result = try await api.rpc("images.upload", ["project": .string(activeProject), "name": .string(image.name), "data": .string(bytes.base64EncodedString())], key: image.id).object
           guard !result.text("id").isEmpty else { throw CompanionError("The Mac did not confirm the image upload.") }
           draft.images?[index].macID = result.text("id")
           try await store.drafts.save(draft)
@@ -464,6 +648,176 @@ struct ComposeTaskScreen: View {
     } catch let error as CompanionError {
       issue = error.localizedDescription
       macRefused = !error.transport && error.status != 0
+    } catch { issue = error.localizedDescription }
+  }
+}
+
+private struct MacWorkspaceBrowserSheet: View {
+  @EnvironmentObject private var store: CompanionStore
+  @Environment(\.dismiss) private var dismiss
+  let currentProjectID: String
+  let onPicked: (String, String) -> Void
+  @State private var currentPath = ""
+  @State private var parentPath = ""
+  @State private var roots: [RemoteRecord] = []
+  @State private var entries: [RemoteRecord] = []
+  @State private var loading = false
+  @State private var issue = ""
+  @State private var showCreate = false
+  @State private var newName = ""
+  @State private var gitInit = true
+
+  var body: some View {
+    NavigationStack {
+      List {
+        if !issue.isEmpty {
+          Section {
+            Label(issue, systemImage: "exclamationmark.triangle")
+              .font(.caption).foregroundStyle(CompanionTheme.warning)
+          }
+        }
+        if currentPath.isEmpty {
+          if !store.projects.isEmpty {
+            Section("Shared projects") {
+              ForEach(store.projects) { proj in
+                Button {
+                  let profID = store.profiles.first { $0.text("project") == proj.id }?.id ?? ""
+                  onPicked(proj.id, profID)
+                } label: {
+                  HStack {
+                    Label(store.projectLabel(proj.id), systemImage: "folder.fill")
+                      .foregroundStyle(.primary)
+                    Spacer()
+                    if proj.id == currentProjectID {
+                      Image(systemName: "checkmark").foregroundStyle(CompanionTheme.accent)
+                    }
+                  }
+                }
+              }
+            }
+          }
+          Section {
+            Button { showCreate = true } label: {
+              Label("New project in ~/SuperQode", systemImage: "folder.badge.plus")
+                .foregroundStyle(CompanionTheme.accent).fontWeight(.semibold)
+            }
+          } footer: {
+            Text("Creates a new Git-initialized folder on your Mac and shares it automatically.")
+          }
+          if !roots.isEmpty {
+            Section("Browse folders on Mac") {
+              ForEach(roots) { root in
+                Button {
+                  Task { await browse(root.text("path")) }
+                } label: {
+                  HStack {
+                    Label(root.text("name"), systemImage: "folder")
+                      .foregroundStyle(.primary)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          Section {
+            Button {
+              Task { await browse(parentPath) }
+            } label: {
+              Label(parentPath.isEmpty ? "Back to roots" : "Up one folder", systemImage: "arrow.up.left")
+            }
+            Button { showCreate = true } label: {
+              Label("New folder here…", systemImage: "folder.badge.plus")
+                .foregroundStyle(CompanionTheme.accent)
+            }
+          }
+          Section(currentPath) {
+            if loading {
+              ProgressView("Loading folders…")
+            } else if entries.isEmpty {
+              Text("No subfolders here yet.").foregroundStyle(.secondary)
+            } else {
+              ForEach(entries) { entry in
+                HStack(spacing: 10) {
+                  Button {
+                    Task { await browse(entry.text("path")) }
+                  } label: {
+                    HStack(spacing: 8) {
+                      Image(systemName: entry.flag("is_git") ? "folder.fill" : "folder")
+                        .foregroundStyle(entry.flag("is_git") ? CompanionTheme.accent : .secondary)
+                      VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.text("name")).foregroundStyle(.primary)
+                        if entry.flag("is_git") {
+                          Text("Git repository").font(.caption2).foregroundStyle(.secondary)
+                        }
+                      }
+                      Spacer()
+                    }.contentShape(Rectangle())
+                  }.buttonStyle(.plain)
+                  Button("Use") {
+                    Task { await openFolder(entry.text("path")) }
+                  }
+                  .buttonStyle(.bordered)
+                  .controlSize(.small)
+                }
+              }
+            }
+          }
+        }
+      }
+      .navigationTitle("Project & Folder")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+      }
+      .alert("New Project Folder", isPresented: $showCreate) {
+        TextField("Folder name (e.g. expense-app)", text: $newName)
+        Button("Create") { Task { await createFolder() } }
+        Button("Cancel", role: .cancel) { newName = "" }
+      } message: {
+        Text(currentPath.isEmpty ? "Creates a Git-initialized folder inside ~/SuperQode on your Mac." : "Creates a Git-initialized folder inside \(currentPath).")
+      }
+      .task { await browse("") }
+    }
+  }
+
+  private func browse(_ path: String) async {
+    guard let api = store.api else { return }
+    loading = true; issue = ""
+    defer { loading = false }
+    do {
+      let res = try await api.rpc("workspaces.browse", ["path": .string(path)]).object
+      currentPath = res.text("path")
+      parentPath = res.text("parent")
+      roots = res["roots"]?.array.map { RemoteRecord(raw: $0.object) } ?? roots
+      entries = res["entries"]?.array.map { RemoteRecord(raw: $0.object) } ?? []
+    } catch { issue = error.localizedDescription }
+  }
+
+  private func openFolder(_ path: String) async {
+    guard let api = store.api else { return }
+    loading = true; issue = ""
+    defer { loading = false }
+    do {
+      let res = try await api.rpc("workspaces.open", ["path": .string(path)], key: "open-" + UUID().uuidString).object
+      onPicked(res.text("project"), res.text("profile"))
+    } catch { issue = error.localizedDescription }
+  }
+
+  private func createFolder() async {
+    let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let api = store.api else { return }
+    loading = true; issue = ""
+    defer { loading = false }
+    do {
+      let res = try await api.rpc(
+        "workspaces.create",
+        ["parent": .string(currentPath), "name": .string(trimmed), "git_init": .bool(gitInit)],
+        key: "create-" + UUID().uuidString
+      ).object
+      newName = ""
+      onPicked(res.text("project"), res.text("profile"))
     } catch { issue = error.localizedDescription }
   }
 }

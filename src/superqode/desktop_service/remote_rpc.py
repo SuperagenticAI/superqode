@@ -22,6 +22,7 @@ from .remote_project import (
 READS = {
     "project.connections": {"project"},
     "project.models": {"project"},
+    "workspaces.browse": {"path"},
     "threads.list": {"project", "query", "view", "limit", "cursor"},
     "threads.get": {"project", "id"},
     "jobs.get": {"id", "after"},
@@ -59,6 +60,8 @@ READS = {
 WRITES = {
     "review.stage": ("review", {"project", "scope", "job", "base_ref", "file_id", "snapshot_id"}),
     "project.connection": ("tasks", {"project", "harness", "provider", "model"}),
+    "workspaces.open": ("tasks", {"path"}),
+    "workspaces.create": ("tasks", {"parent", "name", "git_init"}),
     "threads.update": ("tasks", {"project", "id", "title", "pinned", "archived"}),
     "tasks.start": (
         "tasks",
@@ -240,6 +243,10 @@ def dispatch(access, device, method, params, key):
         return access.phone_connection_choices(device, request["project"])
     if method == "project.models":
         return access.model_choices(request["project"])
+    if method == "workspaces.browse":
+        from . import remote_workspaces
+
+        return remote_workspaces.browse(access, device, request)
     if (
         method
         in {
@@ -433,6 +440,14 @@ def dispatch(access, device, method, params, key):
     try:
         if method == "project.connection":
             result = access.update_connection(device, request)
+        elif method == "workspaces.open":
+            from . import remote_workspaces
+
+            result = remote_workspaces.open_folder(access, device, request)
+        elif method == "workspaces.create":
+            from . import remote_workspaces
+
+            result = remote_workspaces.create_project(access, device, request)
         elif method == "factory.launch":
             from .remote_factory import launch
 

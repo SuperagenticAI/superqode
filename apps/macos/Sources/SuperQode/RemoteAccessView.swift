@@ -23,6 +23,9 @@ struct RemoteAccessSettingsView: View {
   @State private var optimizerModel = ""
   @State private var selectedProfiles: Set<String> = []
   @State private var profileChoices: [String: [[String: Any]]] = [:]
+  @State private var rootsInfo: [String: Any] = [:]
+  private var allowHomeBrowse: Bool { rootsInfo["allow_home"] as? Bool == true }
+  private var customRoots: [String] { rootsInfo["custom_roots"] as? [String] ?? [] }
   private var running: Bool { status["running"] as? Bool == true }
   private var profiles: [[String: Any]] { status["profiles"] as? [[String: Any]] ?? [] }
   private var pairings: [[String: Any]] { status["pairings"] as? [[String: Any]] ?? [] }
@@ -87,9 +90,13 @@ struct RemoteAccessSettingsView: View {
         }
         if working { ProgressView().controlSize(.small) }
         if prepared && invitation.isEmpty && pairings.isEmpty {
+          if !activeDevices.isEmpty {
+            workspaceRootsSection
+          }
           Divider()
           DisclosureGroup("Advanced settings", isExpanded: $showAdvanced) {
             VStack(alignment: .leading, spacing: 16) {
+              if activeDevices.isEmpty { workspaceRootsSection }
               networkSection
               activationSection
               sharingSection
@@ -136,6 +143,7 @@ struct RemoteAccessSettingsView: View {
   private func refreshStatus() async throws {
     status = try await call("remote.status")
     network = try await call("remote.network.check")
+    rootsInfo = (try? await call("remote.roots.status")) ?? [:]
     prepared = true
   }
 
@@ -281,6 +289,44 @@ struct RemoteAccessSettingsView: View {
         }
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var workspaceRootsSection: some View {
+    GroupBox("Mobile folders & new projects") {
+      VStack(alignment: .leading, spacing: 10) {
+        Text("Your iPhone can create new projects in ~/SuperQode and browse folders inside your existing project directories.")
+          .font(.callout).foregroundStyle(.secondary)
+        Toggle("Allow browsing folders in Home (~)", isOn: Binding(
+          get: { allowHomeBrowse },
+          set: { value in action { rootsInfo = try await call("remote.roots.set", ["allow_home": value]) } }
+        ))
+        Text("Sensitive folders (.ssh, .aws, Library, hidden dot-folders) are always blocked.")
+          .font(.caption).foregroundStyle(.secondary)
+        if !customRoots.isEmpty {
+          ForEach(customRoots, id: \.self) { path in
+            HStack {
+              Label(path, systemImage: "folder").font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
+              Spacer()
+              Button("Remove", role: .destructive) {
+                let updated = customRoots.filter { $0 != path }
+                action { rootsInfo = try await call("remote.roots.set", ["custom_roots": updated]) }
+              }.buttonStyle(.plain).font(.caption)
+            }
+          }
+        }
+        Button("Add custom folder root…") {
+          let panel = NSOpenPanel()
+          panel.canChooseDirectories = true
+          panel.canChooseFiles = false
+          panel.allowsMultipleSelection = false
+          panel.prompt = "Allow folder"
+          if panel.runModal() == .OK, let url = panel.url {
+            let updated = Array(Set(customRoots + [url.path])).sorted()
+            action { rootsInfo = try await call("remote.roots.set", ["custom_roots": updated]) }
+          }
+        }.controlSize(.small)
+      }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
+    }
   }
 
   private var networkSection: some View {
