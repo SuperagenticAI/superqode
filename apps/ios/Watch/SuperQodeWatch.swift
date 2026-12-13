@@ -9,6 +9,37 @@ import WatchKit
     WindowGroup {
       NavigationStack {
         List {
+          if !link.projects.isEmpty {
+            Section {
+              if link.projects.count == 1, let first = link.projects.first {
+                NavigationLink {
+                  ReplyScreen(link: link, row: first)
+                } label: {
+                  Label("New session", systemImage: "mic.fill")
+                    .foregroundStyle(.purple)
+                    .font(.headline)
+                }
+              } else {
+                NavigationLink {
+                  List {
+                    Section("Choose project") {
+                      ForEach(link.projects, id: \.self) { proj in
+                        NavigationLink {
+                          ReplyScreen(link: link, row: proj)
+                        } label: {
+                          Label(proj["name"] ?? "Project", systemImage: "folder")
+                        }
+                      }
+                    }
+                  }.navigationTitle("New session")
+                } label: {
+                  Label("New session", systemImage: "mic.fill")
+                    .foregroundStyle(.purple)
+                    .font(.headline)
+                }
+              }
+            }
+          }
           if !link.factories.isEmpty {
             let activeRuns = link.factories.filter { $0["kind"] == "progress" }.count
             Section {
@@ -43,7 +74,7 @@ import WatchKit
               }
             }
           }
-          if link.rows.isEmpty && link.factories.isEmpty {
+          if link.rows.isEmpty && link.factories.isEmpty && link.projects.isEmpty {
             Text(link.hint).font(.footnote)
           } else if !link.rows.isEmpty {
             Section("Sessions") {
@@ -123,6 +154,7 @@ private struct ReplyScreen: View {
   @State private var confirming = false
   @State private var key = UUID().uuidString
   private var trial: Bool { row["kind"] == "trial" }
+  private var isNewSession: Bool { row["kind"] == "new" }
   private var invalid: Bool {
     sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.count > 2000
   }
@@ -158,23 +190,33 @@ private struct ReplyScreen: View {
           Label("Review this action on iPhone or Mac.", systemImage: "hand.raised").font(.footnote)
         }
         if !saved {
-          Label(trial ? "Dictate factory goal" : "Dictate reply", systemImage: "mic.fill")
+          Label(
+            trial ? "Dictate factory goal" : isNewSession ? "Dictate coding prompt" : "Dictate reply",
+            systemImage: "mic.fill"
+          )
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.purple)
-          TextField(trial ? "Speak or type goal…" : "Speak or type reply…", text: $text).disabled(sending)
+          TextField(
+            trial ? "Speak or type goal…" : isNewSession ? "What should Mac build?" : "Speak or type reply…",
+            text: $text
+          ).disabled(sending)
           if sending {
-            ProgressView(trial ? "Starting…" : "Sending…").font(.caption2)
+            ProgressView(trial || isNewSession ? "Starting…" : "Sending…").font(.caption2)
           }
           if !text.isEmpty && !sending { Text(text).font(.footnote) }
           if row["send"] == "yes" {
-            Button(trial ? "Start trial on Mac" : "Send to Mac") { confirming = true }
+            Button(trial ? "Start trial on Mac" : isNewSession ? "Start on Mac" : "Send to Mac") { confirming = true }
               .tint(.purple)
               .disabled(invalid)
-              .confirmationDialog(trial ? "Run trial on Mac? Model charges may apply." : "Run this reply on your Mac?", isPresented: $confirming, titleVisibility: .visible) {
-                Button("Run on Mac") { transfer(trial ? "trial" : "send") }
+              .confirmationDialog(
+                trial ? "Run trial on Mac? Model charges may apply." : isNewSession ? "Start this coding session on your Mac?" : "Run this reply on your Mac?",
+                isPresented: $confirming,
+                titleVisibility: .visible
+              ) {
+                Button("Run on Mac") { transfer(trial ? "trial" : isNewSession ? "new" : "send") }
               } message: { Text(text) }
           }
-          if !trial { Button("Save on iPhone") { transfer("draft") }.disabled(invalid) }
+          if !trial && !isNewSession { Button("Save on iPhone") { transfer("draft") }.disabled(invalid) }
         }
       }
     }.onChange(of: text) { _, _ in key = UUID().uuidString }.navigationTitle(row["name"] ?? "Session")
@@ -184,6 +226,7 @@ private struct ReplyScreen: View {
 @MainActor private final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
   @Published var hint = "Open SuperQode on iPhone to sync sessions."
   @Published var factories = [[String: String]]()
+  @Published var projects = [[String: String]]()
   @Published var rows = [[String: String]]()
   @Published var date = Date.distantPast
   @Published var issue = ""
@@ -207,6 +250,7 @@ private struct ReplyScreen: View {
     if let rows = data["rows"] as? [[String: String]], let date = data["date"] as? Date {
       hint = data["hint"] as? String ?? "Open SuperQode on iPhone to sync sessions."
       factories = data["factories"] as? [[String: String]] ?? []
+      projects = data["projects"] as? [[String: String]] ?? []
       self.rows = rows
       self.date = date
       issue = ""

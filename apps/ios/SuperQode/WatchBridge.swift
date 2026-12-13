@@ -19,7 +19,7 @@ import WatchConnectivity
     guard WCSession.isSupported(), let store else { return }
     let session = WCSession.default
     guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
-    let rows = store.watchRows + store.watchFactoryRows
+    let rows = store.watchRows + store.watchFactoryRows + store.watchProjectRows
     guard force || last != rows || Date().timeIntervalSince(lastSent) > 60 else { return }
     do {
       try session.updateApplicationContext(store.watchSnapshot)
@@ -41,11 +41,15 @@ import WatchConnectivity
     replyHandler: @escaping ([String: Any]) -> Void) {
     let input = message as? [String: String] ?? [:]
     Task { @MainActor in
-      guard let store = self.store, UIApplication.shared.isProtectedDataAvailable else {
-        replyHandler(["error": "Unlock your iPhone and open SuperQode."]); return
+      guard let store = self.store else {
+        replyHandler(["error": "Open SuperQode on your iPhone once to initialize."]); return
+      }
+      if !store.paired && !store.isPreview {
+        await store.restore()
       }
       if input["action"] == "refresh" {
         guard store.watchEnabled, !store.isPreview else { replyHandler(store.watchSnapshot); return }
+        if !store.reachable { await store.refresh() }
         await store.refreshActivity()
         if store.watchFactories { await store.refreshFactories() }
         self.publish(force: true)
@@ -53,11 +57,33 @@ import WatchConnectivity
         return
       }
       do {
+        if !store.reachable && store.paired { await store.refresh() }
         if input["action"] == "trial" {
           let result = try await store.launchTrial(project: input["project"] ?? "", revision: input["id"] ?? "",
             goal: input["text"] ?? "", watch: true, key: input["key"] ?? "")
           replyHandler(["started": result.flag("started"), "prepared": !result.text("run").isEmpty])
           await store.refreshFactories()
+          return
+        }
+        if input["action"] == "new" {
+          guard let key = input["key"], UUID(uuidString: key) != nil,
+            let text = input["text"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !text.isEmpty, text.count <= 2000,
+            let project = input["project"], !project.isEmpty,
+            store.canStartNewFromWatch(project: project),
+            let api = store.api,
+            let profile = store.profiles.first(where: { $0.text("project") == project }) else {
+            throw CompanionError("Check shared projects on your iPhone.")
+          }
+          let result = try await api.rpc("tasks.start", [
+            "profile": .string(profile.id),
+            "prompt": .string(text),
+            "interaction_mode": .string("code"),
+          ], key: "watch-new-" + key)
+          guard !result.object.text("id").isEmpty else { throw CompanionError("Check Sessions on iPhone.") }
+          replyHandler(["started": true])
+          await store.refreshActivity()
+          self.publish(force: true)
           return
         }
         var draft = try store.watchDraft(input)
@@ -98,14 +124,29 @@ extension CompanionStore {
       && sessions.contains { $0.id == id && $0.text("status") == "completed" }
   }
 
+  func canStartNewFromWatch(project: String) -> Bool {
+    watchEnabled && watchSending && canMutate && permissions.contains("tasks")
+      && projects.contains { $0.id == project }
+      && profiles.contains { $0.text("project") == project }
+  }
+
+  var watchProjectRows: [[String: String]] {
+    guard watchEnabled, watchSending, paired, !isPreview, reachable, permissions.contains("tasks") else { return [] }
+    return projects.filter { p in profiles.contains { $0.text("project") == p.id } }.prefix(6).map { p in
+      ["project": p.id, "id": "new-" + p.id, "name": String(projectLabel(p.id).prefix(60)),
+       "title": "New session", "status": "Ready", "kind": "new", "send": "yes"]
+    }
+  }
+
   var watchSnapshot: [String: Any] {
     let hint: String
     if !paired || isPreview { hint = "Connect your Mac in SuperQode on iPhone." }
     else if !watchEnabled { hint = "On iPhone, tap your Mac name and enable Show recent sessions." }
     else if !reachable { hint = "Check Tailscale on iPhone and wake your Mac." }
     else if projects.isEmpty { hint = "Share a project in Settings → Remote on your Mac." }
-    else { hint = "Start a session on iPhone or Mac. It will appear here." }
-    return ["rows": watchRows, "factories": watchFactoryRows, "date": lastConnected ?? Date.distantPast, "hint": hint]
+    else { hint = "Start a session on Watch, iPhone, or Mac." }
+    return ["rows": watchRows, "factories": watchFactoryRows, "projects": watchProjectRows,
+            "date": lastConnected ?? Date.distantPast, "hint": hint]
   }
 
   var watchFactoryRows: [[String: String]] {

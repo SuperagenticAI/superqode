@@ -24,14 +24,14 @@ enum MacConnectionPhase: Equatable {
   @Published var address = ""
   @Published var pairingCode = ""
   @Published var deviceName = CompanionDevice.defaultDeviceName
-  @Published var watchSending = UserDefaults.standard.bool(forKey: "watchSending") {
+  @Published var watchSending = UserDefaults.standard.object(forKey: "watchSending") as? Bool ?? true {
     didSet {
       UserDefaults.standard.set(watchSending, forKey: "watchSending")
       WatchBridge.shared.publish(force: true)
     }
   }
   @Published var watchDraftID: String?
-  @Published var watchEnabled = UserDefaults.standard.bool(forKey: "watchSessions") {
+  @Published var watchEnabled = UserDefaults.standard.object(forKey: "watchSessions") as? Bool ?? true {
     didSet {
       if !watchEnabled { watchSending = false; watchFactories = false }
       UserDefaults.standard.set(watchEnabled, forKey: "watchSessions")
@@ -42,7 +42,7 @@ enum MacConnectionPhase: Equatable {
   @Published private(set) var factories: [FactoryPage] = []
   @Published private(set) var factoryIssue = ""
   @Published private(set) var fetchingFactories = false
-  @Published var watchFactories = UserDefaults.standard.bool(forKey: "watchFactories") {
+  @Published var watchFactories = UserDefaults.standard.object(forKey: "watchFactories") as? Bool ?? true {
     didSet {
       UserDefaults.standard.set(watchFactories, forKey: "watchFactories")
       WatchBridge.shared.publish(force: true)
@@ -108,6 +108,8 @@ enum MacConnectionPhase: Equatable {
       guard request == generation, credential == nil, !connecting else { return }
       if let saved = restored {
         _ = try PrivateMacAddress.parse(saved.address)
+        // Migrate older WhenUnlocked keychain items to AfterFirstUnlock so Watch works while iPhone is locked.
+        try? await vault.save(saved)
         credential = saved
         address = saved.address
         paired = true

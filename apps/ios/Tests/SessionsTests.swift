@@ -15,4 +15,25 @@ final class SessionsTests: XCTestCase {
     XCTAssertEqual(RemoteRecord.recentSessions(rows, projects: projects).map(\.id), ["active", "latest"])
     XCTAssertTrue(RemoteRecord.recentSessions([turn("hidden", "a", 8, archived: true)], projects: projects).isEmpty)
   }
+
+  @MainActor func testWatchEnabledByDefaultForNewUsers() {
+    let defaults = UserDefaults.standard
+    let saved = (
+      defaults.object(forKey: "watchSessions"),
+      defaults.object(forKey: "watchSending"),
+      defaults.object(forKey: "watchFactories")
+    )
+    defer {
+      for (k, v) in [("watchSessions", saved.0), ("watchSending", saved.1), ("watchFactories", saved.2)] {
+        if let v { defaults.set(v, forKey: k) } else { defaults.removeObject(forKey: k) }
+      }
+    }
+    defaults.removeObject(forKey: "watchSessions")
+    defaults.removeObject(forKey: "watchSending")
+    defaults.removeObject(forKey: "watchFactories")
+    let store = CompanionStore()
+    XCTAssertTrue(store.watchEnabled)
+    XCTAssertTrue(store.watchSending)
+    XCTAssertTrue(store.watchFactories)
+  }
 }

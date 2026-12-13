@@ -54,7 +54,7 @@ enum DeviceKeychain {
   static func save(_ credential: DeviceCredential, account: String = "paired-mac") throws {
     let data = try JSONEncoder().encode(credential)
     let attributes: [String: Any] = [kSecValueData as String: data,
-      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
     let status = SecItemUpdate(query(account) as CFDictionary, attributes as CFDictionary)
     if status == errSecItemNotFound {
       var request = query(account)

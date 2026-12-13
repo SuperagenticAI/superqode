@@ -8,7 +8,7 @@ This is the working checklist for submitting the SuperQode iOS companion, versio
 | --- | --- |
 | Toolchain | Xcode 26 or newer with the iOS 26 SDK. App Store Connect has required it for uploads since 28 April 2026. |
 | Deployment target | iOS 17.0 for iPhone and iPad and watchOS 10.0 for the paired Watch app. |
-| Version | `MARKETING_VERSION = 0.2.0`, `CURRENT_PROJECT_VERSION = 4`. Raise the build number for every new upload. |
+| Version | `MARKETING_VERSION = 0.2.0`, `CURRENT_PROJECT_VERSION = 5`. Raise the build number for every new upload. |
 | Encryption | `ITSAppUsesNonExemptEncryption = NO` in `Resources/Info.plist`. The app uses only Apple's HTTPS and Keychain. |
 | Privacy manifest | `SuperQode/PrivacyInfo.xcprivacy` declares UserDefaults (reason `CA92.1`), no tracking and no collected data. |
 | Permissions | Camera only, requested when Scan is tapped. Photos use the system picker, which needs no permission. |
@@ -76,7 +76,7 @@ What's New (0.2.0):
 
 > - Sessions-first coding: pick up active conversations across shared projects or start a new session in seconds with your native harnesses and connected agents.
 > - Software Factories on mobile: monitor live factory stages, inspect SuperTrace acceptance evidence, review approval gates, and launch authorized trials directly on your Mac.
-> - Apple Watch companion: glance at active sessions and factory runs, dictate follow-ups or factory goals by voice, and trigger authorized factory trials from your wrist.
+> - Apple Watch companion (works even with a locked iPhone): works out of the box when paired — start new coding sessions by voice, dictate follow-ups, and launch authorized Software Factory trials from your wrist.
 > - Simpler private pairing: scan a QR code from Settings → Remote on your Mac over your own Tailscale network — no manual workspace setup required.
 
 ## Age rating
