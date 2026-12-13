@@ -734,7 +734,7 @@ class RemoteAccess:
                 return row
             return None
 
-        def add(provider, model, name, local, provider_name=""):
+        def add(provider, model, name, local, provider_name="", configured=True):
             if local_only and not local:
                 return
             if not _usable_model(provider, model):
@@ -751,6 +751,7 @@ class RemoteAccess:
                     "model": model,
                     "name": name,
                     "local": bool(local),
+                    "configured": bool(configured),
                 }
             )
 
@@ -799,15 +800,37 @@ class RemoteAccess:
             except (OSError, ValueError):
                 pass
         if not local_only:
+            from superqode.providers.models import MODELS
+
             for row in catalog:
-                if row.get("local") or not row.get("credential_configured"):
+                if row.get("local"):
                     continue
-                for model in (row.get("example_models") or [])[:6]:
-                    if isinstance(model, str):
-                        add(row["id"], model, row["name"] + " · " + model, False, row["name"])
-                    if len(choices) >= 120:
-                        return choices
-        return choices[:120]
+                pid = row["id"]
+                is_configured = bool(row.get("credential_configured"))
+                registry_models = list((MODELS.get(pid) or {}).keys())
+                example_models = [
+                    m for m in (row.get("example_models") or []) if isinstance(m, str)
+                ]
+                combined = []
+                for m in registry_models + example_models:
+                    if m not in combined:
+                        combined.append(m)
+                if is_configured:
+                    for model in combined[:12]:
+                        add(pid, model, row["name"] + " · " + model, False, row["name"], True)
+                elif combined:
+                    # Include unconfigured Mac providers as read-only discovery entries
+                    add(
+                        pid,
+                        combined[0],
+                        row["name"] + " · " + combined[0],
+                        False,
+                        row["name"],
+                        False,
+                    )
+                if len(choices) >= 240:
+                    return choices
+        return choices[:240]
 
     def _builtin_route(self, grant, params):
         """A SuperQode harness runs a model the Mac already connected."""
@@ -828,6 +851,7 @@ class RemoteAccess:
                     for choice in self.model_choices(grant["project"])
                     if choice["provider"] == requested_provider
                     and choice["model"] == requested_model
+                    and choice.get("configured", True)
                 ),
                 None,
             )

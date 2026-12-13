@@ -153,6 +153,8 @@ struct ConnectionView: View {
   @State private var builderPreset = "core"
   @State private var builderBackend = ""
   @State private var runtimes: [[String: Any]] = []
+  @State private var managedRuntimes: [[String: Any]] = []
+  @State private var installingRuntimeID: String?
   @State private var registry: [String: Any] = [:]
   @State private var customEditing: [String: Any] = [:]
   @State private var authentication: [String: Any]?
@@ -183,12 +185,12 @@ struct ConnectionView: View {
     let rows = menu["rows"] as? [[String: Any]] ?? []
     guard page == "menu:root" else { return rows }
     let routes: [[String: Any]] = [
-      ["id": "subscriptions", "name": "Existing subscription", "description": "Use a vendor account or credentials configured in the agent’s CLI."],
-      ["id": "acp", "name": "ACP agent", "description": "Connect an agent that runs on this Mac."],
-      ["id": "models", "name": "Connect models to SuperQode harnesses",
-        "description": "Choose a harness, then use a local model or your API key.", "next": "harness"],
+      ["id": "subscriptions", "name": "Installed CLIs", "description": "Drive pre-installed, authenticated coding CLIs (Claude Code, Codex, Gemini CLI, Antigravity, Copilot, OpenCode) directly."],
+      ["id": "models", "name": "Native harnesses (API Key & Local)",
+        "description": "Core, Workbench, CodeGem, PiPy, and RLM with your API keys (Doubleword, Cerebras, Alibaba, Moonshot, Google) or local Ollama.", "next": "harness"],
+      ["id": "acp", "name": "ACP agents", "description": "Connect coding agents that speak Agent Client Protocol on this Mac."],
     ]
-    return routes + rows.filter { string($0, "id") != "models" }
+    return routes + rows.filter { !["models", "existing"].contains(string($0, "id")) }
   }
   private func matchesSearch(_ row: [String: Any]) -> Bool {
     let terms = search.split(whereSeparator: \.isWhitespace)
@@ -435,7 +437,10 @@ struct ConnectionView: View {
           if harnessMenu { moreHarnessSection(moreRows) }
           if page == "menu:root" && search.isEmpty {
             detectedConnections
-            Button("Browse all agent runtimes…") { push("runtimes") }
+            HStack(spacing: 12) {
+              Button("SDKs & Agent Runtimes (Advanced)…") { push("runtimes") }
+              Button("Browse by language & catalog…") { push("menu:existing") }
+            }
           }
         }.padding(24).frame(maxWidth: .infinity, alignment: .topLeading)
       }.defaultScrollAnchor(.top).id(page)
@@ -497,6 +502,10 @@ struct ConnectionView: View {
             "description": "Coding agents on this Mac that keep their own harness, model and sign-in."]) { push("acp") }
           choice(["id": "harness-more-open", "name": "Open harnesses",
             "description": "Open-source harnesses with your API key or a local model."]) { push("menu:open-harnesses") }
+          choice(["id": "harness-more-closed", "name": "Closed harnesses",
+            "description": "Proprietary harnesses with your vendor API key or local endpoint."]) { push("menu:closed-harnesses") }
+          choice(["id": "harness-more-language", "name": "By language",
+            "description": "Browse harnesses by implementation language (Rust, Python, TypeScript, Go)."]) { push("menu:by-language") }
         }
       }
     }
@@ -653,6 +662,9 @@ struct ConnectionView: View {
     if page == "runtimes" {
       do {
         runtimes = try await app.engine.call("connect.runtimes") as? [[String: Any]] ?? []
+        if let managed = try? await app.engine.call("runtimes.status") as? [String: Any] {
+          managedRuntimes = managed["runtimes"] as? [[String: Any]] ?? []
+        }
       } catch { failure = error.localizedDescription }
       return
     }
@@ -716,9 +728,88 @@ struct ConnectionView: View {
         showDetail(["name": string(row, "name"), "description": string(row, "description"), "route": row])
       }, initialTab: page == "acp-clients" ? "clients" : "agents")
   }
+  private func installManagedRuntime(_ id: String) {
+    guard installingRuntimeID == nil else { return }
+    installingRuntimeID = id
+    failure = ""
+    Task {
+      defer { installingRuntimeID = nil }
+      do {
+        if let res = try await app.engine.call("runtimes.install", ["id": id]) as? [String: Any] {
+          managedRuntimes = res["runtimes"] as? [[String: Any]] ?? managedRuntimes
+        }
+        runtimes = (try? await app.engine.call("connect.runtimes") as? [[String: Any]]) ?? runtimes
+      } catch {
+        failure = error.localizedDescription
+      }
+    }
+  }
+
+  private func removeManagedRuntime(_ id: String) {
+    guard installingRuntimeID == nil else { return }
+    installingRuntimeID = id
+    failure = ""
+    Task {
+      defer { installingRuntimeID = nil }
+      do {
+        if let res = try await app.engine.call("runtimes.remove", ["id": id]) as? [String: Any] {
+          managedRuntimes = res["runtimes"] as? [[String: Any]] ?? managedRuntimes
+        }
+        runtimes = (try? await app.engine.call("connect.runtimes") as? [[String: Any]]) ?? runtimes
+      } catch {
+        failure = error.localizedDescription
+      }
+    }
+  }
+
   private var runtimeRows: some View {
     VStack(alignment: .leading, spacing: 14) {
       TextField("Find a runtime or harness", text: $search).textFieldStyle(.roundedBorder)
+      if !managedRuntimes.isEmpty {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("Managed SDK Runtimes (Isolated · BYOK)").font(.headline)
+          Text("Installed into isolated environments under ~/.superqode/runtimes/ so they never conflict with SuperQode or your projects. Bring your own API key.")
+            .font(.caption).foregroundStyle(.secondary)
+          ForEach(managedRuntimes.filter { row in
+            search.isEmpty || ["name", "id", "description"].map { string(row, $0) }
+              .joined(separator: " ").localizedCaseInsensitiveContains(search)
+          }, id: \.projectRowID) { row in
+            let rid = string(row, "id")
+            let installed = row["installed"] as? Bool == true
+            let isWorking = installingRuntimeID == rid
+            let managedDir = string(row, "managed_dir")
+            let isManagedInstall = installed && string(row, "python").hasPrefix(managedDir)
+            HStack(alignment: .center, spacing: 12) {
+              VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                  Text(string(row, "name", rid)).font(.headline)
+                  Label(installed ? "Ready" : "Needs install", systemImage: installed ? "checkmark.circle.fill" : "arrow.down.circle")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(installed ? .green : .orange)
+                }
+                Text(string(row, "description")).font(.caption).foregroundStyle(.secondary)
+              }
+              Spacer(minLength: 8)
+              if isWorking {
+                ProgressView().controlSize(.small)
+              } else if installed {
+                if isManagedInstall {
+                  Button("Remove") { removeManagedRuntime(rid) }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .disabled(installingRuntimeID != nil)
+                } else {
+                  Text("System Python").font(.caption).foregroundStyle(.secondary)
+                }
+              } else {
+                Button("Install") { installManagedRuntime(rid) }
+                  .buttonStyle(.borderedProminent).controlSize(.small)
+                  .disabled(installingRuntimeID != nil)
+              }
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading).brandSurface()
+          }
+        }
+        Divider()
+      }
       Text("\(runtimes.count) runtimes and harness backends · optional dependencies and sign-in may be required")
         .font(.caption).foregroundStyle(.secondary)
       ForEach(runtimes.filter { row in

@@ -395,12 +395,14 @@ struct MacModelChoiceList: View {
   var currentModel = ""
   let onPick: (RemoteRecord) -> Void
   @State private var query = ""
+  @State private var showUnconfigured = false
 
   private struct ProviderSection: Identifiable {
     let id: String
     let title: String
     let emoji: String
     let local: Bool
+    let configured: Bool
     let rows: [RemoteRecord]
   }
 
@@ -415,10 +417,10 @@ struct MacModelChoiceList: View {
     }
   }
 
-  private var sections: [ProviderSection] {
+  private func buildSections(from items: [RemoteRecord]) -> [ProviderSection] {
     var order: [String] = []
     var buckets: [String: [RemoteRecord]] = [:]
-    for row in filtered {
+    for row in items {
       let key = row.text("provider", "other")
       if buckets[key] == nil { order.append(key) }
       buckets[key, default: []].append(row)
@@ -428,11 +430,13 @@ struct MacModelChoiceList: View {
       let label = first.text("provider_name").isEmpty
         ? key.replacingOccurrences(of: "-", with: " ").capitalized
         : first.text("provider_name")
+      let isConfigured = first.raw["configured"] == nil ? true : first.flag("configured")
       return ProviderSection(
         id: key,
         title: label,
         emoji: CompanionVisuals.providerEmoji(key),
         local: first.flag("local"),
+        configured: isConfigured,
         rows: rows
       )
     }
@@ -442,16 +446,24 @@ struct MacModelChoiceList: View {
     }
   }
 
+  private var configuredSections: [ProviderSection] {
+    buildSections(from: filtered.filter { $0.raw["configured"] == nil || $0.flag("configured") })
+  }
+
+  private var unconfiguredSections: [ProviderSection] {
+    buildSections(from: filtered.filter { $0.raw["configured"] != nil && !$0.flag("configured") })
+  }
+
   var body: some View {
     List {
-      if sections.isEmpty {
+      if configuredSections.isEmpty && unconfiguredSections.isEmpty {
         ContentUnavailableView(
           query.isEmpty ? "No models connected on Mac" : "No matching models",
           systemImage: "cpu",
           description: Text(query.isEmpty ? "Configure a provider API key or Ollama model in SuperQode on your Mac." : "Try another provider or model name.")
         )
       } else {
-        ForEach(sections) { section in
+        ForEach(configuredSections) { section in
           Section {
             ForEach(section.rows) { choice in
               let isSelected = choice.text("provider") == currentProvider && choice.text("model") == currentModel
@@ -477,6 +489,24 @@ struct MacModelChoiceList: View {
             }
           } header: {
             Text("\(section.emoji) \(section.title)")
+          }
+        }
+        if !unconfiguredSections.isEmpty {
+          Section {
+            DisclosureGroup("Other Mac providers (\(unconfiguredSections.count))", isExpanded: $showUnconfigured) {
+              ForEach(unconfiguredSections) { section in
+                HStack(spacing: 10) {
+                  Text(section.emoji).font(.body)
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(section.title).foregroundStyle(.secondary)
+                    Text("Add API key in SuperQode on your Mac").font(.caption2).foregroundStyle(.tertiary)
+                  }
+                  Spacer()
+                }
+              }
+            }
+          } footer: {
+            Text("API keys stay encrypted in your Mac Keychain and never leave your Mac.")
           }
         }
       }

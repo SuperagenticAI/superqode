@@ -389,8 +389,15 @@ struct ComposeTaskScreen: View {
         || row.id.localizedCaseInsensitiveContains(q)
         || row.text("description").localizedCaseInsensitiveContains(q)
     }
+    let isSDK: (RemoteRecord) -> Bool = { row in
+      let id = row.id.lowercased()
+      let name = row.text("name").lowercased()
+      return id.contains("sdk") || name.contains("sdk") || id.contains("adk") || id.contains("pydantic")
+    }
     let nativeRows = matching.filter { HarnessChoiceGroup.groupID($0) == "harness" }
-    let cliRows = matching.filter { HarnessChoiceGroup.groupID($0) != "harness" }
+    let protocolRows = matching.filter { ["acp", "protocol"].contains(HarnessChoiceGroup.groupID($0)) }
+    let sdkRows = matching.filter { HarnessChoiceGroup.groupID($0) != "harness" && !["acp", "protocol"].contains(HarnessChoiceGroup.groupID($0)) && isSDK($0) }
+    let cliRows = matching.filter { HarnessChoiceGroup.groupID($0) != "harness" && !["acp", "protocol"].contains(HarnessChoiceGroup.groupID($0)) && !isSDK($0) }
     let readyCLIs = cliRows.filter { HarnessChoiceGroup.readyOnMac($0) }
     let unavailableCLIs = cliRows.filter { !HarnessChoiceGroup.readyOnMac($0) }
 
@@ -398,8 +405,10 @@ struct ComposeTaskScreen: View {
       List {
         Section {
           Picker("Type", selection: $harnessTab) {
-            Text("Installed CLIs (\(readyCLIs.count))").tag(0)
-            Text("Native Harnesses (\(nativeRows.count))").tag(1)
+            Text("CLIs").tag(0)
+            Text("Native").tag(1)
+            Text("Protocols").tag(2)
+            Text("SDKs").tag(3)
           }
           .pickerStyle(.segmented)
           .listRowBackground(Color.clear)
@@ -415,7 +424,7 @@ struct ComposeTaskScreen: View {
         if harnessTab == 0 {
           Section {
             if readyCLIs.isEmpty {
-              Text("No external CLIs detected as ready on your Mac. Switch to Native Harnesses to use your API keys or Ollama models.")
+              Text("No external CLIs detected as ready on your Mac. Switch to Native to use your API keys or Ollama models.")
                 .font(.callout).foregroundStyle(.secondary)
             } else {
               ForEach(readyCLIs) { choice in
@@ -423,9 +432,9 @@ struct ComposeTaskScreen: View {
               }
             }
           } header: {
-            Text("Ready on your Mac")
+            Text("Installed CLIs on Mac")
           } footer: {
-            Text("Drives the subscription CLI installed on your Mac directly. No API key needed.")
+            Text("Drives your pre-installed, authenticated CLI directly on your Mac.")
           }
           if !unavailableCLIs.isEmpty {
             Section {
@@ -436,7 +445,7 @@ struct ComposeTaskScreen: View {
               }
             }
           }
-        } else {
+        } else if harnessTab == 1 {
           Section {
             ForEach(nativeRows) { choice in
               harnessPickerRow(choice, ready: HarnessChoiceGroup.readyOnMac(choice), native: true)
@@ -444,7 +453,37 @@ struct ComposeTaskScreen: View {
           } header: {
             Text("SuperQode Native Harnesses")
           } footer: {
-            Text("Uses your Mac's connected API providers (Alibaba, Doubleword, Moonshot, Google, OpenAI, Anthropic) or local Ollama models.")
+            Text("Uses your Mac's connected API providers (Doubleword, Cerebras, Alibaba, Moonshot, Google, OpenAI, Anthropic) or local Ollama models.")
+          }
+        } else if harnessTab == 2 {
+          Section {
+            if protocolRows.isEmpty {
+              Text("No ACP, A2A, or UHP agents configured on your Mac yet.")
+                .font(.callout).foregroundStyle(.secondary)
+            } else {
+              ForEach(protocolRows) { choice in
+                harnessPickerRow(choice, ready: HarnessChoiceGroup.readyOnMac(choice), native: false)
+              }
+            }
+          } header: {
+            Text("ACP · A2A · UHP")
+          } footer: {
+            Text("Coding agents and remote endpoints connected over open agent protocols.")
+          }
+        } else {
+          Section {
+            if sdkRows.isEmpty {
+              Text("No SDK runtimes configured on your Mac. Install them under Connections → SDKs & Runtimes on your Mac.")
+                .font(.callout).foregroundStyle(.secondary)
+            } else {
+              ForEach(sdkRows) { choice in
+                harnessPickerRow(choice, ready: HarnessChoiceGroup.readyOnMac(choice), native: false)
+              }
+            }
+          } header: {
+            Text("SDKs & Runtimes (Advanced)")
+          } footer: {
+            Text("Requires API key and SDK installation on your Mac first.")
           }
         }
       }

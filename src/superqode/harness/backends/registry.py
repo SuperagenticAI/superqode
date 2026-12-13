@@ -288,6 +288,12 @@ def _optional_module_available(module_name: str) -> bool:
     should report that as "missing", not crash CLI/tests.
     """
     try:
+        from superqode.desktop_service.runtime_installer import activate_managed_runtimes
+
+        activate_managed_runtimes()
+    except Exception:
+        pass
+    try:
         return importlib.util.find_spec(module_name) is not None
     except ModuleNotFoundError:
         return False

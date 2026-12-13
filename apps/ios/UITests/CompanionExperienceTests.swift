@@ -118,11 +118,8 @@ final class CompanionExperienceTests: XCTestCase {
     XCTAssertTrue(app.buttons["workflow.code"].waitForExistence(timeout: 10))
     openSampleWorkspace(app)
     app.buttons["New thread"].tap()
-    let connection = app.buttons["composer.connection"]
-    XCTAssertTrue(connection.waitForExistence(timeout: 5))
-    XCTAssertTrue((connection.label + String(describing: connection.value)).contains("Choose a connection"))
-    connection.tap()
-    app.buttons["Qwen · Local"].tap()
+    let harness = app.buttons["composer.harness"]
+    XCTAssertTrue(harness.waitForExistence(timeout: 5))
     let prompt = app.textViews["composer.prompt"]
     prompt.tap()
     prompt.typeText("Check reconnect handling")
@@ -132,9 +129,9 @@ final class CompanionExperienceTests: XCTestCase {
     XCTAssertTrue(close.waitForExistence(timeout: 5))
     close.tap()
     app.buttons["New thread"].tap()
-    XCTAssertTrue(connection.waitForExistence(timeout: 5))
+    XCTAssertTrue(harness.waitForExistence(timeout: 5))
     XCTAssertEqual(app.textViews["composer.prompt"].value as? String ?? "", "")
-    XCTAssertTrue((connection.label + String(describing: connection.value)).contains("Choose a connection"))
+    XCTAssertFalse(app.buttons["composer.send"].isEnabled)
   }
   func testApprovalDetailsStayCollapsedUntilRequested() {
     let app = XCUIApplication()

@@ -2283,6 +2283,10 @@ class DesktopService:
             from .codegem_api import handle
 
             return handle(self, method, params)
+        if method.startswith("runtimes."):
+            from .runtime_installer import handle
+
+            return handle(method, params)
         if method == "connect.options":
             from .configuration import options
 

@@ -74,6 +74,7 @@ The persistent strip below the status bar shows **Runs**, **Approvals**,
 | `:approvals` | Pending tool requests and WorkOrders awaiting human review |
 | `:delivery` | Completed task evidence and WorkOrder delivery |
 | `:delivery ID --store PATH` | One WorkOrder in a specific existing store |
+| `:codegem` | Configure CodeGem Gemini API CLI tools, status, jobs, and preferences |
 
 The overview preserves your prompt draft and cursor. Use arrow keys to select,
 Enter to inspect, Tab to reach actions, and Escape to return. Escape from the

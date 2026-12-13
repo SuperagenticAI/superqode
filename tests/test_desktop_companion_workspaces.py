@@ -66,3 +66,92 @@ def test_mobile_folder_browse_create_open_and_security_boundaries(companion, tmp
     assert status["allow_home"] is True
     with pytest.raises(PermissionError):
         access.rpc(device, "workspaces.browse", {"path": str(fake_home / ".ssh")})
+
+
+def test_mobile_model_choices_include_doubleword_and_unconfigured_discovery(companion, monkeypatch):
+    service, project, _, profile, access = companion
+    monkeypatch.setattr("superqode.local.inventory.list_ollama_models", lambda: [])
+    # Mark doubleword as configured via service credentials (never real keys)
+    service.credentials["doubleword"] = "test-placeholder"
+    _, device = pair(access, profile)
+
+    models = access.rpc(device, "project.models", {"project": project["id"]})
+    dw_models = [m for m in models if m["provider"] == "doubleword"]
+    assert dw_models, "Expected Doubleword models when configured on Mac"
+    assert all(m["configured"] is True for m in dw_models)
+    assert any("Ergo" in m["model"] or "ergo" in m["model"].lower() for m in dw_models)
+
+    unconfigured = [m for m in models if m.get("configured") is False]
+    assert unconfigured, "Expected unconfigured Mac providers to appear for discovery"
+
+    # Switching to Doubleword (configured) succeeds
+    ergo = next(m for m in dw_models if "ergo" in m["model"].lower())
+    switched = access.rpc(
+        device,
+        "project.connection",
+        {
+            "project": project["id"],
+            "harness": "core",
+            "provider": ergo["provider"],
+            "model": ergo["model"],
+        },
+        "switch-to-doubleword-ergo",
+    )
+    assert switched["provider"] == "doubleword"
+    assert switched["model"] == ergo["model"]
+
+    # Attempting to switch to an unconfigured provider never activates it
+    target = unconfigured[0]
+    fallback = access.rpc(
+        device,
+        "project.connection",
+        {
+            "project": project["id"],
+            "harness": "core",
+            "provider": target["provider"],
+            "model": target["model"],
+        },
+        "reject-unconfigured-provider",
+    )
+    assert fallback["provider"] == "doubleword"
+    assert fallback["provider"] != target["provider"]
+
+
+def test_managed_runtime_status_rpc(companion, tmp_path, monkeypatch):
+    import sys
+    from superqode.desktop_service import runtime_installer
+
+    service, _, _, _, _ = companion
+    fake_home = tmp_path / "rt_home"
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+
+    result = service.dispatch("runtimes.status", {})
+    ids = {r["id"] for r in result["runtimes"]}
+    assert {"google-adk", "pydantic-ai", "openai-agents", "claude-agent-sdk"} <= ids
+
+    # Simulate an isolated venv install for pydantic-ai and verify activation + remove
+    py_ver = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    sp = fake_home / ".superqode" / "runtimes" / "pydantic-ai" / "lib" / py_ver / "site-packages"
+    sp.mkdir(parents=True)
+    (sp / "pydantic_ai").mkdir()
+    (sp / "pydantic_ai" / "__init__.py").write_text("# fake test module\n")
+    bin_py = fake_home / ".superqode" / "runtimes" / "pydantic-ai" / "bin" / "python"
+    bin_py.parent.mkdir(parents=True)
+    bin_py.write_text("#!/bin/sh\n")
+
+    try:
+        refreshed = service.dispatch("runtimes.status", {})
+        pai = next(r for r in refreshed["runtimes"] if r["id"] == "pydantic-ai")
+        assert pai["installed"] is True
+        assert pai["python"] == str(bin_py)
+        assert str(sp) in sys.path
+
+        # Removing must delete the isolated dir and strip site-packages from sys.path
+        after_remove = service.dispatch("runtimes.remove", {"id": "pydantic-ai"})
+        assert not (fake_home / ".superqode" / "runtimes" / "pydantic-ai").exists()
+        assert str(sp) not in sys.path
+        assert any(r["id"] == "pydantic-ai" for r in after_remove["runtimes"])
+    finally:
+        if str(sp) in sys.path:
+            sys.path.remove(str(sp))
