@@ -1450,6 +1450,7 @@ struct CodingComposer: View {
         }
         Menu {
           Button("Project text files…", action: app.attachFiles)
+          Button("PDF, audio, video, or doc…", action: app.attachMultimodalFiles)
           Button("Images…", action: app.attachImages)
           Button("Paste image", action: app.pasteImage)
         } label: { Image(systemName: "paperclip").font(.system(size: 16)) }

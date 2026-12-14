@@ -1,5 +1,40 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
+
+private struct StagedAttachment: Identifiable, Equatable {
+  let id: String
+  let name: String
+  let data: Data
+  let mime: String
+  let kind: String
+
+  var icon: String {
+    switch kind {
+    case "pdf": return "doc.richtext"
+    case "audio": return "waveform"
+    case "video": return "film"
+    case "image": return "photo"
+    default: return "doc.text"
+    }
+  }
+
+  var sizeLabel: String {
+    ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+  }
+
+  static func classify(url: URL) -> (kind: String, mime: String) {
+    let ext = url.pathExtension.lowercased()
+    let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+    switch ext {
+    case "pdf": return ("pdf", mime)
+    case "mp3", "wav", "m4a", "ogg", "flac", "aac": return ("audio", mime)
+    case "mp4", "mov", "webm": return ("video", mime)
+    case "png", "jpg", "jpeg", "webp", "gif": return ("image", mime)
+    default: return ("document", mime)
+    }
+  }
+}
 
 struct ComposeTaskScreen: View {
   let project: String
@@ -31,6 +66,8 @@ struct ComposeTaskScreen: View {
   @State private var showModels = false
   @State private var modelChoices: [RemoteRecord] = []
   @State private var showProjectPicker = false
+  @State private var showFileImporter = false
+  @State private var stagedAttachments: [StagedAttachment] = []
   @FocusState private var editing: Bool
   init(project: String, parent: String? = nil, restored: LocalDraft? = nil, enqueue: Bool = false, onSubmitted: @escaping () -> Void = {}) {
     self.project = project
@@ -77,8 +114,9 @@ struct ComposeTaskScreen: View {
             .font(.headline).lineLimit(2)
         }
         connectionCard
-        let attachmentCount = (draft.contextFiles?.count ?? 0) + (draft.images?.count ?? 0)
-        DisclosureGroup("Reference files and images · \(attachmentCount)", isExpanded: $showingAttachments) {
+        let attachmentCount = (draft.contextFiles?.count ?? 0) + (draft.images?.count ?? 0) + stagedAttachments.count
+        DisclosureGroup("Attachments (files, PDF, audio, video, images) · \(attachmentCount)", isExpanded: $showingAttachments) {
+          multimodalAttachmentsCard
           contextCard
           MobileImageAttachments(draft: $draft, frozen: frozen || submitting)
         }.font(.subheadline)
@@ -141,6 +179,13 @@ struct ComposeTaskScreen: View {
       }
       .sheet(isPresented: $showFiles) { NavigationStack { ContextFilesScreen(profile: draft.profile, initial: draft.contextFiles ?? []) { draft.contextFiles = $0 } } }
       .sheet(isPresented: $showContext) { NavigationStack { ContextPreviewScreen(params: ["profile": .string(draft.profile), "prompt": .string(draft.prompt), "interaction_mode": .string(draft.mode), "context_files": .array((draft.contextFiles ?? []).map(JSONValue.string))]) } }
+      .fileImporter(
+        isPresented: $showFileImporter,
+        allowedContentTypes: [.pdf, .audio, .movie, .mpeg4Movie, .quickTimeMovie, .plainText, .json, .commaSeparatedText, .yaml, .image],
+        allowsMultipleSelection: true
+      ) { result in
+        handleImportedFiles(result)
+      }
       .task {
         if activeProject.isEmpty, let first = store.projects.first {
           activeProject = first.id
@@ -344,6 +389,75 @@ struct ComposeTaskScreen: View {
         Text("Chat").tag("chat").disabled(profile?.flag("chat") != true)
       }.pickerStyle(.segmented).disabled(frozen || submitting)
         .accessibilityIdentifier("composer.mode")
+    }
+  }
+
+  private var multimodalAttachmentsCard: some View {
+    CompanionCard {
+      Label("PDF, audio, video & documents", systemImage: "doc.badge.plus").font(.headline)
+      if !stagedAttachments.isEmpty {
+        VStack(alignment: .leading, spacing: 6) {
+          ForEach(stagedAttachments) { item in
+            HStack(spacing: 8) {
+              Image(systemName: item.icon).foregroundStyle(CompanionTheme.accent)
+              VStack(alignment: .leading, spacing: 1) {
+                Text(item.name).font(.caption.weight(.medium)).lineLimit(1)
+                Text("\(item.kind.uppercased()) · \(item.sizeLabel)").font(.caption2).foregroundStyle(.secondary)
+              }
+              Spacer()
+              Button {
+                stagedAttachments.removeAll { $0.id == item.id }
+              } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+              }
+              .buttonStyle(.plain)
+              .disabled(frozen || submitting)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+          }
+        }
+      }
+      Button("Attach PDF, audio, video, or doc") { showFileImporter = true }
+        .disabled(frozen || submitting || activeProject.isEmpty || !store.reachable)
+        .accessibilityIdentifier("composer.attachMultimodal")
+      Text("Uploaded directly to your Mac workspace (.superqode/uploads/) over Tailscale. Up to 25 MB per file, zero cloud.")
+        .font(.caption).foregroundStyle(.secondary)
+    }
+  }
+
+  private func handleImportedFiles(_ result: Result<[URL], Error>) {
+    switch result {
+    case .failure(let error):
+      issue = error.localizedDescription
+    case .success(let urls):
+      let maxBytes = 25 * 1024 * 1024
+      for url in urls {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        do {
+          let data = try Data(contentsOf: url)
+          if data.isEmpty {
+            issue = "\(url.lastPathComponent) is empty."
+            continue
+          }
+          if data.count > maxBytes {
+            issue = "\(url.lastPathComponent) exceeds the 25 MB attachment limit."
+            continue
+          }
+          let info = StagedAttachment.classify(url: url)
+          let item = StagedAttachment(
+            id: UUID().uuidString,
+            name: url.lastPathComponent,
+            data: data,
+            mime: info.mime,
+            kind: info.kind
+          )
+          stagedAttachments.append(item)
+        } catch {
+          issue = "Could not read \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+      }
     }
   }
 
@@ -660,6 +774,33 @@ struct ComposeTaskScreen: View {
       } catch { issue = error.localizedDescription; return }
       let images = (draft.images ?? []).compactMap(\.macID)
       if !images.isEmpty { params["image_ids"] = .array(images.map(JSONValue.string)) }
+      if !stagedAttachments.isEmpty {
+        var uploadedLines: [String] = []
+        do {
+          for item in stagedAttachments {
+            let result = try await api.rpc(
+              "attachments.upload",
+              [
+                "project": .string(activeProject),
+                "filename": .string(item.name),
+                "data_base64": .string(item.data.base64EncodedString()),
+                "mime": .string(item.mime),
+              ],
+              key: "att-" + item.id
+            ).object
+            let path = result.text("path")
+            guard !path.isEmpty else {
+              throw CompanionError("The Mac did not confirm uploading \(item.name).")
+            }
+            uploadedLines.append("- [\(item.kind)] \(path)")
+          }
+        } catch { issue = error.localizedDescription; return }
+        if !uploadedLines.isEmpty {
+          let basePrompt = draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+          let block = "Attached files in workspace:\n" + uploadedLines.joined(separator: "\n")
+          params["prompt"] = .string(basePrompt + "\n\n" + block)
+        }
+      }
       draft.attempt = SubmissionAttempt(key: UUID().uuidString, params: params, method: draft.enqueue == true ? "queue.add" : "tasks.start")
     }
     guard let attempt = draft.attempt else { return }

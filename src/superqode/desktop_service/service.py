@@ -1710,6 +1710,10 @@ class DesktopService:
             from . import worktree_isolation
 
             return worktree_isolation.handle(self, method, params)
+        if method == "attachments.upload":
+            from . import remote_attachments
+
+            return remote_attachments.upload(self, params)
         if method == "projects.list":
             rows = self._all(
                 "SELECT * FROM projects WHERE id!='local-model-workspace' ORDER BY opened DESC"

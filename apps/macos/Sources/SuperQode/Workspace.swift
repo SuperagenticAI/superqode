@@ -1,6 +1,7 @@
 import AppKit
 import os
 import SwiftUI
+import UniformTypeIdentifiers
 
 private let remoteSyncLog = Logger(subsystem: "dev.superqode.app", category: "remote-sync")
 
@@ -2218,6 +2219,56 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     let sourceComposerKey = composerKey
     perform {
       for path in paths { try await self.stageImage(path, for: sourceComposerKey) }
+    }
+  }
+  func attachMultimodalFiles() {
+    guard !projectID.isEmpty else { return }
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [
+      .pdf, .audio, .movie, .mpeg4Movie, .quickTimeMovie,
+      .plainText, .json, .commaSeparatedText, .yaml,
+    ]
+    panel.allowsMultipleSelection = true
+    panel.prompt = "Attach files"
+    guard panel.runModal() == .OK else { return }
+    let urls = panel.urls
+    let targetProject = projectID
+    let sourceComposerKey = composerKey
+    perform {
+      var lines: [String] = []
+      let maxBytes = 25 * 1024 * 1024
+      for url in urls {
+        let data = try Data(contentsOf: url)
+        guard !data.isEmpty else { continue }
+        guard data.count <= maxBytes else {
+          throw EngineError(message: "\(url.lastPathComponent) exceeds the 25 MB attachment limit.")
+        }
+        let mime = UTType(filenameExtension: url.pathExtension.lowercased())?.preferredMIMEType ?? "application/octet-stream"
+        let item = try await self.engine.call(
+          "attachments.upload",
+          [
+            "project": targetProject,
+            "filename": url.lastPathComponent,
+            "data_base64": data.base64EncodedString(),
+            "mime": mime,
+          ]
+        ) as? [String: Any] ?? [:]
+        let relPath = string(item, "path")
+        let kind = string(item, "kind")
+        if !relPath.isEmpty {
+          lines.append("- [\(kind.isEmpty ? "file" : kind)] \(relPath)")
+        }
+      }
+      guard !lines.isEmpty, self.composerKey == sourceComposerKey else { return }
+      let block = lines.joined(separator: "\n")
+      if self.draft.contains("Attached files in workspace:") {
+        self.draft += "\n" + block
+      } else if self.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        self.draft = "Attached files in workspace:\n" + block + "\n\n"
+      } else {
+        self.draft += "\n\nAttached files in workspace:\n" + block
+      }
+      self.notice = "Attached \(lines.count) file\(lines.count == 1 ? "" : "s") into .superqode/uploads/"
     }
   }
   func stageImage(_ path: String, for sourceComposerKey: String) async throws {

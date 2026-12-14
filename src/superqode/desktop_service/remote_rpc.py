@@ -62,6 +62,7 @@ WRITES = {
     "project.connection": ("tasks", {"project", "harness", "provider", "model"}),
     "workspaces.open": ("tasks", {"path"}),
     "workspaces.create": ("tasks", {"parent", "name", "git_init"}),
+    "attachments.upload": ("tasks", {"project", "filename", "data_base64", "mime"}),
     "threads.update": ("tasks", {"project", "id", "title", "pinned", "archived"}),
     "tasks.start": (
         "tasks",
@@ -190,6 +191,7 @@ def dispatch(access, device, method, params, key):
                 "factory_launch": True,
                 "factory_cancel": True,
                 "factory_templates": True,
+                "multimodal_attachments": True,
                 "factory_team_inbox": True,
                 "context_files": True,
                 "editing": True,
@@ -457,6 +459,10 @@ def dispatch(access, device, method, params, key):
             from . import remote_workspaces
 
             result = remote_workspaces.create_project(access, device, request)
+        elif method == "attachments.upload":
+            from . import remote_attachments
+
+            result = remote_attachments.upload_remote(access, device, request)
         elif method == "factory.launch":
             from .remote_factory import launch
 

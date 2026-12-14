@@ -189,3 +189,84 @@ def test_desktop_worktree_isolation_and_env_sync(companion, tmp_path):
 
     service.dispatch("worktree.remove", {"project": pid, "path": str(wt_path), "force": True})
     assert not wt_path.exists()
+
+
+def test_multimodal_attachments_upload_and_guards(companion):
+    import base64
+    from superqode.desktop_service import remote_attachments
+
+    service, project, root, profile, access = companion
+    pid = project["id"]
+    _, device = pair(access, profile)
+
+    # Capability flag advertised to companion apps
+    status = access.rpc(device, "companion.catalog", {})
+    assert status["features"]["multimodal_attachments"] is True
+
+    # Remote upload for PDF, audio, and video
+    for idx, (fname, expected_kind, payload) in enumerate(
+        [
+            ("design-spec.pdf", "pdf", b"%PDF-1.4 sample"),
+            ("voice-memo.mp3", "audio", b"ID3\x03\x00sample"),
+            ("bug-repro.mp4", "video", b"\x00\x00\x00\x18ftypmp42"),
+        ]
+    ):
+        res = access.rpc(
+            device,
+            "attachments.upload",
+            {
+                "project": pid,
+                "filename": fname,
+                "data_base64": base64.b64encode(payload).decode("ascii"),
+                "mime": "application/octet-stream",
+            },
+            f"upload-{idx}",
+        )
+        assert res["kind"] == expected_kind
+        assert res["path"].startswith(".superqode/uploads/")
+        saved = root / res["path"]
+        assert saved.is_file()
+        assert saved.read_bytes() == payload
+
+    # .superqode/.gitignore must ignore uploads/
+    gi = root / ".superqode" / ".gitignore"
+    assert gi.is_file()
+    assert "uploads/" in gi.read_text(encoding="utf-8").splitlines()
+
+    # Path traversal filename is sanitized inside .superqode/uploads/
+    trav = service.dispatch(
+        "attachments.upload",
+        {
+            "project": pid,
+            "filename": "../../escape.pdf",
+            "data_base64": base64.b64encode(b"%PDF-1.4").decode("ascii"),
+        },
+    )
+    assert trav["name"] == "escape.pdf"
+    assert (root / trav["path"]).parent == root / ".superqode" / "uploads"
+
+    # Disallowed executable extensions rejected
+    for bad in ("payload.exe", "script.sh", "noext"):
+        with pytest.raises(ValueError, match="Unsupported attachment type"):
+            service.dispatch(
+                "attachments.upload",
+                {
+                    "project": pid,
+                    "filename": bad,
+                    "data_base64": base64.b64encode(b"abc").decode("ascii"),
+                },
+            )
+
+    # Oversized payload rejected (> 25 MB)
+    oversized = base64.b64encode(b"a" * (remote_attachments.MAX_ATTACHMENT_BYTES + 1)).decode(
+        "ascii"
+    )
+    with pytest.raises(ValueError, match="25 MB"):
+        service.dispatch(
+            "attachments.upload",
+            {
+                "project": pid,
+                "filename": "huge.pdf",
+                "data_base64": oversized,
+            },
+        )
