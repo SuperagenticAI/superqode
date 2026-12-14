@@ -15,9 +15,7 @@ struct FactoryNavigationHeader: View {
   ]
   private static let primaryIDs: Set<String> = Set(primaryItems.map(\.id))
 
-  private var advancedExpanded: Bool {
-    showAdvanced || !Self.primaryIDs.contains(navigation.selection)
-  }
+  private var advancedExpanded: Bool { showAdvanced }
 
   @ViewBuilder
   private func trailingBadge(for destination: String) -> some View {
@@ -106,6 +104,11 @@ struct FactoryNavigationHeader: View {
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("factory.sidebar.advanced")
+          .onChange(of: navigation.selection) { _, next in
+            if !Self.primaryIDs.contains(next) && !showAdvanced {
+              showAdvanced = true
+            }
+          }
 
           if advancedExpanded {
             VStack(alignment: .leading, spacing: 10) {
