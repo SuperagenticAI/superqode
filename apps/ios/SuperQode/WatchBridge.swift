@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import WatchConnectivity
 
 /// Only the paired phone talks to the Mac. The watch never receives credentials or approval requests.
@@ -198,6 +199,80 @@ import WatchConnectivity
       .joined(separator: "\n")
     if collapsed.count <= maxLength { return collapsed }
     return String(collapsed.prefix(maxLength - 1)) + "…"
+  }
+}
+
+/// 100% local on-device notifications (zero cloud push relay).
+/// When the iPhone is locked, iOS automatically mirrors these alerts to Apple Watch with haptics.
+@MainActor final class CompanionNotifications {
+  static let shared = CompanionNotifications()
+  private var requested = false
+  private var seededJobs = false
+  private var seededFactories = false
+  private var lastJobStatus: [String: String] = [:]
+  private var lastFactoryStatus: [String: String] = [:]
+
+  func requestAuthorizationIfNeeded() {
+    guard !requested else { return }
+    requested = true
+    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+  }
+
+  func observe(jobs: [RemoteRecord], projectLabel: (String) -> String) {
+    if !seededJobs {
+      for job in jobs { lastJobStatus[job.id] = job.text("status") }
+      seededJobs = true
+      return
+    }
+    for job in jobs {
+      let current = job.text("status")
+      let previous = lastJobStatus[job.id] ?? ""
+      lastJobStatus[job.id] = current
+      guard current != previous else { continue }
+      let project = projectLabel(job.sessionKey.project)
+      let title = job.text("conversation_title", job.text("title", "Coding session"))
+      if current == "needs_approval" {
+        post(id: "job-approval-" + job.id, title: "✋ Approval needed · \(project)", body: title)
+      } else if current == "completed" && ["running", "queued", "needs_approval"].contains(previous) {
+        post(id: "job-done-" + job.id, title: "✅ Task finished · \(project)", body: title)
+      } else if (current == "failed" || current == "error") && ["running", "queued"].contains(previous) {
+        post(id: "job-fail-" + job.id, title: "⚠️ Task failed · \(project)", body: title)
+      }
+    }
+  }
+
+  func observe(factories: [FactoryPage], projectLabel: (String) -> String) {
+    if !seededFactories {
+      for page in factories {
+        for run in page.runs { lastFactoryStatus[run.id] = run.text("status") }
+      }
+      seededFactories = true
+      return
+    }
+    for page in factories {
+      let project = projectLabel(page.id)
+      for run in page.runs {
+        let current = run.text("status")
+        let previous = lastFactoryStatus[run.id] ?? ""
+        lastFactoryStatus[run.id] = current
+        guard current != previous else { continue }
+        let goal = run.text("goal", "Factory trial")
+        if run.needsFactoryReview && previous != "needs_review" {
+          post(id: "factory-gate-" + run.id, title: "✋ Factory gate waiting · \(project)", body: goal)
+        } else if (current == "completed" || current == "succeeded") && ["running", "queued", "reviewing", "checking", "merging"].contains(previous) {
+          post(id: "factory-done-" + run.id, title: "🏭 Factory finished · \(project)", body: goal)
+        }
+      }
+    }
+  }
+
+  private func post(id: String, title: String, body: String) {
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = body
+    content.sound = .default
+    let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+    UNUserNotificationCenter.current().add(request)
   }
 }
 

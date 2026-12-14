@@ -23,6 +23,7 @@ struct WelcomeView: View {
               showBetaGuide = true
             }.buttonStyle(.link).font(.callout)
           }
+          remoteTailscaleBanner.frame(maxWidth: 860)
           FactoryPresentationLaunchCard().frame(maxWidth: 860)
           Group {
             if geometry.size.width >= 980 {
@@ -37,7 +38,6 @@ struct WelcomeView: View {
               }
             }
           }.frame(maxWidth: 860)
-          remoteTailscaleBanner.frame(maxWidth: 860)
           HStack(spacing: 24) {
             Button {
               app.showLearningGuide = true
@@ -103,8 +103,13 @@ struct WelcomeView: View {
             .foregroundStyle(Color.qAccent)
             .padding(.horizontal, 8).padding(.vertical, 2)
             .background(Color.qAccent.opacity(0.14), in: Capsule())
+          Label("Zero cloud · No telemetry", systemImage: "lock.shield.fill")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.green)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(Color.green.opacity(0.12), in: Capsule())
         }
-        Text("All remote sessions connect privately over your own Tailscale network with zero cloud relay. Sign in to the same Tailscale account on your Mac and iPhone to continue coding or launch Software Factories on the go.")
+        Text("100% local & private. SuperQode never sends your code or prompts to any cloud server. Sign in to your own Tailscale on Mac and iPhone to code or run Software Factories anywhere.")
           .font(.callout).foregroundStyle(.secondary)
       }
       Spacer(minLength: 12)

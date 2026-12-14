@@ -1327,6 +1327,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   func refreshRemoteAccessState() async {
     guard let status = try? await engine.call("remote.status") as? [String: Any] else { return }
     remoteAccessRunning = status["running"] as? Bool == true
+    KeepMacAwake.shared.sync(remoteRunning: remoteAccessRunning)
     seedPhoneRevisions(status["profiles"] as? [[String: Any]] ?? [])
   }
 

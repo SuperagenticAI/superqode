@@ -467,6 +467,7 @@ struct SessionDevicePresencePill: View {
   @State private var remoteRunning = false
   @State private var phoneSynced = false
   @State private var watchEnabled = false
+  @ObservedObject private var keepAwake = KeepMacAwake.shared
 
   private func refresh() async {
     guard app.connected else { remoteRunning = false; phoneSynced = false; watchEnabled = false; return }
@@ -487,13 +488,14 @@ struct SessionDevicePresencePill: View {
   }
 
   private var tooltip: String {
+    let awakeNote = keepAwake.assertionActive ? " · Mac kept awake" : ""
     if phoneSynced {
-      return "Active on Mac · Synced with iPhone & Apple Watch over Tailscale. Click to manage or disconnect."
+      return "100% private (zero cloud) · Synced with iPhone & Apple Watch over your own Tailscale\(awakeNote). Click to manage."
     }
     if remoteRunning {
-      return "Active on Mac · Share this project in Remote settings to continue on iPhone & Apple Watch."
+      return "100% private (zero cloud) · Share this project in Remote settings to continue on iPhone & Apple Watch over Tailscale."
     }
-    return "Active on Mac only · iPhone & Apple Watch are off. Click to enable over Tailscale."
+    return "Local on Mac only · Zero cloud, no telemetry. Click to connect iPhone & Apple Watch over your own Tailscale."
   }
 
   var body: some View {
@@ -513,6 +515,10 @@ struct SessionDevicePresencePill: View {
           .foregroundStyle(phoneSynced ? Color.green : Color.secondary.opacity(0.4))
         Image(systemName: "applewatch")
           .foregroundStyle(watchEnabled ? Color.green : Color.secondary.opacity(0.4))
+        if keepAwake.assertionActive {
+          Image(systemName: "moon.zzz.fill")
+            .foregroundStyle(Color.qAccent)
+        }
       }
       .font(.system(size: 10.5, weight: .semibold))
       .padding(.horizontal, 9).padding(.vertical, 4)

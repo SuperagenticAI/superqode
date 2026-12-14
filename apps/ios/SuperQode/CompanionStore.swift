@@ -67,6 +67,9 @@ enum MacConnectionPhase: Equatable {
     guard !Task.isCancelled, request == generation, scope == projects, reachable else { return }
     factories = pages
     factoryIssue = missing.isEmpty ? "" : "Couldn’t refresh " + missing.joined(separator: ", ")
+    if !isPreview {
+      CompanionNotifications.shared.observe(factories: pages, projectLabel: projectLabel)
+    }
     WatchBridge.shared.publish()
   }
 
@@ -199,6 +202,10 @@ enum MacConnectionPhase: Equatable {
       if profiles != nextProfiles { profiles = nextProfiles }
       if projects != nextProjects { projects = nextProjects; factories = [] }
       if jobs != nextJobs { jobs = nextJobs }
+      if !isPreview {
+        CompanionNotifications.shared.requestAuthorizationIfNeeded()
+        CompanionNotifications.shared.observe(jobs: nextJobs, projectLabel: projectLabel)
+      }
       let nextSuites = catalog.records("suites")
       if suites != nextSuites { suites = nextSuites }
       permissions = Set((catalog["permissions"]?.array ?? []).map(\.text))
@@ -231,6 +238,9 @@ enum MacConnectionPhase: Equatable {
       if profiles != nextProfiles { profiles = nextProfiles }
       if projects != nextProjects { projects = nextProjects; factories = [] }
       if jobs != next { jobs = next }
+      if !isPreview {
+        CompanionNotifications.shared.observe(jobs: next, projectLabel: projectLabel)
+      }
       permissions = Set((catalog["permissions"]?.array ?? []).map(\.text))
       features = catalog.object("features")
       missedConnections = 0

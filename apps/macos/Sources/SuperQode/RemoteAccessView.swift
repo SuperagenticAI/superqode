@@ -6,6 +6,7 @@ struct RemoteAccessSettingsView: View {
   @EnvironmentObject private var app: Workspace
   @State private var showAdvanced = false
   @State private var showManual = false
+  @ObservedObject private var keepAwake = KeepMacAwake.shared
   @State private var factoryReviews: [String: [String: Any]] = [:]
   @State private var prepared = false
   @State private var status: [String: Any] = [:]
@@ -252,14 +253,38 @@ struct RemoteAccessSettingsView: View {
           Button("Turn off remote", role: .destructive) { action {
             _ = try await call("remote.stop")
             invitation = [:]
+            keepAwake.sync(remoteRunning: false)
           } }.buttonStyle(.bordered).controlSize(.small)
         } else {
           Button("Resume remote access") { action {
             network = try await call("remote.network.connect")
             status = try await call("remote.start")
+            keepAwake.sync(remoteRunning: true)
           } }.buttonStyle(.borderedProminent).controlSize(.small)
         }
       }
+      VStack(alignment: .leading, spacing: 8) {
+        Toggle(isOn: $keepAwake.enabled) {
+          HStack(spacing: 6) {
+            Image(systemName: keepAwake.assertionActive ? "moon.zzz.fill" : "bolt.shield")
+              .foregroundStyle(keepAwake.assertionActive ? .green : Color.qAccent)
+            VStack(alignment: .leading, spacing: 2) {
+              Text("Keep Mac awake while remote access is on").font(.callout.weight(.medium))
+              Text("Prevents idle sleep even when your screen is locked so iPhone & Watch stay connected from anywhere.")
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }
+        }
+        HStack(spacing: 6) {
+          Image(systemName: "lock.shield.fill").foregroundStyle(.green)
+          Text("100% private: Zero SuperQode cloud, zero data collection. Only your own Tailscale connects to this Mac.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      .padding(12)
+      .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
+      .onAppear { keepAwake.sync(remoteRunning: running) }
+      .onChange(of: running) { _, isRunning in keepAwake.sync(remoteRunning: isRunning) }
       ForEach(activeDevices, id: \.remoteID) { device in
         let shared = device["profiles"] as? [String] ?? []
         let current = profiles.first { string($0, "project") == app.projectID }
