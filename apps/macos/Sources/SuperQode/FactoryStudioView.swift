@@ -1481,10 +1481,15 @@ struct FactoryStudioView: View {
         )
         if library.failure.isEmpty { follow(ticket, to: "Runs") }
       case "start_trial":
-        if !setup.saved {
+        let currentDigest = string(library.review, "digest")
+        let alreadySavedOnDisk = !library.expectedFileDigest.isEmpty && currentDigest == library.expectedFileDigest
+        if !alreadySavedOnDisk {
           await library.validate(engine: app.engine)
-          if library.failure.isEmpty && !setup.saved {
+          guard library.failure.isEmpty else { return }
+          let validatedDigest = string(library.review, "digest")
+          if library.expectedFileDigest.isEmpty || validatedDigest != library.expectedFileDigest {
             await library.save(engine: app.engine, reason: "Auto-saved before trial")
+            guard library.failure.isEmpty else { return }
           }
         }
         guard library.failure.isEmpty else { return }
