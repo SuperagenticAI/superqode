@@ -181,6 +181,7 @@ from superqode.app.mixins.refinement import RefinementMixin
 from superqode.app.mixins.supervision import SupervisionMixin
 from superqode.app.mixins.composer_blocks import ComposerBlocksMixin
 from superqode.app.mixins.mux import MuxMixin
+from superqode.app.mixins.remote import RemoteTuiMixin
 
 
 class SuperQodeApp(
@@ -188,6 +189,7 @@ class SuperQodeApp(
     DeveloperExperienceMixin,
     ComposerBlocksMixin,
     MuxMixin,
+    RemoteTuiMixin,
     SupervisionMixin,
     HarnessHubMixin,
     RefinementMixin,

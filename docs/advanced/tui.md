@@ -76,6 +76,7 @@ The persistent strip below the status bar shows **Runs**, **Approvals**,
 | `:delivery ID --store PATH` | One WorkOrder in a specific existing store |
 | `:codegem` | Configure CodeGem Gemini API CLI tools, status, jobs, and preferences |
 | `:mux` | Multi-agent TUI multiplexer: Attention Rail (`✋`/`⚡️`/`✅`/`⚠️`), split/zoom, optional per-pane git worktrees, and OSC 7501 status |
+| `:remote` | Private remote access for iPhone, iPad & Apple Watch over your own Tailscale network (zero cloud relay) |
 
 The overview preserves your prompt draft and cursor. Use arrow keys to select,
 Enter to inspect, Tab to reach actions, and Escape to return. Escape from the

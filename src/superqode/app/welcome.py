@@ -205,6 +205,10 @@ def render_welcome(
                 style=f"bold {THEME['cyan']} {command_link('sessions')}",
             )
             footer.append(" browse  •  ", style=THEME["muted"])
+        footer.append(":mux", style=f"bold {THEME['cyan']}")
+        footer.append(" panes  •  ", style=THEME["muted"])
+        footer.append(":remote", style=f"bold {THEME['purple']}")
+        footer.append(" phone/watch  •  ", style=THEME["muted"])
         footer.append(":theme", style=f"bold {THEME['cyan']} {command_link('theme')}")
         footer.append(" appearance  •  ", style=THEME["muted"])
         footer.append(":explore", style=f"bold {THEME['cyan']}")
@@ -252,12 +256,21 @@ def render_welcome(
     else:
         headline = "SUPERQODE"
     desc_text.append(f"{headline}\n", style=f"bold {THEME['text']}")
-    desc_text.append("Terminal-first · Any agent or model\n", style=f"bold {THEME['purple']}")
     if not narrow:
+        desc_text.append(
+            "Terminal-first · Any agent or model · Multi-agent (:mux) · Remote (:remote)\n",
+            style=f"bold {THEME['purple']}",
+        )
         desc_text.append(
             "Connect your coding agent or model, run a task, and review its work.\n",
             style=THEME["muted"],
         )
+        desc_text.append(
+            "Bring your own Tailscale for private mobile & Watch access — zero cloud relay.\n",
+            style=THEME["dim"],
+        )
+    else:
+        desc_text.append("Terminal-first · Any agent or model\n", style=f"bold {THEME['purple']}")
     items.append(place(desc_text))
 
     first_task = Text(justify=align)
@@ -296,27 +309,31 @@ def render_welcome(
 
     footer_text = Text(justify=align)
     footer_text.append(
-        ":theme",
-        style=f"bold {THEME['cyan']} {command_link('theme')}",
-    )
-    footer_text.append(" appearance  •  ", style=THEME["muted"])
-    footer_text.append(
         ":connect",
         style=f"bold {THEME['cyan']} {command_link('connect')}",
     )
     footer_text.append(" start  •  ", style=THEME["muted"])
+    footer_text.append(":mux", style=f"bold {THEME['cyan']}")
+    footer_text.append(" panes  •  ", style=THEME["muted"])
+    footer_text.append(":remote", style=f"bold {THEME['purple']}")
+    footer_text.append(" tailscale  •  ", style=THEME["muted"])
+    footer_text.append(
+        ":theme",
+        style=f"bold {THEME['cyan']} {command_link('theme')}",
+    )
+    footer_text.append(" theme  •  ", style=THEME["muted"])
     footer_text.append(
         ":help",
         style=f"bold {THEME['cyan']} {command_link('help')}",
     )
-    footer_text.append(" commands", style=THEME["muted"])
-    if width is None or width >= 80:
+    footer_text.append(" help", style=THEME["muted"])
+    if width is None or width >= 88:
         footer_text.append("  •  ", style=THEME["muted"])
         footer_text.append(
             ":explore",
             style=f"bold {THEME['cyan']} {command_link('explore')}",
         )
-        footer_text.append(" capabilities", style=THEME["muted"])
+        footer_text.append(" explore", style=THEME["muted"])
     items.append(place(footer_text))
 
     return Group(*items)
