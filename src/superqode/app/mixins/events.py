@@ -134,6 +134,10 @@ class EventHandlerMixin:
             self.query_one("#prompt-input")._sync_working_animation()
         except Exception:
             pass
+        if len(self.screen_stack) == 1 and (
+            getattr(self, "_dictation_tty_active", False) or self.focused is None
+        ):
+            self._ensure_input_focus()
         if getattr(self, "is_busy", False):
             if getattr(self, "_wave_resume_on_focus", False):
                 self._begin_wave_bursts()
@@ -152,6 +156,8 @@ class EventHandlerMixin:
         if callable(disable):
             disable()
         self._stop_wave_bursts()
+        if getattr(self, "_dictation_tty_active", False):
+            self._set_terminal_dictation_mode(False)
         self._flush_draft_recovery()
 
     def on_terminal_input_closed(self) -> None:

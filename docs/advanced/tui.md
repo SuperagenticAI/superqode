@@ -468,13 +468,16 @@ requests restore the images and draft so you can change connections and retry.
 Saved coding sessions retain prompt text; reattach images when resuming a session.
 
 Run `:voice` (alias `:dictate`), or choose **OS Dictation** in the command palette,
-to focus the composer and show guidance. On macOS, enable Dictation in System
-Settings → Keyboard and use your configured shortcut. On Windows, use `Win+H`.
-On Linux, use a desktop dictation tool that inserts text into your terminal.
-Dictated text stays editable: review it and press Enter to send. Use `:voice off`
-to hide the guidance. Terminal support varies; if dictation cannot insert text
-directly, dictate into a supported text editor and paste it into the composer.
-SuperQode does not record audio or start the operating system's microphone.
+to focus the composer, temporarily relax Kitty keyboard mode and show the cursor
+for direct OS dictation, and display guidance. On macOS, enable Dictation in System
+Settings → Keyboard and use your configured shortcut (such as pressing Fn twice or
+the mic key). If your terminal emulator blocks direct dictation in alt-screen mode,
+run `:voice box` (or click **[Open macOS Dictation box]** in the guidance banner)
+to open a native macOS Cocoa dictation popup that inserts your spoken text directly
+into the composer. On Windows, use `Win+H`. On Linux, use a desktop dictation tool
+that inserts text into your terminal. Dictated text stays editable: review it and
+press Enter to send. Use `:voice off` to hide the guidance and restore normal
+terminal keyboard mode. SuperQode does not send audio to any cloud service.
 
 See [Apple's Dictation guide](https://support.apple.com/guide/mac-help/mh40584/mac)
 and [Microsoft's voice typing guide](https://support.microsoft.com/en-us/accessibility/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc).

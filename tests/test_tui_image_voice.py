@@ -430,6 +430,54 @@ async def test_dictation_guidance_preserves_editable_draft_and_vim_insert(monkey
         assert "hi" in prompt.value
         app._handle_command(":voice off", app.query_one("#log", ConversationLog))
         assert not app.query_one("#dictation-guide").display
+        assert not getattr(app, "_dictation_tty_active", False)
+
+
+@pytest.mark.asyncio
+async def test_voice_dictation_toggles_tty_mode_and_macos_box_inserts_text(monkeypatch):
+    import asyncio
+    from textual import events
+
+    writes: list[str] = []
+
+    class FakeProc:
+        returncode = 0
+
+        async def communicate(self):
+            return (b"build a responsive checkout page\n", b"")
+
+    async def fake_exec(*args, **kwargs):
+        return FakeProc()
+
+    app = SuperQodeApp()
+    async with app.run_test() as pilot:
+        monkeypatch.setattr(app._driver, "write", lambda data: writes.append(data))
+        prompt = app.query_one("#prompt-input", SelectionAwareInput)
+        prompt.value = "Please"
+
+        app.action_voice_input()
+        await pilot.pause()
+        assert getattr(app, "_dictation_tty_active", False) is True
+        assert any("\x1b[?25h" in w for w in writes)
+
+        # Returning from OS dictation HUD (AppFocus) keeps focus in composer
+        app.set_focus(None)
+        await pilot.pause()
+        app.on_app_focus(events.AppFocus())
+        await pilot.pause()
+        assert app.focused is prompt
+
+        # Native macOS dictation box appends cleanly with spacing and keeps focus
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+        await app._open_macos_dictation_box()
+        assert prompt.value == "Please build a responsive checkout page"
+        assert app.focused is prompt
+
+        # :voice off restores normal TTY mode
+        writes.clear()
+        app.action_voice_off()
+        assert getattr(app, "_dictation_tty_active", False) is False
+        assert any("\x1b[?25l" in w for w in writes)
 
 
 @pytest.mark.asyncio

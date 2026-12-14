@@ -1099,9 +1099,11 @@ class SlashCommandMixin:
         self._handle_paste_image(args, log)
 
     def _dispatch_voice(self, args, log, cmd, c):
-        if args.strip().lower() in {"off", "hide", "close"}:
-            self.query_one("#dictation-guide").remove_class("visible")
-            self._ensure_input_focus()
+        sub = args.strip().lower()
+        if sub in {"off", "hide", "close"}:
+            self.action_voice_off()
+        elif sub in {"box", "pad", "popup", "dialog"}:
+            self.action_voice_box()
         else:
             self.action_voice_input()
 

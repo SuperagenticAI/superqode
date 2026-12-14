@@ -102,9 +102,125 @@ class MiscActionsMixin:
         self._attach_cmd(f"remove {index}", self.query_one("#log", ConversationLog))
         self._ensure_input_focus()
 
+    def _set_terminal_dictation_mode(self, enabled: bool) -> None:
+        """Toggle terminal Kitty keyboard mode and cursor visibility for OS dictation.
+
+        Many macOS terminals (Ghostty, iTerm2, Kitty, WezTerm) drop or swallow
+        macOS Dictation while Kitty ``REPORT_ALL_KEYS`` is active and the
+        hardware cursor is hidden. Popping Kitty keyboard mode and showing the
+        cursor while dictation is open lets direct OS dictation land in the
+        composer, and restores normal TUI keyboard handling on ``:voice off``.
+        """
+        was_active = bool(getattr(self, "_dictation_tty_active", False))
+        if enabled == was_active:
+            return
+        self._dictation_tty_active = enabled
+        driver = getattr(self, "_driver", None)
+        write = getattr(driver, "write", None)
+        flush = getattr(driver, "flush", None)
+        if not callable(write):
+            return
+        try:
+            from textual import constants as textual_constants
+
+            if enabled:
+                if not getattr(textual_constants, "DISABLE_KITTY_KEY", False):
+                    write("\x1b[<u")
+                write("\x1b[?25h")
+            else:
+                if not getattr(textual_constants, "DISABLE_KITTY_KEY", False):
+                    write("\x1b[>25u")
+                write("\x1b[?25l")
+            if callable(flush):
+                flush()
+        except Exception:
+            pass
+
+    def action_voice_off(self) -> None:
+        """Hide OS dictation guidance and restore terminal keyboard mode."""
+        from textual.widgets import Static
+
+        try:
+            self.query_one("#dictation-guide", Static).remove_class("visible")
+        except Exception:
+            pass
+        self._set_terminal_dictation_mode(False)
+        self._ensure_input_focus()
+
+    def action_voice_box(self) -> None:
+        """Open a native macOS Cocoa dictation input box and insert the result."""
+        import sys
+
+        if getattr(self, "is_busy", False):
+            self.notify(
+                "Wait for the current run to finish before dictating.", title="OS Dictation"
+            )
+            return
+        if sys.platform != "darwin":
+            self.action_voice_input()
+            self.notify(
+                "Native dictation popup is macOS-only. Use your OS dictation shortcut in the composer.",
+                title="OS Dictation",
+            )
+            return
+        self.run_worker(self._open_macos_dictation_box(), exclusive=True, group="voice_box")
+
+    async def _open_macos_dictation_box(self) -> None:
+        """Run a native macOS AppleScript text box where macOS Dictation always works."""
+        import asyncio
+        import shutil
+
+        osascript = shutil.which("osascript") or "/usr/bin/osascript"
+        script = (
+            "text returned of (display dialog "
+            '"Dictate your prompt (press Fn twice or the mic key), then press Return:" '
+            'default answer "" with title "SuperQode Voice Dictation" '
+            'buttons {"Cancel", "Insert"} default button "Insert")'
+        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                osascript,
+                "-e",
+                script,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, _stderr = await proc.communicate()
+        except Exception as exc:
+            self.notify(f"Could not open macOS Dictation box: {exc}", title="OS Dictation")
+            return
+        if proc.returncode != 0:
+            self._ensure_input_focus()
+            return
+        dictated = stdout.decode("utf-8", errors="replace").strip()
+        if not dictated:
+            self._ensure_input_focus()
+            return
+        self._insert_dictated_text(dictated)
+
+    def _insert_dictated_text(self, dictated: str) -> None:
+        """Insert dictated text into the editable composer without overwriting drafts."""
+        from superqode.app.inputs import SelectionAwareInput
+
+        try:
+            prompt = self.query_one("#prompt-input", SelectionAwareInput)
+        except Exception:
+            return
+        existing = prompt.value
+        if existing and not existing[-1].isspace():
+            combined = existing + " " + dictated
+        else:
+            combined = existing + dictated
+        prompt.value = combined
+        prompt.cursor_position = len(combined)
+        if self._vim_enabled():
+            self._set_vim_state("insert")
+        self._ensure_input_focus()
+
     def action_voice_input(self) -> None:
         """Keep OS dictation in the editable composer, with platform guidance."""
         import sys
+        from rich.style import Style
         from rich.text import Text
         from textual.widgets import Static
         from superqode.app.constants import THEME
@@ -114,18 +230,34 @@ class MiscActionsMixin:
                 "Wait for the current run to finish before dictating.", title="OS Dictation"
             )
             return
-        if sys.platform == "darwin":
-            hint = "Use your Dictation shortcut · Enable in System Settings → Keyboard → Dictation"
-        elif sys.platform == "win32":
-            hint = "Press Win+H to start Windows voice typing"
-        else:
-            hint = "Use your desktop dictation tool to insert text into this terminal"
+        self._set_terminal_dictation_mode(True)
         panel = self.query_one("#dictation-guide", Static)
         text = Text("◉ OS Dictation  ", style=THEME["purple"])
-        text.append(hint, style=THEME["text"])
-        text.append(
-            "\nEdit your words, then Enter to send · :voice off to hide", style=THEME["muted"]
-        )
+        if sys.platform == "darwin":
+            text.append(
+                "Press Fn twice (or mic key) to dictate here · ",
+                style=THEME["text"],
+            )
+            start = len(text)
+            text.append("[Open macOS Dictation box]", style=THEME["purple"])
+            text.stylize(Style(meta={"@click": "app.action_voice_box()"}), start)
+            text.append(
+                "\nEdit your words, then Enter to send · :voice box for native macOS popup · :voice off to hide",
+                style=THEME["muted"],
+            )
+        elif sys.platform == "win32":
+            text.append("Press Win+H to start Windows voice typing", style=THEME["text"])
+            text.append(
+                "\nEdit your words, then Enter to send · :voice off to hide", style=THEME["muted"]
+            )
+        else:
+            text.append(
+                "Use your desktop dictation tool to insert text into this terminal",
+                style=THEME["text"],
+            )
+            text.append(
+                "\nEdit your words, then Enter to send · :voice off to hide", style=THEME["muted"]
+            )
         panel.update(text)
         panel.add_class("visible")
         if self._vim_enabled():
