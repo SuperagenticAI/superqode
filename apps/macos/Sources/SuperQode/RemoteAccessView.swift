@@ -287,6 +287,17 @@ struct RemoteAccessSettingsView: View {
         if hasAccess {
           factoryGrant(device: string(device, "id"), project: app.projectID)
         }
+        if !shared.isEmpty {
+          HStack(spacing: 8) {
+            Image(systemName: "building.2").foregroundStyle(Color.qAccent)
+            Text("Software Factory trials on iPhone & Watch").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button("Enable for all shared factories") { action {
+              _ = try await call("remote.factory.grant_all", ["id": string(device, "id"), "mode": "watch"])
+            } }.buttonStyle(.bordered).controlSize(.mini)
+          }
+          .padding(.leading, 4)
+        }
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }

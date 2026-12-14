@@ -578,12 +578,20 @@ struct FactoryRunDetailScreen: View {
   @State private var issue = ""
   @State private var gateReason = ""
   @State private var pendingGate: PendingGateDecision?
+  @State private var confirmCancel = false
   @State private var showDiff = false
   @State private var sharedGates: [RemoteRecord] = []
 
   private var order: [String: JSONValue] { detail.object("work_order") }
   private var tasks: [RemoteRecord] { order.records("tasks") }
   private var gauge: SuperGaugeSnapshot { SuperGaugeSnapshot.parse(detail: detail) }
+  private var runActive: Bool {
+    ["running", "queued", "reviewing", "checking", "merging"].contains(order.text("status"))
+  }
+  private var canCancelRun: Bool {
+    runActive && store.canMutate && store.permissions.contains("cancel")
+      && store.features.flag("factory_cancel") && !acting
+  }
   private var canDecideGates: Bool {
     store.canMutate && store.permissions.contains("approve") && store.features.flag("factory_gates") && !acting
   }
@@ -618,16 +626,23 @@ struct FactoryRunDetailScreen: View {
             if !order.text("error").isEmpty {
               Text(order.text("error")).font(.footnote).foregroundStyle(CompanionTheme.warning)
             }
+            if canCancelRun {
+              Button("Stop trial", role: .destructive) { confirmCancel = true }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityIdentifier("factory.cancel")
+            }
           }
 
           if !tasks.isEmpty {
             CompanionCard {
               Label("Stages", systemImage: "list.bullet.indent").font(.headline)
               ForEach(Array(tasks.enumerated()), id: \.offset) { _, task in
-                HStack {
-                  let done = task.text("status") == "succeeded"
-                  Image(systemName: done ? "checkmark.circle.fill" : task.text("status") == "running" ? "circle.dotted" : "circle")
-                    .foregroundStyle(done ? Color.green : CompanionTheme.accent)
+                HStack(alignment: .top, spacing: 10) {
+                  let st = task.text("status")
+                  let isGate = task.raw.object("metadata").flag("human_gate") && task.raw.object("metadata").object("gate_approval").isEmpty
+                  let glyph = isGate ? "✋" : st == "succeeded" || st == "completed" ? "✅" : st == "running" ? "⚡️" : st == "failed" || st == "error" ? "⚠️" : "○"
+                  Text(glyph).font(.body)
                   VStack(alignment: .leading, spacing: 3) {
                     Text(task.text("title", task.text("task_id"))).font(.subheadline.weight(.medium))
                     Text(task.text("role")).font(.caption).foregroundStyle(.secondary)
@@ -636,7 +651,7 @@ struct FactoryRunDetailScreen: View {
                     }
                   }
                   Spacer()
-                  Text(task.factoryStatus).font(.caption).foregroundStyle(.secondary)
+                  Text(isGate ? "Gate" : task.factoryStatus).font(.caption).foregroundStyle(isGate ? CompanionTheme.warning : .secondary)
                 }
               }
             }
@@ -725,6 +740,16 @@ struct FactoryRunDetailScreen: View {
         do { try await Task.sleep(for: .seconds(6)) } catch { return }
         if !acting && !loading && pendingGate == nil && store.reachable { await load() }
       }
+    }
+    .confirmationDialog(
+      "Stop this Factory trial?",
+      isPresented: $confirmCancel,
+      titleVisibility: .visible
+    ) {
+      Button("Stop trial on Mac", role: .destructive) { Task { await cancelRun() } }
+      Button("Keep running", role: .cancel) { }
+    } message: {
+      Text("Cancels the active Factory worker on your Mac. Completed stage evidence is preserved.")
     }
     .confirmationDialog(
       pendingGate?.decision == "approve" ? "Approve Factory gate?" : "Hold Factory gate?",
@@ -834,6 +859,22 @@ struct FactoryRunDetailScreen: View {
         key: "factory-gate:" + gate.id)
       CompanionHaptics.notify(gate.decision == "approve" ? .success : .warning)
       gateReason = ""
+      await load()
+    } catch {
+      issue = error.localizedDescription
+    }
+  }
+
+  private func cancelRun() async {
+    guard let api = store.api, canCancelRun else { return }
+    acting = true; issue = ""
+    defer { acting = false }
+    do {
+      _ = try await api.rpc(
+        "factory.cancel",
+        ["project": .string(project), "run": .string(runID)],
+        key: "factory-cancel:" + runID + ":" + UUID().uuidString)
+      CompanionHaptics.notify(.warning)
       await load()
     } catch {
       issue = error.localizedDescription

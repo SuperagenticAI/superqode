@@ -90,6 +90,38 @@ import WatchConnectivity
         }
         return
       }
+      if input["action"] == "read_factory" {
+        guard store.watchEnabled, !store.isPreview,
+          let project = input["project"], !project.isEmpty,
+          let runID = input["id"], !runID.isEmpty,
+          let api = store.api else {
+          replyHandler(["stages": [], "status": input["status"] ?? ""]); return
+        }
+        do {
+          if !store.reachable && store.paired { await store.refresh() }
+          let detail = try await api.rpc("factory.run.inspect", [
+            "project": .string(project),
+            "run": .string(runID),
+          ]).object
+          let order = detail.object("work_order")
+          let status = order.text("status", input["status"] ?? "")
+          let stages: [[String: String]] = order.records("tasks").prefix(12).map { task in
+            let st = task.text("status")
+            let meta = task.raw.object("metadata")
+            let isGate = meta.flag("human_gate") && meta.object("gate_approval").isEmpty
+            let glyph = isGate ? "✋" : (st == "succeeded" || st == "completed") ? "✅" : st == "running" ? "⚡️" : (st == "failed" || st == "error") ? "⚠️" : "○"
+            return [
+              "title": String(task.text("title", task.text("task_id")).prefix(50)),
+              "status": isGate ? "Gate (Review on iPhone)" : st.replacingOccurrences(of: "_", with: " ").capitalized,
+              "glyph": glyph,
+            ]
+          }
+          replyHandler(["stages": stages, "status": status])
+        } catch {
+          replyHandler(["stages": [], "status": input["status"] ?? ""])
+        }
+        return
+      }
       do {
         if !store.reachable && store.paired { await store.refresh() }
         if input["action"] == "trial" {

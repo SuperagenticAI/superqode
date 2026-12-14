@@ -84,6 +84,11 @@ WRITES = {
     "jobs.cancel": ("cancel", {"id"}),
     "jobs.steer": ("steer", {"id", "text"}),
     "factory.launch": ("tasks", {"project", "revision", "goal", "source", "confirmed"}),
+    "factory.cancel": ("cancel", {"project", "run"}),
+    "factory.template.create": (
+        "tasks",
+        {"project", "template", "name", "include_verify", "include_gate"},
+    ),
     "factory.gate": ("approve", {"project", "run", "stage", "gate_digest", "decision", "reason"}),
     "jobs.acp.control": ("cancel", {"id", "action", "session_id", "item_id"}),
 }
@@ -183,6 +188,8 @@ def dispatch(access, device, method, params, key):
                 "turn_changes": True,
                 "factory_gates": True,
                 "factory_launch": True,
+                "factory_cancel": True,
+                "factory_templates": True,
                 "factory_team_inbox": True,
                 "context_files": True,
                 "editing": True,
@@ -261,6 +268,8 @@ def dispatch(access, device, method, params, key):
             "workorders.snapshot",
             "factory.list",
             "factory.launch",
+            "factory.cancel",
+            "factory.template.create",
             "factory.run.inspect",
             "factory.evidence.trace",
             "factory.gate",
@@ -452,6 +461,14 @@ def dispatch(access, device, method, params, key):
             from .remote_factory import launch
 
             result = launch(access, device, request, key)
+        elif method == "factory.cancel":
+            from .remote_factory import cancel_run
+
+            result = cancel_run(access, device, request)
+        elif method == "factory.template.create":
+            from .remote_factory import create_from_template
+
+            result = create_from_template(access, device, request)
         elif method in {"factory.team.inbox", "factory.gate"}:
             from . import factory_team
 

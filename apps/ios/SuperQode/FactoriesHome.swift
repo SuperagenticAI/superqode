@@ -17,6 +17,7 @@ extension RemoteRecord {
 struct FactoriesHome: View {
   @EnvironmentObject private var store: CompanionStore
   @State private var selected: FactoryPage?
+  @State private var showCreator = false
   private var pages: [FactoryPage] { store.factories }
   var body: some View {
     ScrollView {
@@ -73,8 +74,19 @@ struct FactoriesHome: View {
         }
       }.padding(20).frame(maxWidth: 760).frame(maxWidth: .infinity)
     }.background(CompanionTheme.background).navigationTitle("Factories")
+      .toolbar {
+        if store.canMutate && store.permissions.contains("tasks") && store.features.flag("factory_templates") && !store.projects.isEmpty {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button { showCreator = true } label: {
+              Label("Create Factory", systemImage: "plus")
+            }
+            .accessibilityIdentifier("factory.create")
+          }
+        }
+      }
       .refreshable { await store.refresh(); await store.refreshFactories() }
       .sheet(item: $selected) { page in NavigationStack { TrialComposer(page: page) } }
+      .sheet(isPresented: $showCreator) { NavigationStack { GuidedFactoryCreatorSheet() } }
   }
 
   private func runCard(_ page: FactoryPage, _ run: RemoteRecord) -> some View {
@@ -156,5 +168,106 @@ extension CompanionStore {
       "project": .string(project), "goal": .string(goal), "revision": .string(revision),
       "source": .string(watch ? "watch" : "phone"), "confirmed": .bool(true)
     ], key: "trial-" + key).object
+  }
+}
+
+private struct GuidedFactoryCreatorSheet: View {
+  @EnvironmentObject private var store: CompanionStore
+  @Environment(\.dismiss) private var dismiss
+  @State private var projectID = ""
+  @State private var template = "feature-tests"
+  @State private var name = "Feature + Tests"
+  @State private var includeVerify = true
+  @State private var includeGate = true
+  @State private var busy = false
+  @State private var issue = ""
+  @State private var createdPath = ""
+
+  private let templates: [(id: String, title: String, detail: String)] = [
+    ("feature-tests", "Feature + Tests", "Implement a feature and verify with automated checks."),
+    ("bugfix-regression", "Bug Fix + Regression", "Diagnose root cause, patch, and verify regression test."),
+    ("security-audit", "Security Audit + Patch", "Audit security findings, patch, and verify."),
+    ("refactor-verify", "Refactor + Verify", "Clean up code structure while keeping checks green."),
+  ]
+
+  var body: some View {
+    Form {
+      Section("Project on Mac") {
+        Picker("Project", selection: $projectID) {
+          ForEach(store.projects) { p in
+            Text(store.projectLabel(p.id)).tag(p.id)
+          }
+        }
+      }
+      Section("Starter template") {
+        ForEach(templates, id: \.id) { item in
+          Button {
+            template = item.id
+            name = item.title
+          } label: {
+            HStack(spacing: 10) {
+              Image(systemName: template == item.id ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(template == item.id ? CompanionTheme.accent : .secondary)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                Text(item.detail).font(.caption).foregroundStyle(.secondary)
+              }
+            }
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      Section("Stages") {
+        TextField("Factory name", text: $name)
+        Toggle("Verification stage (tests & checks)", isOn: $includeVerify)
+        Toggle("Human approval gate", isOn: $includeGate)
+      }
+      if !issue.isEmpty {
+        Section { Text(issue).foregroundStyle(CompanionTheme.warning).font(.footnote) }
+      }
+      if !createdPath.isEmpty {
+        Section {
+          Label("Saved \(createdPath) on your Mac. Enable launches in Mac Settings → Remote to run trials.", systemImage: "checkmark.circle.fill")
+            .foregroundStyle(.green).font(.footnote)
+        }
+      }
+      Section {
+        Button(busy ? "Creating…" : "Create starter factory on Mac") {
+          Task { await create() }
+        }
+        .buttonStyle(CompanionPrimaryButton())
+        .disabled(busy || projectID.isEmpty || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !createdPath.isEmpty)
+      }
+    }
+    .navigationTitle("Create Factory")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar { Button("Done") { dismiss() }.disabled(busy) }
+    .onAppear {
+      if projectID.isEmpty, let first = store.projects.first { projectID = first.id }
+    }
+  }
+
+  private func create() async {
+    guard let api = store.api else { return }
+    busy = true; issue = ""
+    defer { busy = false }
+    do {
+      let res = try await api.rpc(
+        "factory.template.create",
+        [
+          "project": .string(projectID),
+          "template": .string(template),
+          "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
+          "include_verify": .bool(includeVerify),
+          "include_gate": .bool(includeGate),
+        ],
+        key: "factory-tpl:" + projectID + ":" + UUID().uuidString
+      ).object
+      createdPath = res.text("path", ".superqode/factory.yaml")
+      CompanionHaptics.notify(.success)
+      await store.refreshFactories()
+    } catch {
+      issue = error.localizedDescription
+    }
   }
 }

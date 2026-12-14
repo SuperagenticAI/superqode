@@ -351,6 +351,10 @@ class RemoteAccess:
                 from .remote_factory import configure
 
                 return configure(self, params)
+            if method == "remote.factory.grant_all":
+                from .remote_factory import enable_all_for_device
+
+                return enable_all_for_device(self, params)
             if method == "remote.devices.grant":
                 return self._set_device_grant(params)
             if method == "remote.profiles.remove":

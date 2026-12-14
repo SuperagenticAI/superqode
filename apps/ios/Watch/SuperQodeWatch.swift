@@ -21,7 +21,9 @@ import WatchKit
                         ForEach(items, id: \.self) { item in
                           if kind == "trial" {
                             NavigationLink { ReplyScreen(link: link, row: item) } label: { FactoryRow(row: item) }
-                          } else { FactoryRow(row: item) }
+                          } else {
+                            NavigationLink { FactoryWatchDetailScreen(link: link, row: item) } label: { FactoryRow(row: item) }
+                          }
                         }
                       }
                     }
@@ -110,6 +112,75 @@ private struct FactoryRow: View {
         Text(row["status"] ?? "")
       }.font(.caption2).foregroundStyle(.secondary)
     }
+  }
+}
+
+private struct FactoryWatchDetailScreen: View {
+  @ObservedObject var link: PhoneLink
+  let row: [String: String]
+  @State private var stages: [[String: String]] = []
+  @State private var liveStatus = ""
+  @State private var loading = false
+
+  private func loadStages() {
+    guard let id = row["id"], !id.isEmpty, let project = row["project"], !project.isEmpty else { return }
+    loading = true
+    link.send(["action": "read_factory", "id": id, "project": project, "status": row["status"] ?? ""]) { reply in
+      loading = false
+      if let rows = reply["stages"] as? [[String: String]] {
+        stages = rows
+      }
+      if let st = reply["status"] as? String, !st.isEmpty {
+        if liveStatus == "running" && (st == "completed" || st == "succeeded") {
+          WKInterfaceDevice.current().play(.success)
+        } else if st == "needs_review" {
+          WKInterfaceDevice.current().play(.notification)
+        }
+        liveStatus = st
+      }
+    }
+  }
+
+  var body: some View {
+    List {
+      Section {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(row["title"] ?? "Factory run").font(.headline)
+          HStack(spacing: 5) {
+            Circle()
+              .fill(statusColor(liveStatus.isEmpty ? (row["status"] ?? "") : liveStatus))
+              .frame(width: 6, height: 6)
+            Text((liveStatus.isEmpty ? (row["status"] ?? "") : liveStatus).replacingOccurrences(of: "_", with: " ").capitalized)
+              .font(.caption2).foregroundStyle(.secondary)
+            Spacer()
+            if loading { ProgressView().controlSize(.mini) }
+          }
+        }
+      }
+      if !stages.isEmpty {
+        Section("Stages") {
+          ForEach(Array(stages.enumerated()), id: \.offset) { _, stage in
+            HStack(alignment: .top, spacing: 6) {
+              Text(stage["glyph"] ?? "○").font(.footnote)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(stage["title"] ?? "Stage").font(.footnote.weight(.medium))
+                Text(stage["status"] ?? "").font(.caption2).foregroundStyle(.secondary)
+              }
+            }
+          }
+        }
+      } else if !loading {
+        Section {
+          Text("Tap Refresh to load stage status from Mac.")
+            .font(.caption2).foregroundStyle(.secondary)
+        }
+      }
+      Section {
+        Button("Refresh stages") { loadStages() }.tint(.purple)
+      }
+    }
+    .navigationTitle(row["name"] ?? "Factory")
+    .task { loadStages() }
   }
 }
 

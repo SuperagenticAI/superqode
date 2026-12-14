@@ -73,3 +73,95 @@ def test_mobile_factory_scope_revision_and_retry(studio, monkeypatch):
     access.handle("remote.devices.grant", dict(id=device["id"], profile=profile["id"], allow=False))
     access.handle("remote.devices.grant", dict(id=device["id"], profile=profile["id"], allow=True))
     assert "launch" not in access.rpc(device, "factory.list", {"project": pid})
+
+
+def test_mobile_factory_template_create_cancel_and_grant_all(studio, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    _, root, service = studio
+    # Create a fresh second project with no factory.yaml yet
+    fresh_dir = tmp_path / "fresh-project"
+    fresh_dir.mkdir()
+    pid_existing = service.open_project(str(root))["id"]
+    pid_fresh = service.open_project(str(fresh_dir))["id"]
+    access = service.companion
+    access.config.update(enabled=True, private_url=ORIGIN)
+    access.server = SimpleNamespace(running=True, stop=lambda: None)
+
+    p1 = access.handle(
+        "remote.profiles.save",
+        dict(
+            project=pid_existing,
+            name="Existing",
+            harness="workbench",
+            provider="ollama",
+            model="fixture",
+            local_only=False,
+        ),
+    )
+    p2 = access.handle(
+        "remote.profiles.save",
+        dict(
+            project=pid_fresh,
+            name="Fresh",
+            harness="workbench",
+            provider="ollama",
+            model="fixture",
+            local_only=False,
+        ),
+    )
+    _, device = pair(access, p1)
+    access.handle("remote.devices.grant", dict(id=device["id"], profile=p2["id"], allow=True))
+    device = service._all("SELECT * FROM companion_devices WHERE id=?", (device["id"],))[0]
+
+    # 1. Create starter factory from iOS template on fresh project
+    created = access.rpc(
+        device,
+        "factory.template.create",
+        dict(
+            project=pid_fresh,
+            template="feature-tests",
+            name="Mobile Feature Factory",
+            include_verify=True,
+            include_gate=True,
+        ),
+        "tpl-create-1",
+    )
+    assert created["created"] is True
+    assert (fresh_dir / ".superqode" / "factory.yaml").is_file()
+    yaml_text = (fresh_dir / ".superqode" / "factory.yaml").read_text()
+    assert "Mobile Feature Factory" in yaml_text
+    assert "kind: gate" in yaml_text
+
+    # Existing factory must never be overwritten from mobile
+    with pytest.raises(ValueError, match="already has a saved factory"):
+        access.rpc(
+            device,
+            "factory.template.create",
+            dict(project=pid_existing, template="bugfix-regression"),
+            "tpl-overwrite-blocked",
+        )
+
+    # 2. 1-click grant_all enables watch+phone Factory trials across shared projects with valid factories
+    granted = access.handle("remote.factory.grant_all", dict(id=device["id"], mode="watch"))
+    assert pid_existing in granted["projects"]
+    assert (
+        access.rpc(device, "factory.list", {"project": pid_existing})["launch"]["mode"] == "watch"
+    )
+
+    # 3. factory.cancel dispatches cleanly to backend
+    cancelled_calls = []
+    orig_dispatch = service.dispatch
+
+    def spy_dispatch(method, params):
+        if method == "factory.cancel":
+            cancelled_calls.append(params)
+            return {"ok": True}
+        return orig_dispatch(method, params)
+
+    monkeypatch.setattr(service, "dispatch", spy_dispatch)
+    res = access.rpc(
+        device, "factory.cancel", dict(project=pid_existing, run="run-123"), "cancel-1"
+    )
+    assert res["cancelled"] is True
+    assert cancelled_calls == [{"project": pid_existing, "run": "run-123"}]
