@@ -280,7 +280,7 @@ import WatchConnectivity
 /// Siri, Shortcuts & iPhone Action Button support (also reachable from Siri on Apple Watch).
 struct CheckSuperQodeStatusIntent: AppIntent {
   static let title: LocalizedStringResource = "Check SuperQode Status"
-  static let description = IntentDescription("Check active coding sessions, pending approvals, and Software Factory trials running on your Mac.")
+  static let description = IntentDescription("Check active coding sessions, pending approvals, and Software Factory trials running on your paired workstation.")
   static let openAppWhenRun = false
 
   @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -313,7 +313,7 @@ struct CheckSuperQodeStatusIntent: AppIntent {
 
 struct AskSuperQodeIntent: AppIntent {
   static let title: LocalizedStringResource = "Ask SuperQode"
-  static let description = IntentDescription("Send a coding prompt to your Mac over private Tailscale.")
+  static let description = IntentDescription("Send a coding prompt to your paired workstation over private Tailscale.")
   static let openAppWhenRun = false
 
   @Parameter(title: "Prompt")
@@ -354,7 +354,7 @@ struct AskSuperQodeIntent: AppIntent {
 
 struct StartFactoryTrialIntent: AppIntent {
   static let title: LocalizedStringResource = "Start SuperQode Factory Trial"
-  static let description = IntentDescription("Launch an authorized Software Factory trial on your Mac over private Tailscale.")
+  static let description = IntentDescription("Launch an authorized Software Factory trial on your paired workstation over private Tailscale.")
   static let openAppWhenRun = false
 
   @Parameter(title: "Goal")
@@ -395,7 +395,7 @@ struct StartFactoryTrialIntent: AppIntent {
 
 struct ReadLatestSuperQodeReplyIntent: AppIntent {
   static let title: LocalizedStringResource = "Read Latest SuperQode Reply"
-  static let description = IntentDescription("Read the latest coding agent response from your Mac aloud.")
+  static let description = IntentDescription("Read the latest coding agent response from your paired workstation aloud.")
   static let openAppWhenRun = false
 
   @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
