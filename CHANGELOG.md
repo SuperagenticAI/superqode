@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.40.0] - 2026-12-14
+
+### Added
+
+- **Private TUI Remote Access (`:remote`).** Start the loopback-only Tailscale Serve listener directly from the terminal with Unicode QR pairing, explicit local approval (`:remote approve` / `:remote deny`), instant revocation (`:remote revoke`), and zero cloud relays.
+- **Deep Software Factory integration across macOS, iOS, and Apple Watch.** Added `factory.cancel` to stop active trials from iPhone/iPad, `factory.template.create` for 3-tap guided starter factories on iOS, `remote.factory.grant_all` for 1-click Mac enablement, and stage-by-stage Factory detail viewing on Apple Watch.
+- **Animated SUPERQODE ASCII entrance shimmer** on the TUI home screen (`render_welcome`) with zero blocking startup probes.
+
 ## [2.39.0] - 2026-12-14
 
 ### Added
