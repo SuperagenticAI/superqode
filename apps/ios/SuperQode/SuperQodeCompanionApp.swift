@@ -1,4 +1,13 @@
+import BackgroundTasks
 import SwiftUI
+
+private let superqodeRefreshTaskID = "dev.superqode.companion.refresh"
+
+private func scheduleBackgroundRefresh() {
+  let request = BGAppRefreshTaskRequest(identifier: superqodeRefreshTaskID)
+  request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+  try? BGTaskScheduler.shared.submit(request)
+}
 
 @main struct SuperQodeCompanionApp: App {
   @StateObject private var store: CompanionStore
@@ -20,6 +29,24 @@ import SwiftUI
         .onChange(of: store.lastConnected) { _, _ in WatchBridge.shared.publish() }
         .onChange(of: store.phase) { _, _ in WatchBridge.shared.publish() }
         .onOpenURL { store.acceptInvitation($0) }
+    }
+    .backgroundTask(.appRefresh(superqodeRefreshTaskID)) {
+      await MainActor.run {
+        scheduleBackgroundRefresh()
+      }
+      await MainActor.run {
+        WatchBridge.shared.start(store)
+      }
+      if await !store.paired {
+        await store.restore()
+      }
+      guard await store.paired, await !store.isPreview else { return }
+      await store.refresh()
+      await store.refreshActivity()
+      await store.refreshFactories()
+      await MainActor.run {
+        WatchBridge.shared.publish(force: true)
+      }
     }
   }
 }
@@ -79,6 +106,11 @@ struct CompanionRootView: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity).background(CompanionTheme.background)
       } else { NavigationStack { PairMacScreen() } }
     }.tint(CompanionTheme.accent)
+      .onChange(of: scenePhase) { _, phase in
+        if phase == .background && store.paired && !store.isPreview {
+          scheduleBackgroundRefresh()
+        }
+      }
       .task(id: "\(scenePhase)-\(store.paired)-\(store.selectedTab)") {
         guard scenePhase == .active, store.paired else { return }
         await store.refresh()

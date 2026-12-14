@@ -39,6 +39,14 @@
 	<string>Scan a pairing invitation displayed by SuperQode on your Mac. Camera access is requested only when you tap Scan.</string>
 	<key>SQGenericHarnessIcons</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>dev.superqode.companion.refresh</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>
