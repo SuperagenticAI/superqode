@@ -1549,7 +1549,11 @@ class SuperQodeApp(
         event._image_paste_checked = True
         if not isinstance(self.focused, SelectionAwareInput):
             return
-        if self._stage_pasted_images(event.text) or self._fold_composer_paste(event.text):
+        if (
+            self._stage_pasted_images(event.text)
+            or self._stage_pasted_multimodal(event.text)
+            or self._fold_composer_paste(event.text)
+        ):
             event.stop()
             event.prevent_default()
 

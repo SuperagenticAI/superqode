@@ -439,6 +439,47 @@ class HelperMcpAttachMixin:
                 return False
         return True
 
+    def _stage_pasted_multimodal(self, text: str) -> bool:
+        """Handle a path-only terminal drop of PDF, audio, or video files."""
+        import shlex
+
+        raw = (text or "").strip()
+        if not raw or "\n" in raw:
+            return False
+        try:
+            tokens = shlex.split(raw)
+        except ValueError:
+            return False
+        if not tokens:
+            return False
+        media_exts = {
+            ".pdf",
+            ".mp3",
+            ".wav",
+            ".m4a",
+            ".ogg",
+            ".flac",
+            ".aac",
+            ".mp4",
+            ".mov",
+            ".webm",
+        }
+        paths: list[Path] = []
+        for tok in tokens:
+            candidate = tok[7:] if tok.startswith("file://") else tok
+            p = Path(candidate).expanduser()
+            if not p.is_absolute():
+                return False
+            if p.suffix.lower() not in media_exts or not p.is_file():
+                return False
+            paths.append(p)
+        if not paths:
+            return False
+        log = self.query_one("#log", ConversationLog)
+        quoted = " ".join(shlex.quote(str(p)) for p in paths)
+        self._attach_cmd(quoted, log)
+        return True
+
     def _grab_clipboard_image(self) -> Optional[Path]:
         """Best-effort capture of an image on the system clipboard to a temp PNG.
 

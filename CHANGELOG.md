@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.41.0] - 2026-12-14
+
+### Added
+
+- **Multimodal attachments (PDF, audio, video, images, docs) across backend, macOS, iOS, and TUI.** Bounded `attachments.upload` RPC (25 MB limit, auto-ignored `.superqode/uploads/`), native iOS `.fileImporter`, macOS paperclip menu and drag-and-drop, and TUI `:attach` + terminal drag-and-drop.
+- **macOS Keep-Awake & Zero-Cloud Bring-Your-Own-Tailscale Trust Banner.** Native `IOPMAssertion` Keep-Awake toggle for unattended remote execution and prominent local-only Tailscale privacy indicators.
+- **1-Click Git Worktree Isolation with `.env` Auto-Sync & Inline Diff Steering.** Isolated parallel agent worktrees (`worktree.create`/`list`/`remove`) with automatic `.env`/`.env.local` sync and inline diff comments on macOS.
+- **Siri & Action Button AppIntents + Zero-Infra Background Watch Notifications.** Added `CheckSuperQodeStatusIntent`, `AskSuperQodeIntent`, `StartFactoryTrialIntent`, `ReadLatestSuperQodeReplyIntent`, local `UNUserNotificationCenter` alerts, and `BGAppRefreshTask` polling for locked iPhone and Apple Watch notifications.
+- **TUI macOS Voice Dictation (`:voice` + `:voice box`).** Relaxed Kitty keyboard mode and restored cursor/focus during `:voice`, plus a native macOS Cocoa dictation popup (`:voice box`) that works in every terminal.
+
 ## [2.40.0] - 2026-12-14
 
 ### Added

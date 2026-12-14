@@ -2231,7 +2231,10 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     panel.allowsMultipleSelection = true
     panel.prompt = "Attach files"
     guard panel.runModal() == .OK else { return }
-    let urls = panel.urls
+    uploadMultimodalURLs(panel.urls)
+  }
+  func uploadMultimodalURLs(_ urls: [URL]) {
+    guard !projectID.isEmpty, !urls.isEmpty else { return }
     let targetProject = projectID
     let sourceComposerKey = composerKey
     perform {
@@ -2349,10 +2352,22 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       perform { try await self.stageImage(path, for: sourceComposerKey) }
       return
     }
+    let multimodalExts: Set<String> = [
+      "pdf", "mp3", "wav", "m4a", "ogg", "flac", "aac", "mp4", "mov", "webm",
+    ]
+    if multimodalExts.contains(kind) {
+      uploadMultimodalURLs([URL(fileURLWithPath: path)])
+      return
+    }
     let root = URL(fileURLWithPath: string(project, "path")).resolvingSymlinksInPath().path + "/"
     let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     guard resolved.hasPrefix(root) else {
-      error = "Attach files from the current project."
+      let externalDocExts: Set<String> = ["txt", "md", "csv", "json", "yaml", "yml", "xml"]
+      if externalDocExts.contains(kind) {
+        uploadMultimodalURLs([URL(fileURLWithPath: path)])
+        return
+      }
+      error = "Attach files from the current project, or drop a PDF, audio, video, image, or doc."
       return
     }
     let relative = String(resolved.dropFirst(root.count))
