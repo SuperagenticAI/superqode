@@ -10,29 +10,31 @@ struct WelcomeView: View {
   var body: some View {
     GeometryReader { geometry in
       ScrollView {
-        VStack(spacing: 32) {
-          VStack(spacing: 14) {
-            BrandMark().frame(width: 82, height: 82).padding(20)
-              .outlinedSurface(radius: 28)
-              .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(.primary.opacity(0.06)))
-            Text("Welcome to SuperQode").font(.system(size: 36, weight: .semibold))
+        VStack(spacing: 20) {
+          VStack(spacing: 8) {
+            BrandMark().frame(width: 48, height: 48).padding(12)
+              .outlinedSurface(radius: 18)
+              .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.06)))
+            Text("Welcome to SuperQode").font(.system(size: 28, weight: .semibold))
               .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
-            Text("The harness layer for coding agents")
-              .font(.system(size: 16)).foregroundStyle(.secondary)
-            Button("Public Beta · \(BetaRelease.version) · Read the beta guide") {
-              showBetaGuide = true
-            }.buttonStyle(.link).font(.callout)
+            HStack(spacing: 8) {
+              Text("The harness layer for coding agents")
+                .foregroundStyle(.secondary)
+              Text("·").foregroundStyle(.tertiary)
+              Button("Public Beta \(BetaRelease.version)") {
+                showBetaGuide = true
+              }.buttonStyle(.link)
+            }.font(.callout)
           }
           remoteTailscaleBanner.frame(maxWidth: 860)
-          FactoryPresentationLaunchCard().frame(maxWidth: 860)
           Group {
-            if geometry.size.width >= 980 {
-              HStack(alignment: .top, spacing: 24) {
+            if geometry.size.width >= 820 {
+              HStack(alignment: .top, spacing: 20) {
                 startCard.frame(maxWidth: .infinity)
                 recentCard.frame(maxWidth: .infinity)
               }
             } else {
-              VStack(spacing: 20) {
+              VStack(spacing: 16) {
                 startCard
                 recentCard
               }
@@ -62,7 +64,7 @@ struct WelcomeView: View {
             Text("·")
             Text("No SuperQode account needed")
           }.font(.caption).foregroundStyle(.secondary)
-        }.padding(.horizontal, 56).padding(.vertical, 48)
+        }.padding(.horizontal, 44).padding(.vertical, 28)
           .frame(maxWidth: .infinity)
           .frame(minHeight: geometry.size.height, alignment: .center)
       }.defaultScrollAnchor(.top)
@@ -86,33 +88,28 @@ struct WelcomeView: View {
       }
   }
   private var remoteTailscaleBanner: some View {
-    HStack(spacing: 16) {
-      HStack(spacing: 6) {
+    HStack(spacing: 12) {
+      HStack(spacing: 5) {
         Image(systemName: "laptopcomputer").foregroundStyle(.green)
         Image(systemName: "iphone").foregroundStyle(Color.qAccent)
         Image(systemName: "applewatch").foregroundStyle(Color.qAccent)
       }
-      .font(.system(size: 16, weight: .semibold))
-      .padding(.horizontal, 12).padding(.vertical, 10)
-      .background(Color.qAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-      VStack(alignment: .leading, spacing: 3) {
-        HStack(spacing: 8) {
-          Text("iPhone & Apple Watch Companion").font(.headline)
-          Text("Bring your own Tailscale")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(Color.qAccent)
-            .padding(.horizontal, 8).padding(.vertical, 2)
-            .background(Color.qAccent.opacity(0.14), in: Capsule())
-          Label("Zero cloud · No telemetry", systemImage: "lock.shield.fill")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.green)
-            .padding(.horizontal, 8).padding(.vertical, 2)
-            .background(Color.green.opacity(0.12), in: Capsule())
-        }
-        Text("100% local & private. SuperQode never sends your code or prompts to any cloud server. Sign in to your own Tailscale on Mac and iPhone to code or run Software Factories anywhere.")
-          .font(.callout).foregroundStyle(.secondary)
-      }
-      Spacer(minLength: 12)
+      .font(.system(size: 13, weight: .semibold))
+      .padding(.horizontal, 9).padding(.vertical, 6)
+      .background(Color.qAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+      Text("iPhone & Apple Watch")
+        .font(.subheadline.weight(.semibold))
+      Text("Bring your own Tailscale")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(Color.qAccent)
+        .padding(.horizontal, 8).padding(.vertical, 2)
+        .background(Color.qAccent.opacity(0.14), in: Capsule())
+      Label("Zero cloud", systemImage: "lock.shield.fill")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.green)
+        .padding(.horizontal, 8).padding(.vertical, 2)
+        .background(Color.green.opacity(0.12), in: Capsule())
+      Spacer(minLength: 8)
       HStack(spacing: 8) {
         Link("Get Tailscale", destination: URL(string: "https://tailscale.com/download")!)
           .buttonStyle(.bordered).controlSize(.small)
@@ -124,9 +121,9 @@ struct WelcomeView: View {
       }
       .fixedSize()
     }
-    .padding(18)
-    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 16))
-    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.qAccent.opacity(0.22), lineWidth: 1))
+    .padding(.horizontal, 14).padding(.vertical, 10)
+    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 12))
+    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.qAccent.opacity(0.22), lineWidth: 1))
   }
   private var startCard: some View {
     Button(action: app.chooseProject) {
@@ -190,7 +187,7 @@ struct WelcomeView: View {
         Text("Already set up an agent in Terminal? You can connect it after opening your project.")
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       } else {
-        ForEach(Array(app.projects.prefix(3)), id: \.projectRowID) { project in
+        ForEach(Array(app.projects.prefix(4)), id: \.projectRowID) { project in
           Button {
             app.openProjectInAgentSpace(string(project, "path"))
           } label: {
@@ -206,7 +203,7 @@ struct WelcomeView: View {
             }.padding(10).contentShape(Rectangle())
           }.buttonStyle(.plain).disabled(!app.connected || app.openingProject)
         }
-        if app.projects.count > 3 {
+        if app.projects.count > 4 {
           Menu("All recent projects") {
             ForEach(app.projects, id: \.projectRowID) { project in
               Button(string(project, "name", "Project")) {
