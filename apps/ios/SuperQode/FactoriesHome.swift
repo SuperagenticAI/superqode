@@ -179,6 +179,7 @@ private struct GuidedFactoryCreatorSheet: View {
   @State private var name = "Feature + Tests"
   @State private var includeVerify = true
   @State private var includeGate = true
+  @State private var replaceExisting = false
   @State private var busy = false
   @State private var issue = ""
   @State private var createdPath = ""
@@ -221,6 +222,11 @@ private struct GuidedFactoryCreatorSheet: View {
         TextField("Factory name", text: $name)
         Toggle("Verification stage (tests & checks)", isOn: $includeVerify)
         Toggle("Human approval gate", isOn: $includeGate)
+        if projectHasExistingFactory || issue.localizedCaseInsensitiveContains("already has a saved factory") {
+          Toggle("Replace existing factory", isOn: $replaceExisting)
+          Text("This project already has a saved factory. Turning this on saves a backup (factory.yaml.bak) before creating the new template.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
       }
       if !issue.isEmpty {
         Section { Text(issue).foregroundStyle(CompanionTheme.warning).font(.footnote) }
@@ -232,7 +238,7 @@ private struct GuidedFactoryCreatorSheet: View {
         }
       }
       Section {
-        Button(busy ? "Creating…" : "Create starter factory on Mac") {
+        Button(busy ? "Creating…" : (replaceExisting ? "Replace factory on Mac" : "Create starter factory on Mac")) {
           Task { await create() }
         }
         .buttonStyle(CompanionPrimaryButton())
@@ -245,6 +251,16 @@ private struct GuidedFactoryCreatorSheet: View {
     .onAppear {
       if projectID.isEmpty, let first = store.projects.first { projectID = first.id }
     }
+    .onChange(of: projectID) { _, _ in
+      replaceExisting = false
+      issue = ""
+      createdPath = ""
+    }
+  }
+
+  private var projectHasExistingFactory: Bool {
+    guard let page = store.factories.first(where: { $0.id == projectID }) else { return false }
+    return !page.launch.isEmpty || !page.runs.isEmpty
   }
 
   private func create() async {
@@ -260,6 +276,7 @@ private struct GuidedFactoryCreatorSheet: View {
           "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
           "include_verify": .bool(includeVerify),
           "include_gate": .bool(includeGate),
+          "replace": .bool(replaceExisting),
         ],
         key: "factory-tpl:" + projectID + ":" + UUID().uuidString
       ).object

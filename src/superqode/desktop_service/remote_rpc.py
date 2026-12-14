@@ -88,7 +88,7 @@ WRITES = {
     "factory.cancel": ("cancel", {"project", "run"}),
     "factory.template.create": (
         "tasks",
-        {"project", "template", "name", "include_verify", "include_gate"},
+        {"project", "template", "name", "include_verify", "include_gate", "replace"},
     ),
     "factory.gate": ("approve", {"project", "run", "stage", "gate_digest", "decision", "reason"}),
     "jobs.acp.control": ("cancel", {"id", "action", "session_id", "item_id"}),

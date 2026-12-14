@@ -188,10 +188,14 @@ def create_from_template(access, device, request):
         raise ValueError(f"Unknown factory template: {template_id}")
     root = service.project(project)
     target = factory_studio._target(root)
+    replace = request.get("replace") is True
     if target.is_file():
-        raise ValueError(
-            "This project already has a saved factory. Edit it in Factory Studio on your Mac."
-        )
+        if not replace:
+            raise ValueError(
+                "This project already has a saved factory. Turn on Replace existing factory to overwrite it (a backup is saved as factory.yaml.bak)."
+            )
+        backup = target.with_suffix(".yaml.bak")
+        backup.write_text(target.read_text(encoding="utf-8"), encoding="utf-8")
     name = text(request.get("name") or spec["title"], "a factory name", 80)
     include_verify = request.get("include_verify", True) is not False
     include_gate = request.get("include_gate", True) is not False

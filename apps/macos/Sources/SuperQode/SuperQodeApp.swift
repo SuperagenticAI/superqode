@@ -2078,6 +2078,12 @@ struct EventStream: View {
                 .hoverCopy("Copy response as Markdown") { app.selectedResponseText }
                 .id("response:" + app.selectedJob)
             }
+            let activities = rows.filter { string($0, "type") == "activity_group" }
+            if !activities.isEmpty {
+              ForEach(Array(activities.enumerated()), id: \.offset) { _, event in
+                EventRow(event: event)
+              }
+            }
             if isTask {
               TurnChangesView(job: app.selectedJob, current: true,
                 prompt: string(app.detail["request"] as? [String: Any] ?? [:], "prompt"),
