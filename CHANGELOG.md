@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.39.0] - 2026-12-14
+
+### Added
+
+- **Multi-Agent TUI Multiplexer (`:mux`).** Run and supervise multiple SuperQode agent panes with a collapsible Left Attention Rail (`✋` Needs you, `⚡️` Working, `✅` Done, `⚠️` Error), side-by-side split view (`:mux split`), zoomed focus (`:mux zoom`), priority jump (`:mux next`), optional per-pane git worktree isolation (`:mux new --worktree`, `:mux diff`, `:mux cleanup`), and OSC 7501 status emission (`SUPERQODE_OSC7501`).
+- **CodeGem Gemini API CLI integration (`:codegem`).** Default-on, lazily installed `gemini-api` tool integration for media creation, understanding, transcription, and persistent background research jobs inside CodeGem.
+- **Isolated SDK runtime installer.** `runtimes.status`, `runtimes.install`, and `runtimes.remove` desktop RPCs manage isolated venvs under `~/.superqode/runtimes/` for Google ADK, PydanticAI, OpenAI Agents SDK, and Claude Agent SDK, automatically wired into backend discovery.
+- **Sandboxed mobile workspace browsing & full Mac model catalog on iOS.** `workspaces.browse`, `workspaces.open`, and `workspaces.create` plus full provider/model exposure (including Doubleword `Amazon-FMR/Ergo`, Cerebras, Alibaba, Moonshot, Google, Anthropic, OpenAI, and Ollama).
+
+### Changed
+
+- **macOS 0.8.26 & iOS/watchOS 0.2.0 companion improvements.** Clean 4-way connection separation (`Installed CLIs`, `Native harnesses`, `Protocols`, `SDKs`), BYOK homepage default harness set to `workbench`, decluttered macOS toolbar with Split View (`⌘\`), Focus Mode (`⌘.`), 1-click thread handoff in `Send to…`, and Apple Watch response reading + locked-iPhone support.
+
+### Fixed
+
+- Fixed Moonshot `kimi-k2.7-code` temperature shaping (`temperature=1.0`) in LiteLLM gateway.
+- Updated TUI and environment variable reference documentation for `:codegem`, `:mux`, `SUPERQODE_CODEGEM_API_*`, and `SUPERQODE_OSC7501`.
+
 ## [2.38.0] - 2026-12-11
 
 ### Added
