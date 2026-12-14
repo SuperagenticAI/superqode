@@ -1270,6 +1270,25 @@ struct CodingComposer: View {
           .popover(isPresented: $showOptions, arrowEdge: .top) { connectionOptions }
         AntigravityQuotaBadge()
         WebSearchInUse()
+        if app.connected && !app.projectID.isEmpty {
+          Button {
+            app.perform {
+              let res = try await app.engine.call("worktree.create", ["project": app.projectID]) as? [String: Any] ?? [:]
+              if let wtPath = res["path"] as? String, !wtPath.isEmpty {
+                app.openProjectInAgentSpace(wtPath)
+                let branch = string(res, "branch")
+                app.notice = "Opened isolated Git worktree (\(branch)). Local .env files synced."
+              }
+            }
+          } label: {
+            Label("Worktree", systemImage: "arrow.triangle.branch")
+              .font(.system(size: 11, weight: .medium))
+          }
+          .buttonStyle(.borderless)
+          .foregroundStyle(.secondary)
+          .help("Spawn an isolated Git worktree for parallel agent work without file collisions (copies local .env configs).")
+          .accessibilityIdentifier("composer.worktree")
+        }
         Spacer(minLength: 0)
         if showPrompt {
           Button("Hide prompt", systemImage: "chevron.down") {

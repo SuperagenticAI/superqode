@@ -6,6 +6,8 @@ struct WorkbenchChangesView: View {
   @Binding var scope: ReviewScope
   var fullReview: () -> Void
   var refresh: () -> Void
+  @State private var diffComment = ""
+  @State private var steeringSent = ""
   private var diff: String {
     guard let document = review.document else { return "" }
     return document.hunks.map { hunk in
@@ -67,11 +69,43 @@ struct WorkbenchChangesView: View {
             if !document.issue.isEmpty { Text(document.issue).font(.caption).foregroundStyle(.orange) }
             if document.truncated { Text("Incomplete diff preview. Review the full file before shipping.").font(.caption).foregroundStyle(.orange) }
             if !diff.isEmpty { DiffView(text: diff).frame(maxHeight: .infinity).layoutPriority(1) }
+            HStack(spacing: 6) {
+              TextField("Comment or steer on \(URL(fileURLWithPath: document.path).lastPathComponent)…", text: $diffComment)
+                .textFieldStyle(.roundedBorder)
+                .font(.caption)
+                .onSubmit { sendDiffComment(path: document.path) }
+              Button(app.canSteer ? "Steer" : "Add") {
+                sendDiffComment(path: document.path)
+              }
+              .buttonStyle(.borderedProminent)
+              .controlSize(.small)
+              .disabled(diffComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if !steeringSent.isEmpty {
+              Text(steeringSent).font(.caption2).foregroundStyle(.green)
+            }
           }
         }
       }
       Spacer(minLength: 0)
       Button("Open full review", action: fullReview).font(.caption)
     }.padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Color.qPanel)
+  }
+
+  private func sendDiffComment(path: String) {
+    let trimmed = diffComment.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    let note = "Regarding `\(path)`: \(trimmed)"
+    diffComment = ""
+    if app.canSteer {
+      app.perform {
+        _ = try await app.engine.call("jobs.steer", ["id": app.selectedJob, "text": note])
+      }
+      steeringSent = "Sent steering note to active agent."
+    } else {
+      let existing = app.draftStore.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      app.draftStore.text = existing.isEmpty ? note : existing + "\n\n" + note
+      steeringSent = "Added comment to composer draft."
+    }
   }
 }

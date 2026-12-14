@@ -1706,6 +1706,10 @@ class DesktopService:
             }
         if method == "projects.open":
             return self.open_project(params["path"])
+        if method.startswith("worktree."):
+            from . import worktree_isolation
+
+            return worktree_isolation.handle(self, method, params)
         if method == "projects.list":
             rows = self._all(
                 "SELECT * FROM projects WHERE id!='local-model-workspace' ORDER BY opened DESC"

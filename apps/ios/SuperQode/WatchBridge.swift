@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import UserNotifications
 import WatchConnectivity
@@ -273,6 +274,55 @@ import WatchConnectivity
     content.sound = .default
     let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
     UNUserNotificationCenter.current().add(request)
+  }
+}
+
+/// Siri, Shortcuts & iPhone Action Button support (also reachable from Siri on Apple Watch).
+struct CheckSuperQodeStatusIntent: AppIntent {
+  static let title: LocalizedStringResource = "Check SuperQode Status"
+  static let description = IntentDescription("Check active coding sessions, pending approvals, and Software Factory trials running on your Mac.")
+  static let openAppWhenRun = false
+
+  @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+    guard let store = WatchBridge.shared.store else {
+      return .result(dialog: "Open SuperQode on your iPhone to connect to your Mac over Tailscale.")
+    }
+    if !store.paired {
+      return .result(dialog: "SuperQode is not paired with a Mac yet. Open SuperQode on your iPhone to scan your Mac QR code.")
+    }
+    await store.refreshActivity()
+    let active = store.jobs.filter { $0.active }.count
+    let approvals = store.jobs.filter { $0.text("status") == "needs_approval" }.count
+    let activeFactories = store.factories.flatMap(\.activeRuns).count
+    var parts: [String] = []
+    if approvals > 0 {
+      parts.append("\(approvals) approval\(approvals == 1 ? "" : "s") waiting")
+    }
+    if active > 0 {
+      parts.append("\(active) coding session\(active == 1 ? "" : "s") running")
+    }
+    if activeFactories > 0 {
+      parts.append("\(activeFactories) Software Factory trial\(activeFactories == 1 ? "" : "s") active")
+    }
+    if parts.isEmpty {
+      return .result(dialog: "All quiet on your Mac. No active SuperQode runs or pending approvals.")
+    }
+    return .result(dialog: IntentDialog(stringLiteral: "SuperQode on your Mac: " + parts.joined(separator: ", ") + "."))
+  }
+}
+
+struct SuperQodeAppShortcuts: AppShortcutsProvider {
+  static var appShortcuts: [AppShortcut] {
+    AppShortcut(
+      intent: CheckSuperQodeStatusIntent(),
+      phrases: [
+        "Check \(.applicationName) status",
+        "What is \(.applicationName) doing",
+        "Check my \(.applicationName) agents",
+      ],
+      shortTitle: "SuperQode Status",
+      systemImageName: "waveform.path"
+    )
   }
 }
 

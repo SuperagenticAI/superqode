@@ -201,3 +201,47 @@ class TuiRemoteController:
         svc = self._ensure_service()
         svc.companion.handle("remote.stop", {})
         return {"running": False}
+
+    def mirror_turn(
+        self,
+        project_path: Path,
+        prompt: str,
+        response: str = "",
+        harness: str = "workbench",
+        status: str = "completed",
+    ) -> dict[str, Any] | None:
+        """Mirror a TUI coding turn into the shared DesktopService store when remote is running."""
+        svc = self._ensure_service()
+        st = svc.companion.handle("remote.status", {})
+        if not st.get("running"):
+            return None
+        proj = svc.dispatch("projects.open", {"path": str(project_path.resolve())})
+        pid = proj.get("id")
+        if not pid:
+            return None
+        import json
+        import time
+        import uuid
+
+        job_id = "tui-" + uuid.uuid4().hex[:12]
+        now = time.time()
+        title = (prompt.strip().splitlines()[0] if prompt.strip() else "Terminal session")[:90]
+        request_json = json.dumps(
+            {
+                "prompt": prompt[:4000],
+                "harness": harness or "workbench",
+                "interaction_mode": "code",
+                "source": "tui",
+            }
+        )
+        svc._write(
+            "INSERT INTO jobs(id,project,kind,title,status,created,updated,request) VALUES(?,?,?,?,?,?,?,?)",
+            (job_id, pid, "task", title, status, now, now, request_json),
+        )
+        if response.strip():
+            payload = json.dumps({"type": "answer", "data": {"text": response[:8000]}})
+            svc._write(
+                "INSERT INTO events(job,seq,created,payload) VALUES(?,?,?,?)",
+                (job_id, 1, now, payload),
+            )
+        return {"id": job_id, "project": pid, "status": status}

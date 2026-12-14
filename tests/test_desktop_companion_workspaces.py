@@ -155,3 +155,37 @@ def test_managed_runtime_status_rpc(companion, tmp_path, monkeypatch):
     finally:
         if str(sp) in sys.path:
             sys.path.remove(str(sp))
+
+
+def test_desktop_worktree_isolation_and_env_sync(companion, tmp_path):
+    import subprocess
+
+    service, _, _, _, _ = companion
+    repo = tmp_path / "wt-repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@superqode.dev"], cwd=str(repo), check=True)
+    subprocess.run(["git", "config", "user.name", "SuperQode Test"], cwd=str(repo), check=True)
+    (repo / "README.md").write_text("# Demo\n")
+    (repo / ".gitignore").write_text(".env\n.superqode/\n")
+    subprocess.run(["git", "add", "README.md", ".gitignore"], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=str(repo), check=True, capture_output=True)
+    (repo / ".env").write_text("SAMPLE_FLAG=1\n")
+
+    pid = service.open_project(str(repo))["id"]
+    created = service.dispatch("worktree.create", {"project": pid, "name": "parallel-codex"})
+    wt_path = Path(created["path"])
+    assert wt_path.is_dir()
+    assert created["branch"].startswith("sq/wt-parallel-codex")
+    assert ".env" in created["copied_configs"]
+    assert (wt_path / ".env").read_text() == "SAMPLE_FLAG=1\n"
+
+    listed = service.dispatch("worktree.list", {"project": pid})
+    assert any(w["path"] == str(wt_path) for w in listed["worktrees"])
+
+    # Security: cannot remove paths outside .superqode/worktrees/
+    with pytest.raises(PermissionError):
+        service.dispatch("worktree.remove", {"project": pid, "path": str(repo)})
+
+    service.dispatch("worktree.remove", {"project": pid, "path": str(wt_path), "force": True})
+    assert not wt_path.exists()
