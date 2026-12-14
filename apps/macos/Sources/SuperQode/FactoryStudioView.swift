@@ -747,28 +747,29 @@ struct FactoryStudioView: View {
 
   private var runComposerBar: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if !setup.saved || controlsHaveChanges {
-        HStack(spacing: 8) {
-          Image(systemName: "info.circle.fill").foregroundStyle(Brand.orange)
-          Text("Save your Factory definition before starting a new trial.")
-            .font(.caption).foregroundStyle(.secondary)
-          Spacer()
-          Button("Open Build") { library.navigation.select("Stack") }
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Brand.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-      }
       HStack(spacing: 8) {
-        TextField("Describe the goal for a new trial…", text: $goal)
+        TextField("What should the factory build or fix?", text: $goal)
           .textFieldStyle(.roundedBorder)
           .accessibilityIdentifier("factory.trial.goal")
-        Button("Prepare trial…") { requestConfirmation("trial") }
-          .buttonStyle(BrandButtonStyle())
-          .disabled(!idle || !setup.saved || controlsHaveChanges || goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          .onSubmit {
+            if canStartTrial { execute("start_trial") }
+          }
+        Button(activeAction == "start_trial" ? "Starting…" : "Start trial") {
+          execute("start_trial")
+        }
+        .buttonStyle(BrandButtonStyle())
+        .disabled(!canStartTrial)
+        .accessibilityIdentifier("factory.trial.start")
       }
-      FactoryOriginFields(kind: $originKind, locator: $originLocator, note: $originNote)
+      if !idle {
+        Text("Waiting for the current task to finish before starting a new trial.")
+          .font(.caption2).foregroundStyle(.secondary)
+      } else if library.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && library.expectedFileDigest.isEmpty {
+        HStack(spacing: 8) {
+          Text("No factory set up in this project yet.").font(.caption).foregroundStyle(.secondary)
+          Button("Quick Setup") { library.navigation.select("Stack") }.controlSize(.small)
+        }
+      }
       if library.runs.isEmpty {
         if !string(library.gettingStarted, "demo_goal").isEmpty {
           Button("Use the sample repair task") { goal = string(library.gettingStarted, "demo_goal") }
@@ -1305,6 +1306,11 @@ struct FactoryStudioView: View {
   private func dismissConfirmation() {
     confirmation = ""
   }
+  private var canStartTrial: Bool {
+    idle
+      && !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && (!library.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !library.expectedFileDigest.isEmpty)
+  }
   private var confirmationKind: FactoryVisualKind {
     switch confirmation {
     case "generate", "rlm-architect": return .draft
@@ -1383,6 +1389,7 @@ struct FactoryStudioView: View {
     case "validate": return "Checking Factory definition…"
     case "save": return "Saving pinned Factory revision…"
     case "trial": return "Preparing pinned trial…"
+    case "start_trial": return "Starting Factory trial…"
     case "worker": return "Running Factory stages in isolated worktrees…"
     case "verify": return "Verifying candidate with SuperGauge…"
     case "enroll": return "Enrolling Secure Enclave key…"
@@ -1473,6 +1480,27 @@ struct FactoryStudioView: View {
           originLocator: originLocator, originNote: originNote
         )
         if library.failure.isEmpty { follow(ticket, to: "Runs") }
+      case "start_trial":
+        if !setup.saved {
+          await library.validate(engine: app.engine)
+          if library.failure.isEmpty && !setup.saved {
+            await library.save(engine: app.engine, reason: "Auto-saved before trial")
+          }
+        }
+        guard library.failure.isEmpty else { return }
+        let trialGoal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        await library.trial(
+          engine: app.engine, goal: trialGoal, originKind: originKind,
+          originLocator: originLocator, originNote: originNote
+        )
+        guard library.failure.isEmpty else { return }
+        goal = ""
+        follow(ticket, to: "Runs")
+        activeAction = "worker"
+        await library.runStagesAndVerify(
+          engine: app.engine, provider: app.provider, model: app.model,
+          onVerify: { activeAction = "verify" }
+        )
       case "enroll":
         let identity = library.project; let version = library.version
         library.busy = true
