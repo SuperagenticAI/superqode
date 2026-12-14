@@ -311,6 +311,126 @@ struct CheckSuperQodeStatusIntent: AppIntent {
   }
 }
 
+struct AskSuperQodeIntent: AppIntent {
+  static let title: LocalizedStringResource = "Ask SuperQode"
+  static let description = IntentDescription("Send a coding prompt to your Mac over private Tailscale.")
+  static let openAppWhenRun = false
+
+  @Parameter(title: "Prompt")
+  var prompt: String
+
+  @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+    let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, text.count <= 2000 else {
+      return .result(dialog: "Tell me what you want SuperQode to build or fix on your Mac.")
+    }
+    guard let store = WatchBridge.shared.store, store.paired, let api = store.api else {
+      return .result(dialog: "Open SuperQode on your iPhone to connect to your Mac over Tailscale.")
+    }
+    if !store.reachable { await store.refresh() }
+    guard store.canMutate, store.permissions.contains("tasks"),
+      let profile = store.profiles.first else {
+      return .result(dialog: "Share a project and allow coding tasks in SuperQode on your Mac first.")
+    }
+    let key = "siri-ask-" + UUID().uuidString
+    do {
+      let res = try await api.rpc("tasks.start", [
+        "profile": .string(profile.id),
+        "prompt": .string(text),
+        "interaction_mode": .string("code"),
+      ], key: key).object
+      guard !res.text("id").isEmpty else {
+        return .result(dialog: "Could not start the session. Check SuperQode on your iPhone.")
+      }
+      await store.refreshActivity()
+      WatchBridge.shared.publish(force: true)
+      let projectName = store.projectLabel(profile.text("project"))
+      return .result(dialog: IntentDialog(stringLiteral: "Started on your Mac in \(projectName)."))
+    } catch {
+      return .result(dialog: IntentDialog(stringLiteral: "Could not reach your Mac: \(error.localizedDescription)"))
+    }
+  }
+}
+
+struct StartFactoryTrialIntent: AppIntent {
+  static let title: LocalizedStringResource = "Start SuperQode Factory Trial"
+  static let description = IntentDescription("Launch an authorized Software Factory trial on your Mac over private Tailscale.")
+  static let openAppWhenRun = false
+
+  @Parameter(title: "Goal")
+  var goal: String
+
+  @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+    let text = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, text.count <= 2000 else {
+      return .result(dialog: "Tell me the goal for your Software Factory trial.")
+    }
+    guard let store = WatchBridge.shared.store, store.paired else {
+      return .result(dialog: "Open SuperQode on your iPhone to connect to your Mac over Tailscale.")
+    }
+    if !store.reachable { await store.refresh() }
+    await store.refreshFactories()
+    guard let page = store.factories.first(where: { !$0.launch.isEmpty }) else {
+      return .result(dialog: "No Factory trials are enabled yet. Enable them in Settings Remote on your Mac.")
+    }
+    do {
+      let res = try await store.launchTrial(
+        project: page.id,
+        revision: page.launch.text("revision"),
+        goal: text,
+        watch: false,
+        key: UUID().uuidString
+      )
+      let name = page.launch.text("name", "Software Factory")
+      if res.flag("started") {
+        await store.refreshFactories()
+        return .result(dialog: IntentDialog(stringLiteral: "Started \(name) trial on your Mac."))
+      }
+      return .result(dialog: IntentDialog(stringLiteral: "Prepared \(name) trial. Review it in Factory Studio on your Mac."))
+    } catch {
+      return .result(dialog: IntentDialog(stringLiteral: "Could not start Factory trial: \(error.localizedDescription)"))
+    }
+  }
+}
+
+struct ReadLatestSuperQodeReplyIntent: AppIntent {
+  static let title: LocalizedStringResource = "Read Latest SuperQode Reply"
+  static let description = IntentDescription("Read the latest coding agent response from your Mac aloud.")
+  static let openAppWhenRun = false
+
+  @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+    guard let store = WatchBridge.shared.store, store.paired, let api = store.api else {
+      return .result(dialog: "Open SuperQode on your iPhone to connect to your Mac over Tailscale.")
+    }
+    if !store.reachable { await store.refresh() }
+    await store.refreshActivity()
+    guard let latest = store.sessions.first else {
+      return .result(dialog: "There are no shared SuperQode sessions on your Mac yet.")
+    }
+    do {
+      let job = try await api.rpc("jobs.get", ["id": .string(latest.id), "after": .number(0)]).object
+      var chunks: [String] = []
+      for ev in job.records("events") {
+        let type = ev.text("type")
+        let data = ev.raw.object("data")
+        let payload = data.object("payload")
+        if type == "answer" || data.text("event") == "model_delta" {
+          let t = payload.text("text", data.text("text"))
+          if !t.isEmpty { chunks.append(t) }
+        }
+      }
+      let reply = WatchBridge.compactForWatch(chunks.joined(), maxLength: 420)
+      if reply.isEmpty {
+        let st = job.text("status", "active").replacingOccurrences(of: "_", with: " ")
+        return .result(dialog: IntentDialog(stringLiteral: "The latest session is currently \(st) with no written reply yet."))
+      }
+      return .result(dialog: IntentDialog(stringLiteral: reply))
+    } catch {
+      return .result(dialog: IntentDialog(stringLiteral: "Could not read the latest reply: \(error.localizedDescription)"))
+    }
+  }
+}
+
 struct SuperQodeAppShortcuts: AppShortcutsProvider {
   static var appShortcuts: [AppShortcut] {
     AppShortcut(
@@ -322,6 +442,33 @@ struct SuperQodeAppShortcuts: AppShortcutsProvider {
       ],
       shortTitle: "SuperQode Status",
       systemImageName: "waveform.path"
+    )
+    AppShortcut(
+      intent: AskSuperQodeIntent(),
+      phrases: [
+        "Ask \(.applicationName)",
+        "Start coding in \(.applicationName)",
+      ],
+      shortTitle: "Ask SuperQode",
+      systemImageName: "sparkles"
+    )
+    AppShortcut(
+      intent: StartFactoryTrialIntent(),
+      phrases: [
+        "Start a \(.applicationName) factory trial",
+        "Run a \(.applicationName) factory",
+      ],
+      shortTitle: "Start Factory Trial",
+      systemImageName: "building.2"
+    )
+    AppShortcut(
+      intent: ReadLatestSuperQodeReplyIntent(),
+      phrases: [
+        "Read latest \(.applicationName) reply",
+        "What did \(.applicationName) reply",
+      ],
+      shortTitle: "Read Latest Reply",
+      systemImageName: "text.bubble"
     )
   }
 }
