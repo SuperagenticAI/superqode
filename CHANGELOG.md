@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.42.0] - 2026-12-14
+
+### Added
+
+- **Multi-Repo Agent Spaces (`spaces.*`, `:factory space`, and macOS Factory Studio Agent Spaces panel).** Group multiple local repositories into one Agent Space with per-repo harness/subscription routing, auto-detected verification commands, goal impact discovery, topological dependency waves, and isolated per-repo Git worktrees with `.env` auto-sync.
+
+### Fixed
+
+- **Decluttered macOS Welcome screen.** Compacted header and remote Tailscale strip, removed the Factory Play Demo card from the Welcome view, and surfaced Start building and Recent projects immediately above the fold.
+- **Restored collapsible Agent activity row** below responses in macOS Agent Space (collapsed by default, expands on click).
+- **Mac-side Factory replacement for iOS companion.** `factory.template.create` now backs up an existing `.superqode/factory.yaml` to `.superqode/factory.yaml.bak` by default so existing iOS builds can create starter factories on any shared project without requiring an app update.
+
 ## [2.41.0] - 2026-12-14
 
 ### Added

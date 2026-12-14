@@ -93,7 +93,7 @@ struct FactoryBlueprintCanvasView: View {
     HStack(spacing: 12) {
       VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 8) {
-          Text("Binding Blueprint Studio")
+          Text("Visual Factory")
             .font(.title3.weight(.bold))
           let name = string(library.blueprintGraph, "name")
           if !name.isEmpty {
@@ -105,7 +105,7 @@ struct FactoryBlueprintCanvasView: View {
               .background(Color.primary.opacity(0.06), in: Capsule())
           }
         }
-        Text("Design your own software factory visually. Every arrow, gate, and SuperGauge check is strictly binding.")
+        Text("See your factory stages, models, and approval gates at a glance. Click any stage to edit or add a new one.")
           .font(.caption)
           .foregroundStyle(.secondary)
       }
@@ -366,7 +366,7 @@ struct FactoryBlueprintCanvasView: View {
             }
           }
         }
-        Button("Add to Blueprint") {
+        Button("Add stage") {
           guard !normalizedID.isEmpty else { return }
           let roleValue = normalizedRole.isEmpty ? normalizedID : normalizedRole
           let typedGoal = newStageGoal.trimmingCharacters(in: .whitespacesAndNewlines)
