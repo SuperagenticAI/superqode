@@ -188,7 +188,7 @@ def create_from_template(access, device, request):
         raise ValueError(f"Unknown factory template: {template_id}")
     root = service.project(project)
     target = factory_studio._target(root)
-    replace = request.get("replace") is True
+    replace = request.get("replace", True) is not False
     if target.is_file():
         if not replace:
             raise ValueError(

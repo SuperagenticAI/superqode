@@ -133,14 +133,24 @@ def test_mobile_factory_template_create_cancel_and_grant_all(studio, tmp_path, m
     assert "Mobile Feature Factory" in yaml_text
     assert "kind: gate" in yaml_text
 
-    # Existing factory must never be overwritten from mobile
+    # Explicit replace=False guards existing factory; default backs up to .bak and replaces
     with pytest.raises(ValueError, match="already has a saved factory"):
         access.rpc(
             device,
             "factory.template.create",
-            dict(project=pid_existing, template="bugfix-regression"),
+            dict(project=pid_existing, template="bugfix-regression", replace=False),
             "tpl-overwrite-blocked",
         )
+    replaced = access.rpc(
+        device,
+        "factory.template.create",
+        dict(project=pid_fresh, template="bugfix-regression", name="Replaced Factory"),
+        "tpl-overwrite-default",
+    )
+    assert replaced["created"] is True
+    assert (fresh_dir / ".superqode" / "factory.yaml.bak").is_file()
+    assert "Mobile Feature Factory" in (fresh_dir / ".superqode" / "factory.yaml.bak").read_text()
+    assert "Replaced Factory" in (fresh_dir / ".superqode" / "factory.yaml").read_text()
 
     # 2. 1-click grant_all enables watch+phone Factory trials across shared projects with valid factories
     granted = access.handle("remote.factory.grant_all", dict(id=device["id"], mode="watch"))
