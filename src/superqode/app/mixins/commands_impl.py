@@ -1980,6 +1980,18 @@ class CommandImplMixin:
             log.add_info(f"Removed staged reference: {removed}")
             return
         refs: list[str] = []
+        multimodal_exts = {
+            ".pdf": "pdf",
+            ".mp3": "audio",
+            ".wav": "audio",
+            ".m4a": "audio",
+            ".ogg": "audio",
+            ".flac": "audio",
+            ".aac": "audio",
+            ".mp4": "video",
+            ".mov": "video",
+            ".webm": "video",
+        }
         for raw in raw_refs:
             if raw.startswith(("http://", "https://")):
                 refs.append(raw)
@@ -1992,6 +2004,36 @@ class CommandImplMixin:
                 continue
             if self._is_image_path(str(path)):
                 self._stage_image_attachment(path, log, source="path")
+                continue
+            suffix = path.suffix.lower()
+            if suffix in multimodal_exts and path.is_file():
+                from superqode.desktop_service.remote_attachments import (
+                    MAX_ATTACHMENT_BYTES,
+                    _ensure_uploads_ignored,
+                    _safe_filename,
+                )
+                import shutil
+                import uuid
+
+                size = path.stat().st_size
+                if size == 0:
+                    log.add_error(f"Cannot attach empty file: {raw}")
+                    continue
+                if size > MAX_ATTACHMENT_BYTES:
+                    log.add_error(f"{path.name} exceeds the 25 MB attachment limit.")
+                    continue
+                try:
+                    rel = str(path.resolve().relative_to(Path.cwd().resolve()))
+                    refs.append(format_file_reference(rel))
+                except ValueError:
+                    safe_name, _kind = _safe_filename(path.name)
+                    _ensure_uploads_ignored(Path.cwd())
+                    uploads_dir = Path.cwd() / ".superqode" / "uploads"
+                    uploads_dir.mkdir(parents=True, exist_ok=True)
+                    target = uploads_dir / f"{uuid.uuid4().hex[:10]}-{safe_name}"
+                    shutil.copy2(path, target)
+                    rel = str(target.relative_to(Path.cwd()))
+                    refs.append(format_file_reference(rel))
                 continue
             try:
                 refs.append(format_file_reference(str(path.relative_to(Path.cwd()))))

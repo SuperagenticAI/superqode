@@ -481,6 +481,32 @@ async def test_voice_dictation_toggles_tty_mode_and_macos_box_inserts_text(monke
 
 
 @pytest.mark.asyncio
+async def test_tui_attach_stages_external_multimodal_pdf_and_audio(tmp_path, monkeypatch):
+    work = tmp_path / "workspace"
+    work.mkdir()
+    outside = tmp_path / "downloads"
+    outside.mkdir()
+    pdf = outside / "spec.pdf"
+    pdf.write_bytes(b"%PDF-1.4 sample")
+    audio = outside / "memo.mp3"
+    audio.write_bytes(b"ID3\x03\x00audio")
+    monkeypatch.chdir(work)
+
+    app = SuperQodeApp()
+    async with app.run_test() as pilot:
+        log = app.query_one("#log", ConversationLog)
+        app._attach_cmd(f"{pdf} {audio}", log)
+        await pilot.pause()
+        refs = getattr(app, "_attached_refs", [])
+        assert len(refs) == 2
+        assert all(".superqode/uploads/" in r for r in refs)
+        uploads = list((work / ".superqode" / "uploads").iterdir())
+        assert len(uploads) == 2
+        gi = (work / ".superqode" / ".gitignore").read_text(encoding="utf-8")
+        assert "uploads/" in gi.splitlines()
+
+
+@pytest.mark.asyncio
 async def test_inline_image_mention_reaches_connected_coding_worker(
     screenshot, tmp_path, monkeypatch
 ):

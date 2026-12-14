@@ -195,31 +195,36 @@ def render_welcome(
         items.append(next_text)
 
         footer = Text()
-        if state.has_sessions:
+        compact_footer = width is not None and width < 96
+        if state.has_sessions and not compact_footer:
             footer.append(
                 ":resume latest",
                 style=f"bold {THEME['pink']} {command_link('resume-latest')}",
             )
-            footer.append(" continue last  •  ", style=THEME["muted"])
+            footer.append(" continue last · ", style=THEME["muted"])
             footer.append(
                 ":sessions",
                 style=f"bold {THEME['cyan']} {command_link('sessions')}",
             )
-            footer.append(" browse  •  ", style=THEME["muted"])
+            footer.append(" browse · ", style=THEME["muted"])
         footer.append(":mux", style=f"bold {THEME['cyan']}")
-        footer.append(" panes  •  ", style=THEME["muted"])
+        footer.append(" · ", style=THEME["muted"])
         footer.append(":remote", style=f"bold {THEME['purple']}")
-        footer.append(" phone/watch  •  ", style=THEME["muted"])
-        footer.append(":theme", style=f"bold {THEME['cyan']} {command_link('theme')}")
-        footer.append(" appearance  •  ", style=THEME["muted"])
+        footer.append(" · ", style=THEME["muted"])
+        footer.append(":factory studio", style=f"bold {THEME['purple']}")
+        footer.append(" · ", style=THEME["muted"])
+        footer.append(":voice", style=f"bold {THEME['cyan']}")
+        footer.append(" · ", style=THEME["muted"])
         footer.append(":explore", style=f"bold {THEME['cyan']}")
-        footer.append(" capabilities  •  ", style=THEME["muted"])
-        footer.append(":tour", style=f"bold {THEME['cyan']}")
-        footer.append(" progress  •  ", style=THEME["muted"])
-        footer.append(":home", style=f"bold {THEME['cyan']}")
-        footer.append(" refresh  •  ", style=THEME["muted"])
+        footer.append(" · ", style=THEME["muted"])
+        if not compact_footer:
+            footer.append(":theme", style=f"bold {THEME['cyan']} {command_link('theme')}")
+            footer.append(" · ", style=THEME["muted"])
+            footer.append(":tour", style=f"bold {THEME['cyan']}")
+            footer.append(" · ", style=THEME["muted"])
+            footer.append(":home", style=f"bold {THEME['cyan']}")
+            footer.append(" · ", style=THEME["muted"])
         footer.append(":disconnect", style=f"bold {THEME['pink']}")
-        footer.append(" end session", style=THEME["muted"])
         items.append(footer)
 
         return Group(*items)
@@ -344,6 +349,10 @@ def render_welcome(
     footer_text.append(" help", style=THEME["muted"])
     if width is None or width >= 88:
         footer_text.append("  •  ", style=THEME["muted"])
+        footer_text.append(":factory studio", style=f"bold {THEME['purple']}")
+        footer_text.append(" factory  •  ", style=THEME["muted"])
+        footer_text.append(":voice", style=f"bold {THEME['cyan']}")
+        footer_text.append(" dictate  •  ", style=THEME["muted"])
         footer_text.append(
             ":explore",
             style=f"bold {THEME['cyan']} {command_link('explore')}",
