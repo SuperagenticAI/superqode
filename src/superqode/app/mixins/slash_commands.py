@@ -1881,6 +1881,8 @@ class SlashCommandMixin:
             self._factory_workflows(log)
         elif subcommand == "studio":
             self._factory_studio_screen(log)
+        elif subcommand in {"space", "spaces"}:
+            self._factory_space(rest, log)
         elif subcommand == "inbox":
             self._factory_inbox(log)
         elif subcommand == "init-policy":
@@ -1909,6 +1911,120 @@ class SlashCommandMixin:
             self._factory_lineage(rest, log)
         else:
             self._run_cli_passthrough(["factory", *tokens], log, "Factory command")
+
+    def _factory_space(self, rest: list[str], log: ConversationLog) -> None:
+        """Manage multi-repo Agent Spaces and isolated cross-repo worktree trials."""
+        from superqode.factory import agent_space
+
+        action = rest[0].lower() if rest else "list"
+        args = rest[1:]
+        try:
+            if action in {"list", "ls", "show"}:
+                spaces = agent_space.list_spaces()
+                if not spaces:
+                    log.add_info(
+                        "No multi-repo Agent Spaces configured yet.\n"
+                        "Create one: :factory space create <name> <repo1> <repo2> ..."
+                    )
+                    return
+                lines = ["Multi-Repo Agent Spaces:"]
+                for sp in spaces:
+                    repo_summary = ", ".join(
+                        f"{r['id']} ({r.get('harness') or sp.get('default_harness', 'workbench')})"
+                        for r in sp.get("repositories", [])
+                    )
+                    lines.append(f"  - {sp['id']} ({sp['name']}): {repo_summary}")
+                lines.append(
+                    "Commands: :factory space discover <id> <goal> | :factory space run <id> <goal>"
+                )
+                log.add_info("\n".join(lines))
+                return
+            if action in {"create", "new", "save"}:
+                if len(args) < 2:
+                    log.add_error(
+                        "Usage: :factory space create <name> <repo_path1> [repo_path2 ...]"
+                    )
+                    return
+                name = args[0]
+                repos = [{"path": p} for p in args[1:]]
+                saved = agent_space.save_space(name, repos)
+                summary = ", ".join(
+                    f"{r['id']} (verify: {r['verify'] or 'manual'})" for r in saved["repositories"]
+                )
+                log.add_info(
+                    f"Saved Agent Space '{saved['id']}' ({len(saved['repositories'])} repos): {summary}\n"
+                    f"Config: {saved['config_path']}"
+                )
+                return
+            if action in {"discover", "impact"}:
+                if len(args) < 2:
+                    log.add_error("Usage: :factory space discover <space_id> <goal>")
+                    return
+                result = agent_space.discover_space_impact(args[0], " ".join(args[1:]))
+                impacted = result["impacted"]
+                if not impacted:
+                    log.add_info(
+                        f"No strong matches in Agent Space '{result['space_id']}' "
+                        f"(confidence {result['confidence']:.2f}). All repos will be offered for confirmation."
+                    )
+                    return
+                lines = [
+                    f"Impacted repos in '{result['space_id']}' (confidence {result['confidence']:.2f}):"
+                ]
+                for r in impacted:
+                    lines.append(f"  - {r['id']} (score {r['score']}, harness: {r['harness']})")
+                log.add_info("\n".join(lines))
+                return
+            if action in {"run", "trial", "prepare"}:
+                if len(args) < 2:
+                    log.add_error("Usage: :factory space run <space_id> <goal>")
+                    return
+                trial = agent_space.prepare_space_trial(args[0], " ".join(args[1:]))
+                lines = [
+                    f"Prepared Multi-Repo Agent Space Trial {trial['id']} ({trial['space_name']}):"
+                ]
+                for r in trial["repositories"]:
+                    wt = r.get("worktree_path") or r.get("worktree_error") or "no git worktree"
+                    lines.append(
+                        f"  - [Wave {r['wave'] + 1}] {r['id']} ({r['harness']}) -> {r.get('branch') or 'local'} ({wt})"
+                    )
+                lines.append(f"Cleanup when finished: :factory space cleanup {trial['id']}")
+                log.add_info("\n".join(lines))
+                return
+            if action in {"runs", "history"}:
+                runs = agent_space.list_space_runs(args[0] if args else "")
+                if not runs:
+                    log.add_info("No Agent Space trials recorded yet.")
+                    return
+                lines = ["Recent Multi-Repo Agent Space Trials:"]
+                for run in runs[:10]:
+                    repos = ", ".join(r["id"] for r in run.get("repositories", []))
+                    lines.append(
+                        f"  - {run['id']} [{run['status']}] {run['space_name']}: {repos} ({run['goal'][:60]})"
+                    )
+                log.add_info("\n".join(lines))
+                return
+            if action in {"cleanup", "clean"}:
+                if not args:
+                    log.add_error("Usage: :factory space cleanup <run_id>")
+                    return
+                cleaned = agent_space.cleanup_space_trial(args[0])
+                log.add_info(
+                    f"Cleaned up Agent Space trial {cleaned['id']} (removed worktrees: {', '.join(cleaned['removed']) or 'none'})."
+                )
+                return
+            if action in {"delete", "rm", "remove"}:
+                if not args:
+                    log.add_error("Usage: :factory space delete <space_id>")
+                    return
+                agent_space.delete_space(args[0])
+                log.add_info(f"Deleted Agent Space '{args[0]}'.")
+                return
+            log.add_error(
+                "Usage: :factory space [list|create|discover|run|runs|cleanup|delete] ..."
+            )
+        except Exception as exc:
+            log.add_error(str(exc))
 
     def _handle_share(self, args: str, log: ConversationLog) -> None:
         """Create, list, import, and revoke local share artifacts."""

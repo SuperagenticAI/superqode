@@ -1714,6 +1714,40 @@ class DesktopService:
             from . import remote_attachments
 
             return remote_attachments.upload(self, params)
+        if method.startswith("spaces."):
+            from superqode.factory import agent_space
+
+            if method == "spaces.list":
+                return {"spaces": agent_space.list_spaces()}
+            if method == "spaces.save":
+                return agent_space.save_space(
+                    str(params.get("name") or ""),
+                    list(params.get("repositories") or []),
+                    space_id=str(params.get("id") or ""),
+                    description=str(params.get("description") or ""),
+                    default_harness=str(params.get("default_harness") or "workbench"),
+                )
+            if method == "spaces.delete":
+                return agent_space.delete_space(str(params.get("id") or ""))
+            if method == "spaces.discover":
+                return agent_space.discover_space_impact(
+                    str(params.get("id") or ""),
+                    str(params.get("goal") or ""),
+                )
+            if method == "spaces.prepare_trial":
+                return agent_space.prepare_space_trial(
+                    str(params.get("id") or ""),
+                    str(params.get("goal") or ""),
+                    repo_ids=params.get("repo_ids"),
+                )
+            if method == "spaces.runs":
+                return {"runs": agent_space.list_space_runs(str(params.get("id") or ""))}
+            if method == "spaces.cleanup_trial":
+                return agent_space.cleanup_space_trial(
+                    str(params.get("run_id") or ""),
+                    force=params.get("force", True) is not False,
+                )
+            raise ValueError(f"Unknown spaces method: {method}")
         if method == "projects.list":
             rows = self._all(
                 "SELECT * FROM projects WHERE id!='local-model-workspace' ORDER BY opened DESC"

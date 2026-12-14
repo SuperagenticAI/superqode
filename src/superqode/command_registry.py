@@ -631,6 +631,7 @@ COMMANDS = [
     ":factory sources",
     ":factory sources commit",
     ":factory sources inspect",
+    ":factory space",
     ":factory studio",
     ":factory submit",
     ":factory suite-gate",
@@ -1494,6 +1495,11 @@ DEFAULT_COMMANDS: list[SlashCommand] = [
     ),
     SlashCommand(
         ":factory ship", "Ship a SuperGauge-verified change directly to main", category="workflow"
+    ),
+    SlashCommand(
+        ":factory space",
+        "Manage multi-repo Agent Spaces and isolated worktree trials",
+        category="workflow",
     ),
     SlashCommand(":factory studio", "Open the terminal Factory Studio view", category="workflow"),
     SlashCommand(

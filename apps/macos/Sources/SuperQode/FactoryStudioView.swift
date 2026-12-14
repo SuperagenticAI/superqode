@@ -27,6 +27,7 @@ struct FactoryStudioView: View {
   @State private var syncedControls: FactoryControlDraft?
   @State private var runDetailTab = ProcessInfo.processInfo.arguments.contains("--factory-acceptance-inspect") ? "checks" : "pipeline"
   @State private var showTour = false
+  @State private var showAgentSpaces = false
   @State private var showPresentation = false
   @State private var journeyStep: FactoryJourneyStep = .intent
   @State private var contentReady = false
@@ -234,6 +235,9 @@ struct FactoryStudioView: View {
         }
       )
       .sheet(isPresented: $showPresentation) { FactoryPresentationView() }
+      .sheet(isPresented: $showAgentSpaces) {
+        FactoryAgentSpaceSheet().environmentObject(app)
+      }
       .sheet(isPresented: $showTour) {
         FactoryTourSheet(
           onJumpToPage: { destination in library.navigation.select(destination) },
@@ -263,6 +267,11 @@ struct FactoryStudioView: View {
         Button("Save changes…") { requestConfirmation("save") }
           .disabled(!idle || library.review.isEmpty || controlsHaveChanges || setup.saved)
       }
+      Button { showAgentSpaces = true } label: {
+        Label("Agent Spaces", systemImage: "square.stack.3d.up")
+      }
+      .help("Group multiple repositories into one Agent Space with isolated worktrees")
+      .accessibilityIdentifier("factory.spaces.open")
       Button { showTour = true } label: {
         Label("Tour", systemImage: "book.pages")
       }
