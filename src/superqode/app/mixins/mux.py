@@ -146,7 +146,7 @@ class MuxMixin:
                 lines.append(
                     f"  {marker} [{idx}] {pane.glyph} {pane.title} · {pane.harness}"
                     + (f" ({pane.model})" if pane.model else "")
-                    + f" — {pane.state_label}{wt}{unread}"
+                    + f" · {pane.state_label}{wt}{unread}"
                 )
             log.add_info("\n".join(lines))
             self._refresh_mux_ui()

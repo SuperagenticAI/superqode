@@ -951,7 +951,7 @@ class HelperStartupMixin:
             last_session_label=last_session_label,
         )
 
-    def _rerender_welcome(self) -> None:
+    def _rerender_welcome(self, shimmer_col: int = -1) -> None:
         if not getattr(self, "_welcome_active", False):
             return
         try:
@@ -967,11 +967,41 @@ class HelperStartupMixin:
                 team_name,
                 width=self._welcome_width(log),
                 state=self._welcome_state(team_name),
+                shimmer_col=shimmer_col,
             ),
             expand=True,
         )
         log.scroll_home(animate=False)
-        self.set_timer(0.2, lambda: setattr(log, "auto_scroll", True))
+        if shimmer_col < 0:
+            self.set_timer(0.2, lambda: setattr(log, "auto_scroll", True))
+
+    def _start_welcome_shimmer(self) -> None:
+        """Run a lightweight ~0.55s entrance shimmer sweep across the SUPERQODE ASCII logo."""
+        import os
+
+        if os.environ.get("SUPERQODE_NO_SPLASH") or not getattr(self, "_welcome_active", False):
+            return
+        prev = getattr(self, "_welcome_shimmer_timer", None)
+        if prev is not None:
+            try:
+                prev.stop()
+            except Exception:
+                pass
+        frames = list(range(0, 66, 6)) + [-1]
+        state = {"index": 0}
+
+        def _tick() -> None:
+            if not getattr(self, "_welcome_active", False) or state["index"] >= len(frames):
+                timer = getattr(self, "_welcome_shimmer_timer", None)
+                if timer is not None:
+                    timer.stop()
+                    self._welcome_shimmer_timer = None
+                return
+            col = frames[state["index"]]
+            state["index"] += 1
+            self._rerender_welcome(shimmer_col=col)
+
+        self._welcome_shimmer_timer = self.set_interval(0.05, _tick)
 
     @staticmethod
     def _onboarding_marker() -> Path:

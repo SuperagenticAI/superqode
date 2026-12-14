@@ -156,7 +156,7 @@ import WatchConnectivity
     guard !text.isEmpty else { return "" }
     let noCode = text.replacingOccurrences(
       of: "```[\\s\\S]*?```",
-      with: "[code block — view on iPhone]",
+      with: "[code block · view on iPhone]",
       options: .regularExpression
     )
     let collapsed = noCode

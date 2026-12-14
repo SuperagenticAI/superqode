@@ -137,6 +137,7 @@ def render_welcome(
     team_name: str = "Development Team",
     width: Optional[int] = None,
     state: Optional[WelcomeState] = None,
+    shimmer_col: int = -1,
 ) -> Group:
     from rich.align import Align
 
@@ -243,7 +244,21 @@ def render_welcome(
     else:
         for i, line in enumerate(logo_lines):
             color = GRADIENT[i % len(GRADIENT)]
-            logo_text.append(f"{line}\n", style=brand_style(color))
+            if shimmer_col < 0:
+                logo_text.append(f"{line}\n", style=brand_style(color))
+            else:
+                for col, ch in enumerate(line):
+                    if ch == " ":
+                        logo_text.append(ch)
+                    else:
+                        dist = abs((col - i * 2) - shimmer_col)
+                        if dist <= 1:
+                            logo_text.append(ch, style="bold #ffffff")
+                        elif dist <= 3:
+                            logo_text.append(ch, style="bold #f5d0fe")
+                        else:
+                            logo_text.append(ch, style=brand_style(color))
+                logo_text.append("\n", style="")
     items.append(place(logo_text))
 
     desc_text = Text(justify=align)
@@ -266,7 +281,7 @@ def render_welcome(
             style=THEME["muted"],
         )
         desc_text.append(
-            "Bring your own Tailscale for private mobile & Watch access — zero cloud relay.\n",
+            "Bring your own Tailscale for private mobile & Watch access (zero cloud relay).\n",
             style=THEME["dim"],
         )
     else:

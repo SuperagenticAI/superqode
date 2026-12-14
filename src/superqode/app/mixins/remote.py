@@ -29,7 +29,7 @@ class RemoteTuiMixin:
 
         if sub in {"help", "-h", "--help"}:
             log.add_info(
-                "Private Remote Access (:remote) — Bring Your Own Tailscale (zero cloud relay)\n"
+                "Private Remote Access (:remote) · Bring Your Own Tailscale (zero cloud relay)\n"
                 "  :remote status           Show Tailscale status, paired devices & pending requests\n"
                 "  :remote start            Start private Tailscale listener & show pairing QR code\n"
                 "  :remote pair             Generate a fresh 5-minute single-use pairing code\n"
@@ -61,7 +61,7 @@ class RemoteTuiMixin:
                     lines.append("  Pending approval:")
                     for req in st["pending"]:
                         lines.append(
-                            f"    ✋ {req['name']}  [id: {req['id']}] — run `:remote approve {req['id']}`"
+                            f"    ✋ {req['name']}  [id: {req['id']}] · run `:remote approve {req['id']}`"
                         )
                 if not st["running"]:
                     lines.append("  Run `:remote start` to pair your iPhone, iPad, or Apple Watch.")

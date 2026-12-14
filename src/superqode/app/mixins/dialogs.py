@@ -79,6 +79,10 @@ class DialogsMixin:
         # Mark that the log currently shows only the welcome, so resizes can
         # re-flow it responsively until the user starts interacting.
         self._welcome_active = True
+        if not self._welcome_state(team_name).connected:
+            start_shimmer = getattr(self, "_start_welcome_shimmer", None)
+            if callable(start_shimmer):
+                self.set_timer(0.08, start_shimmer)
         # Command submission stops resize reflow, but the welcome can remain
         # in the saved navigation view until a connection succeeds.
         self._welcome_present = True
