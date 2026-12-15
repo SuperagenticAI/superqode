@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.42.5] - 2026-12-15
+
+### Fixed
+
+- **Workbench parallel read-only tool calls.** Removed the redundant `approval_profile != "deny"` override in `src/superqode/harness/backends/runtime.py` so `workbench_template()` honours `parallel_tools: True` for read-only tool batches across `balanced`, `auto`, `none`, and `deny` approval profiles (mutating and approval-gated calls remain serialized in `AgentLoop`).
+
 ## [2.42.4] - 2026-12-15
 
 ### Fixed
