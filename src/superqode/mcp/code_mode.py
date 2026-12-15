@@ -45,7 +45,7 @@ async def run_mcp_code_mode(
         raise ValueError(f"code exceeds {MCP_CODE_MODE_MAX_BYTES} byte limit")
 
     try:
-        from pydantic_monty import Monty
+        from pydantic_monty import CollectString, Monty
     except ImportError as exc:
         raise RuntimeError(
             "mcp_code_mode requires pydantic-monty (install superqode[monty] or superqode[a2a])"
@@ -79,7 +79,8 @@ async def run_mcp_code_mode(
         )
         return fut.result(timeout=30)
 
-    def _execute() -> Any:
+    def _execute() -> tuple[Any, str]:
+        collector = CollectString(max_bytes=16_384)
         with Monty(max_processes=1, checkout_timeout=2.0, request_timeout=35.0) as pool:
             with pool.checkout(
                 limits={
@@ -88,14 +89,16 @@ async def run_mcp_code_mode(
                     "max_suspensions": max_calls + 4,
                 }
             ) as kernel:
-                kernel.feed_run(_PREAMBLE)
-                return kernel.feed_run(
+                kernel.feed_run(_PREAMBLE, print_callback=collector)
+                value = kernel.feed_run(
                     code,
                     external_lookup={
                         "_mcp_search": _sync_search,
                         "_mcp_call": _sync_call,
                     },
+                    print_callback=collector,
                 )
+        return value, str(collector.output or "")
 
     import os
     import time
@@ -137,7 +140,9 @@ async def run_mcp_code_mode(
             pass
 
     try:
-        output = await asyncio.to_thread(_execute)
+        output, stdout_text = await asyncio.to_thread(_execute)
+        if output is None and stdout_text.strip():
+            output = stdout_text.rstrip("\n")
         serialized = json.dumps(output, ensure_ascii=False, default=str)
         if len(serialized.encode("utf-8")) > MCP_CODE_MODE_MAX_OUTPUT_BYTES:
             raise ValueError(
@@ -145,12 +150,27 @@ async def run_mcp_code_mode(
                 "filter or slice your result inside Python"
             )
         _record_cm_span(is_error=False, out=output)
-        return {"result": output, "calls": call_count}
+        payload: dict[str, Any] = {"result": output, "calls": call_count}
+        if stdout_text.strip() and output != stdout_text.rstrip("\n"):
+            payload["stdout"] = stdout_text.rstrip("\n")
+        return payload
     except Exception as exc:
         err_msg = str(exc)
+        low = err_msg.lower()
         err_type = (
             "sandbox_denied"
-            if any(k in err_msg.lower() for k in ("permission", "sandbox", "not allowed", "open"))
+            if any(
+                k in low
+                for k in (
+                    "permission",
+                    "sandbox",
+                    "not allowed",
+                    "not permitted",
+                    "access denied",
+                    "not mounted",
+                    "oserror",
+                )
+            )
             else type(exc).__name__
         )
         _record_cm_span(is_error=True, error_type=err_type, error_msg=err_msg)

@@ -6,7 +6,8 @@ for all backends.
 
 from __future__ import annotations
 
-from typing import AsyncIterator
+import inspect
+from typing import Any, AsyncIterator, Callable
 
 from ..agent.loop import AgentLoop, AgentResponse
 from ..harness.events import HarnessEvent
@@ -23,10 +24,67 @@ class BuiltinRuntime:
         # runtime; the builtin AgentLoop doesn't take it directly, but this
         # wrapper uses it for persistent approval memory.
         self._harness_spec = kwargs.pop("harness_spec", None)
+        self._cleanups: list[Callable[[], Any]] = []
+        self._closed = False
+        self._tools_to_close: list[Any] | None = None
         self._loop = AgentLoop(**kwargs)
         if self._harness_spec is not None and self._loop.config.harness_spec is None:
             self._loop.config.harness_spec = self._harness_spec
         self._loop.pause_on_approval = True
+
+    def attach_cleanup(self, callback: Callable[[], Any]) -> None:
+        """Register an async or sync cleanup callback run once on ``aclose()``."""
+        if callback not in self._cleanups:
+            self._cleanups.append(callback)
+
+    async def suspend_tools(self) -> None:
+        """Suspend stateful tools (e.g. idle Monty REPL workers) across approval pauses."""
+        tools_reg = getattr(self._loop, "tools", None)
+        if tools_reg is None:
+            return
+        for tool in tools_reg.list():
+            suspend_fn = getattr(tool, "suspend", None)
+            if suspend_fn is None:
+                continue
+            try:
+                res = suspend_fn()
+                if inspect.isawaitable(res):
+                    await res
+            except Exception:
+                pass
+
+    def capture_tools_for_close(self) -> None:
+        """Remember the tools to close before the shared registry is replaced."""
+        tools_reg = getattr(self._loop, "tools", None)
+        self._tools_to_close = list(tools_reg.list()) if tools_reg is not None else []
+
+    async def aclose(self) -> None:
+        """Close stateful tools and any attached host resources (idempotent)."""
+        if self._closed:
+            return
+        self._closed = True
+        tools = self._tools_to_close
+        if tools is None:
+            tools_reg = getattr(self._loop, "tools", None)
+            tools = list(tools_reg.list()) if tools_reg is not None else []
+        for tool in tools:
+            close_fn = getattr(tool, "aclose", None)
+            if close_fn is None:
+                continue
+            try:
+                res = close_fn()
+                if inspect.isawaitable(res):
+                    await res
+            except Exception:
+                pass
+        cleanups, self._cleanups = list(self._cleanups), []
+        for cb in cleanups:
+            try:
+                res = cb()
+                if inspect.isawaitable(res):
+                    await res
+            except Exception:
+                pass
 
     @property
     def loop(self) -> AgentLoop:

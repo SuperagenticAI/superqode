@@ -83,6 +83,11 @@ class RuntimeHarnessBackend:
             )
             pending_approvals = _pending_approvals(runtime_obj)
             keep_mcp_runtime = bool(pending_approvals)
+            if keep_mcp_runtime and getattr(runtime_obj, "name", "") == "builtin":
+                if hasattr(runtime_obj, "suspend_tools"):
+                    await runtime_obj.suspend_tools()
+                if hasattr(runtime_obj, "attach_cleanup"):
+                    runtime_obj.attach_cleanup(mcp_runtime.close)
             return HarnessBackendResult(
                 response=response,
                 backend=self.name,
@@ -96,8 +101,14 @@ class RuntimeHarnessBackend:
         finally:
             if not keep_mcp_runtime:
                 try:
-                    if getattr(runtime_obj, "name", "") == "codex-cli":
+                    rt_name = getattr(runtime_obj, "name", "")
+                    if rt_name == "codex-cli":
                         await runtime_obj.aclose()
+                    elif rt_name == "builtin" and hasattr(runtime_obj, "aclose"):
+                        try:
+                            await runtime_obj.aclose()
+                        except Exception:
+                            pass
                 finally:
                     await mcp_runtime.close()
 
@@ -159,6 +170,11 @@ class RuntimeHarnessBackend:
                         )
             pending_approvals = _pending_approvals(runtime_obj)
             keep_mcp_runtime = bool(pending_approvals)
+            if keep_mcp_runtime and getattr(runtime_obj, "name", "") == "builtin":
+                if hasattr(runtime_obj, "suspend_tools"):
+                    await runtime_obj.suspend_tools()
+                if hasattr(runtime_obj, "attach_cleanup"):
+                    runtime_obj.attach_cleanup(mcp_runtime.close)
             if pending_approvals:
                 yield HarnessEvent(
                     type="approval_required",
@@ -201,8 +217,14 @@ class RuntimeHarnessBackend:
         finally:
             if not keep_mcp_runtime:
                 try:
-                    if getattr(runtime_obj, "name", "") == "codex-cli":
+                    rt_name = getattr(runtime_obj, "name", "")
+                    if rt_name == "codex-cli":
                         await runtime_obj.aclose()
+                    elif rt_name == "builtin" and hasattr(runtime_obj, "aclose"):
+                        try:
+                            await runtime_obj.aclose()
+                        except Exception:
+                            pass
                 finally:
                     await mcp_runtime.close()
 
@@ -481,7 +503,40 @@ def _create_runtime_for_request(
         hook_kwargs = {"hooks": registry}
 
     tools = _tool_registry_for_request(request, profile, model_policy)
-    if mcp_runtime and mcp_runtime.available and tools.get("mcp_code_mode") is None:
+    workbench_code_mode_kwargs: dict = {}
+    wb_code_mode = None
+    if runtime_name == "builtin":
+        from ...tools.workbench_code_mode import (
+            WorkbenchRunCodeTool,
+            is_workbench_code_mode_enabled,
+        )
+
+        if (
+            is_workbench_code_mode_enabled(request.spec, model_policy)
+            and tools.get("run_code") is None
+        ):
+            wb_code_mode = WorkbenchRunCodeTool(
+                tool_registry=tools,
+                working_directory=request.working_directory,
+                mcp_runtime=mcp_runtime if (mcp_runtime and mcp_runtime.available) else None,
+            )
+            tools.register(wb_code_mode)
+            workbench_code_mode_kwargs = {
+                "extra_system_instructions": wb_code_mode.prompt_catalog(),
+                "suppress_raw_mcp_tools": wb_code_mode.has_mcp_tools,
+                **(
+                    {"mcp_targets": wb_code_mode.mcp_target_map}
+                    if wb_code_mode.has_mcp_tools
+                    else {}
+                ),
+            }
+    if (
+        wb_code_mode is None
+        and config.loop_policy.mcp
+        and mcp_runtime
+        and mcp_runtime.available
+        and tools.get("mcp_code_mode") is None
+    ):
         from ...mcp.code_mode import MCPCodeModeTool
 
         tools.register(MCPCodeModeTool(mcp_runtime))
@@ -524,6 +579,7 @@ def _create_runtime_for_request(
             if mcp_runtime and mcp_runtime.available
             else {}
         ),
+        **workbench_code_mode_kwargs,
         **callbacks,
         **hook_kwargs,
         permission_manager=PermissionManager(

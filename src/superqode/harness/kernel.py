@@ -581,9 +581,12 @@ class HarnessSession:
         pending = metadata.get("pending_approvals") or []
         runtime = metadata.get("pending_runtime")
         if pending and runtime is not None:
+            previous = self._pending_runtime
             self._pending_runtime = runtime
             self._pending_run_id = run_id
             self._pending_approvals = [dict(item) for item in pending]
+            if previous is not None and previous is not runtime:
+                self._close_pending_runtime(previous)
         else:
             self._clear_pending_approval_state()
 
@@ -593,10 +596,44 @@ class HarnessSession:
             return []
         return [dict(item) for item in runtime.get_pending_approvals()]
 
+    def _close_pending_runtime(self, runtime: Any | None) -> None:
+        if runtime is None:
+            return
+        if getattr(runtime, "name", "") not in {"builtin", "codex-cli"}:
+            return
+        closer = getattr(runtime, "aclose", None)
+        if closer is None:
+            return
+        import asyncio
+        import inspect
+
+        try:
+            res = closer()
+        except Exception:
+            return
+        if not inspect.isawaitable(res):
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            try:
+                asyncio.run(res)
+            except Exception:
+                pass
+            return
+        tasks = getattr(self, "_pending_cleanup_tasks", None)
+        if tasks is None:
+            tasks = set()
+            self._pending_cleanup_tasks = tasks
+        task = loop.create_task(res)
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
     def _clear_pending_approval_state(self) -> None:
-        self._pending_runtime = None
+        runtime, self._pending_runtime = self._pending_runtime, None
         self._pending_run_id = None
         self._pending_approvals = []
+        self._close_pending_runtime(runtime)
 
     def _handle_resumed_approval_response(self, response: AgentResponse, run_id: str) -> None:
         pending = self._refresh_pending_from_runtime()

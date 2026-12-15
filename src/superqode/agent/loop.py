@@ -870,6 +870,9 @@ class AgentLoop:
         systemone_client: Optional[Any] = None,
         on_systemone: Optional[Callable[[Dict[str, Any]], None]] = None,
         tool_router: Optional[Any] = None,
+        suppress_raw_mcp_tools: bool = False,
+        extra_system_instructions: str = "",
+        mcp_targets: Optional[Dict[str, Tuple[str, str]]] = None,
     ):
         self.gateway = gateway
         self.tools = tools
@@ -880,6 +883,17 @@ class AgentLoop:
         self.parallel_tools = parallel_tools
         self.mcp_executor = mcp_executor
         self._mcp_tools = mcp_tools or []
+        self._suppress_raw_mcp_tools = bool(suppress_raw_mcp_tools)
+        self._extra_system_instructions = str(extra_system_instructions or "").strip()
+        self._mcp_targets: Dict[str, Tuple[str, str]] = dict(mcp_targets or {})
+        for td in self._mcp_tools:
+            if td.name not in self._mcp_targets and td.name.startswith("mcp_"):
+                match = re.match(r"^\[MCP:([^\]]+)\]", str(td.description or "").strip())
+                if match:
+                    srv = match.group(1).strip()
+                    prefix = f"mcp_{srv}_"
+                    if td.name.startswith(prefix) and len(td.name) > len(prefix):
+                        self._mcp_targets[td.name] = (srv, td.name[len(prefix) :])
         self.include_mcp = include_mcp and config.loop_policy.mcp
         if self.include_mcp:
             try:
@@ -1281,7 +1295,7 @@ class AgentLoop:
 
     def _build_system_prompt(self) -> str:
         """Build the system prompt based on config (uses cached function)."""
-        return _cached_system_prompt(
+        base = _cached_system_prompt(
             level=self.config.system_prompt_level,
             working_directory=str(self.config.working_directory),
             custom_prompt=self.config.custom_system_prompt,
@@ -1289,6 +1303,10 @@ class AgentLoop:
             provider=self.config.provider,
             model=self.config.model,
         )
+        extra = getattr(self, "_extra_system_instructions", "")
+        if extra:
+            return f"{base}\n\n{extra}" if base else extra
+        return base
 
     def _profile_kwargs(self) -> Dict[str, Any]:
         """Resolve the active model profile's request kwargs.
@@ -1361,8 +1379,13 @@ class AgentLoop:
             except ImportError:
                 pass
 
-        # Add explicitly passed MCP tools if available
-        if not discovery_owns_mcp:
+        # Add explicitly passed MCP tools if available, allowed by loop policy,
+        # and not superseded by Workbench Code Mode's typed `mcp.*` namespace.
+        if (
+            not discovery_owns_mcp
+            and self.config.loop_policy.mcp
+            and not getattr(self, "_suppress_raw_mcp_tools", False)
+        ):
             definitions.extend(self._mcp_tools)
 
         # Hide tools the resolved model profile excludes.
@@ -1594,6 +1617,35 @@ class AgentLoop:
             mcp_allowed=self.config.loop_policy.mcp,
             on_discovery=self._record_discovery_event,
             execute_tool=self._execute_tool,
+            execute_nested_tool=self._execute_nested_tool,
+            execute_mcp_tool=self._execute_mcp_tool,
+        )
+
+    async def _execute_nested_tool(
+        self,
+        name: str,
+        arguments: Dict[str, Any],
+        tool_call_id: Optional[str] = None,
+    ) -> ToolResult:
+        """Governed call from inside a sandbox; ASK is refused instead of pausing."""
+        return await self._execute_tool(name, arguments, tool_call_id, _nested=True)
+
+    async def _execute_mcp_tool(
+        self,
+        server_id: str,
+        tool_name: str,
+        arguments: Dict[str, Any],
+        tool_call_id: Optional[str] = None,
+    ) -> ToolResult:
+        """Execute an MCP tool through the full governed ``_execute_tool`` pipeline."""
+        full_name = f"mcp_{server_id}_{tool_name}"
+        self._mcp_targets[full_name] = (server_id, tool_name)
+        return await self._execute_tool(
+            full_name,
+            arguments,
+            tool_call_id=tool_call_id,
+            _mcp_target=(server_id, tool_name),
+            _nested=True,
         )
 
     def _record_discovery_event(self, event: Dict[str, Any]) -> None:
@@ -1675,17 +1727,76 @@ class AgentLoop:
         """Run a delegated task in an isolated child AgentLoop."""
         child_depth = int(metadata.get("delegation_depth", 1))
         allowed_tools = metadata.get("allowed_tools")
+        read_only = bool(metadata.get("read_only"))
 
         child_tools = self.tools
-        if allowed_tools is not None:
+        if read_only:
+            # Strictly read-only, non-network, non-recursive toolset for sandboxed fan-out.
+            ro_names = [
+                t.name
+                for t in self.tools.list()
+                if getattr(t, "read_only", False)
+                and t.name not in {"run_code", "web_search", "web_fetch", "fetch", "download"}
+            ]
+            if allowed_tools is not None:
+                allowed_set = set(allowed_tools)
+                ro_names = [name for name in ro_names if name in allowed_set]
+            child_tools = self.tools.filtered(ro_names)
+        elif allowed_tools is not None:
             child_tools = self.tools.filtered(list(allowed_tools))
+
+        child_loop_policy = self.config.loop_policy
+        child_max_iterations = self.config.max_iterations
+        if read_only:
+            child_loop_policy = replace(self.config.loop_policy, mcp=False, peer_agents=False)
+            requested_iter = metadata.get("max_iterations")
+            child_max_iterations = int(requested_iter) if requested_iter else 8
+            if child_max_iterations <= 0:
+                child_max_iterations = 8
+        elif metadata.get("max_iterations") is not None:
+            child_max_iterations = int(metadata["max_iterations"])
 
         child_config = replace(
             self.config,
             session_id=f"{self.session_id}:sub:{uuid.uuid4().hex[:8]}",
             enable_session_storage=False,
             harness_delegation_depth=child_depth,
+            loop_policy=child_loop_policy,
+            max_iterations=child_max_iterations,
         )
+
+        child_permission_manager = self.permission_manager
+        if read_only:
+            from ..tools.permissions import TOOL_GROUPS, ToolGroup
+
+            parent_cfg = getattr(self.permission_manager, "config", None)
+            blocked = (
+                ToolGroup.WRITE,
+                ToolGroup.SHELL,
+                ToolGroup.NETWORK,
+                ToolGroup.AGENT,
+            )
+            base_groups = dict(getattr(parent_cfg, "groups", {}) or {})
+            for blocked_group in blocked:
+                base_groups[blocked_group] = Permission.DENY
+            base_groups[ToolGroup.READ] = Permission.ALLOW
+            base_groups[ToolGroup.SEARCH] = Permission.ALLOW
+            # A per-tool ASK overrides the group. The runner cannot resume a
+            # paused child, so read/search stays ALLOW and everything else DENY.
+            tools = dict(getattr(parent_cfg, "tools", {}) or {})
+            for name in ro_names:
+                tools[name] = Permission.ALLOW
+            for name, group in TOOL_GROUPS.items():
+                if group in blocked:
+                    tools[name] = Permission.DENY
+            clamped_cfg = PermissionConfig(
+                default=Permission.DENY,
+                groups=base_groups,
+                tools=tools,
+                allow_patterns=[],
+                deny_patterns=list(getattr(parent_cfg, "deny_patterns", []) or []),
+            )
+            child_permission_manager = PermissionManager(clamped_cfg)
 
         # Sub-agent shares the parent's runtime. For Phase 1 the parent always
         # *is* an AgentLoop (builtin runtime), so direct instantiation is correct.
@@ -1700,12 +1811,16 @@ class AgentLoop:
             on_thinking=self.on_thinking,
             on_systemone=getattr(self, "on_systemone", None),
             parallel_tools=self.parallel_tools,
-            mcp_executor=self.mcp_executor,
-            mcp_tools=self._mcp_tools,
-            include_mcp=self.include_mcp,
-            permission_manager=self.permission_manager,
+            mcp_executor=None if read_only else self.mcp_executor,
+            mcp_tools=[] if read_only else self._mcp_tools,
+            include_mcp=False if read_only else self.include_mcp,
+            permission_manager=child_permission_manager,
+            hooks=self.hooks if read_only else None,
             allow_peer_agents=False,
+            suppress_raw_mcp_tools=True if read_only else False,
         )
+        # _run_sub_agent cannot resume a child that stops for approval.
+        child_loop.pause_on_approval = False
         child_loop.session_id = child_config.session_id or child_loop.session_id
 
         original_create_context = child_loop._create_tool_context
@@ -1725,13 +1840,20 @@ class AgentLoop:
         raise RuntimeError(f"Sub-agent stopped: {result.stopped_reason}")
 
     async def _check_tool_permission(
-        self, name: str, arguments: Dict[str, Any], tool_call_id: Optional[str] = None
+        self,
+        name: str,
+        arguments: Dict[str, Any],
+        tool_call_id: Optional[str] = None,
+        *,
+        _nested: bool = False,
     ) -> Optional[ToolResult]:
         from ..systemone.audit import finish_trace
 
         self.last_systemone_decision = None
         try:
-            result = await self._check_tool_permission_inner(name, arguments, tool_call_id)
+            result = await self._check_tool_permission_inner(
+                name, arguments, tool_call_id, _nested=_nested
+            )
         except ToolApprovalRequired:
             finish_trace(self, tool_call_id, "ask")
             raise
@@ -1739,7 +1861,12 @@ class AgentLoop:
         return result
 
     async def _check_tool_permission_inner(
-        self, name: str, arguments: Dict[str, Any], tool_call_id: Optional[str] = None
+        self,
+        name: str,
+        arguments: Dict[str, Any],
+        tool_call_id: Optional[str] = None,
+        *,
+        _nested: bool = False,
     ) -> Optional[ToolResult]:
         """Apply central permission checks before any local tool executes.
 
@@ -1847,6 +1974,20 @@ class AgentLoop:
         if (verdict.allowed or rule_allow or so_allow) and not rule_ask and not so_ask:
             return None
 
+        if _nested:
+            # Calls made from inside run_code cannot pause: the sandboxed
+            # snippet would never resume, and parallel siblings would race
+            # for the single approval slot. Refuse and point at the direct path.
+            return ToolResult(
+                success=False,
+                output="",
+                error=(
+                    f"Tool `{name}` requires approval and cannot run inside run_code. "
+                    "Call it directly as a top-level tool so it can be approved."
+                ),
+                metadata={"permission": "ask_denied", "tool": name, "nested": True},
+            )
+
         if self.pause_on_approval:
             import uuid
             from superqode.governance import active_governance, evaluate_active_policy
@@ -1908,6 +2049,9 @@ class AgentLoop:
         name: str,
         arguments: Dict[str, Any],
         tool_call_id: Optional[str] = None,
+        *,
+        _mcp_target: Optional[Tuple[str, str]] = None,
+        _nested: bool = False,
     ) -> ToolResult:
         """Execute a single tool call.
 
@@ -1940,7 +2084,9 @@ class AgentLoop:
                     self.config.working_directory, harness_spec=self.config.harness_spec
                 )
             ):
-                return await self._execute_tool(name, arguments, tool_call_id)
+                return await self._execute_tool(
+                    name, arguments, tool_call_id, _mcp_target=_mcp_target, _nested=_nested
+                )
 
         import uuid
 
@@ -2053,17 +2199,26 @@ class AgentLoop:
         tool = self.tools.get(name)
 
         if not tool:
-            # Check if it's an MCP tool (format: mcp_serverid_toolname)
+            # Check if it's an MCP tool (format: mcp_serverid_toolname, or explicit _mcp_target
+            # when server_id itself contains underscores).
             if self.mcp_executor and name.startswith("mcp_"):
-                denied = await self._check_tool_permission(name, arguments, tool_call_id)
+                denied = await self._check_tool_permission(
+                    name, arguments, tool_call_id, _nested=_nested
+                )
                 if denied:
                     return await _finalize(denied)
-                parts = name.split(
-                    "_", 2
-                )  # mcp_serverid_toolname -> ["mcp", serverid", "toolname"]
-                if len(parts) == 3:
-                    server_id = parts[1]
-                    tool_name = parts[2]
+                resolved_target = _mcp_target or self._mcp_targets.get(name)
+                if resolved_target is not None:
+                    server_id, tool_name = resolved_target
+                else:
+                    parts = name.split(
+                        "_", 2
+                    )  # mcp_serverid_toolname -> ["mcp", serverid, toolname]
+                    if len(parts) == 3:
+                        server_id, tool_name = parts[1], parts[2]
+                    else:
+                        server_id, tool_name = "", ""
+                if server_id and tool_name:
                     try:
                         from ..tools.governed import DynamicTool, execute_governed_tool
 
@@ -2097,7 +2252,9 @@ class AgentLoop:
                 )
             )
 
-        denied = await self._check_tool_permission(name, arguments, tool_call_id)
+        denied = await self._check_tool_permission(
+            name, arguments, tool_call_id, _nested=_nested
+        )
         if denied:
             return await _finalize(denied)
 
@@ -2114,6 +2271,8 @@ class AgentLoop:
             with acp_tool_call_context(parent_tool_call_id=tool_call_id):
                 result = await execute_governed_tool(tool, arguments, ctx)
             return await _finalize(result)
+        except ToolApprovalRequired:
+            raise
         except Exception as e:
             return await _finalize(
                 ToolResult(success=False, output="", error=f"Tool execution error: {str(e)}")
@@ -3146,7 +3305,11 @@ class AgentLoop:
             index = next((i for i in range(len(tool_calls)) if i not in completed), -1)
         if index < 0:
             return None
-        completed[index] = (tool_name, str(tool_call_id or ""), dict(arguments), result)
+        orig_call = tool_calls[index]
+        orig_call_id = str(orig_call.get("id") or tool_call_id or "")
+        orig_fn = orig_call.get("function") if isinstance(orig_call.get("function"), dict) else {}
+        orig_name = str(orig_fn.get("name") or orig_call.get("name") or tool_name)
+        completed[index] = (orig_name, orig_call_id, dict(arguments), result)
         remaining = [i for i in range(len(tool_calls)) if i not in completed]
         if remaining:
             try:

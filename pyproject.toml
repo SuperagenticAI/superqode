@@ -64,7 +64,7 @@ mlx-vlm = [
     "mlx-vlm>=0.5.0,<0.6.0; python_version < '3.14'",
 ]
 monty = [
-    "pydantic-monty>=1.0.0,<2",
+    "pydantic-monty>=1.7.0,<2",
 ]
 semantic = [
     "cocoindex-code>=0.2.35,<0.3",
@@ -100,7 +100,7 @@ a2a = [
     "a2a-sdk[fastapi,sqlite]==1.4.0",
     "fastapi>=0.115.0",
     "uvicorn>=0.34.0,<1",
-    "pydantic-monty==1.0.0",
+    "pydantic-monty>=1.7.0,<2",
 ]
 uhp = [
     "fastapi>=0.115.0",

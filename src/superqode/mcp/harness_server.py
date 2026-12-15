@@ -253,7 +253,7 @@ def build_harness_mcp_server(harness_dir: Optional[str] = None):
             raise ValueError("code exceeds 8192 byte limit")
 
         def _run() -> dict:
-            from pydantic_monty import Monty
+            from pydantic_monty import CollectString, Monty
 
             preamble = (
                 "def harnesses():\n"
@@ -270,6 +270,7 @@ def build_harness_mcp_server(harness_dir: Optional[str] = None):
                     return describe_harness(str(params.get("name") or ""))
                 raise ValueError(f"Unsupported operation: {op}")
 
+            collector = CollectString(max_bytes=8_192)
             with Monty(max_processes=1, checkout_timeout=2.0, request_timeout=5.0) as pool:
                 with pool.checkout(
                     limits={
@@ -278,8 +279,12 @@ def build_harness_mcp_server(harness_dir: Optional[str] = None):
                         "max_suspensions": 16,
                     }
                 ) as kernel:
-                    kernel.feed_run(preamble)
-                    result = kernel.feed_run(code, external_lookup={"_lookup": _lookup})
+                    kernel.feed_run(preamble, print_callback=collector)
+                    result = kernel.feed_run(
+                        code, external_lookup={"_lookup": _lookup}, print_callback=collector
+                    )
+            if result is None and str(collector.output or "").strip():
+                result = str(collector.output).rstrip("\n")
             encoded = json.dumps(result, ensure_ascii=False, default=str)
             if len(encoded.encode("utf-8")) > 16_384:
                 raise ValueError("code_mode output exceeds 16 KB limit")

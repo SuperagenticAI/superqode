@@ -90,6 +90,16 @@ class ToolContext:
     on_discovery: Optional[DiscoveryCallback] = None
     # Nested calls must use the same hooks, approvals and policy as direct calls.
     execute_tool: Optional[Callable[[str, Dict[str, Any], str], Awaitable["ToolResult"]]] = None
+    # Same governance as execute_tool, but ASK is refused instead of pausing
+    # (used by sandboxes such as run_code that cannot resume mid-script).
+    execute_nested_tool: Optional[
+        Callable[[str, Dict[str, Any], str], Awaitable["ToolResult"]]
+    ] = None
+    # Explicit (server_id, tool_name) MCP dispatch so server IDs containing underscores
+    # still pass through AgentLoop._execute_tool (plan mode, hooks, SystemOne, permissions).
+    execute_mcp_tool: Optional[
+        Callable[[str, str, Dict[str, Any], str], Awaitable["ToolResult"]]
+    ] = None
     invocation_id: str = ""
     # Supplied by host consent handling, never decoded from tool arguments.
     approval_receipt: Optional[Any] = None

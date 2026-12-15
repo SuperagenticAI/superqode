@@ -619,7 +619,28 @@ class PureMode:
             if approval_mode:
                 runtime_kwargs["approval_mode"] = approval_mode
 
+        # Close the live runtime before replacing run_code. Disposal walks the
+        # shared registry; registering first would close the new tool and leak
+        # the previous Monty pool.
+        previous_runtime = self._runtime
+        if previous_runtime is not None and hasattr(previous_runtime, "capture_tools_for_close"):
+            previous_runtime.capture_tools_for_close()
         self._dispose_runtime()
+
+        if self.runtime_name == "builtin" and selected_id == "workbench" and not is_ds4:
+            from .tools.workbench_code_mode import (
+                WorkbenchRunCodeTool,
+                load_monty_v1,
+            )
+
+            wb_cm_env = os.environ.get("SUPERQODE_WORKBENCH_CODE_MODE", "").strip().lower()
+            if wb_cm_env not in {"0", "false", "no", "off"} and load_monty_v1() is not None:
+                wb_tool = WorkbenchRunCodeTool(
+                    tool_registry=self.tools,
+                    working_directory=self.session.working_directory,
+                )
+                self.tools.register(wb_tool)
+                runtime_kwargs["extra_system_instructions"] = wb_tool.prompt_catalog()
         self._runtime = create_runtime(
             self.runtime_name,
             gateway=self.gateway,

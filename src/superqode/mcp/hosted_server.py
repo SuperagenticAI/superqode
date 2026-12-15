@@ -105,7 +105,7 @@ def _run_code_mode_sync(code: str) -> dict[str, Any]:
     if len(code.encode("utf-8")) > CODE_MODE_MAX_BYTES:
         raise ValueError(f"code exceeds {CODE_MODE_MAX_BYTES} byte limit")
     try:
-        from pydantic_monty import Monty
+        from pydantic_monty import CollectString, Monty
     except ImportError as exc:
         raise RuntimeError(
             "code_mode requires pydantic-monty (install superqode[monty] or superqode[a2a])"
@@ -115,6 +115,7 @@ def _run_code_mode_sync(code: str) -> dict[str, Any]:
         res = _dispatch_stateless(operation, kwargs)
         return res["data"]
 
+    collector = CollectString(max_bytes=8_192)
     with Monty(max_processes=1, checkout_timeout=2.0, request_timeout=5.0) as pool:
         with pool.checkout(
             limits={
@@ -123,8 +124,12 @@ def _run_code_mode_sync(code: str) -> dict[str, Any]:
                 "max_suspensions": 16,
             }
         ) as kernel:
-            kernel.feed_run(CODE_MODE_PREAMBLE)
-            output = kernel.feed_run(code, external_lookup={"_lookup": _safe_lookup})
+            kernel.feed_run(CODE_MODE_PREAMBLE, print_callback=collector)
+            output = kernel.feed_run(
+                code, external_lookup={"_lookup": _safe_lookup}, print_callback=collector
+            )
+    if output is None and str(collector.output or "").strip():
+        output = str(collector.output).rstrip("\n")
 
     serialized = json.dumps(output, ensure_ascii=False, default=str)
     if len(serialized.encode("utf-8")) > CODE_MODE_MAX_OUTPUT_BYTES:
