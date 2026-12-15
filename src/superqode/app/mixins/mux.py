@@ -110,7 +110,7 @@ class MuxMixin:
         except Exception:
             pass
 
-    def _dispatch_mux(self, cmd: str, args: str, log) -> None:
+    def _dispatch_mux(self, args: str, log, cmd: str = "", c: str = "") -> None:
         mux = self._ensure_mux()
         try:
             tokens = shlex.split(args) if args.strip() else []

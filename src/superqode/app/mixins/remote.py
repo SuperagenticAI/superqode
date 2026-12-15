@@ -18,7 +18,7 @@ class RemoteTuiMixin:
             self._remote_controller = ctrl
         return ctrl
 
-    def _dispatch_remote(self, cmd: str, args: str, log) -> None:
+    def _dispatch_remote(self, args: str, log, cmd: str = "", c: str = "") -> None:
         ctrl = self._ensure_remote_controller()
         try:
             tokens = shlex.split(args) if args.strip() else []

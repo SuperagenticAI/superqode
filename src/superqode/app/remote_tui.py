@@ -89,9 +89,13 @@ class TuiRemoteController:
 
     def _ensure_service(self):
         if self._service is None:
+            import os
             from superqode.desktop_service.service import DesktopService
 
-            self._service = DesktopService()
+            state_root = os.environ.get("SUPERQODE_STATE_DIR") or str(
+                Path.home() / ".superqode" / "remote"
+            )
+            self._service = DesktopService(state_root)
         return self._service
 
     def status(self) -> dict[str, Any]:

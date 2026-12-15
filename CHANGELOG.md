@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.42.4] - 2026-12-15
+
+### Fixed
+
+- **TUI `:remote` and `:mux` command dispatch.** Fixed the `_dispatch_remote` and `_dispatch_mux` method signatures to match `COMMAND_ROUTES` (`(self, args, log, cmd, c)`), and passed the SuperQode state root directory to `DesktopService(state_root)` in `TuiRemoteController._ensure_service()` so `:remote` and `:mux` work cleanly without crashing.
+
 ## [2.42.3] - 2026-12-15
 
 ### Fixed
