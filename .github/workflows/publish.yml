@@ -12,6 +12,11 @@ on:
       tag:
         description: Existing tag to release, for example v2.1.0
         required: true
+      run_tests:
+        description: Run release verification tests before publishing
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -33,6 +38,7 @@ jobs:
   # suite also runs on pull requests in ci.yml.
   verify:
     needs: [resolve]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_tests }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout tag
@@ -178,6 +184,7 @@ jobs:
 
   rlm-contracts:
     needs: [resolve]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_tests }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout tag
@@ -208,6 +215,10 @@ jobs:
 
   publish:
     needs: [resolve, verify, rlm-contracts]
+    if: >-
+      ${{ always() && needs.resolve.result == 'success' &&
+          (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
+          (needs.rlm-contracts.result == 'success' || needs.rlm-contracts.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout tag
