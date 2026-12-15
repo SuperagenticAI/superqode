@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.42.3] - 2026-12-15
+
+### Fixed
+
+- **TUI welcome rerender safety.** Guarded `_rerender_welcome()` and `_start_welcome_shimmer()` against clearing `ConversationLog` after other output has been written (and skipped the entrance shimmer in headless mode), fixing the TUI release contract gate and publishing `2.42.3` to PyPI.
+
 ## [2.42.2] - 2026-12-15
 
 ### Fixed

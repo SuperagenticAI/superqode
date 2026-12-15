@@ -89,6 +89,7 @@ class DialogsMixin:
         # Show the first-run card until the first connection lands, and note
         # the visit for the session hint.
         self._maybe_show_onboarding(log)
+        self._welcome_line_count = len(log.lines)
         self._note_repository_visit()
         # Scroll to top so user sees the attractive header first
         log.scroll_home(animate=False)

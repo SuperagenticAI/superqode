@@ -958,6 +958,10 @@ class HelperStartupMixin:
             log = self.query_one("#log", ConversationLog)
         except Exception:
             return
+        expected = getattr(self, "_welcome_line_count", None)
+        if expected is not None and len(log.lines) != expected:
+            self._welcome_active = False
+            return
         team_name = Path.cwd().name or "SuperQode"
         log.auto_scroll = False
         log.clear()
@@ -971,6 +975,7 @@ class HelperStartupMixin:
             ),
             expand=True,
         )
+        self._welcome_line_count = len(log.lines)
         log.scroll_home(animate=False)
         if shimmer_col < 0:
             self.set_timer(0.2, lambda: setattr(log, "auto_scroll", True))
@@ -979,7 +984,15 @@ class HelperStartupMixin:
         """Run a lightweight ~0.55s entrance shimmer sweep across the SUPERQODE ASCII logo."""
         import os
 
-        if os.environ.get("SUPERQODE_NO_SPLASH") or not getattr(self, "_welcome_active", False):
+        if (
+            os.environ.get("SUPERQODE_NO_SPLASH")
+            or getattr(self, "is_headless", False)
+            or not getattr(self, "_welcome_active", False)
+        ):
+            return
+        try:
+            log = self.query_one("#log", ConversationLog)
+        except Exception:
             return
         prev = getattr(self, "_welcome_shimmer_timer", None)
         if prev is not None:
@@ -988,18 +1001,31 @@ class HelperStartupMixin:
             except Exception:
                 pass
         frames = list(range(0, 66, 6)) + [-1]
-        state = {"index": 0}
+        state = {"index": 0, "expected_lines": len(log.lines)}
+
+        def _stop_shimmer() -> None:
+            timer = getattr(self, "_welcome_shimmer_timer", None)
+            if timer is not None:
+                timer.stop()
+                self._welcome_shimmer_timer = None
 
         def _tick() -> None:
             if not getattr(self, "_welcome_active", False) or state["index"] >= len(frames):
-                timer = getattr(self, "_welcome_shimmer_timer", None)
-                if timer is not None:
-                    timer.stop()
-                    self._welcome_shimmer_timer = None
+                _stop_shimmer()
+                return
+            try:
+                current_log = self.query_one("#log", ConversationLog)
+            except Exception:
+                _stop_shimmer()
+                return
+            if len(current_log.lines) != state["expected_lines"]:
+                self._welcome_active = False
+                _stop_shimmer()
                 return
             col = frames[state["index"]]
             state["index"] += 1
             self._rerender_welcome(shimmer_col=col)
+            state["expected_lines"] = len(current_log.lines)
 
         self._welcome_shimmer_timer = self.set_interval(0.05, _tick)
 
