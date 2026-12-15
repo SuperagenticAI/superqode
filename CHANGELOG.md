@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.43.0] - 2026-12-15
+
+### Added
+
+- **Workbench `run_code`.** Persistent `pydantic-monty` 1.7.0 Code Mode REPL with a read-only `/workspace`, `sq.*` read helpers, bounded read-only `sq.ask_subagent`, and typed `mcp.<server>.<tool>(...)`. Nested calls stay inside `AgentLoop`. Raw `mcp_*` schemas stay hidden while `run_code` is available. Disable with `SUPERQODE_WORKBENCH_CODE_MODE=0`.
+
+### Fixed
+
+- **Monty stdout and nested approval.** `print()` from Code Mode stays off the host stdout. A nested call that needs approval is refused inside the snippet so the REPL can finish. Reconnecting Pure Mode closes the previous Monty pool before installing the next one.
+
 ## [2.42.5] - 2026-12-15
 
 ### Fixed
