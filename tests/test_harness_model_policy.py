@@ -278,3 +278,39 @@ async def test_runtime_backend_applies_ds4_fast_local_profile(monkeypatch, tmp_p
     assert config.max_iterations == 0
     assert config.session_history_limit == 10
     assert created["kwargs"]["parallel_tools"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approval_profile", ["balanced", "auto", "none", "deny"])
+async def test_workbench_builtin_honours_parallel_tools_policy(
+    monkeypatch, tmp_path, approval_profile
+):
+    from dataclasses import replace
+
+    created = {}
+
+    def fake_create_runtime(name, **kwargs):
+        created["name"] = name
+        created["kwargs"] = kwargs
+        return FakeRuntime(**kwargs)
+
+    monkeypatch.setattr("superqode.harness.backends.runtime.create_runtime", fake_create_runtime)
+    backend = RuntimeHarnessBackend("builtin")
+    base = get_harness_template("workbench")
+    spec = replace(
+        base,
+        execution_policy=replace(base.execution_policy, approval_profile=approval_profile),
+    )
+    request = HarnessBackendRequest(
+        spec=spec,
+        prompt="inspect repository",
+        provider="openai",
+        model="gpt-5.4",
+        working_directory=tmp_path,
+        session_id="s",
+    )
+
+    await backend.run(request)
+
+    assert created["name"] == "builtin"
+    assert created["kwargs"]["parallel_tools"] is True

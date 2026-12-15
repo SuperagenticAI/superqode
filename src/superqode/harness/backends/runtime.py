@@ -512,13 +512,10 @@ def _create_runtime_for_request(
         tools=tools,
         config=config,
         harness_spec=request.spec,
-        parallel_tools=(
-            model_policy.parallel_tools
-            and not (
-                runtime_name == "builtin"
-                and request.spec.execution_policy.approval_profile != "deny"
-            )
-        ),
+        # AgentLoop already restricts parallel execution to read-only tool batches
+        # (mutating / approval-gated tools always serialize), so honour the
+        # resolved model policy across all approval profiles.
+        parallel_tools=model_policy.parallel_tools,
         **(
             {
                 "mcp_executor": mcp_runtime.execute,
