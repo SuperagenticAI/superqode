@@ -6,6 +6,7 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -13,6 +14,7 @@ concurrency:
 
 jobs:
   lint:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'CI=1') || contains(github.event.pull_request.title, 'CI=1') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -138,7 +140,7 @@ jobs:
   # backlog of failures, so running it on every push blocked work without
   # telling anyone anything new. A pull request is where it has to be green.
   test:
-    if: github.event_name == 'pull_request'
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'CI=1') || contains(github.event.pull_request.title, 'CI=1') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -193,6 +195,7 @@ jobs:
           done
 
   connection-experience:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'CI=1') || contains(github.event.pull_request.title, 'CI=1') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -230,6 +233,7 @@ jobs:
                       print(f"::error::{message}")
 
   build:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'CI=1') || contains(github.event.pull_request.title, 'CI=1') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

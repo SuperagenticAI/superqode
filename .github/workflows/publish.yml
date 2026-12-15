@@ -38,7 +38,7 @@ jobs:
   # suite also runs on pull requests in ci.yml.
   verify:
     needs: [resolve]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_tests }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_tests) || contains(github.event.head_commit.message, 'CI=1') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout tag
@@ -184,7 +184,7 @@ jobs:
 
   rlm-contracts:
     needs: [resolve]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_tests }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_tests) || contains(github.event.head_commit.message, 'CI=1') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout tag
