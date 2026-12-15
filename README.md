@@ -24,6 +24,8 @@
 <p align="center">
   <a href="apps/macos/README.md">Mac app guide</a>
   &nbsp;·&nbsp;
+  <a href="https://apps.apple.com/us/app/superqode/id6832075087">iPhone, iPad &amp; Watch (App Store)</a>
+  &nbsp;·&nbsp;
   <a href="https://superqode.dev/hub">Harness Hub</a>
   &nbsp;·&nbsp;
   <a href="#terminal-and-cli-optional">Terminal and CLI</a>
@@ -37,7 +39,25 @@
 </p>
 
 <p align="center">
-  <img src="assets/SuperQode_landing.jpg" alt="SuperQode for macOS with Factory Studio in the sidebar and Build your factory on the connect screen" width="960">
+  <img src="assets/SuperQode_landing.jpg" alt="SuperQode for macOS showing Agent Space, Factory Studio, SuperTrace, SuperClaw, and paired iPhone &amp; Watch" width="960">
+</p>
+
+## Watch the demo (Mac, iPhone &amp; Apple Watch)
+
+See private, zero-cloud **Coding Harnesses and Software Factories** running on real Mac, iPhone, and Apple Watch hardware over your own Tailscale network:
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=O5_9dajPmRI">
+    <img src="assets/superqode-ios-watch-demo.png" alt="Watch SuperQode Coding Harnesses and Software Factories on iOS and Apple Watch" width="840">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=O5_9dajPmRI"><strong>▶ Watch on YouTube</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://apps.apple.com/us/app/superqode/id6832075087">Download on the App Store (iOS &amp; watchOS)</a>
+  &nbsp;·&nbsp;
+  <a href="https://super-agentic.ai/resources/super-posts/superqode-harnesses-and-factories-on-ios-and-watchos">Read the launch post</a>
 </p>
 
 ## Start with the Mac app
@@ -132,16 +152,13 @@ import` opens a preview dialog for your own JSON file. Use `superqode theme
 install --all` to install the whole collection. See [Themes](docs/advanced/themes.md)
 for light/system modes, custom palettes, and live reload.
 
-### Terminal demo
+### Live hardware demo
 
-One session: connect an agent, browse the Harness Hub, and call the A2A agent
-from the same terminal.
+Watch SuperQode Coding Harnesses and Software Factories running across Mac, iPhone, and Apple Watch over private Tailscale:
 
-<p align="center">
-  <a href="https://www.youtube.com/watch?v=BmTWNMvJP4s">
-    <img src="assets/superqode-demo.jpg" alt="Watch the SuperQode demo" width="720">
-  </a>
-</p>
+- [Watch on YouTube](https://www.youtube.com/watch?v=O5_9dajPmRI)
+- [Download for iPhone, iPad & Apple Watch on the App Store](https://apps.apple.com/us/app/superqode/id6832075087)
+- [Read the launch post](https://super-agentic.ai/resources/super-posts/superqode-harnesses-and-factories-on-ios-and-watchos)
 
 ## CodeGem for Gemini and Gemma
 

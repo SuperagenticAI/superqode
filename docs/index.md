@@ -115,7 +115,7 @@ harness command or editing its persistent configuration.
 Factory Studio in the Mac app walks through a focused five-step journey (Describe, Connect, Review, Run and Verify) to design a software factory, configure its harness and model, run protected verification, and compare improvements before saving. Choose **Play demo** on the welcome screen or **Watch a demo** in Factory Studio to step through an interactive scripted checkout-total repair with zero model calls or file changes. The same definition runs from the CLI and the TUI.
 
 <p align="center">
-  <img src="assets/SuperQode_landing.jpg" alt="SuperQode for macOS with Factory Studio in the sidebar and Build your factory on the connect screen" width="960">
+  <img src="assets/SuperQode_landing.jpg" alt="SuperQode for macOS showing Agent Space, Factory Studio, SuperTrace, SuperClaw, and paired iPhone &amp; Watch" width="960">
 </p>
 
 [Software Factory guide](advanced/software-factory.md){ .md-button .md-button--primary }
@@ -124,13 +124,17 @@ Factory Studio in the Mac app walks through a focused five-step journey (Describ
 
 ## Watch the demo
 
-SystemOne with Jev, the terminal, the Harness Hub and the A2A agent, end to end.
+Private, zero-cloud Coding Harnesses and Software Factories running on real Mac, iPhone, and Apple Watch hardware over your own Tailscale network.
 
 <p align="center">
-  <a href="https://www.youtube.com/watch?v=BmTWNMvJP4s">
-    <img src="assets/superqode-demo.jpg" alt="Watch the SuperQode demo" width="720">
+  <a href="https://www.youtube.com/watch?v=O5_9dajPmRI">
+    <img src="assets/superqode-ios-watch-demo.png" alt="Watch SuperQode Coding Harnesses and Software Factories on iOS and Apple Watch" width="840">
   </a>
 </p>
+
+[Watch on YouTube](https://www.youtube.com/watch?v=O5_9dajPmRI){ .md-button .md-button--primary }
+[App Store (iOS & Watch)](https://apps.apple.com/us/app/superqode/id6832075087){ .md-button }
+[Launch post](https://super-agentic.ai/resources/super-posts/superqode-harnesses-and-factories-on-ios-and-watchos){ .md-button }
 
 ---
 
