@@ -39,12 +39,12 @@ class Store:
                 json.loads(row[0])
                 for row in db.execute("SELECT data FROM jobs ORDER BY updated DESC")
             ]
-        for job in jobs:
+        for index, job in enumerate(jobs):
             if job["status"] == "submitting" and job.get("owner_pid"):
                 try:
                     os.kill(job["owner_pid"], 0)
                 except ProcessLookupError:
-                    self.update(
+                    jobs[index] = self.update(
                         job["job_id"],
                         status="queued" if job.get("interaction_id") else "unknown",
                         error={
@@ -53,7 +53,7 @@ class Store:
                     )
                 except PermissionError:
                     pass
-        return [self.get(job["job_id"]) for job in jobs]
+        return jobs
 
     def get(self, identity):
         if not self.path.exists():

@@ -188,8 +188,16 @@ class Installer:
                         os.replace(tmp, target)
                     finally:
                         Path(tmp).unlink(missing_ok=True)
+                    binary_sha256 = hashlib.sha256(content).hexdigest()
                 else:
-                    self.validate(target, version)
+                    current = read_json(self.root / "current.json")
+                    binary_sha256 = hashlib.sha256(target.read_bytes()).hexdigest()
+                    if not (
+                        current.get("version") == version
+                        and current.get("binary") == str(target)
+                        and current.get("validated_sha256") == binary_sha256
+                    ):
+                        self.validate(target, version)
                 skill_file = directory / "skills/gemini-api-cli/SKILL.md"
                 if not skill_file.exists():
                     with tempfile.TemporaryDirectory() as work:
@@ -211,7 +219,10 @@ class Installer:
                             )
                         skill_file.parent.mkdir(parents=True, exist_ok=True)
                         skill_file.write_text(source.read_text())
-                atomic_json(self.root / "current.json", dict(version=version, binary=str(target)))
+                atomic_json(
+                    self.root / "current.json",
+                    dict(version=version, binary=str(target), validated_sha256=binary_sha256),
+                )
                 self.state("Ready", version=version)
                 return version, target
             except Exception as exc:

@@ -482,3 +482,113 @@ def test_default_on_harness_cannot_defeat_saved_toggle(tmp_path, binary):
     with pytest.raises(ValueError, match="disabled"):
         api.submit(["image", "icon"])
     assert api.installer.calls == 0
+
+
+def test_premature_collect_on_running_research_allows_later_collect(tmp_path, binary, monkeypatch):
+    api = API(tmp_path, installer=FixedInstaller(binary))
+    job = api.submit(["research", "Compare CLI tools"])
+    responses = iter(
+        [
+            {"id": "remote-research", "status": "in_progress"},
+            {
+                "id": "remote-research",
+                "status": "completed",
+                "steps": [
+                    {"type": "model_output", "content": [{"type": "text", "text": "Final report"}]}
+                ],
+            },
+        ]
+    )
+    monkeypatch.setattr(api, "invoke_read", lambda *a, **k: next(responses))
+    still_running = api.job("collect", job["job_id"])
+    assert still_running["status"] == "running"
+    assert still_running["artifacts"] == []
+    collected = api.job("collect", job["job_id"])
+    assert collected["status"] == "completed"
+    assert len(collected["artifacts"]) == 1
+    assert "Final report" in (tmp_path / collected["result_path"]).read_text()
+
+
+def test_doctor_clears_needs_api_key_when_credential_configured(tmp_path, binary, monkeypatch):
+    from superqode.codegem.api.config import atomic_json, user_root
+
+    api = API(tmp_path, installer=FixedInstaller(binary))
+    failed = api.submit(["image", "fail-auth"])
+    assert failed["status"] == "failed"
+    assert api.doctor()["status"] == "Needs API key"
+    atomic_json(user_root() / "current.json", {"version": "v0.7.0", "binary": str(binary)})
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    assert api.doctor()["status"] == "Ready"
+
+
+def test_sanitized_preserves_non_credential_value_keys():
+    from superqode.codegem.api.runner import sanitized
+
+    payload = {
+        "credential": {"value": "secret-1"},
+        "credentials": [{"name": "c1", "value": "secret-2"}],
+        "metrics": [{"name": "latency", "value": "120ms"}],
+        "value": "top-level-ok",
+    }
+    assert sanitized(payload) == {
+        "credential": {"value": "[REDACTED]"},
+        "credentials": [{"name": "c1", "value": "[REDACTED]"}],
+        "metrics": [{"name": "latency", "value": "120ms"}],
+        "value": "top-level-ok",
+    }
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["image", "icon", "--out"],
+        ["analyze", "-i"],
+        ["generate", "hi", "--body"],
+    ],
+)
+def test_missing_flag_value_raises_value_error(tmp_path, args):
+    with pytest.raises(ValueError, match="requires a value"):
+        prepare(args, tmp_path)
+
+
+def test_installer_skips_redundant_validation_when_binary_unchanged(tmp_path, binary, monkeypatch):
+    from superqode.codegem.api import install
+
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+        data = binary.read_bytes()
+        member = tarfile.TarInfo("gemini-api")
+        member.size = len(data)
+        tar.addfile(member, io.BytesIO(data))
+    data = archive.getvalue()
+    asset = platform_asset()
+    release = dict(
+        tag_name="v0.7.0",
+        assets=[
+            dict(name=n, browser_download_url=RELEASES + "v0.7.0/" + n)
+            for n in (asset, "checksums.txt")
+        ],
+    )
+
+    def fetch(url, **kwargs):
+        if url == install.REPOSITORY:
+            return json.dumps(release).encode(), {"ETag": "test"}
+        if url.endswith("checksums.txt"):
+            return f"{hashlib.sha256(data).hexdigest()}  {asset}\n".encode(), {}
+        return data, {}
+
+    monkeypatch.setattr(install, "fetch", fetch)
+    installer = Installer(tmp_path / "managed")
+    validate_calls = 0
+    original_validate = installer.validate
+
+    def counting_validate(bin_path, ver):
+        nonlocal validate_calls
+        validate_calls += 1
+        return original_validate(bin_path, ver)
+
+    monkeypatch.setattr(installer, "validate", counting_validate)
+    installer.ensure_latest()
+    assert validate_calls == 1
+    installer.ensure_latest()
+    assert validate_calls == 1

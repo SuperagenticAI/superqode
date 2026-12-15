@@ -85,7 +85,7 @@ def redact(value, secret):
     return value.replace(secret, "[REDACTED]") if secret else value
 
 
-def sanitized(value):
+def sanitized(value, *, _parent_key=""):
     sensitive = {
         "api_key",
         "access_token",
@@ -98,18 +98,32 @@ def sanitized(value):
         "bearer_token",
         "signing_secret",
         "sample_audio",
-        "value",
     }
+    credential_parents = {"credential", "credentials", "secret", "secrets"}
     if isinstance(value, dict):
         if value.get("type") in {"image", "audio", "video"} and "data" in value:
             value = {**value, "data": "[MEDIA OMITTED: use a media task to write files]"}
+        parent_norm = _parent_key.lower().replace("-", "_")
         return {
-            k: "[REDACTED]" if k.lower().replace("-", "_") in sensitive else sanitized(v)
+            k: "[REDACTED]"
+            if (
+                k.lower().replace("-", "_") in sensitive
+                or (k.lower().replace("-", "_") == "value" and parent_norm in credential_parents)
+            )
+            else sanitized(v, _parent_key=k)
             for k, v in value.items()
         }
     if isinstance(value, list):
-        return [sanitized(v) for v in value]
+        return [sanitized(v, _parent_key=_parent_key) for v in value]
     return value
+
+
+def _flag_value(args, index, item):
+    if "=" in item:
+        return item.split("=", 1)[1]
+    if index + 1 >= len(args):
+        raise ValueError(f"{item} requires a value")
+    return args[index + 1]
 
 
 def run_process(binary, args, cwd, timeout, *, env=None):
@@ -123,7 +137,7 @@ def run_process(binary, args, cwd, timeout, *, env=None):
     bodies = []
     for i, arg in enumerate(args):
         if arg.split("=", 1)[0] in {"--body", "-b"}:
-            value = arg.split("=", 1)[1] if "=" in arg else args[i + 1]
+            value = _flag_value(args, i, arg)
             handle = tempfile.NamedTemporaryFile(
                 mode="w", prefix="codegem-body-", suffix=".json", delete=False
             )
@@ -224,14 +238,14 @@ def prepare(args, cwd):
         if flag == "--dry-run":
             dry_run = True
         if flag == "--out":
-            value = item.split("=", 1)[1] if "=" in item else args[index + 1]
+            value = _flag_value(args, index, item)
             output = safe_path(cwd, value)
         if flag in {"--input", "-i", "--file", "-f", "--mask"}:
-            value = item.split("=", 1)[1] if "=" in item else args[index + 1]
+            value = _flag_value(args, index, item)
             if not value.startswith(("files/", "https://")):
                 safe_path(cwd, value)
         if flag in {"--body", "-b"}:
-            value = item.split("=", 1)[1] if "=" in item else args[index + 1]
+            value = _flag_value(args, index, item)
             if value == "@-":
                 import sys
 
@@ -327,11 +341,12 @@ class API:
         current = read_json(user_root() / "current.json")
         state = read_json(user_root() / "state.json")
         _, secret = secret_environment()
+        raw_status = state.get("status", "Ready" if current else "Not installed")
+        if raw_status == "Needs API key" and secret:
+            raw_status = "Ready" if current else "Not installed"
         return dict(
             enabled=settings["enabled"],
-            status="Disabled"
-            if not settings["enabled"]
-            else state.get("status", "Ready" if current else "Not installed"),
+            status="Disabled" if not settings["enabled"] else raw_status,
             version=current.get("version"),
             credential_source="Google provider/environment"
             if secret
@@ -491,8 +506,8 @@ class API:
             )
             raise
 
-    def invoke_read(self, binary, args):
-        code, stdout, stderr = run_process(binary, [*args, *flags()], self.cwd, 30)
+    def invoke_read(self, binary, args, *, timeout=30):
+        code, stdout, stderr = run_process(binary, [*args, *flags()], self.cwd, timeout)
         if code:
             raise ValueError(stderr[:2000])
         value = sanitized(json.loads(stdout))
@@ -540,12 +555,15 @@ class API:
             )
         if action == "collect" and job["artifacts"]:
             return job
+        stage = None
+        read_timeout = 30
         if action == "cancel":
             self.store.update(identity, status="cancel_requested")
             args = ["agent", "cancel", interaction]
         elif action == "collect" and job["operation"] == "video":
             stage = self.cwd / ".superqode/codegem/api/staging" / identity
             stage.mkdir(parents=True, exist_ok=True)
+            read_timeout = 90
             args = [
                 "video",
                 "--resume",
@@ -559,18 +577,18 @@ class API:
             args = ["agent", "status", interaction]
         else:
             raise ValueError("Choose status, collect or cancel")
-        value = self.invoke_read(binary, args)
+        value = self.invoke_read(binary, args, timeout=read_timeout)
         if value.get("result_path") and value.get("status"):
             value = read_json(self.cwd / value["result_path"])
         state = provider_status(value) or (
             "cancel_requested" if action == "cancel" else job["status"]
         )
         changes = dict(status=state)
-        if action == "collect" and value.get("path"):
-            changes["artifacts"] = artifacts(
-                value, self.cwd, stage, safe_path(self.cwd, job["output"])
-            )
-        if action == "collect":
+        if action == "collect" and state == "completed":
+            if job["operation"] == "video" and stage is not None:
+                changes["artifacts"] = artifacts(
+                    value, self.cwd, stage, safe_path(self.cwd, job["output"])
+                )
             path = self.cwd / ".superqode/codegem/api/results" / (identity + ".json")
             atomic_json(path, value)
             changes["result_path"] = str(path.relative_to(self.cwd))

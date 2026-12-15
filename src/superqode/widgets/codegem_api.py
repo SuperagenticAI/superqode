@@ -75,9 +75,17 @@ class CodeGemAPIScreen(Screen[bool | None]):
             elif action == "back":
                 self.dismiss(None)
             elif action == "refresh":
-                self.query_one("#api-results", Static).update(
-                    json.dumps(self.api.doctor(), indent=2)
+                status = self.api.doctor()
+                self.query_one("#api-state", Static).update(
+                    f"{status['status']} · {status.get('version') or 'No CLI installed'}"
                 )
+                self.query_one("#api-job", Select).set_options(
+                    [
+                        (f"{j['operation']} · {j['status']} · {j['job_id']}", j["job_id"])
+                        for j in status["jobs"]
+                    ]
+                )
+                self.query_one("#api-results", Static).update(json.dumps(status, indent=2))
             else:
                 selected = self.query_one("#api-job", Select).value
                 if selected is Select.BLANK:
