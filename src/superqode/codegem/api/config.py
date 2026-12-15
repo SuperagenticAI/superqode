@@ -120,6 +120,8 @@ def set_enabled(cwd, enabled, *, scope="user"):
 def skill_directories(cwd, configured=None, *, enabled=True):
     from superqode.pipy.skills import skill_search_paths
 
+    if configured is not None and len(configured) == 0:
+        return ()
     root = Path(cwd).resolve()
     dirs = (
         [((root / Path(p).expanduser()).resolve()) for p in configured]

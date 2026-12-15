@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.42.2] - 2026-12-15
+
+### Fixed
+
+- **Refinement skill isolation.** `superqode.codegem.api.config.skill_directories()` now returns `()` when `configured=[]` is passed explicitly, keeping frozen refinement sessions isolated from built-in API skill directories and unblocking PyPI release `2.42.2`.
+
 ## [2.42.1] - 2026-12-15
 
 ### Fixed
