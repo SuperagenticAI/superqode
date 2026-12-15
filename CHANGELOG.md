@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.42.1] - 2026-12-15
+
+### Fixed
+
+- **PyPI release gate & docs style.** Fixed a public documentation style check violation in `docs/integrations/codegem-gemini-api-plan.md` so the full `v2.41.0` and `v2.42.0` TUI/CLI feature set (`:voice`, `:voice box`, `:attach`, `:factory studio`, `:factory space`, Multi-Repo Agent Spaces, connected footer polish, and multimodal attachments) publishes cleanly to PyPI.
+
 ## [2.42.0] - 2026-12-14
 
 ### Added

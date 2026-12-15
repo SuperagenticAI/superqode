@@ -351,7 +351,7 @@ Add CodeGem-scoped rendering in the current macOS response views and TUI result
 widgets: image preview; audio/video open/play where supported; transcript/report
 links; and a job status/cancel/collect action. Use file opening as the fallback
 when inline playback is unavailable. Confirm packaged-engine binary PATH and
-credential access, not just source-checkout behavior. Include install assets
+credential access alongside source-checkout behavior. Include install assets
 and skills in Python package data and the macOS engine packaging.
 
 Borrow Google's evaluation structure, but evaluate CodeGem with both a selected
