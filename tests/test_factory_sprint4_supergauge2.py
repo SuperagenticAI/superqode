@@ -12,6 +12,7 @@ import pytest
 
 from test_factory_definition import project, git, rewrite, admitted  # noqa: F401
 from test_factory_verification import make_completed, simulated_probes  # noqa: F401
+from supergauge_checker import run_checker
 from superqode.commands.factory import factory
 from superqode.factory import economics, probes, telemetry, verification
 from superqode.workorders import runner, stash
@@ -153,22 +154,11 @@ def test_supergauge2_property_invariant_and_path_adherence_emitted_and_schema_va
     assert measures["workflow.rework_loops"]["value"] == 0
     assert record["decision"]["verdict"] == "ship"
 
-    # Cross-repo SuperGauge Draft 2020-12 JSON Schema check if accessible
-    checker = Path("/Users/shashi/oss/supergauge/conformance/check.py")
-    try:
-        checker_available = checker.is_file()
-    except OSError:
-        checker_available = False
-    if checker_available:
-        aqr_file = tmp_path / "sg2-aqr.json"
-        aqr_file.write_text(json.dumps(record, indent=2))
-        proc = subprocess.run(
-            [sys.executable, str(checker), str(aqr_file), "--level", "L2", "--require-ship"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert proc.returncode == 0, proc.stdout + proc.stderr
+    # The pinned SuperGauge checker, run through its own CLI.
+    aqr_file = tmp_path / "sg2-aqr.json"
+    aqr_file.write_text(json.dumps(record, indent=2))
+    proc = run_checker(aqr_file, "--level", "L2", "--require-ship")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
 @pytest.mark.parametrize("cost", [None, 0.0])

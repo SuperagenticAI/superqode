@@ -76,6 +76,25 @@ L2  fail
 highest level met: L1
 ```
 
+### Which rules decide a level
+
+Every level is decided by the SuperGauge checker (`conformance/check.py`)
+pinned in `src/superqode/gauge/schema/supergauge-contract.json`. SuperQode
+vendors that file unchanged from the recorded tag and a test checks its hash, so
+`sq gauge gate` reaches the same result as anyone running the checker on the
+same record. Two things are added on top:
+
+- L1 schema validation needs `jsonschema`, a default SuperQode dependency. If it
+  is missing, L1 fails with a message saying so instead of falling back to a
+  top-level key check.
+- A record malformed enough to make a check raise fails at that level.
+
+To move to a new checker tag, run
+`python scripts/sync_supergauge_contract.py --source <supergauge clone> --ref <tag>`
+and review the diff. The script reads files from the tag, never from the clone's
+working tree, and regenerates the conformance corpus expectations by running the
+upstream checker.
+
 ---
 
 ## `gauge show`

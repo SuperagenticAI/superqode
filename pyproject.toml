@@ -251,6 +251,8 @@ superqode = [
     "acp/schema/*.json",
     "acp/schema/*.md",
     "gauge/schema/*.json",
+    "gauge/conformance/*.py",
+    "gauge/conformance/*.json",
     "desktop_service/*.json",
     "agents/data/*.toml",
     "data/*.yaml",
@@ -354,8 +356,11 @@ known-first-party = ["superqode"]
 convention = "google"
 
 [tool.ruff.format]
-# This module is vendored byte-for-byte and validated by content locks.
-exclude = ["src/superqode/gauge/app_verification.py"]
+# These modules are vendored byte-for-byte and validated by content locks.
+exclude = [
+    "src/superqode/gauge/app_verification.py",
+    "src/superqode/gauge/conformance/check.py",
+]
 quote-style = "double"
 indent-style = "space"
 skip-magic-trailing-comma = false

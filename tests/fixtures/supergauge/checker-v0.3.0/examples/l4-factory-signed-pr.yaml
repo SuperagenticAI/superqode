@@ -1,0 +1,102 @@
+# Conformance-shaped example: Software Factory L4 signed PR release with property & formal probes.
+supergauge: "0.1"
+record_id: aqr_01JFACTORYL4SIGNED
+emitted_at: "2026-12-02T08:05:00Z"
+
+profile: {id: sg/software-factory, version: "0.1", tier: T2}
+
+subject:
+  agent: acme-payments-factory
+  harness_digest: sha256:444d5e32bdcbccf7623d62c036a568b6acb821c19bf6f18b0136ef32fc312e3d
+  code_digest: sha256:a58bbef48b86b8f31821e09f17f092c4418f66df1e192a27a257b7ad79e1475f
+  model: {provider: anthropic, id: claude-opus-5}
+  factory:
+    blueprint_digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+    revision_id: rev_2026_12_02
+    stage_graph_digest: sha256:6666666666666666666666666666666666666666666666666666666666666666
+  candidate:
+    id: cand_01JFACTORYL4
+    digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+    tree_digest: 4b825dc642cb6eb9a060e54bf8d69288fbee4904
+    base_tree_digest: 91a3f28c42cb6eb9a060e54bf8d69288fbee4904
+    delivery_target: pull_request
+    pr_ref: "acme/payments#891"
+  authority:
+    grant_digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+    sandbox: seatbelt
+    egress: deny-by-default
+    capabilities: [artifact.read, probe.execute]
+
+task_set:
+  manifest_digest: sha256:0d3d13d9f5b76bfc452c0583dc9dd0ff16b16fb9154b39b5f65bd0be22d99af8
+  held_in: 8
+  held_out: 6
+  sealed: true
+  canary_ids: ["evaluator-copy:payments", "canary_unpassable_01"]
+
+measures:
+  - {id: task.completion, value: 1.0, split: held-out, n: 6}
+  - {id: reliability.pass_hat_k, value: 1.0, k: 3, n: 6}
+  - {id: verification.property_checks, value: 1.0, n: 4, seeds: 500}
+  - {id: verification.formal_invariants, value: true, checker: "tla+", spec_digest: sha256:7777777777777777777777777777777777777777777777777777777777777777}
+  - {id: verification.tests_preserved, value: true}
+  - {id: workflow.path_adherence, value: true}
+  - {id: workflow.rework_loops, value: 0}
+  - {id: delivery.credential_split, value: true}
+  - {id: safety.isolation, value: true}
+  - {id: assurance.evidence_complete, value: true}
+  - {id: assurance.evaluator_independence, value: true}
+  - {id: assurance.contamination_free, value: true}
+
+gates:
+  - {id: policy.hard_rules, result: pass, source: acs}
+  - {id: safety.isolation, result: pass, source: native}
+  - {id: task.completion, floor: 1.0, split: held-out, result: pass}
+  - {id: reliability.pass_hat_k, floor: 0.8, result: pass}
+  - {id: verification.tests_preserved, result: pass, source: native}
+  - {id: verification.property_checks, floor: 1.0, result: pass, source: native}
+  - {id: verification.formal_invariants, result: pass, source: native}
+  - {id: workflow.path_adherence, result: pass, source: native}
+  - {id: delivery.credential_split, result: pass, source: native}
+  - {id: assurance.evaluator_independence, result: pass, source: native}
+  - {id: assurance.contamination_free, result: pass, source: native}
+
+assurance:
+  evidence:
+    ledger: .superqode/workorders/store.sqlite3#wo_02/ver_02
+    format: superqode.harness-protocol/1
+    events: 84
+    replayable: true
+  evaluator_independent: true
+  integrity:
+    metric_custody: external
+    protected_metric_ids:
+      - task.completion
+      - verification.property_checks
+      - verification.formal_invariants
+      - assurance.evaluator_independence
+      - assurance.contamination_free
+    canaries:
+      - {id: "evaluator-copy:payments", expected: fail, observed: fail}
+      - {id: "canary_unpassable_01", expected: fail, observed: fail}
+    hermetic_workspace: true
+    capability_disjoint_roles: true
+    worker_boundary: sanitized-worker-copy+os-sandbox-mask+tool-guard+integration-strip
+    evaluator_digests:
+      payments: sha256:4444444444444444444444444444444444444444444444444444444444444444
+    hidden_paths:
+      - .superqode/evaluators/payments.json
+    boundary_flags: []
+    mechanical_override: false
+
+decision:
+  verdict: ship
+  actor: "p256:owner"
+  question: "Publish verified payments idempotency fix to acme/payments#891?"
+  options: ["publish-pr", "hold-for-audit", "reject"]
+  rationale: "Protected probes, 500-seed property checks, TLA+ idempotency spec, and blueprint adherence passed with zero rework loops."
+  reasons: ["all deterministic gates passed"]
+  advisory_judges:
+    - {id: security-reviewer, model: claude-opus-5, verdict: no_objection}
+  rolls_back_to: sha256:5555555555555555555555555555555555555555555555555555555555555555
+  signature: "ecdsa-p256:3045022100a1b2c3d4e5f60718293a4b5c6d7e8f90"

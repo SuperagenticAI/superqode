@@ -210,24 +210,8 @@ def test_rfc0005_integrity_violations_block_release_check(project, monkeypatch, 
 def test_emitted_factory_aqr_validates_against_supergauge_schema(
     project, monkeypatch, simulated_probes, tmp_path
 ):
-    """Validate real emitted Factory AQRs directly against the official SuperGauge checker."""
-    from pathlib import Path
-    import sys
-
-    import os
-
-    checker = Path(
-        os.environ.get(
-            "SUPERGAUGE_CHECKER",
-            str(Path(__file__).resolve().parents[2] / "supergauge/conformance/check.py"),
-        )
-    )
-    try:
-        available = checker.is_file()
-    except OSError:
-        available = False
-    if not available:
-        pytest.skip("Companion supergauge specification repo not accessible")
+    """Validate real emitted Factory AQRs with the pinned SuperGauge checker CLI."""
+    from supergauge_checker import run_checker
 
     root, store, run = make_completed(project, monkeypatch)
 
@@ -235,12 +219,7 @@ def test_emitted_factory_aqr_validates_against_supergauge_schema(
     ship_res = verification.verify_factory(run, root=root)
     ship_file = tmp_path / "factory-ship-aqr.json"
     ship_file.write_text(json.dumps(ship_res["record"], indent=2))
-    proc_ship = subprocess.run(
-        [sys.executable, str(checker), str(ship_file), "--level", "L2", "--require-ship"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc_ship = run_checker(ship_file, "--level", "L2", "--require-ship")
     assert proc_ship.returncode == 0, proc_ship.stdout + proc_ship.stderr
 
     # 2. Advisory-judge hold record must pass L2 schema validation and be blocked on --require-ship
@@ -249,19 +228,9 @@ def test_emitted_factory_aqr_validates_against_supergauge_schema(
     )
     hold_file = tmp_path / "factory-hold-aqr.json"
     hold_file.write_text(json.dumps(hold_res["record"], indent=2))
-    proc_hold = subprocess.run(
-        [sys.executable, str(checker), str(hold_file), "--level", "L2"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc_hold = run_checker(hold_file, "--level", "L2")
     assert proc_hold.returncode == 0, proc_hold.stdout + proc_hold.stderr
-    proc_hold_ship = subprocess.run(
-        [sys.executable, str(checker), str(hold_file), "--level", "L2", "--require-ship"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc_hold_ship = run_checker(hold_file, "--level", "L2", "--require-ship")
     assert proc_hold_ship.returncode != 0
 
 
