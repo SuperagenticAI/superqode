@@ -1,0 +1,322 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/SuperagenticAI/supergauge/schema/x-supergauge.schema.json",
+  "title": "x-supergauge: SuperGauge extension for Open Factory Spec trees",
+  "description": "Value of an x-supergauge key in an Open Factory Spec (OFS) 0.1 or 0.2.0 tree. Each site declares its kind. A validator (for example an OFS extension handler) receives every site with its file path and JSON pointer, validates each value against this schema, then applies the cross-site rules in docs/emitters/open-factory-spec.md. SuperGauge owns this format; OFS treats it as an opaque x- extension.",
+  "type": "object",
+  "required": [
+    "kind",
+    "version"
+  ],
+  "properties": {
+    "kind": {
+      "enum": [
+        "policy",
+        "verify-stage",
+        "merge-guard",
+        "task-set"
+      ]
+    },
+    "version": {
+      "const": "1",
+      "description": "Version of this extension format."
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/policy"
+    },
+    {
+      "$ref": "#/$defs/verifyStage"
+    },
+    {
+      "$ref": "#/$defs/mergeGuard"
+    },
+    {
+      "$ref": "#/$defs/taskSet"
+    }
+  ],
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "measureId": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+    },
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$)).+$"
+    },
+    "checker": {
+      "type": "object",
+      "description": "Pinned SuperGauge checker (conformance/PINNING.md). No package is installed; the tag is cloned and verified.",
+      "required": [
+        "tag",
+        "commit",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "type": "string",
+          "default": "https://github.com/SuperagenticAI/supergauge"
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^checker-v[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "sha256 of conformance/check.py at that commit."
+        }
+      }
+    },
+    "policy": {
+      "description": "Factory-wide verification policy. Exactly one, at the factory.yaml root (pointer /x-supergauge).",
+      "type": "object",
+      "required": [
+        "kind",
+        "version",
+        "profile",
+        "tier",
+        "checker",
+        "requireShip",
+        "record"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "policy"
+        },
+        "version": {
+          "const": "1"
+        },
+        "profile": {
+          "type": "string",
+          "pattern": "^sg/[a-z0-9-]+$",
+          "examples": [
+            "sg/software-factory"
+          ]
+        },
+        "profileVersion": {
+          "type": "string",
+          "minLength": 1,
+          "default": "0.1"
+        },
+        "tier": {
+          "enum": [
+            "T0",
+            "T1",
+            "T2"
+          ]
+        },
+        "level": {
+          "enum": [
+            "L2",
+            "L3",
+            "L4"
+          ],
+          "default": "L2",
+          "description": "Minimum conformance level for release. L4 implies requireVerifiedSignature."
+        },
+        "checker": {
+          "$ref": "#/$defs/checker"
+        },
+        "requireShip": {
+          "type": "boolean",
+          "description": "Release requires check.py --require-ship to pass."
+        },
+        "requireVerifiedSignature": {
+          "type": "boolean",
+          "default": false
+        },
+        "keyring": {
+          "$ref": "#/$defs/relativePath",
+          "description": "Repository-relative JSON keyring of release approvers (RFC 0010). Required when requireVerifiedSignature or level L4."
+        },
+        "requiredMeasures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/measureId"
+          },
+          "uniqueItems": true,
+          "description": "Measures the record must report in addition to the profile floors. Ids, never thresholds."
+        },
+        "record": {
+          "$ref": "#/$defs/relativePath",
+          "description": "Where the verify stage writes the AQR, relative to the repository root. May contain {candidate}.",
+          "examples": [
+            ".supergauge/records/{candidate}.aqr.json"
+          ]
+        },
+        "maxEvidenceAgeMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Stale-evidence guard: the merge guard rejects a record older than this. Local policy, not a quality floor."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "anyOf": [
+              {
+                "properties": {
+                  "level": {
+                    "const": "L4"
+                  }
+                },
+                "required": [
+                  "level"
+                ]
+              },
+              {
+                "properties": {
+                  "requireVerifiedSignature": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "requireVerifiedSignature"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "required": [
+              "keyring"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tier": {
+                "const": "T2"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "keyring"
+            ],
+            "properties": {
+              "level": {
+                "const": "L4"
+              },
+              "requireVerifiedSignature": {
+                "const": true
+              },
+              "requireShip": {
+                "const": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "verifyStage": {
+      "description": "Marks a blueprint leaf stage as the deterministic SuperGauge verification stage (pointer /blueprint/stages/<name>/x-supergauge, or nested).",
+      "type": "object",
+      "required": [
+        "kind",
+        "version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "verify-stage"
+        },
+        "version": {
+          "const": "1"
+        },
+        "skill": {
+          "type": "string",
+          "default": "supergauge-verify",
+          "description": "Skill directory the stage worker loads."
+        },
+        "evaluatorIsolation": {
+          "enum": [
+            "separate-worker",
+            "separate-runner"
+          ],
+          "description": "How the evaluator is kept out of the implementer's checkout."
+        }
+      }
+    },
+    "mergeGuard": {
+      "description": "Marks an OFS 0.2.0 hook source as the SuperGauge merge guard (pointer /hooks/<i>/x-supergauge or /workerDefaults/hooks/<i>/x-supergauge). The hook source SHOULD set strict: true.",
+      "type": "object",
+      "required": [
+        "kind",
+        "version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "merge-guard"
+        },
+        "version": {
+          "const": "1"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Command prefixes the guard intercepts.",
+          "default": [
+            "gh pr merge",
+            "git push"
+          ]
+        }
+      }
+    },
+    "taskSet": {
+      "description": "Marks a benchmark suite (suite.yaml) as the AQR task set.",
+      "type": "object",
+      "required": [
+        "kind",
+        "version",
+        "split",
+        "sealed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "task-set"
+        },
+        "version": {
+          "const": "1"
+        },
+        "split": {
+          "enum": [
+            "held-in",
+            "held-out"
+          ]
+        },
+        "sealed": {
+          "type": "boolean",
+          "description": "True only if no tuning or prompt-authoring process has read these tasks."
+        },
+        "canaryTasks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "Task slugs whose expected outcome is fail (contamination probes)."
+        }
+      }
+    }
+  }
+}

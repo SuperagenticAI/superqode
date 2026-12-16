@@ -1,0 +1,26 @@
+# Machine-readable tier requirements for sg/app-verification.
+# Source: profiles/app-verification.md, RFC 0009 and SPEC section 4.4.
+# Layer coverage itself is checked at L2 by app_verification.py; the floors
+# below add only what the tier demands. No numeric floors are published.
+profile: sg/app-verification
+versions: ["0.2"]
+numeric_floors: none
+source: profiles/app-verification.md
+tiers:
+  T0:
+    min_level: L2
+    gates:
+      - verification.tests_preserved
+    required_fields:
+      - verification.required_layers
+      - subject.candidate.digest
+  T1:
+    extends: T0
+    recommended_gates:
+      - verification.visual_proof
+  T2:
+    extends: T1
+    min_level: L4
+    decision_fields: [question, options, rationale]
+    approver_kind: human
+    signature: verified

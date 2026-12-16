@@ -1,0 +1,5 @@
+title: Refunds are idempotent
+prompt: Verify the candidate against this acceptance probe.
+successCriteria: Submitting the same refund twice produces one refund.
+startingRepoRefs:
+  - "github:example-org/example-service@1111111111111111111111111111111111111111"

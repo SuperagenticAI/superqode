@@ -92,6 +92,9 @@ class ExtensionRegistry:
 # handler for ``x-supergauge`` once its mapping and fixtures are published.
 REGISTRY = ExtensionRegistry()
 
+# Set false to leave x-supergauge opaque, without the built-in SuperGauge handler.
+BUILTIN_SUPERGAUGE = True
+
 
 def extension_report(tree, registry: ExtensionRegistry | None = None):
     """Summarise extensions without exposing payloads.

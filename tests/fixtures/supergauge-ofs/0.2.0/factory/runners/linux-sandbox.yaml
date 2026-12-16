@@ -1,0 +1,5 @@
+description: Isolated Linux sandbox with no outbound network.
+platform:
+  os: linux
+  linux:
+    dockerImage: python:3.12-slim
