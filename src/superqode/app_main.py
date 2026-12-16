@@ -729,9 +729,11 @@ class SuperQodeApp(
         # Apply user keybinding overrides, if any
         self._load_custom_keybindings()
         # Catalogs refresh once per launch; manual refresh stays available.
+        # A one-shot timer is dropped when the event loop is already past its
+        # delay, which happens on a busy runner. The next frame is reliable.
         # LiteLLM loads when a selected local/BYOK connection needs it.
-        self.set_timer(0.5, self._start_models_dev_refresh)
-        self.set_timer(0.5, self._start_acp_registry_refresh)
+        self.call_after_refresh(self._start_models_dev_refresh)
+        self.call_after_refresh(self._start_acp_registry_refresh)
         self.set_timer(1.2, self._report_catalog_freshness)
         if os.getenv("SUPERQODE_STARTUP_HEALTH", "").strip().lower() in ("1", "true", "yes"):
             self._run_startup_health_check()

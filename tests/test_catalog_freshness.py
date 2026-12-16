@@ -34,7 +34,7 @@ class _StatusStub(ModelCatalogMixin):
         self.lines.append(text)
 
 
-# --- the refresh happens on a timer, off the read path -----------------------
+# --- the refresh happens once after the first frame, off the read path ------
 
 
 def test_the_registry_refreshes_on_the_same_schedule_as_models_dev():
@@ -42,8 +42,8 @@ def test_the_registry_refreshes_on_the_same_schedule_as_models_dev():
     source = pathlib.Path("src/superqode/app_main.py").read_text(encoding="utf-8")
 
     for call in (
-        "self.set_timer(0.5, self._start_models_dev_refresh)",
-        "self.set_timer(0.5, self._start_acp_registry_refresh)",
+        "self.call_after_refresh(self._start_models_dev_refresh)",
+        "self.call_after_refresh(self._start_acp_registry_refresh)",
     ):
         assert call in source, call
     assert "set_interval(60 * 60, self._start_models_dev_refresh)" not in source
