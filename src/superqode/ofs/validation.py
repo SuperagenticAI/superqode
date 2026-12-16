@@ -28,6 +28,7 @@ class Diagnostic:
     code: str
     message: str
     pointer: str = ""
+    severity: str = "error"
 
 
 @dataclass
@@ -140,6 +141,9 @@ def _extensions(report):
             report.add(sites[0].path, "extension.supergauge_error", "SuperGauge handler failed")
             return
         for item in produced:
+            if isinstance(item, Diagnostic) and item.severity == "warning":
+                report.warn(item.path, item.code, item.message, item.pointer)
+                continue
             if not isinstance(item, Diagnostic):
                 report.add(
                     sites[0].path,
@@ -192,6 +196,9 @@ def validate(root=".") -> Report:
     if not report.diagnostics and version == "0.2.0":
         check_hooks(report)
     if not report.diagnostics:
+        from .supergauge import register_builtin
+
+        register_builtin()
         _extensions(report)
         if version == "0.2.0":
             from .hooks import hooks_summary

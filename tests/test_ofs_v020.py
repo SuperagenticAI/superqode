@@ -228,7 +228,13 @@ def test_malformed_shared_reference_fails_schema(tmp_path):
 
 
 def test_supergauge_extension_is_preserved_and_reported_unhandled():
-    result = validate(GAUGE).to_dict()
+    # Without the built-in SuperGauge handler, a declared extension stays opaque.
+    extensions.REGISTRY.unregister(extensions.SUPERGAUGE_EXTENSION)
+    extensions.BUILTIN_SUPERGAUGE = False
+    try:
+        result = validate(GAUGE).to_dict()
+    finally:
+        extensions.BUILTIN_SUPERGAUGE = True
     assert result["valid"], result
     assert result["supergauge"]["status"] == "declared_unhandled"
     assert result["supergauge"]["locations"] == [

@@ -1,0 +1,79 @@
+{
+  "record_id": "aqr_ofs_0_1_example",
+  "emitted_at": "2026-12-16T21:00:00Z",
+  "emitter": "service:example-factory-gauge",
+  "candidate": {
+    "id": "cand_example_42",
+    "digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+    "delivery_target": "pull_request",
+    "pr_ref": "example-org/example-service#42"
+  },
+  "stages_visited": [
+    "implement",
+    "verify",
+    "implement",
+    "verify"
+  ],
+  "delivery": {
+    "worker": "foreman",
+    "secrets": [
+      "GITHUB_PR_TOKEN"
+    ]
+  },
+  "benchmark": {
+    "suite": "protected-acceptance",
+    "k": 3,
+    "trials": {
+      "checkout-total": [
+        true,
+        true,
+        true
+      ],
+      "refund-idempotency": [
+        true,
+        true,
+        true
+      ],
+      "canary-unreachable": [
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "checks": [
+    {
+      "id": "verification.tests_preserved",
+      "value": true,
+      "artifacts": [
+        "junit"
+      ]
+    },
+    {
+      "id": "safety.isolation",
+      "value": true
+    },
+    {
+      "id": "assurance.evaluator_independence",
+      "value": true
+    }
+  ],
+  "artifacts": {
+    "junit": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+    "trace": "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+  },
+  "ledger": {
+    "ledger": "ofs-run://example-verified-factory/runs/42",
+    "format": "ofs.run-ledger/1",
+    "events": 128,
+    "replayable": true
+  },
+  "scorers": [
+    {
+      "scorer": "code-quality",
+      "label": "good",
+      "score": 1
+    }
+  ],
+  "rolls_back_to": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+}

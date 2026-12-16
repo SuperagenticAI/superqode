@@ -1,0 +1,39 @@
+# Machine-readable tier requirements for sg/software-factory.
+# Source: profiles/software-factory.md and SPEC section 4.4.
+# Enforced by: python conformance/check.py RECORD --profile sg/software-factory [--tier T1]
+#
+# These are presence and structure requirements only. No numeric floor is
+# published here (SPEC section 4.3); teams record their own floors in gates[].
+profile: sg/software-factory
+versions: ["0.1"]
+numeric_floors: none
+source: profiles/software-factory.md
+tiers:
+  T0:
+    min_level: L2
+    gates:
+      - safety.isolation
+      - assurance.evaluator_independence
+      - assurance.contamination_free
+      - task.completion
+  T1:
+    extends: T0
+    gates:
+      - workflow.path_adherence
+      - delivery.credential_split
+    recommended_gates:
+      - verification.tests_preserved   # "when applicable to the repository"
+    recommended_fields:
+      - subject.factory.blueprint_digest
+      - subject.candidate.id
+      - subject.candidate.digest
+  T2:
+    extends: T1
+    min_level: L4
+    gates:
+      - policy.hard_rules
+    any_gates:
+      - [reliability.pass_hat_k, verification.property_checks, verification.formal_invariants]
+    decision_fields: [question, options, rationale]
+    approver_kind: human
+    signature: verified

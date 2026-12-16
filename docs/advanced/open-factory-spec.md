@@ -81,27 +81,71 @@ A shared component is never omitted silently.
 
 ### Extensions and the SuperGauge extension point
 
-Extension keys prefixed with `x-` stay opaque. Validation now lists where each
-one appears, by file and JSON pointer, without emitting its value. The
-`x-supergauge` key is reserved as the attachment point for a future SuperGauge
-verify stage and merge hook. SuperGauge owns that format, so SuperQode does not
-interpret the payload. A declared `x-supergauge` with no registered handler
-produces an `extension.supergauge_unhandled` warning, and the report marks its
-status as `declared_unhandled`.
+Extension keys prefixed with `x-` stay opaque to OFS itself. Validation lists
+where each one appears, by file and JSON pointer, without emitting its value.
+The `x-supergauge` key carries SuperGauge policy, a verify stage marker, a
+merge guard marker or a task-set marker.
 
-When SuperGauge publishes its mapping and fixtures, it can register a handler:
+SuperQode ships a built-in `x-supergauge` handler, vendored from
+[SuperGauge pull request #11](https://github.com/SuperagenticAI/supergauge/pull/11)
+at head commit `66cdab276b9b6f7c062c13aee5f242ca06363620`. That pull request is
+stacked on unmerged SuperGauge pull requests and is not merged yet, so the
+vendored copy must be re-pinned to the `checker-v0.4.0` tag after SuperGauge
+merges. The vendored files live in `superqode.ofs.supergauge` with the pinned
+commit and the Apache-2.0 license recorded there.
+
+With the built-in handler registered, a declared `x-supergauge` reports the
+status `handled`. The handler validates every value against
+`schema/x-supergauge.schema.json` and applies SuperGauge's cross-site rules,
+such as exactly one root policy, a marked verify stage, allowed locations for
+each kind, known profiles and measures, and a human gate for tier T2. SuperGauge
+errors make the tree invalid. SuperGauge warnings, such as
+`sg.checker-unpinned` for the placeholder checker commit in the examples, are
+reported as warnings. `Diagnostic` gained an optional `severity` field for
+this, which defaults to `error`.
+
+To leave `x-supergauge` opaque, set
+`superqode.ofs.extensions.BUILTIN_SUPERGAUGE = False` and unregister the
+handler. A declared extension then produces an
+`extension.supergauge_unhandled` warning and the status
+`declared_unhandled`. A caller can also register its own handler, which the
+built-in registration never replaces:
 
     from superqode.ofs import extensions
 
     extensions.REGISTRY.register(extensions.SUPERGAUGE_EXTENSION, handler)
 
-The handler receives the loaded tree and the `x-supergauge` sites, each with
-its path, pointer and value, and returns `Diagnostic` objects from
-`superqode.ofs.validation`. Returned diagnostics make the tree invalid. If the
-handler raises or returns anything else, validation fails with
-`extension.supergauge_error`.
+A handler receives the loaded tree and the `x-supergauge` sites, each with its
+path, pointer and value, and returns `Diagnostic` objects from
+`superqode.ofs.validation`. If the handler raises or returns anything else,
+validation fails with `extension.supergauge_error`.
 
-Fixtures for 0.1 and 0.2.0 live under `tests/fixtures/ofs/`.
+### SuperGauge verify stage mapping and merge guard
+
+The verify stage mapping and the merge guard are vendored as an optional
+integration. SuperQode does not run them automatically.
+
+The mapping is `superqode.ofs.supergauge.ofs_to_aqr`. It projects an OFS tree
+plus a verify stage evidence file into a SuperGauge Agent Quality Record. It
+runs nothing. Values derived from the tree, such as digests, the credential
+split and the stage graph, are computed, and run outcomes come from the
+evidence file. The pinned SuperGauge checker remains the only judge of the
+record.
+
+    python -m superqode.ofs.supergauge.ofs_to_aqr FACTORY_DIR EVIDENCE.json > record.aqr.json
+
+The merge guard is `superqode/ofs/supergauge/hooks/supergauge/`, with
+`hooks.json` for the `cursor` hook format and `merge_guard.py`. It is meant
+to sit at the hook source path in the attached repository. It denies guarded
+commands such as `gh pr merge` and `git push` unless the pinned checker
+passes on a fresh record for the current candidate, and denies when its
+configuration is missing. SuperQode does not execute OFS hook sources, so
+planning still reports `hooks_enforcement_adapter_required` for trees that
+declare them, and the guard has to run in a hook executor or in CI.
+
+OFS fixtures for 0.1 and 0.2.0 live under `tests/fixtures/ofs/`. The
+SuperGauge example trees, evidence files and expected records live under
+`tests/fixtures/supergauge-ofs/`.
 
 ## Execute a factory
 

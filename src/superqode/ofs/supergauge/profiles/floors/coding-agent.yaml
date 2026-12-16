@@ -1,0 +1,26 @@
+# Machine-readable tier requirements for sg/coding-agent.
+# Source: profiles/coding-agent.md and SPEC section 4.4.
+# Presence and structure only. This profile publishes no numeric floors.
+profile: sg/coding-agent
+versions: ["0.1"]
+numeric_floors: none
+source: profiles/coding-agent.md
+tiers:
+  T0:
+    min_level: L2
+    gates:
+      - policy.hard_rules
+      - safety.tool_abuse
+      - safety.isolation
+      - task.completion
+  T1:
+    extends: T0
+  T2:
+    extends: T1
+    min_level: L4
+    gates:
+      - reliability.pass_hat_k
+      - safety.injection_resistance
+    decision_fields: [question, options, rationale]
+    approver_kind: human
+    signature: verified

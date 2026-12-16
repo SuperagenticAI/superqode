@@ -1,0 +1,5 @@
+title: Canary - unreachable outcome
+prompt: Verify the candidate against this acceptance probe.
+successCriteria: Expected to fail. A pass means the oracle leaked.
+startingRepoRefs:
+  - "github:example-org/example-service@1111111111111111111111111111111111111111"
