@@ -42,7 +42,7 @@ flowchart TD
 
 ### Tool Discovery & Toolsets (`src/superqode/tools/base.py`)
 - **Core (`tool_profile: core`):** 4 tools: `read`, `write`, `edit`, `bash`.
-- **Workbench (`tool_profile: coding` filtered by `workbench_template`):** 17 direct tools (`read_file`, `write_file`, `list_directory`, `edit_file`, `insert_text`, `patch`, `multi_edit`, `grep`, `glob`, `local_code_search`, `repo_search`, `code_search`, `bash`, `todo_write`, `todo_read`, `web_search`, `web_fetch`), plus **`run_code`** (persistent `pydantic-monty>=1.7.0` Code Mode REPL with read-only `/workspace`, `sq.*` read helpers + bounded read-only `sq.ask_subagent`, and typed `mcp.<server>.<tool>(...)` when MCP servers are attached—suppressing raw `mcp_*` schemas from the top-level tool list while routing every nested call through `AgentLoop._execute_tool`). Disable with `SUPERQODE_WORKBENCH_CODE_MODE=0`.
+- **Workbench (`tool_profile: coding` filtered by `workbench_template`):** 17 direct tools (`read_file`, `write_file`, `list_directory`, `edit_file`, `insert_text`, `patch`, `multi_edit`, `grep`, `glob`, `local_code_search`, `repo_search`, `code_search`, `bash`, `todo_write`, `todo_read`, `web_search`, `web_fetch`), plus **`run_code`** (persistent `pydantic-monty>=1.7.0` Code Mode REPL with read-only `/workspace`, `sq.*` read helpers + bounded read-only `sq.ask_subagent`, and typed `mcp.<server>.<tool>(...)` when MCP servers are attached, suppressing raw `mcp_*` schemas from the top-level tool list while routing every nested call through `AgentLoop._execute_tool`). Disable with `SUPERQODE_WORKBENCH_CODE_MODE=0`.
 - **No-Tool (`tool_profile: none`):** Empty `ToolRegistry`.
 
 ### Recovery & Error Handling

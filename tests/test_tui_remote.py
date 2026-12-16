@@ -113,7 +113,7 @@ def test_remote_requires_tailscale_and_never_uses_cloud_relay(tmp_path):
     app = _DummyRemoteApp(tailscale_ready=False)
     log = _FakeLog()
 
-    app._dispatch_remote(":remote", "start", log)
+    app._dispatch_remote("start", log)
     assert log.errors
     assert "Tailscale" in log.errors[0]
     assert "zero cloud relays" in log.errors[0]
@@ -123,24 +123,24 @@ def test_remote_lifecycle_and_zero_secret_exposure():
     app = _DummyRemoteApp(tailscale_ready=True)
     log = _FakeLog()
 
-    app._dispatch_remote(":remote", "start", log)
+    app._dispatch_remote("start", log)
     assert not log.errors
     assert any("Bring Your Own Tailscale" in m for m in log.infos)
     assert any("ABC-123" in m for m in log.infos)
 
-    app._dispatch_remote(":remote", "status", log)
+    app._dispatch_remote("status", log)
     assert any("Pending approval" in m for m in log.infos)
 
-    app._dispatch_remote(":remote", "approve", log)
+    app._dispatch_remote("approve", log)
     assert any("Approved device pairing" in m for m in log.infos)
 
-    app._dispatch_remote(":remote", "status", log)
+    app._dispatch_remote("status", log)
     assert any("1 paired" in m for m in log.infos)
 
-    app._dispatch_remote(":remote", "revoke dev-12345678", log)
+    app._dispatch_remote("revoke dev-12345678", log)
     assert any("Revoked device" in m for m in log.infos)
 
-    app._dispatch_remote(":remote", "stop", log)
+    app._dispatch_remote("stop", log)
     assert any("Stopped private remote access" in m for m in log.infos)
 
     # Guarantee bearer tokens are NEVER leaked in any TUI output

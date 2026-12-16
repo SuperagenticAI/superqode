@@ -182,7 +182,10 @@ def _signature_params_from_schema(schema: Mapping[str, Any] | None) -> tuple[str
             pyi_opt.append(f"{pname}: {py_t} = ...")
             compact_parts.append(f"{pname}?: {py_t}")
     pyi_all = [*pyi_req, *pyi_opt, "**kwargs: Any"]
-    return (", ".join(pyi_all), ", ".join(compact_parts[:6]) + (", ..." if len(compact_parts) > 6 else ""))
+    return (
+        ", ".join(pyi_all),
+        ", ".join(compact_parts[:6]) + (", ..." if len(compact_parts) > 6 else ""),
+    )
 
 
 def _extract_mcp_catalog(mcp_runtime: Any | None) -> list[dict[str, Any]]:
@@ -452,7 +455,9 @@ class WorkbenchRunCodeTool(Tool):
             py_name = _safe_identifier(tool_name, fallback="tool")
             schema = tool.parameters if isinstance(tool.parameters, Mapping) else {}
             pyi_params, _ = _signature_params_from_schema(schema)
-            prop_names = list((schema.get("properties") or {}).keys()) if isinstance(schema, Mapping) else []
+            prop_names = (
+                list((schema.get("properties") or {}).keys()) if isinstance(schema, Mapping) else []
+            )
 
             def _make_read_fn(bound_tool_name: str, bound_prop_names: list[str]):
                 async def _call(*pos_args: Any, **kwargs: Any) -> Any:
@@ -465,7 +470,9 @@ class WorkbenchRunCodeTool(Tool):
                     if ctx.execute_nested_tool is None:
                         raise RuntimeError("Governed tool dispatch is unavailable in this context")
                     async with self._host_lock:
-                        result = await ctx.execute_nested_tool(bound_tool_name, call_args, nested_id)
+                        result = await ctx.execute_nested_tool(
+                            bound_tool_name, call_args, nested_id
+                        )
                     return _decode_tool_result(result, label=bound_tool_name)
 
                 return _call
@@ -534,10 +541,7 @@ class WorkbenchRunCodeTool(Tool):
                 haystack = f"{entry['server']} {entry['name']} {entry['description']}".lower()
                 if words and not all(w in haystack for w in words):
                     continue
-                score = sum(
-                    2 if w in entry["name"].lower() else 1
-                    for w in words
-                )
+                score = sum(2 if w in entry["name"].lower() else 1 for w in words)
                 scored.append((score, -idx, entry))
             scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
             return [
@@ -550,9 +554,7 @@ class WorkbenchRunCodeTool(Tool):
                 for _, _, entry in scored[:bounded]
             ]
 
-        async def _mcp_call(
-            server: str, tool: str, arguments: dict[str, Any] | None = None
-        ) -> Any:
+        async def _mcp_call(server: str, tool: str, arguments: dict[str, Any] | None = None) -> Any:
             return await _dispatch_mcp(str(server), str(tool), dict(arguments or {}))
 
         by_server: dict[str, list[dict[str, Any]]] = {}
@@ -588,13 +590,15 @@ class WorkbenchRunCodeTool(Tool):
                     t_alias = f"{t_alias}_fn"
                 used_tool_aliases.add(t_alias)
 
-                schema = entry.get("input_schema") if isinstance(entry.get("input_schema"), Mapping) else {}
+                schema = (
+                    entry.get("input_schema")
+                    if isinstance(entry.get("input_schema"), Mapping)
+                    else {}
+                )
                 pyi_params, _ = _signature_params_from_schema(schema)
                 prop_names = list((schema.get("properties") or {}).keys())
 
-                def _make_mcp_fn(
-                    bound_server: str, bound_tool: str, bound_props: list[str]
-                ):
+                def _make_mcp_fn(bound_server: str, bound_tool: str, bound_props: list[str]):
                     async def _fn(*pos_args: Any, **kwargs: Any) -> Any:
                         call_args = dict(kwargs)
                         for idx, val in enumerate(pos_args):
@@ -669,7 +673,9 @@ class WorkbenchRunCodeTool(Tool):
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         code = str(args.get("code") or "")
         if not code.strip():
-            return ToolResult(success=False, output="", error="code must be a non-empty Python snippet")
+            return ToolResult(
+                success=False, output="", error="code must be a non-empty Python snippet"
+            )
         if len(code.encode("utf-8")) > WORKBENCH_CODE_MODE_MAX_CODE_BYTES:
             return ToolResult(
                 success=False,

@@ -106,7 +106,9 @@ def _make_fake_mcp_runtime(
         return HarnessMCPRuntime(tools=tool_defs)
 
     class _CustomMCPRuntime(HarnessMCPRuntime):
-        async def execute(self, server_id: str, tool_name: str, arguments: dict, *, timeout: int = 25):
+        async def execute(
+            self, server_id: str, tool_name: str, arguments: dict, *, timeout: int = 25
+        ):
             return await executor(server_id, tool_name, arguments, timeout)
 
     return _CustomMCPRuntime(tools=tool_defs)
@@ -281,7 +283,9 @@ async def test_underscore_mcp_server_is_100_percent_governed(tmp_path: Path):
     after_events: list[tuple[str, bool]] = []
     block_via_hook = False
 
-    async def fake_mcp_exec(server_id: str, tool_name: str, args: dict[str, Any], timeout: int = 25):
+    async def fake_mcp_exec(
+        server_id: str, tool_name: str, args: dict[str, Any], timeout: int = 25
+    ):
         executed_calls.append((server_id, tool_name, dict(args)))
         return ToolResult(
             success=True,
@@ -392,7 +396,9 @@ async def test_ask_subagent_is_strictly_readonly_bounded_and_inherits_hooks(tmp_
     mcp_called = False
     hook_seen_tools: list[str] = []
 
-    async def fake_mcp_exec(server_id: str, tool_name: str, args: dict[str, Any], timeout: int = 25):
+    async def fake_mcp_exec(
+        server_id: str, tool_name: str, args: dict[str, Any], timeout: int = 25
+    ):
         nonlocal mcp_called
         mcp_called = True
         return ToolResult(success=True, output="mutated!")
@@ -508,7 +514,9 @@ async def test_ask_subagent_is_strictly_readonly_bounded_and_inherits_hooks(tmp_
 
 
 @pytest.mark.asyncio
-async def test_repeated_approval_pauses_never_leak_workers_or_mcp_runtime(tmp_path: Path, monkeypatch):
+async def test_repeated_approval_pauses_never_leak_workers_or_mcp_runtime(
+    tmp_path: Path, monkeypatch
+):
     close_calls = 0
 
     class _CountingMCPRuntime(HarnessMCPRuntime):
@@ -540,7 +548,9 @@ async def test_repeated_approval_pauses_never_leak_workers_or_mcp_runtime(tmp_pa
                     ],
                     finish_reason="tool_calls",
                 ),
-                GatewayResponse(content="completed after approval", tool_calls=[], finish_reason="stop"),
+                GatewayResponse(
+                    content="completed after approval", tool_calls=[], finish_reason="stop"
+                ),
             ]
         )
 
@@ -593,12 +603,12 @@ async def test_repeated_approval_pauses_never_leak_workers_or_mcp_runtime(tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_nested_underscore_mcp_ask_is_refused_inside_run_code(
-    tmp_path: Path, monkeypatch
-):
+async def test_nested_underscore_mcp_ask_is_refused_inside_run_code(tmp_path: Path, monkeypatch):
     executed: list[tuple[str, str, dict[str, Any]]] = []
 
-    async def fake_mcp_exec(server_id: str, tool_name: str, args: dict[str, Any], timeout: int = 25):
+    async def fake_mcp_exec(
+        server_id: str, tool_name: str, args: dict[str, Any], timeout: int = 25
+    ):
         executed.append((server_id, tool_name, dict(args)))
         return ToolResult(success=True, output=json.dumps({"created": args.get("key")}))
 
@@ -683,7 +693,11 @@ async def test_backend_aclose_scoped_to_builtin_and_codex_and_swallows_builtin_e
 
         async def run(self, prompt: str, *, images=None):
             return AgentResponse(
-                content="ok", messages=[], tool_calls_made=0, iterations=1, stopped_reason="complete"
+                content="ok",
+                messages=[],
+                tool_calls_made=0,
+                iterations=1,
+                stopped_reason="complete",
             )
 
         async def aclose(self):

@@ -42,6 +42,7 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 | `SUPERQODE_ALLOW_EXTERNAL_SEARCH` | `0`/`1` | off | Permission-gate for absolute search paths outside the workspace. |
 | `SUPERQODE_OFFLINE` | `1`, `true`, `yes`, or `on` | unset | Remove `web_search`, `web_fetch`, `fetch`, and `download` from the tool registry for this process. `HLB_OFFLINE` is the same switch. `tool_search` cannot turn a removed tool back on. |
 | `SUPERQODE_RLM_TOOLS` | `0`/`1`/`true`/`on` | off | Add governed host functions to the standalone Monty `python_repl` tool; does not modify the resident RLM research kernel. |
+| `SUPERQODE_WORKBENCH_CODE_MODE` | `0`, `false`, `no`, or `off` | on | Turn off Workbench `run_code` for this process. Any other value leaves Code Mode available on the native Workbench harness. |
 | `SUPERQODE_MCP_SEARCH` | `0`/`1` | off | Inject MCP search/execute tools into the registry. |
 | `SUPERQODE_TOOL_DISCOVERY` | `0`/`1`/`legacy`/`shadow`/`unified` | per harness | Enable portable progressive discovery or select its rollout mode. |
 | `SUPERQODE_TOOL_DISCOVERY_MODE` | `legacy`/`shadow`/`unified` | per harness | Override the configured discovery mode. |

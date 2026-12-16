@@ -38,7 +38,7 @@ EXTRAS: dict[str, tuple[str, ...]] = {
         "(sys_platform == 'linux' and platform_machine == 'x86_64') or "
         "(sys_platform == 'linux' and platform_machine == 'aarch64')",
     ),
-    "monty": ("pydantic-monty>=1.0.0,<2",),
+    "monty": ("pydantic-monty>=1.7.0,<2",),
     # Optional Exa Python client for web search. Exa also works over REST.
     "extras": ("exa-py>=1.0.0",),
 }

@@ -137,22 +137,22 @@ def test_mux_command_dispatch(tmp_path):
     app = _DummyMuxApp(tmp_path)
     log = _FakeLog()
 
-    app._dispatch_mux(":mux", "help", log)
+    app._dispatch_mux("help", log)
     assert any(":mux new" in m for m in log.infos)
 
-    app._dispatch_mux(":mux", "new Backend", log)
+    app._dispatch_mux("new Backend", log)
     assert len(app._mux.panes) == 2
 
-    app._dispatch_mux(":mux", "split 1", log)
+    app._dispatch_mux("split 1", log)
     assert app._mux.split_id == "1"
 
-    app._dispatch_mux(":mux", "zoom", log)
+    app._dispatch_mux("zoom", log)
     assert app._mux.zoomed is True
 
-    app._dispatch_mux(":mux", "list", log)
+    app._dispatch_mux("list", log)
     assert any("Backend" in m for m in log.infos)
 
-    app._dispatch_mux(":mux", "close 2", log)
+    app._dispatch_mux("close 2", log)
     assert len(app._mux.panes) == 1
     assert not log.errors
 
@@ -174,18 +174,18 @@ async def test_superqode_app_mounts_mux_rail_and_split_pane():
         assert split.display is False
 
         # :mux new opens a 2nd pane and shows the Attention Rail
-        app._dispatch_mux(":mux", "new Auth", log)
+        app._dispatch_mux("new Auth", log)
         await pilot.pause()
         assert rail.display is True
         assert len(app._mux.panes) == 2
 
         # :mux split shows side-by-side split pane
-        app._dispatch_mux(":mux", "split", log)
+        app._dispatch_mux("split", log)
         await pilot.pause()
         assert split.display is True
 
         # :mux zoom hides rail and split pane for focused view
-        app._dispatch_mux(":mux", "zoom", log)
+        app._dispatch_mux("zoom", log)
         await pilot.pause()
         assert rail.display is False
         assert split.display is False

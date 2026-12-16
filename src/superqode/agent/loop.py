@@ -2252,9 +2252,7 @@ class AgentLoop:
                 )
             )
 
-        denied = await self._check_tool_permission(
-            name, arguments, tool_call_id, _nested=_nested
-        )
+        denied = await self._check_tool_permission(name, arguments, tool_call_id, _nested=_nested)
         if denied:
             return await _finalize(denied)
 
