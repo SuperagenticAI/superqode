@@ -635,6 +635,16 @@ missing, stale or not ship, no signer configured) and whether the run is ready
 for a human signature. The gauge never signs; a person with a configured key
 still has to authorize the exact candidate.
 
+## Verification evidence for SuperGauge
+
+**Repeats and pass^k.** `sq factory verify` runs every protected acceptance case twice by default, each attempt in a fresh scratch directory, and reports `reliability.pass_hat_k` with `k` and `n`. A case that passes once and fails on a repeat holds the verdict. Set `governance.release_gauge.repeats` (1 to 5) in the Factory definition, or pass `--repeats` for one run. One attempt reports no pass^k, so the record stops below L3.
+
+**Credential split.** Worker shells run inside the Factory worker scope, which removes push and release credentials before every command: GitHub, GitLab and similar tokens, `SSH_AUTH_SOCK` and askpass helpers, git config injected through the environment, and package publish and signing credentials. It also points git at no global or system config so a credential helper cannot answer, and turns off git prompts. Every other variable is kept, so `PATH`, `HOME`, language toolchains and project settings work as before. Each task workspace records `credential_boundary` and the names (never values) of what was removed. `delivery.credential_split` is true only when every task workspace carries that evidence; otherwise it is false and the verdict holds. Delivery records and the PR attestation read the measure instead of assuming true.
+
+### Current Limitation
+
+The split covers credentials reachable through the environment, git config and the SSH agent. SSH keys stored on disk are protected by the sandbox file and network policy, so a harness that allows network access should also keep `~/.ssh` out of the worker sandbox.
+
 ## factory release-challenge, authorize and apply
 
 Declare a P-256 signing authority **before** preparing a trial. Keys are pinned in

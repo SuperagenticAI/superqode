@@ -82,7 +82,7 @@ def test_ship_record_binds_revision_candidate_and_backs_signed_release(
     assert status["human_required"] is True
     assert status["gauge"]["verdict"] == "ship"
     assert status["gauge"]["bound_to_current"] is True
-    assert status["gauge"]["highest_level"] == "L2"
+    assert status["gauge"]["highest_level"] == "L3"
     challenge = release.issue_challenge(run, root=root, key_id="owner")
     assert challenge["challenge"]["gauge_record_id"] == result["record"]["record_id"]
     approved = release.authorize_release(run, signed(challenge, key), root=root)
@@ -140,12 +140,12 @@ def test_stale_gauge_record_blocks_release(project, monkeypatch, simulated_probe
 
 def test_profile_level_above_record_blocks_release(project, monkeypatch, simulated_probes):
     _authority(project)
-    rewrite(project, lambda d: d["governance"].update(release_gauge={"level": "L3"}))
+    rewrite(project, lambda d: d["governance"].update(release_gauge={"level": "L4"}))
     root, store, run = make_completed(project, monkeypatch)
     verification.verify_factory(run, root=root)
     status = release.release_status(run, root=root)
-    assert status["gauge"]["required_level"] == "L3"
-    assert any("L3 not met" in b for b in status["blockers"])
+    assert status["gauge"]["required_level"] == "L4"
+    assert any("L4 not met" in b for b in status["blockers"])
 
 
 def test_missing_verification_is_a_clear_blocker(project, monkeypatch):

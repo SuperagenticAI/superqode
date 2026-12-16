@@ -250,6 +250,7 @@ async def _execute_claimed_task(
                         "hidden_paths": list(workspace.hidden_paths),
                         "sandbox_masking": _sandbox_masking_active(),
                         "worker_boundary": workspace.worker_boundary,
+                        **_credential_boundary_evidence(),
                     }
                     if workspace.hidden_paths
                     else {}
@@ -1482,6 +1483,18 @@ async def _record_workspace_evidence(
         },
         actor=worker_id,
     )
+
+
+def _credential_boundary_evidence() -> dict:
+    """Workers in this workspace run inside `worker_scope`, which strips push
+    and release credentials from every shell. Records which were present (names
+    only) so the receipt shows what was removed."""
+    from superqode.factory.protection import CREDENTIAL_BOUNDARY, push_credential_names
+
+    return {
+        "credential_boundary": CREDENTIAL_BOUNDARY,
+        "stripped_credentials": push_credential_names(),
+    }
 
 
 def _sandbox_masking_active() -> bool:

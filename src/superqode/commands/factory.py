@@ -385,14 +385,20 @@ def factory_worker(project, work_order_id, live, worker_id, concurrency, once):
 @click.argument("work_order_id")
 @click.option("--execute", is_flag=True, help="Authorize bounded application probe execution")
 @click.option("--timeout", default=120, type=click.IntRange(min=1, max=300), show_default=True)
-def factory_verify(project, work_order_id, execute, timeout):
+@click.option(
+    "--repeats",
+    default=None,
+    type=click.IntRange(min=1, max=5),
+    help="Run each acceptance case this many times (default: release_gauge.repeats or 2).",
+)
+def factory_verify(project, work_order_id, execute, timeout, repeats):
     """Run protected deterministic acceptance; never approve or release software."""
     from superqode.factory.verification import verify_factory
 
     if not execute:
         raise click.ClickException("Use --execute to authorize protected application probes")
     try:
-        result = verify_factory(work_order_id, root=project, timeout=timeout)
+        result = verify_factory(work_order_id, root=project, timeout=timeout, repeats=repeats)
     except (OSError, ValueError, KeyError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(json.dumps(result, indent=2))

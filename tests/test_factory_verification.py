@@ -102,13 +102,23 @@ def test_pinned_evaluators_bind_exact_candidate_and_emit_ship_record(completed, 
     report = result["report"]
     assert report["status"] == "passed"
     assert len(report["results"]) == 1
-    assert len(simulated_probes) == 2
+    assert len(simulated_probes) == 3  # readiness, then each case twice
+    assert report["repeats"] == 2 and len(report["repeat_results"]) == 1
     record = result["record"]
     assert record["decision"]["verdict"] == "ship"
     assert record["decision"]["actor"] == "service:superqode-gauge"
     assert record["assurance"]["evaluator_independent"] is True
     assert record["task_set"]["sealed"] is True
-    assert highest_level(record) == "L2"
+    assert highest_level(record) == "L3"
+    measures = {m["id"]: m for m in record["measures"]}
+    assert measures["reliability.pass_hat_k"] == {
+        "id": "reliability.pass_hat_k",
+        "value": 1.0,
+        "k": 2,
+        "n": 1,
+        "split": "held-out",
+    }
+    assert measures["delivery.credential_split"]["value"] is True
     assert record["subject"]["code_digest"] == report["code_digest"]
     assert record["subject"]["factory"]["blueprint_digest"] == report["binding"]["factory_digest"]
     assert (

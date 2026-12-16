@@ -316,7 +316,7 @@ def test_a2a_supergauge_audit_accepts_superqode_emitted_l2_record(
     md, receipt = audit_supergauge(json.dumps(record))
     assert receipt["outcome"] == "noFindings", receipt
     assert receipt["violationCount"] == 0
-    assert receipt["highestLevelMet"] == "L2"
+    assert receipt["highestLevelMet"] == "L3"
     assert receipt["authorizationGranted"] is False
     assert receipt["signatureAuthenticated"] is False
     assert receipt["staticReleaseEligible"] is True

@@ -107,6 +107,17 @@ def _latest_quality_record(order, verification_id: str) -> tuple[Any, dict[str, 
     return artifact, json.loads(artifact.content)
 
 
+def credential_split(aqr) -> bool:
+    """True only when the record carries a true delivery.credential_split measure."""
+    measures = (aqr or {}).get("measures") or []
+    return any(
+        isinstance(m, dict)
+        and m.get("id") == "delivery.credential_split"
+        and m.get("value") is True
+        for m in measures
+    )
+
+
 def _persist_receipt(root: Path, work_order_id: str, record: dict[str, Any]) -> Path:
     receipts_dir = project_path(root, ".superqode/factory/receipts")
     receipts_dir.mkdir(parents=True, exist_ok=True)
@@ -160,7 +171,8 @@ def build_delivery_preview(work_order_id: str, *, root: str | Path = ".") -> dic
         f"- **Verdict:** `{gauge['summary']['verdict']}`\n"
         f"- **Accountable Owner:** `{owner}`\n"
         f"- **Delivery Mode:** `{policy['mode']}`\n"
-        f"- **Credential Split:** `true` (build sandbox held zero git/PR tokens)\n"
+        f"- **Credential Split:** `{str(credential_split(aqr)).lower()}` "
+        "(from the delivery.credential_split measure)\n"
         f"- **Rollback Target:** `{(aqr or {}).get('decision', {}).get('rolls_back_to', 'n/a')}`\n"
     )
     body = handoff_md + attestation
@@ -366,7 +378,7 @@ def deliver_pull_request(
         "pushed": pushed,
         "pr_url": pr_url,
         "receipt_path": str(receipt_path),
-        "credential_split": True,
+        "credential_split": credential_split(aqr),
     }
     store.add_artifact(
         work_order_id,
@@ -474,7 +486,7 @@ def deliver_direct_main(
         "candidate_digest": candidate.digest,
         "pushed": pushed,
         "receipt_path": str(receipt_path),
-        "credential_split": True,
+        "credential_split": credential_split(aqr),
         "summary_markdown": preview["body_markdown"] if show_mode else "",
     }
     store.add_artifact(

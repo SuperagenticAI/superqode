@@ -81,6 +81,8 @@ class A2AClient:
         self._protocol_version: str | None = None
         self._agent_card: AgentCard | None = None
         self._card_data: dict | None = None
+        self._card_body: bytes | None = None
+        self._card_url: str = ""
         self.timeout = timeout
         self.strict_origin = strict_origin
         self.max_response_bytes = max_response_bytes
@@ -185,6 +187,10 @@ class A2AClient:
                 inspect=self.inspect,
             )
         self._card_data = data
+        # Exact bytes and URL, so a record's agent card binding can be checked
+        # against what this client actually fetched (interop.agent_card_fresh).
+        self._card_body = response.content
+        self._card_url = str(response.request.url)
         card, binding, version = self._parse_agent_card(data)
         self._interface_url = card.url.strip().rstrip("/")
         self._binding = binding

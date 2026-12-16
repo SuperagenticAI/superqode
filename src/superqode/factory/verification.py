@@ -158,7 +158,23 @@ def _contamination(copy, plan, checks):
     }
 
 
-def verify_factory(reference, *, root=".", timeout=120, actor="verifier", judges=None):
+DEFAULT_REPEATS = 2
+MAX_REPEATS = 5
+
+
+def verification_repeats(plan, repeats=None):
+    """How many times each acceptance case runs; at least 2 reports pass^k."""
+    if repeats is None:
+        policy = plan.snapshot.payload["definition"]["governance"].get("release_gauge") or {}
+        repeats = policy.get("repeats", DEFAULT_REPEATS)
+    if isinstance(repeats, bool) or not isinstance(repeats, int) or not 1 <= repeats <= MAX_REPEATS:
+        raise ValueError(f"Verification repeats must be between 1 and {MAX_REPEATS}")
+    return repeats
+
+
+def verify_factory(
+    reference, *, root=".", timeout=120, actor="verifier", judges=None, repeats=None
+):
     """Evaluate outside agent state; persist missing evidence rather than a false pass.
 
     ``judges`` are optional model judge results. They can hold or reject the
@@ -180,6 +196,7 @@ def verify_factory(reference, *, root=".", timeout=120, actor="verifier", judges
     if not store.policy_decision(reference, phase="completion").allowed:
         raise ValueError("Factory budget or policy does not permit verification")
     checks, versions = evaluator_contract(plan)
+    repeats = verification_repeats(plan, repeats)
     remaining = order.budget.max_seconds - (time.time() - order.created_at)
     if remaining <= 0:
         raise ValueError("Factory time budget expired before verification")
@@ -218,6 +235,8 @@ def verify_factory(reference, *, root=".", timeout=120, actor="verifier", judges
         "id": verification_id,
         "binding": binding,
         "results": [],
+        "repeats": repeats,
+        "repeat_results": [],
         "missing_evidence": [],
         "isolation_applied": False,
         "runtime": {"python": sys.version.split()[0], "libraries": "standard-library-only"},
@@ -279,57 +298,71 @@ def verify_factory(reference, *, root=".", timeout=120, actor="verifier", judges
                 )
             else:
                 report["isolation_applied"] = True
-                for check, rows in checks.items():
-                    for row in rows:
-                        # A distinct scratch directory prevents cross-case state.
-                        case_scratch = scratch / f"case-{len(report['results'])}"
-                        case_scratch.mkdir()
-                        case_kind = row.get("kind", "stdlib")
-                        if case_kind == "project_test":
-                            result = run_project_test_probe(
-                                row["argv"],
-                                candidate=copy,
-                                scratch=case_scratch,
-                                stdin=row.get("stdin", ""),
-                                deadline=deadline,
+                for attempt in range(repeats):
+                    for check, rows in checks.items():
+                        for row in rows:
+                            # A distinct scratch directory prevents cross-case state.
+                            case_scratch = scratch / (
+                                f"attempt-{attempt}-case-"
+                                f"{len(report['results']) + len(report['repeat_results'])}"
                             )
-                        else:
-                            result = run_python_probe(
-                                row["argv"],
-                                candidate=copy,
-                                scratch=case_scratch,
-                                stdin=row.get("stdin", ""),
-                                deadline=deadline,
-                            )
-                        passed = (
-                            result.get("kind") == "completed"
-                            and result.get("returncode") == row.get("returncode", 0)
-                            and ("stdout" not in row or result.get("stdout") == row["stdout"])
-                            and (
-                                "stdout_contains" not in row
-                                or row["stdout_contains"] in (result.get("stdout") or "")
-                            )
-                            and ("stderr" not in row or result.get("stderr") == row["stderr"])
-                        )
-                        entry = {
-                            "check": check,
-                            "id": row["id"],
-                            "probe_kind": case_kind,
-                            "status": "passed" if passed else "failed",
-                            **result,
-                        }
-                        if case_kind == "property":
-                            entry["seeds"] = int(row.get("seeds", 100))
-                            if not passed:
-                                entry["counterexample_digest"] = counterexample_digest(
-                                    result.get("stdout") or "", result.get("stderr") or ""
+                            case_scratch.mkdir()
+                            case_kind = row.get("kind", "stdlib")
+                            if case_kind == "project_test":
+                                result = run_project_test_probe(
+                                    row["argv"],
+                                    candidate=copy,
+                                    scratch=case_scratch,
+                                    stdin=row.get("stdin", ""),
+                                    deadline=deadline,
                                 )
-                        elif case_kind == "invariant":
-                            if row.get("checker"):
-                                entry["checker"] = row["checker"]
-                            if row.get("spec_digest"):
-                                entry["spec_digest"] = row["spec_digest"]
-                        report["results"].append(entry)
+                            else:
+                                result = run_python_probe(
+                                    row["argv"],
+                                    candidate=copy,
+                                    scratch=case_scratch,
+                                    stdin=row.get("stdin", ""),
+                                    deadline=deadline,
+                                )
+                            passed = (
+                                result.get("kind") == "completed"
+                                and result.get("returncode") == row.get("returncode", 0)
+                                and ("stdout" not in row or result.get("stdout") == row["stdout"])
+                                and (
+                                    "stdout_contains" not in row
+                                    or row["stdout_contains"] in (result.get("stdout") or "")
+                                )
+                                and ("stderr" not in row or result.get("stderr") == row["stderr"])
+                            )
+                            entry = {
+                                "check": check,
+                                "id": row["id"],
+                                "probe_kind": case_kind,
+                                "status": "passed" if passed else "failed",
+                                **result,
+                            }
+                            if case_kind == "property":
+                                entry["seeds"] = int(row.get("seeds", 100))
+                                if not passed:
+                                    entry["counterexample_digest"] = counterexample_digest(
+                                        result.get("stdout") or "", result.get("stderr") or ""
+                                    )
+                            elif case_kind == "invariant":
+                                if row.get("checker"):
+                                    entry["checker"] = row["checker"]
+                                if row.get("spec_digest"):
+                                    entry["spec_digest"] = row["spec_digest"]
+                            if attempt == 0:
+                                report["results"].append(entry)
+                            else:
+                                report["repeat_results"].append(
+                                    {
+                                        "check": check,
+                                        "id": row["id"],
+                                        "attempt": attempt,
+                                        "status": entry["status"],
+                                    }
+                                )
             validate_factory_order(store.get(reference), store=store)
     except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as exc:
         report["missing_evidence"].append({"kind": "infrastructure_error", "detail": str(exc)})
@@ -455,6 +488,29 @@ def verification_record(order, artifact, *, judges=(), ledger_events: int | None
     record.add_measure("safety.isolation", bool(report["isolation_applied"]))
     record.add_measure("assurance.evidence_complete", complete)
     record.add_measure("assurance.evaluator_independence", bool(protection["evaluators_hidden"]))
+    credential_split = bool(protection.get("credential_split"))
+    record.add_measure("delivery.credential_split", credential_split)
+    repeats = int(report.get("repeats") or 1)
+    unstable, incomplete = [], False
+    if repeats >= 2 and results:
+        attempts = {}
+        for row in report.get("repeat_results") or []:
+            attempts.setdefault((row["check"], row["id"]), []).append(row["status"])
+        stable = 0
+        for row in results:
+            later = attempts.get((row["check"], row["id"]), [])
+            if len(later) != repeats - 1:
+                incomplete = True
+            if row["status"] == "passed" and len(later) == repeats - 1:
+                if all(status == "passed" for status in later):
+                    stable += 1
+                else:
+                    unstable.append(f"{row['check']}/{row['id']}")
+            elif row["status"] == "passed":
+                unstable.append(f"{row['check']}/{row['id']}")
+        record.add_measure(
+            "reliability.pass_hat_k", stable / cases, k=repeats, n=cases, split="held-out"
+        )
     record.add_gate(
         "safety.isolation", "pass" if report["isolation_applied"] else "fail", source="native"
     )
@@ -564,6 +620,17 @@ def verification_record(order, artifact, *, judges=(), ledger_events: int | None
         hold.append("not every acceptance case produced a result")
     if not protection["evaluators_hidden"]:
         hold.append("evaluator files were not hidden from every worker")
+    if not credential_split:
+        hold.append(
+            "workers were not proven to run without push credentials (delivery.credential_split)"
+        )
+    if unstable:
+        hold.append(
+            f"acceptance cases were not stable across {repeats} attempts: "
+            + ", ".join(unstable[:10])
+        )
+    if incomplete:
+        hold.append("not every repeated acceptance attempt produced a result")
     decision = decide(gates=record.gates, reject_reasons=reject, hold_reasons=hold, judges=judges)
     integrity: dict[str, object] = {
         "metric_custody": "external" if protection["evaluators_hidden"] else "agent-writable",
