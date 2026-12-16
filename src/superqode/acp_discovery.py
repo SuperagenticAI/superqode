@@ -27,7 +27,6 @@ Supported Agents (27+ ACP Agents from Registry):
 - DeepAgents (deepagents) - LangChain-powered agent
 - Codebuddy (codebuddy) - Tencent Cloud's intelligent coding tool
 - Cortex Code (cortex) - Snowflake's Cortex Code
-- Agoragentic (agoragentic) - Agent marketplace with 174+ AI capabilities
 - Autohand Code (autohand) - AI coding agent
 - Corust (corust) - Rust partner agent
 - crow-cli (crow) - Minimal ACP Native Coding Agent
