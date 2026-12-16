@@ -467,6 +467,7 @@ struct SessionDevicePresencePill: View {
   @State private var remoteRunning = false
   @State private var phoneSynced = false
   @State private var watchEnabled = false
+  @State private var sharing = false
   @ObservedObject private var keepAwake = KeepMacAwake.shared
 
   private func refresh() async {
@@ -487,21 +488,55 @@ struct SessionDevicePresencePill: View {
     watchEnabled = phoneSynced
   }
 
+  private var canShareFromHere: Bool {
+    remoteRunning && !phoneSynced && !app.projectID.isEmpty
+  }
+
   private var tooltip: String {
-    let awakeNote = keepAwake.assertionActive ? " · Mac kept awake" : ""
+    let awakeNote = keepAwake.assertionActive ? " Mac stays awake." : ""
     if phoneSynced {
-      return "100% private (zero cloud) · Synced with iPhone & Apple Watch over your own Tailscale\(awakeNote). Click to manage."
+      return "On iPhone and Apple Watch over your Tailscale account.\(awakeNote) Click to manage."
+    }
+    if canShareFromHere {
+      return "Share this project to paired iPhones. New projects start on Workbench. Installed CLIs with a subscription stay available.\(awakeNote)"
     }
     if remoteRunning {
-      return "100% private (zero cloud) · Share this project in Remote settings to continue on iPhone & Apple Watch over Tailscale."
+      return "Private Tailscale connection is on.\(awakeNote) Click to manage phones."
     }
-    return "Local on Mac only · Zero cloud, no telemetry. Click to connect iPhone & Apple Watch over your own Tailscale."
+    return "On this Mac. Click to connect an iPhone or Apple Watch over your Tailscale account."
+  }
+
+  private func shareOrManage() async {
+    if !canShareFromHere {
+      app.settingsPage = 2
+      openSettings()
+      return
+    }
+    if sharing { return }
+    sharing = true
+    defer { sharing = false }
+    do {
+      let result = try await app.engine.call("remote.projects.share", ["project": app.projectID]) as? [String: Any] ?? [:]
+      if result["ok"] as? Bool == true {
+        app.notice = "On iPhone. New projects start on Workbench, and installed CLIs with a subscription stay available."
+        await refresh()
+        return
+      }
+      if result["skipped"] != nil {
+        app.settingsPage = 2
+        openSettings()
+        return
+      }
+      let issue = string(result, "issue")
+      app.notice = issue.isEmpty ? "This project could not be shared." : issue
+    } catch {
+      app.notice = error.localizedDescription
+    }
   }
 
   var body: some View {
     Button {
-      app.settingsPage = 2
-      openSettings()
+      Task { await shareOrManage() }
     } label: {
       HStack(spacing: 6) {
         HStack(spacing: 4) {
@@ -515,6 +550,9 @@ struct SessionDevicePresencePill: View {
           .foregroundStyle(phoneSynced ? Color.green : Color.secondary.opacity(0.4))
         Image(systemName: "applewatch")
           .foregroundStyle(watchEnabled ? Color.green : Color.secondary.opacity(0.4))
+        if canShareFromHere {
+          Text(sharing ? "Sharing" : "Share")
+        }
         if keepAwake.assertionActive {
           Image(systemName: "moon.zzz.fill")
             .foregroundStyle(Color.qAccent)

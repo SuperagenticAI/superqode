@@ -13,6 +13,7 @@ import secrets
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from . import remote_network
 from .redaction import redact
@@ -70,6 +71,22 @@ _RUNTIME_ICONS = {
     "antigravity-managed": "antigravity",
 }
 _BUILTIN_HARNESSES = {"core", "pipy", "codegem", "systemone", "no-tool"}
+# SuperQode's own harnesses, in the order phones list them. Workbench is the
+# recommended default. Optional third-party integrations (DeepAgents, Strands,
+# Tau, UHP, DeepSeek) and RLM variants (Docker, Monty, Hybrid, ...) stay on the
+# Mac and are not offered on paired devices.
+PHONE_NATIVE_HARNESSES = (
+    "workbench",
+    "systemone",
+    "core",
+    "pipy",
+    "rlm",
+    "no-tool",
+    "apple-local",
+    "codegem",
+    "silicon",
+)
+RECOMMENDED_HARNESS = "workbench"
 
 
 def connection_group(row, source):
@@ -142,6 +159,27 @@ def order_connection_choices(choices):
         choices,
         key=lambda row: (rank.get(row["group"], len(rank)), str(row["name"]).casefold(), row["id"]),
     )
+
+
+def phone_native_only(choices, native_ids=None):
+    """Limit native harness rows to SuperQode's own list; other rows pass through.
+
+    ``native_ids`` names rows that came from ``harnesses.list``. A route that only
+    falls back to the harness group is not a native harness and is kept.
+    """
+    rank = {identity: index for index, identity in enumerate(PHONE_NATIVE_HARNESSES)}
+    native = []
+    rest = []
+    for row in choices:
+        is_native = row.get("group") == "harness" and (
+            native_ids is None or row["id"] in native_ids
+        )
+        if not is_native:
+            rest.append(row)
+        elif row["id"] in rank:
+            native.append({**row, "recommended": row["id"] == RECOMMENDED_HARNESS})
+    native.sort(key=lambda row: rank[row["id"]])
+    return [*native, *rest]
 
 
 def _usable_model(provider, model):
@@ -242,8 +280,13 @@ class RemoteAccess:
                     for p in self.pairings.values()
                     if p["state"] == "pending"
                 ],
+                "pending_shares": self._pending_shares(),
                 "devices": [
-                    {**row, "profiles": json.loads(row["profiles"] or "[]")}
+                    {
+                        **row,
+                        "profiles": json.loads(row["profiles"] or "[]"),
+                        "auto_share": row["id"] in self._auto_share_ids(),
+                    }
                     for row in self.service._all(
                         "SELECT id,name,created,expires,revoked,principal,profiles FROM companion_devices ORDER BY created DESC"
                     )
@@ -357,7 +400,23 @@ class RemoteAccess:
                 return enable_all_for_device(self, params)
             if method == "remote.devices.grant":
                 return self._set_device_grant(params)
+            if method == "remote.devices.auto_share":
+                return self._set_auto_share(params)
+            if method == "remote.projects.share":
+                return self.auto_share_project(
+                    text(params.get("project"), "a project"),
+                    force=True,
+                    devices=self._active_device_ids(),
+                )
             if method == "remote.profiles.remove":
+                removed = next(
+                    (
+                        item
+                        for item in self.config.get("profiles", [])
+                        if item["id"] == params.get("id")
+                    ),
+                    None,
+                )
                 for item in self.config.get("profiles", []):
                     if item["id"] == params["id"]:
                         self.service._write(
@@ -366,6 +425,8 @@ class RemoteAccess:
                 self.config["profiles"] = [
                     p for p in self.config.get("profiles", []) if p["id"] != params["id"]
                 ]
+                if removed:
+                    self._remember_unshared_project(removed["project"])
                 # Sharing the same project again must not restore old phone access.
                 self._rename_grant(params["id"], None)
                 self._save()
@@ -450,6 +511,19 @@ class RemoteAccess:
                     )
                     pairing.update(state="approved", token=credential, device=identity)
                     self._audit(identity, "paired")
+                    if params.get("auto_share") is True:
+                        saved = [item for item in self._auto_share_ids() if item != identity]
+                        self.config["auto_share_devices"] = [*saved, identity]
+                        self._save()
+                        # No project on the invitation means the user did not pick the
+                        # Mac's current connection. Share the open project on Workbench.
+                        project = params.get("project")
+                        if (
+                            not pairing.get("profiles")
+                            and isinstance(project, str)
+                            and project.strip()
+                        ):
+                            self.auto_share_project(project.strip(), force=True)
                 return {"ok": True}
             if method == "remote.devices.revoke":
                 self.service._write(
@@ -462,6 +536,7 @@ class RemoteAccess:
                     if pairing.get("device") == params["id"]:
                         pairing.pop("token", None)
                         pairing["state"] = "denied"
+                self._forget_auto_share(params["id"])
                 self._audit(params["id"], "revoked")
                 return {"ok": True}
             if method == "remote.audit":
@@ -717,7 +792,13 @@ class RemoteAccess:
         grant = next((p for p in self.profiles(device) if p["project"] == project), None)
         if not grant:
             raise PermissionError("This project is not shared with this device")
-        return self.connection_choices(project, self._effective_allowed(grant))
+        allowed = self._effective_allowed(grant)
+        rows = self._catalog(project)
+        choices = order_connection_choices(
+            [connection_choice(row, source) for row, source in rows if row["id"] in allowed]
+        )
+        native_ids = {row["id"] for row, source in rows if source == "harnesses.list"}
+        return phone_native_only(choices, native_ids)
 
     def model_choices(self, project):
         """Models the Mac can already run. Credentials stay on the Mac."""
@@ -924,6 +1005,14 @@ class RemoteAccess:
         if type(params.get("allow")) is not bool:
             raise ValueError("Choose whether this phone may use the project")
         self._grant(device, profile, params["allow"])
+        project_id = next(
+            item["project"] for item in self.config.get("profiles", []) if item["id"] == profile
+        )
+        if params["allow"]:
+            self._clear_device_unshare(device, project_id)
+        else:
+            self._remember_device_unshare(device, project_id)
+        self._save()
         return {"ok": True}
 
     def _rename_grant(self, old, new):
@@ -936,6 +1025,246 @@ class RemoteAccess:
                     "UPDATE companion_devices SET profiles=? WHERE id=?",
                     (json.dumps(updated), row["id"]),
                 )
+
+    def _auto_share_ids(self):
+        raw = self.config.get("auto_share_devices") or []
+        if not isinstance(raw, list):
+            return []
+        return [item for item in raw if isinstance(item, str)]
+
+    def _forget_auto_share(self, device_id):
+        saved = self.config.get("auto_share_devices") or []
+        if isinstance(saved, list) and device_id in saved:
+            self.config["auto_share_devices"] = [item for item in saved if item != device_id]
+            self._save()
+
+    def _active_device_ids(self):
+        return [
+            row["id"]
+            for row in self.service._all(
+                "SELECT id FROM companion_devices WHERE revoked IS NULL AND expires>?",
+                (time.time(),),
+            )
+        ]
+
+    def _auto_share_device_ids(self):
+        active = set(self._active_device_ids())
+        return [item for item in self._auto_share_ids() if item in active]
+
+    def _unshared_projects(self):
+        raw = self.config.get("unshared_projects") or []
+        if not isinstance(raw, list):
+            return set()
+        return {item for item in raw if isinstance(item, str)}
+
+    def _remember_unshared_project(self, project_id):
+        self.config["unshared_projects"] = sorted(self._unshared_projects() | {project_id})
+
+    def _clear_unshared_project(self, project_id):
+        self.config["unshared_projects"] = sorted(self._unshared_projects() - {project_id})
+
+    def _unshare_key(self, device_id, project_id):
+        return device_id + "\n" + project_id
+
+    def _device_unshared(self, device_id, project_id):
+        raw = self.config.get("unshared_grants") or []
+        return isinstance(raw, list) and self._unshare_key(device_id, project_id) in raw
+
+    def _remember_device_unshare(self, device_id, project_id):
+        raw = list(self.config.get("unshared_grants") or [])
+        key = self._unshare_key(device_id, project_id)
+        if key not in raw:
+            raw.append(key)
+        self.config["unshared_grants"] = raw[-500:]
+
+    def _clear_device_unshare(self, device_id, project_id):
+        key = self._unshare_key(device_id, project_id)
+        self.config["unshared_grants"] = [
+            item for item in (self.config.get("unshared_grants") or []) if item != key
+        ]
+
+    def _pending_shares(self):
+        raw = self.config.get("pending_shares") or {}
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            key: value
+            for key, value in raw.items()
+            if isinstance(key, str) and isinstance(value, str) and value
+        }
+
+    def _set_pending(self, project_id, message):
+        pending = dict(self._pending_shares())
+        if message:
+            pending[project_id] = message[:240]
+        else:
+            pending.pop(project_id, None)
+        self.config["pending_shares"] = pending
+
+    def _share_issue(self, exc):
+        message = str(exc).strip() or "This project could not be shared"
+        if "20 remote" in message:
+            return (
+                "This Mac already shares 20 projects. Remove one in Remote Access to add this one."
+            )
+        if (
+            message == "Connect a model on the Mac to share this project"
+            or "model" in message.lower()
+            and "harness" in message.lower()
+        ):
+            return "Connect a model on the Mac to share this project"
+        return message[:240]
+
+    def _set_auto_share(self, params):
+        device = text(params.get("id"), "a device")
+        enabled = params.get("enabled")
+        if type(enabled) is not bool:
+            raise ValueError("Choose whether new projects are added to this phone")
+        rows = self.service._all(
+            "SELECT id FROM companion_devices WHERE id=? AND revoked IS NULL",
+            (device,),
+        )
+        if not rows:
+            raise ValueError("This phone is not paired or was revoked")
+        saved = [item for item in self._auto_share_ids() if item != device]
+        if enabled:
+            saved.append(device)
+        self.config["auto_share_devices"] = saved
+        self._save()
+        shared = None
+        project = params.get("project")
+        if enabled and isinstance(project, str) and project.strip():
+            shared = self.auto_share_project(project.strip(), force=True)
+        return {"ok": True, "enabled": enabled, "share": shared}
+
+    def _default_share(self, project_id):
+        """Workbench plus a model the Mac can already run. Credentials stay on the Mac."""
+        root = self.service.project(project_id)
+        rows = {
+            row["key"]: json.loads(row["value"])
+            for row in self.service._all(
+                "SELECT key,value FROM settings WHERE key IN ('provider','model')"
+            )
+        }
+        provider = rows.get("provider") if isinstance(rows.get("provider"), str) else ""
+        model = rows.get("model") if isinstance(rows.get("model"), str) else ""
+        if not _usable_model(provider, model):
+            for profile in reversed(self.config.get("profiles") or []):
+                if _usable_model(profile.get("provider"), profile.get("model")):
+                    provider = profile["provider"]
+                    model = profile["model"]
+                    break
+        if not _usable_model(provider, model):
+            raise ValueError("Connect a model on the Mac to share this project")
+        listed = self.service.dispatch("harnesses.list", {"project": project_id})
+        available = {
+            row["id"]
+            for row in listed
+            if isinstance(row, dict) and row.get("available") and isinstance(row.get("id"), str)
+        }
+        harness = RECOMMENDED_HARNESS if RECOMMENDED_HARNESS in available else ""
+        if not harness and "core" in available:
+            harness = "core"
+        if not harness:
+            raise ValueError("Connect a model on the Mac to share this project")
+        name = root.name.strip() or "Project"
+        return {
+            "project": project_id,
+            "name": name[:80],
+            "harness": harness,
+            "provider": provider.strip(),
+            "model": model.strip(),
+            "local_only": False,
+        }
+
+    def note_opened_project(self, opened):
+        """Share a project the Mac just opened. This never raises."""
+        try:
+            if not isinstance(opened, dict):
+                return
+            project_id = opened.get("id")
+            path = opened.get("path")
+            if not isinstance(project_id, str) or not project_id:
+                return
+            if not isinstance(path, str) or not path:
+                return
+            if opened.get("source_project") or opened.get("branch"):
+                return
+            folder = Path(path).resolve()
+            state = Path(self.service.root).resolve()
+            if folder == state or state in folder.parents:
+                return
+            self.auto_share_project(project_id)
+        except Exception:
+            return
+
+    def auto_share_project(self, project_id, *, force=False, devices=None):
+        """Grant a project to phones that accept new projects.
+
+        Automatic opens leave both flags unset. ``force`` shares a project the
+        user removed earlier. ``devices`` grants that list instead of the phones
+        with automatic sharing on.
+        """
+        with self.lock:
+            if not self.config.get("enabled"):
+                return {"ok": False, "skipped": "disabled"}
+            if devices is None:
+                targets = self._auto_share_device_ids()
+            else:
+                active = set(self._active_device_ids())
+                targets = [item for item in devices if isinstance(item, str) and item in active]
+            if not targets:
+                return {
+                    "ok": False,
+                    "skipped": "no-devices",
+                    "issue": "Pair an iPhone to share this project",
+                }
+            if project_id in self._unshared_projects() and not force:
+                return {"ok": False, "skipped": "unshared"}
+            if not force:
+                targets = [
+                    device for device in targets if not self._device_unshared(device, project_id)
+                ]
+                if not targets:
+                    return {"ok": False, "skipped": "unshared"}
+            try:
+                existing = next(
+                    (
+                        item
+                        for item in self.config.get("profiles", [])
+                        if item.get("project") == project_id
+                    ),
+                    None,
+                )
+                if existing:
+                    profile = existing
+                    for device in targets:
+                        self._grant(device, profile["id"], True)
+                else:
+                    profile = self._save_project_profile(
+                        {**self._default_share(project_id), "devices": targets},
+                        "mac",
+                    )
+                if force:
+                    self._clear_unshared_project(project_id)
+                for device in targets:
+                    self._clear_device_unshare(device, project_id)
+                self._set_pending(project_id, "")
+                self._save()
+                return {
+                    "ok": True,
+                    "profile": profile["id"],
+                    "harness": profile.get("harness", ""),
+                    "devices": targets,
+                }
+            except Exception as exc:
+                message = self._share_issue(exc)
+                try:
+                    self._set_pending(project_id, message)
+                    self._save()
+                except Exception:
+                    pass
+                return {"ok": False, "issue": message}
 
     def clean(self, result):
         credentials = [*self.service.credentials.values(), *self.service.vendor_keys.values()]

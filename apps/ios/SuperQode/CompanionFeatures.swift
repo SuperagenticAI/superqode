@@ -101,7 +101,7 @@ struct WorkflowProjectPicker: View {
         List {
           Section { ConnectionStatus(); Text("Choose the workspace for " + workflow.rawValue.lowercased() + ".").font(.footnote).foregroundStyle(.secondary) }
           ForEach(store.projects) { project in NavigationLink(project.text("name")) { destination(project) } }
-          if store.projects.isEmpty { ContentUnavailableView("Share a workspace first", systemImage: "folder.badge.plus", description: Text("Choose Share in Settings → Remote on your Mac.")) }
+          if store.projects.isEmpty { ContentUnavailableView("Share a workspace first", systemImage: "folder.badge.plus", description: Text("Open a project on your Mac. New projects show up here automatically.")) }
         }.navigationTitle(workflow.rawValue).navigationBarTitleDisplayMode(.inline)
       }
     }

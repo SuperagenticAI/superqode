@@ -234,9 +234,8 @@ struct ResponseCodeBlock: View {
 struct AgentActivityView: View {
   let events: [[String: Any]]
   let active: Bool
-  /// Stays folded until a web search starts, then opens once so the provider is visible.
+  /// Folded until the person opens it. The header still names the latest action.
   @State private var expanded = false
-  @State private var revealedSearch = false
 
   init(events: [[String: Any]], active: Bool, expanded: Bool = false) {
     self.events = events
@@ -324,14 +323,7 @@ struct AgentActivityView: View {
         }
       }
     }.padding(.horizontal, 10).padding(.vertical, 6).outlinedSurface(radius: 8)
-      .onAppear { revealSearchIfNeeded() }
-      .onChange(of: events.count) { _, _ in revealSearchIfNeeded() }
-  }
-
-  private func revealSearchIfNeeded() {
-    guard active, !revealedSearch, !latestWebSearchActivity(events).isEmpty else { return }
-    revealedSearch = true
-    expanded = true
+      .accessibilityIdentifier("agent.activity")
   }
 
   private func scrollToLatest(_ proxy: ScrollViewProxy, count: Int) {

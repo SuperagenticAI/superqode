@@ -498,7 +498,7 @@ extension CompanionStore {
     if !paired || isPreview { hint = "Connect your Mac in SuperQode on iPhone." }
     else if !watchEnabled { hint = "On iPhone, tap your Mac name and enable Show recent sessions." }
     else if !reachable { hint = "Check Tailscale on iPhone and wake your Mac." }
-    else if projects.isEmpty { hint = "Share a project in Settings → Remote on your Mac." }
+    else if projects.isEmpty { hint = "Open a project on your Mac. It shows up here automatically." }
     else { hint = "Start a session on Watch, iPhone, or Mac." }
     return ["rows": watchRows, "factories": watchFactoryRows, "projects": watchProjectRows,
             "date": lastConnected ?? Date.distantPast, "hint": hint]

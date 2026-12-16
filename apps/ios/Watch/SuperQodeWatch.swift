@@ -197,6 +197,7 @@ private struct ReplyScreen: View {
   @State private var liveStatus = ""
   @State private var filesNote = ""
   @State private var loadingReply = false
+  @FocusState private var typing: Bool
   private var trial: Bool { row["kind"] == "trial" }
   private var isNewSession: Bool { row["kind"] == "new" }
   private var invalid: Bool {
@@ -243,83 +244,120 @@ private struct ReplyScreen: View {
     }
   }
 
+  private var sendAction: String { trial ? "trial" : isNewSession ? "new" : "send" }
+  private var sendTitle: String { trial ? "Start trial" : isNewSession ? "Start" : "Send" }
+  private var speakTitle: String {
+    trial ? "Speak a goal" : isNewSession ? "Speak a prompt" : "Speak a reply"
+  }
+
+  /// The system input sheet's Send action, and the button under the field, share this path.
+  private func submitText() {
+    guard !invalid else { return }
+    if row["send"] == "yes" {
+      transfer(sendAction)
+    } else if !trial && !isNewSession {
+      transfer("draft")
+    }
+  }
+
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 8) {
         Text(row["title"] ?? "").font(.headline)
-        if !trial && !isNewSession {
-          HStack(spacing: 5) {
-            Circle()
-              .fill(statusColor(liveStatus.isEmpty ? (row["status"] ?? "") : liveStatus))
-              .frame(width: 6, height: 6)
-            Text((liveStatus.isEmpty ? (row["status"] ?? "") : liveStatus).replacingOccurrences(of: "_", with: " ").capitalized)
-              .font(.caption2).foregroundStyle(.secondary)
-            Spacer()
-            if loadingReply {
-              ProgressView().controlSize(.mini)
-            } else {
-              Button { loadLatestReply() } label: {
-                Image(systemName: "arrow.clockwise").font(.caption2)
-              }
-              .buttonStyle(.plain)
-              .foregroundStyle(.purple)
-            }
-          }
-          if !latestReply.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-              Text("LATEST RESPONSE")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.purple)
-              Text(latestReply)
-                .font(.footnote)
-                .fixedSize(horizontal: false, vertical: true)
-              if !filesNote.isEmpty {
-                Text("\(filesNote) · View diff on iPhone")
-                  .font(.caption2)
-                  .foregroundStyle(.secondary)
-              }
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.purple.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-          } else if !loadingReply && (liveStatus == "completed" || row["status"] == "completed") {
-            Text("Tap ↻ to load the latest response.")
-              .font(.caption2).foregroundStyle(.secondary)
-          }
-        }
+        if !trial && !isNewSession { statusRow }
         if !result.isEmpty { Text(result).font(.footnote) }
         if (liveStatus.isEmpty ? row["status"] : liveStatus) == "needs_approval" {
           Label("Review this action on iPhone or Mac.", systemImage: "hand.raised").font(.footnote)
         }
-        if !saved {
-          Label(
-            trial ? "Dictate factory goal" : isNewSession ? "Dictate coding prompt" : "Dictate reply",
-            systemImage: "mic.fill"
-          )
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.purple)
-          TextField(
-            trial ? "Speak or type goal…" : isNewSession ? "What should Mac build?" : "Speak or type reply…",
-            text: $text
-          ).disabled(sending)
-          if sending {
-            ProgressView(trial || isNewSession ? "Starting…" : "Sending…").font(.caption2)
-          }
-          if !text.isEmpty && !sending { Text(text).font(.footnote) }
-          if row["send"] == "yes" {
-            Button(trial ? "Start trial" : isNewSession ? "Start" : "Send") {
-              transfer(trial ? "trial" : isNewSession ? "new" : "send")
-            }
-            .tint(.purple)
-            .disabled(invalid)
-          }
-          if !trial && !isNewSession { Button("Save draft") { transfer("draft") }.disabled(invalid) }
-        }
+        if !saved { composeBox }
+        if !trial && !isNewSession { latestResponse }
       }
     }
     .task { loadLatestReply() }
     .onChange(of: text) { _, _ in key = UUID().uuidString }
     .navigationTitle(row["name"] ?? "Session")
+  }
+
+  private var statusRow: some View {
+    HStack(spacing: 5) {
+      Circle()
+        .fill(statusColor(liveStatus.isEmpty ? (row["status"] ?? "") : liveStatus))
+        .frame(width: 6, height: 6)
+      Text((liveStatus.isEmpty ? (row["status"] ?? "") : liveStatus).replacingOccurrences(of: "_", with: " ").capitalized)
+        .font(.caption2).foregroundStyle(.secondary)
+      Spacer()
+      if loadingReply {
+        ProgressView().controlSize(.mini)
+      } else {
+        Button { loadLatestReply() } label: {
+          Image(systemName: "arrow.clockwise").font(.caption2)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.purple)
+      }
+    }
+  }
+
+  /// Speak opens the system sheet. Its Send key submits. The button under the field is the same action if that key only closes the sheet.
+  private var composeBox: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Button { typing = true } label: {
+        Label(speakTitle, systemImage: "mic.fill")
+          .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.borderedProminent)
+      .tint(.purple)
+      .disabled(sending)
+      TextField(
+        trial ? "Speak or type a goal" : isNewSession ? "Speak or type a prompt" : "Speak or type a reply",
+        text: $text
+      )
+      .focused($typing)
+      .submitLabel(.send)
+      .onSubmit { submitText() }
+      .disabled(sending)
+      if sending {
+        ProgressView(trial || isNewSession ? "Starting…" : "Sending…").font(.caption2)
+      }
+      if text.count > 2000 {
+        Text("Shorten to 2,000 characters.").font(.caption2).foregroundStyle(.orange)
+      }
+      if row["send"] == "yes" {
+        Button(sendTitle) { submitText() }
+          .buttonStyle(.borderedProminent)
+          .tint(.purple)
+          .disabled(invalid)
+      }
+      if !trial && !isNewSession {
+        Button("Save draft") { transfer("draft") }
+          .buttonStyle(.bordered)
+          .disabled(invalid || sending)
+      }
+    }
+  }
+
+  @ViewBuilder private var latestResponse: some View {
+    if !latestReply.isEmpty {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("LATEST RESPONSE")
+          .font(.system(size: 9, weight: .semibold))
+          .foregroundStyle(.purple)
+        Text(latestReply)
+          .font(.footnote)
+          .fixedSize(horizontal: false, vertical: true)
+        if !filesNote.isEmpty {
+          Text("\(filesNote) · View diff on iPhone")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+      }
+      .padding(8)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Color.purple.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+    } else if !loadingReply && (liveStatus == "completed" || row["status"] == "completed") {
+      Text("Tap ↻ to load the latest response.")
+        .font(.caption2).foregroundStyle(.secondary)
+    }
   }
 }
 

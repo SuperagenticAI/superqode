@@ -47,19 +47,36 @@ struct JobScreen: View {
   @State private var scrollToAnchor = ""
   private var job: RemoteRecord { RemoteRecord(raw: detail) }
   private var approvalRequest: [String: JSONValue] { detail.object("pending_approval") }
-  private var failureMessage: String {
-    guard job.text("status") == "failed" else { return "" }
-    let result = detail.object("result")
-    if !result.text("error").isEmpty { return String(result.text("error").prefix(4000)) }
-    for event in events.reversed() {
-      let data = event.raw.object("data")
-      if event.text("type") == "error", !data.text("message").isEmpty { return String(data.text("message").prefix(4000)) }
-      if event.text("type") == "harness_event", ["error", "failure", "failed"].contains(data.text("event")) {
-        let message = data.object("payload").text("message", data.object("payload").text("text"))
-        if !message.isEmpty { return String(message.prefix(4000)) }
-      }
+  /// Shown where the reply would be. Explicit errors stay visible even when the run is still marked complete.
+  private var runProblem: String {
+    let answer = assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+    let explicit = events.compactMap { runEventProblem($0) }
+    if let message = explicit.last(where: { answer.isEmpty || !answer.contains($0) }) {
+      return message
     }
-    return "Open run activity for the recorded details, or inspect this run on your Mac."
+    if job.active || !answer.isEmpty { return "" }
+    let output = events.compactMap { event -> String? in
+      guard event.text("type") == "output" else { return nil }
+      let text = event.raw.object("data").text("text", event.raw.object("data").text("message"))
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      return text.isEmpty ? nil : String(text.prefix(4000))
+    }
+    if !output.isEmpty { return String(output.suffix(8).joined(separator: "\n").prefix(4000)) }
+    let result = detail.object("result").text("error", detail.object("result").text("message"))
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if !result.isEmpty && result != "No result recorded" { return String(result.prefix(4000)) }
+    if ["failed", "interrupted", "cancelled", "canceled"].contains(job.text("status")) {
+      return "This run stopped before the agent wrote a response."
+    }
+    if job.text("status") == "completed" { return "The agent finished without a response." }
+    return ""
+  }
+  private var harnessChangeNotice: String {
+    guard let next = nextConnection else { return "" }
+    let current = detail.object("request").text("harness")
+    guard !current.isEmpty, next.id != current else { return "" }
+    let name = next.text("name", next.id)
+    return "Harness changed to \(name). The next message uses it."
   }
   private var showWorking: Bool {
     if store.isPreview && !approvalRequest.isEmpty { return false }
@@ -75,6 +92,12 @@ struct JobScreen: View {
   }
   private var currentStats: CompanionRunStats {
     CompanionRunStats(detail: detail, response: assistantText)
+  }
+  /// Tool calls, reasoning, and other events kept out of the reply.
+  private var activityEvents: [RemoteRecord] {
+    events.filter { event in
+      event.text("type") != "answer" && !(event.text("type") == "harness_event" && ["delta", "model_delta", "message.delta"].contains(event.raw.object("data").text("event")))
+    }
   }
   /// One current action under the working bar, matching the macOS activity parser.
   private var currentActivity: String {
@@ -181,23 +204,21 @@ struct JobScreen: View {
         CompanionCard {
           HStack {
             HarnessBadge(
-              name: selectedRequestConnection?.text("name") ?? detail.object("request").text("harness", "Run"),
-              iconKey: selectedRequestConnection?.text("icon_key") ?? ""
+              name: displayedConnection?.text("name") ?? detail.object("request").text("harness", "Run"),
+              iconKey: displayedConnection?.text("icon_key") ?? ""
             )
             Spacer()
             Text(job.text("status").replacingOccurrences(of: "_", with: " ").capitalized)
               .font(.caption).foregroundStyle(job.text("status") == "needs_approval" ? CompanionTheme.warning : Color.secondary)
           }
-          let request = detail.object("request")
-          Text(request.text("model", "Agent-managed model")).font(.caption).foregroundStyle(.secondary)
-          if !detail.object("remote_origin").isEmpty { Label("Requested from \(detail.object("remote_origin").text("name"))", systemImage: "iphone").font(.caption) }
-        }
-        if !failureMessage.isEmpty {
-          CompanionCard {
-            Label("The agent could not complete this run", systemImage: "exclamationmark.triangle").font(.headline).foregroundStyle(CompanionTheme.warning)
-            Text(failureMessage).font(.subheadline).textSelection(.enabled)
-            Text("Connection and provider setup is managed on your Mac. This run has not been restarted automatically.").font(.caption).foregroundStyle(.secondary)
+          Text(displayedModel).font(.caption).foregroundStyle(.secondary)
+          if !harnessChangeNotice.isEmpty {
+            Label(harnessChangeNotice, systemImage: "arrow.triangle.2.circlepath")
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(CompanionTheme.accent)
+              .fixedSize(horizontal: false, vertical: true)
           }
+          if !detail.object("remote_origin").isEmpty { Label("Requested from \(detail.object("remote_origin").text("name"))", systemImage: "iphone").font(.caption) }
         }
         if !historyCursor.isEmpty { Button("Load earlier turns") { Task { await loadHistory(before: historyCursor) } } }
         ForEach(earlier) { turn in
@@ -218,6 +239,13 @@ struct JobScreen: View {
                 PrivateCopyButton(label: "Copy response") { turn.text("response") }
               }
               AssistantText(text: turn.text("response")).equatable()
+            }
+            if !turn.text("error").isEmpty && !turn.text("response").contains(turn.text("error")) {
+              Divider()
+              Label("The agent could not complete this turn", systemImage: "exclamationmark.triangle")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(CompanionTheme.warning)
+              Text(turn.text("error")).font(.subheadline).textSelection(.enabled)
             }
             CompanionRunStatsFooter(stats: turnStats)
           }
@@ -247,17 +275,31 @@ struct JobScreen: View {
           Label("Loading the exact approval request…", systemImage: "hourglass").foregroundStyle(CompanionTheme.warning)
             .id("approval")
         }
-        if !assistantText.isEmpty {
+        if !assistantText.isEmpty || !runProblem.isEmpty {
           let currentAnswer = assistantText
+          let problem = runProblem
           CompanionCard {
             HStack {
               Label("Agent", systemImage: "sparkles").font(.caption).foregroundStyle(CompanionTheme.accent)
               Spacer()
-              PrivateCopyButton(label: "Copy response") { currentAnswer }
+              if !currentAnswer.isEmpty {
+                PrivateCopyButton(label: "Copy response") { currentAnswer }
+              }
             }
-            AssistantText(text: currentAnswer).equatable()
+            if !currentAnswer.isEmpty {
+              AssistantText(text: currentAnswer).equatable()
+            }
+            if !problem.isEmpty {
+              Label("The agent could not complete this run", systemImage: "exclamationmark.triangle")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(CompanionTheme.warning)
+              Text(problem).font(.subheadline).textSelection(.enabled)
+              Text("This run has not been restarted automatically.")
+                .font(.caption).foregroundStyle(.secondary)
+            }
             CompanionRunStatsFooter(stats: currentStats, active: job.active && !detail.flag("answered"))
           }
+          .id("response")
         }
         if !detail.text("project").isEmpty && job.text("kind") == "task" {
           CompanionTurnChangesCard(
@@ -312,37 +354,6 @@ struct JobScreen: View {
             }.disabled(acting || !store.canMutate || steering.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           }
         }
-        let activityEvents = events.filter { event in
-          event.text("type") != "answer" && !(event.text("type") == "harness_event" && ["delta", "model_delta", "message.delta"].contains(event.raw.object("data").text("event")))
-        }
-        if !activityEvents.isEmpty {
-          DisclosureGroup("Run activity and details (\(activityEvents.count))") {
-            LazyVStack(alignment: .leading, spacing: 10) {
-              ForEach(activityEvents) { event in
-                let summary = activityEventSummary(event)
-                VStack(alignment: .leading, spacing: 5) {
-                  HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: summary.symbol)
-                      .font(.caption)
-                      .foregroundStyle(summary.tint)
-                    Text(summary.title)
-                      .font(.caption.weight(.semibold))
-                      .lineLimit(2)
-                  }
-                  if !summary.subtitle.isEmpty {
-                    Text(summary.subtitle)
-                      .font(.caption.monospaced())
-                      .foregroundStyle(.secondary)
-                      .lineLimit(3)
-                      .textSelection(.enabled)
-                  }
-                  JSONDetails(title: "Details", value: .object(event.raw.object("data")))
-                }
-                .padding(.vertical, 4)
-              }
-            }
-          }.font(.subheadline)
-        }
         if !job.active, job.text("kind") == "task" {
           NavigationLink { ProjectReviewScreen(project: job.text("project"), job: shownID) } label: { Label("Review this turn", systemImage: "text.magnifyingglass") }
         }
@@ -376,6 +387,12 @@ struct JobScreen: View {
             )
               .padding(.horizontal, 12)
               .padding(.top, 8)
+              .padding(.bottom, activityEvents.isEmpty ? 8 : 0)
+          }
+          if showWorking || !activityEvents.isEmpty {
+            AgentActivityDisclosure(events: activityEvents)
+              .padding(.horizontal, 12)
+              .padding(.top, showWorking ? 6 : 8)
               .padding(.bottom, 8)
           }
           if job.text("kind") == "task" || detail.isEmpty { replyBar }
@@ -385,6 +402,7 @@ struct JobScreen: View {
       .navigationTitle(job.text("conversation_title", job.text("title", "Run")))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
+        replyKeyboardSend
         ToolbarItemGroup(placement: .primaryAction) {
           if !approvalRequest.isEmpty {
             Button { scrollToAnchor = "approval" } label: { Image(systemName: "hand.raised.fill").foregroundStyle(CompanionTheme.warning) }
@@ -508,20 +526,21 @@ struct JobScreen: View {
       .accessibilityValue(selectedConnectionLabel)
       .accessibilityHint("Choose the harness and model for the next message")
       .disabled(acting || !store.canMutate)
-      HStack(alignment: .bottom, spacing: 8) {
-        TextField("Message", text: $reply, axis: .vertical)
-          .lineLimit(4...8)
-          .font(.body)
-          .focused($composing)
-          .accessibilityIdentifier("thread.message")
-        Button { Task { await sendReply() } } label: {
-          Text("Send").font(.body.weight(.semibold))
-        }
-        .keyboardShortcut(.return, modifiers: .command)
-        .accessibilityLabel("Send")
-        .accessibilityIdentifier("thread.send")
-        .disabled(!newerTurn.isEmpty || acting || detail.isEmpty || !store.canMutate || !store.permissions.contains("tasks") || reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      TextField("Message", text: $reply, axis: .vertical)
+        .lineLimit(1...5)
+        .font(.body)
+        .focused($composing)
+        .padding(10)
+        .background(CompanionTheme.panel, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityIdentifier("thread.message")
+      Button { Task { await sendReply() } } label: {
+        Label("Send", systemImage: "arrow.up")
       }
+      .buttonStyle(CompanionPrimaryButton())
+      .keyboardShortcut(.return, modifiers: .command)
+      .accessibilityLabel("Send")
+      .accessibilityIdentifier("thread.send")
+      .disabled(!canSendReply)
       if pendingHold && !issue.isEmpty {
         Button("Try again") {
           pendingHold = false
@@ -534,6 +553,29 @@ struct JobScreen: View {
     .padding(.top, 8)
     .padding(.bottom, 6)
     .background(.bar)
+  }
+
+  private var canSendReply: Bool {
+    newerTurn.isEmpty && !acting && !detail.isEmpty && store.canMutate
+      && store.permissions.contains("tasks")
+      && !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  /// Stays on the keyboard. The bar below keeps the `thread.send` identifier.
+  private var replyKeyboardSend: some ToolbarContent {
+    ToolbarItemGroup(placement: .keyboard) {
+      Button {
+        Task { await sendReply() }
+      } label: {
+        Label("Send", systemImage: "arrow.up.circle.fill")
+          .font(.headline)
+          .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.borderedProminent)
+      .disabled(!canSendReply)
+      .accessibilityIdentifier("thread.send.keyboard")
+      .accessibilityLabel("Send from keyboard")
+    }
   }
 
   private var selectedConnectionLabel: String {
@@ -555,6 +597,24 @@ struct JobScreen: View {
   private var selectedRequestConnection: RemoteRecord? {
     let current = detail.object("request").text("harness")
     return connections.first { $0.id == current }
+  }
+
+  private var displayedConnection: RemoteRecord? {
+    nextConnection ?? selectedRequestConnection
+  }
+
+  private var displayedModel: String {
+    if let nextConnection, nextConnection.id != detail.object("request").text("harness") {
+      let model = nextConnection.text("model")
+      if !model.isEmpty { return model }
+      let saved = projectProfile?.text("model") ?? ""
+      if !saved.isEmpty, projectProfile?.text("provider") != "agent",
+        HarnessChoiceGroup.groupID(nextConnection) == "harness" {
+        return saved
+      }
+      return "The next message uses this harness"
+    }
+    return detail.object("request").text("model", "Agent-managed model")
   }
 
   private func connectionLabel(_ choice: RemoteRecord) -> String {
@@ -629,6 +689,7 @@ struct JobScreen: View {
         "project": .string(job.text("project")), "harness": .string(choice.id),
         "provider": .string(provider), "model": .string(modelID),
       ], key: "connection-" + UUID().uuidString)
+      CompanionHaptics.notify(.success)
       await store.refresh()
     } catch {
       nextConnection = previous
@@ -830,6 +891,112 @@ struct EvaluationResultCard: View {
       Text("Optimization candidates remain staged. Review and adoption happen on the Mac.").font(.caption).foregroundStyle(.secondary)
     }
   }
+}
+
+/// Folded agent activity. The working line stays visible; the list opens on tap.
+struct AgentActivityDisclosure: View {
+  let events: [RemoteRecord]
+  @State private var expanded = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Button {
+        withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "chevron.right")
+            .font(.caption.weight(.bold))
+            .rotationEffect(.degrees(expanded ? 90 : 0))
+            .foregroundStyle(CompanionTheme.accent)
+          Text("Agent activity")
+            .font(.subheadline.weight(.medium))
+          Spacer(minLength: 8)
+          Text(summary)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("agent.activity")
+      .accessibilityLabel(expanded ? "Hide agent activity" : "Show agent activity")
+      if expanded {
+        if events.isEmpty {
+          Text("Activity appears here as the agent works.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+          ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+              ForEach(events) { event in
+                let row = activityEventSummary(event)
+                VStack(alignment: .leading, spacing: 5) {
+                  HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: row.symbol)
+                      .font(.caption)
+                      .foregroundStyle(row.tint)
+                    Text(row.title)
+                      .font(.caption.weight(.semibold))
+                      .lineLimit(2)
+                  }
+                  if !row.subtitle.isEmpty {
+                    Text(row.subtitle)
+                      .font(.caption.monospaced())
+                      .foregroundStyle(.secondary)
+                      .lineLimit(4)
+                      .textSelection(.enabled)
+                  }
+                  JSONDetails(title: "Details", value: .object(event.raw.object("data")))
+                }
+                .padding(.vertical, 4)
+              }
+            }
+          }
+          .frame(maxHeight: 280)
+        }
+      }
+    }
+    .padding(12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(CompanionTheme.panel, in: RoundedRectangle(cornerRadius: 12))
+    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(CompanionTheme.accent.opacity(0.12)))
+  }
+
+  private var summary: String {
+    if events.isEmpty { return "No events yet" }
+    return events.count == 1 ? "1 event" : "\(events.count) events"
+  }
+}
+
+func runEventProblem(_ event: RemoteRecord) -> String? {
+  let data = event.raw.object("data")
+  func clip(_ text: String) -> String? {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty || trimmed == "No result recorded" { return nil }
+    return String(trimmed.prefix(4000))
+  }
+  func first(_ value: [String: JSONValue], _ keys: [String]) -> String? {
+    for key in keys {
+      if let text = clip(value.text(key)) { return text }
+    }
+    return nil
+  }
+  if event.text("type") == "error" {
+    return first(data, ["message", "error", "text"])
+  }
+  guard event.text("type") == "harness_event" else { return nil }
+  let name = data.text("event").lowercased()
+  let payload = data.object("payload")
+  if ["error", "failure", "failed", "exception"].contains(name) || name.contains("error") {
+    return first(payload, ["message", "error", "text"]) ?? first(data, ["message", "error", "text"])
+  }
+  let update = payload.object("update")
+  if update.text("stopReason") == "error" {
+    return first(update, ["message", "error", "text"]) ?? "The agent stopped because of an error."
+  }
+  return nil
 }
 
 struct ActivityEventSummary: Equatable {

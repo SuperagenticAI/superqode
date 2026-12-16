@@ -146,6 +146,7 @@ struct ComposeTaskScreen: View {
     composerContent
     .navigationTitle(workspaceName.isEmpty ? (draft.enqueue == true ? "Queue a task" : parent == nil ? "New thread" : "Continue conversation") : workspaceName)
       .navigationBarTitleDisplayMode(.inline)
+      .toolbar { composerKeyboardSend }
       .interactiveDismissDisabled(submitting)
       .sheet(isPresented: $showHarnesses) { harnessSheet }
       .sheet(isPresented: $showModels) {
@@ -264,9 +265,7 @@ struct ComposeTaskScreen: View {
           .frame(maxWidth: .infinity, alignment: .trailing)
       }
       Button {
-        editing = false
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        Task { await submit() }
+        beginSend()
       } label: {
         Label(draft.enqueue == true ? "Add to queue" : "Send", systemImage: "arrow.up")
       }
@@ -280,6 +279,30 @@ struct ComposeTaskScreen: View {
     .padding(.top, 8)
     .padding(.bottom, 8)
     .background(CompanionTheme.background)
+  }
+
+  /// Stays on the keyboard so Send is reachable while the prompt is focused.
+  /// The full-width control keeps the `composer.send` identifier the UI tests use.
+  private var composerKeyboardSend: some ToolbarContent {
+    ToolbarItemGroup(placement: .keyboard) {
+      Button {
+        beginSend()
+      } label: {
+        Label(draft.enqueue == true ? "Add to queue" : "Send", systemImage: "arrow.up.circle.fill")
+          .font(.headline)
+          .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.borderedProminent)
+      .disabled(!canSend || submitting)
+      .accessibilityIdentifier("composer.send.keyboard")
+      .accessibilityLabel(draft.enqueue == true ? "Add to queue from keyboard" : "Send from keyboard")
+    }
+  }
+
+  private func beginSend() {
+    editing = false
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    Task { await submit() }
   }
 
   private var workspaceName: String {
@@ -318,10 +341,7 @@ struct ComposeTaskScreen: View {
       if let selected = selectedHarness {
         harnessTab = HarnessChoiceGroup.groupID(selected) == "harness" ? 1 : 0
       } else {
-        let hasReadyCLI = connections.contains {
-          HarnessChoiceGroup.groupID($0) != "harness" && HarnessChoiceGroup.readyOnMac($0)
-        }
-        harnessTab = hasReadyCLI ? 0 : 1
+        harnessTab = 1
       }
       showHarnesses = true
     } label: {
@@ -508,7 +528,7 @@ struct ComposeTaskScreen: View {
       let name = row.text("name").lowercased()
       return id.contains("sdk") || name.contains("sdk") || id.contains("adk") || id.contains("pydantic")
     }
-    let nativeRows = matching.filter { HarnessChoiceGroup.groupID($0) == "harness" }
+    let nativeRows = HarnessChoiceGroup.curated(matching).filter { HarnessChoiceGroup.groupID($0) == "harness" }
     let protocolRows = matching.filter { ["acp", "protocol"].contains(HarnessChoiceGroup.groupID($0)) }
     let sdkRows = matching.filter { HarnessChoiceGroup.groupID($0) != "harness" && !["acp", "protocol"].contains(HarnessChoiceGroup.groupID($0)) && isSDK($0) }
     let cliRows = matching.filter { HarnessChoiceGroup.groupID($0) != "harness" && !["acp", "protocol"].contains(HarnessChoiceGroup.groupID($0)) && !isSDK($0) }
@@ -548,7 +568,7 @@ struct ComposeTaskScreen: View {
           } header: {
             Text("Installed CLIs on Mac")
           } footer: {
-            Text("Drives your pre-installed, authenticated CLI directly on your Mac.")
+            Text("Uses an installed CLI that already has a subscription. Sign-in stays on the Mac.")
           }
           if !unavailableCLIs.isEmpty {
             Section {
@@ -567,7 +587,7 @@ struct ComposeTaskScreen: View {
           } header: {
             Text("SuperQode Native Harnesses")
           } footer: {
-            Text("Uses your Mac's connected API providers (Doubleword, Cerebras, Alibaba, Moonshot, Google, OpenAI, Anthropic) or local Ollama models.")
+            Text("Workbench is the recommended start and uses a model connected on your Mac. Installed CLIs with a subscription are on the CLIs tab.")
           }
         } else if harnessTab == 2 {
           Section {
@@ -661,6 +681,14 @@ struct ComposeTaskScreen: View {
               .lineLimit(1)
             if ready && !native {
               Circle().fill(Color.green).frame(width: 7, height: 7)
+            }
+            if native && HarnessChoiceGroup.isRecommended(choice) {
+              Text("Recommended")
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(CompanionTheme.accent.opacity(0.15), in: Capsule())
+                .foregroundStyle(CompanionTheme.accent)
             }
           }
           Text(subtitleText)

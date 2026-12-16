@@ -36,6 +36,35 @@ def companion(desktop):
     yield service, project, root, profile, access
 
 
+def enable_remote(service):
+    access = service.companion
+    access.config.update(enabled=True, private_url=ORIGIN)
+    access.server = SimpleNamespace(running=True, stop=lambda: None)
+    return access
+
+
+def pair_opt_in(access, *, auto_share=False, profiles=None, name="My phone"):
+    if profiles is None:
+        invitation = access.handle(
+            "remote.pairing.create", {"profiles": [], "choose_on_approval": True}
+        )
+    else:
+        invitation = access.handle("remote.pairing.create", {"profiles": list(profiles)})
+    pending = access.request_pairing(invitation["code"], name, PRINCIPAL)
+    params = {"id": pending["id"]}
+    if auto_share:
+        params["auto_share"] = True
+    access.handle("remote.pairing.approve", params)
+    claimed = access.claim_pairing(pending["id"], pending["claim"], PRINCIPAL)
+    return access.authenticate(claimed["token"], PRINCIPAL)
+
+
+def connect_model(service):
+    service.dispatch("settings.set", {"key": "provider", "value": "ollama"})
+    service.dispatch("settings.set", {"key": "model", "value": "fixture"})
+    service.dispatch("settings.set", {"key": "harness", "value": "core"})
+
+
 def pair(access, profile, permissions=None):
     params = {"profiles": [profile["id"]]}
     if permissions is not None:
@@ -815,6 +844,23 @@ def test_phone_lists_connect_rows_that_still_need_setup(companion, monkeypatch):
     assert {choice["id"] for choice in narrowed} <= {"core"}
 
 
+def test_phone_lists_only_superqode_native_harnesses(companion):
+    """Third-party integrations and RLM variants stay on the Mac."""
+    from superqode.desktop_service.remote_access import PHONE_NATIVE_HARNESSES
+
+    _, project, _, profile, access = companion
+    _, device = pair(access, profile)
+    choices = access.rpc(device, "project.connections", {"project": project["id"]})
+    native = [choice for choice in choices if choice["group"] == "harness"]
+    ids = [choice["id"] for choice in native]
+    assert ids and set(ids) <= set(PHONE_NATIVE_HARNESSES)
+    for hidden in ("deepagents", "strands", "tau", "rlm-docker", "rlm-monty", "rlm-code"):
+        assert hidden not in ids
+    assert ids == sorted(ids, key=PHONE_NATIVE_HARNESSES.index)
+    assert ids[0] == "workbench" and native[0]["recommended"] is True
+    assert all(not choice["recommended"] for choice in native[1:])
+
+
 def test_superqode_harness_uses_a_model_connected_on_the_mac(companion, monkeypatch):
     service, project, _, profile, access = companion
     monkeypatch.setattr("superqode.local.inventory.list_ollama_models", lambda: [])
@@ -1062,3 +1108,239 @@ def test_quick_pairing_mac_approval_and_cancellation(companion):
     access.handle("remote.pairing.approve", {"id": pending["id"], "profile": profile["id"]})
     token = access.claim_pairing(pending["id"], pending["claim"], PRINCIPAL)["token"]
     assert access.profiles(access.authenticate(token, PRINCIPAL))[0]["id"] == profile["id"]
+
+
+def test_pairing_auto_share_includes_the_open_project(desktop):
+    service, project, _ = desktop
+    access = enable_remote(service)
+    connect_model(service)
+    invitation = access.handle(
+        "remote.pairing.create", {"profiles": [], "choose_on_approval": True}
+    )
+    pending = access.request_pairing(invitation["code"], "My phone", PRINCIPAL)
+    access.handle(
+        "remote.pairing.approve",
+        {"id": pending["id"], "auto_share": True, "project": project["id"]},
+    )
+    claimed = access.claim_pairing(pending["id"], pending["claim"], PRINCIPAL)
+    device = access.authenticate(claimed["token"], PRINCIPAL)
+    profile = next(item for item in access.config["profiles"] if item["project"] == project["id"])
+    assert profile["harness"] == "workbench"
+    assert profile["local_only"] is False
+    assert [item["id"] for item in access.rpc(device, "projects.list", {})] == [project["id"]]
+
+
+def test_auto_share_new_project_grants_opted_in_devices(desktop, tmp_path):
+    service, _, _ = desktop
+    access = enable_remote(service)
+    connect_model(service)
+    device = pair_opt_in(access, auto_share=True)
+    folder = tmp_path / "fresh"
+    folder.mkdir()
+    opened = service.dispatch("projects.open", {"path": str(folder)})
+    assert [item["id"] for item in access.rpc(device, "projects.list", {})] == [opened["id"]]
+    profile = next(item for item in access.config["profiles"] if item["project"] == opened["id"])
+    assert profile["harness"] == "workbench"
+    assert profile["provider"] == "ollama"
+    assert profile["model"] == "fixture"
+    assert profile["local_only"] is False
+    assert profile["name"] == "fresh"
+    assert access.status()["devices"][0]["auto_share"] is True
+    stored = json.loads(
+        service._all("SELECT value FROM settings WHERE key='companion'")[0]["value"]
+    )
+    assert device["id"] in stored["auto_share_devices"]
+    # Opening it again keeps Workbench and does not add a second share.
+    service.dispatch("projects.open", {"path": str(folder)})
+    assert [item["project"] for item in access.config["profiles"]] == [opened["id"]]
+    assert access.config["profiles"][0]["revision"] == 1
+
+
+def test_auto_share_skips_devices_without_opt_in(desktop, tmp_path):
+    service, _, _ = desktop
+    access = enable_remote(service)
+    connect_model(service)
+    quiet = pair_opt_in(access, auto_share=False, name="Quiet phone")
+    opted = pair_opt_in(access, auto_share=True, name="Opted phone")
+    folder = tmp_path / "fresh"
+    folder.mkdir()
+    opened = service.dispatch("projects.open", {"path": str(folder)})
+    quiet_ids = {item["id"] for item in access.rpc(quiet, "projects.list", {})}
+    opted_ids = {item["id"] for item in access.rpc(opted, "projects.list", {})}
+    assert opened["id"] not in quiet_ids
+    assert opened["id"] in opted_ids
+    flags = {row["id"]: row["auto_share"] for row in access.status()["devices"]}
+    assert flags[quiet["id"]] is False
+    assert flags[opted["id"]] is True
+    with pytest.raises(PermissionError):
+        access.rpc(opted, "remote.devices.auto_share", {"id": opted["id"], "enabled": True})
+    access.handle("remote.devices.revoke", {"id": opted["id"]})
+    assert opted["id"] not in access.config.get("auto_share_devices", [])
+
+
+def test_auto_share_never_blocks_project_open_when_no_model(desktop, tmp_path):
+    service, _, _ = desktop
+    access = enable_remote(service)
+    pair_opt_in(access, auto_share=True)
+    folder = tmp_path / "unshared"
+    folder.mkdir()
+    opened = service.dispatch("projects.open", {"path": str(folder)})
+    assert opened["name"] == "unshared"
+    assert access.config.get("profiles", []) == []
+    assert (
+        access.status()["pending_shares"][opened["id"]]
+        == "Connect a model on the Mac to share this project"
+    )
+
+
+def test_auto_share_copies_the_model_from_the_latest_share(desktop, tmp_path):
+    service, project, _ = desktop
+    access = enable_remote(service)
+    access.handle(
+        "remote.profiles.save",
+        {
+            "project": project["id"],
+            "name": "Home model",
+            "harness": "core",
+            "provider": "ollama",
+            "model": "fixture",
+            "local_only": False,
+        },
+    )
+    device = pair_opt_in(access, auto_share=True)
+    folder = tmp_path / "next"
+    folder.mkdir()
+    opened = service.dispatch("projects.open", {"path": str(folder)})
+    profile = next(item for item in access.config["profiles"] if item["project"] == opened["id"])
+    assert profile["harness"] == "workbench"
+    assert profile["provider"] == "ollama"
+    assert profile["model"] == "fixture"
+    assert opened["id"] in {item["id"] for item in access.rpc(device, "projects.list", {})}
+
+
+def test_auto_share_keeps_an_existing_connection(desktop):
+    service, project, root = desktop
+    access = enable_remote(service)
+    saved = access.handle(
+        "remote.profiles.save",
+        {
+            "project": project["id"],
+            "name": "Home model",
+            "harness": "core",
+            "provider": "ollama",
+            "model": "fixture",
+            "local_only": False,
+        },
+    )
+    device = pair_opt_in(access, auto_share=True)
+    service.dispatch("projects.open", {"path": str(root)})
+    profile = next(item for item in access.config["profiles"] if item["project"] == project["id"])
+    assert profile["harness"] == "core"
+    assert profile["revision"] == saved["revision"]
+    assert [item["id"] for item in access.rpc(device, "projects.list", {})] == [project["id"]]
+
+
+def test_enabling_auto_share_shares_the_open_project(desktop):
+    service, project, _ = desktop
+    access = enable_remote(service)
+    connect_model(service)
+    device = pair_opt_in(access, auto_share=False)
+    with pytest.raises(ValueError, match="new projects"):
+        access.handle("remote.devices.auto_share", {"id": device["id"], "enabled": "yes"})
+    result = access.handle(
+        "remote.devices.auto_share",
+        {"id": device["id"], "enabled": True, "project": project["id"]},
+    )
+    assert result["enabled"] is True
+    assert result["share"]["ok"] is True
+    assert result["share"]["harness"] == "workbench"
+    assert [item["id"] for item in access.rpc(device, "projects.list", {})] == [project["id"]]
+    access.handle("remote.devices.auto_share", {"id": device["id"], "enabled": False})
+    assert device["id"] not in access.config.get("auto_share_devices", [])
+    assert [item["id"] for item in access.rpc(device, "projects.list", {})] == [project["id"]]
+
+
+def test_auto_share_ignores_worktree_and_fork_projects(desktop, tmp_path):
+    service, project, _ = desktop
+    access = enable_remote(service)
+    connect_model(service)
+    pair_opt_in(access, auto_share=True)
+    worktree = service.root / "worktrees" / "task"
+    worktree.mkdir(parents=True)
+    service.dispatch("projects.open", {"path": str(worktree)})
+    assert access.config.get("profiles", []) == []
+    fork = tmp_path / "fork"
+    fork.mkdir()
+    resolved = str(fork.resolve())
+    service._write(
+        "INSERT INTO thread_forks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            "fork-1",
+            project["id"],
+            "",
+            "",
+            "",
+            resolved,
+            "fork-branch",
+            "abc",
+            "Fork",
+            "",
+            1,
+            "ready",
+            "",
+            "",
+        ),
+    )
+    opened = service.dispatch("projects.open", {"path": resolved})
+    assert opened["source_project"] == project["id"]
+    assert access.config.get("profiles", []) == []
+
+
+def test_unshared_project_is_not_reshared(desktop, tmp_path):
+    service, _, _ = desktop
+    access = enable_remote(service)
+    connect_model(service)
+    device = pair_opt_in(access, auto_share=True)
+    folder = tmp_path / "kept"
+    folder.mkdir()
+    opened = service.dispatch("projects.open", {"path": str(folder)})
+    profile_id = "project:" + opened["id"]
+    assert [item["id"] for item in access.rpc(device, "projects.list", {})] == [opened["id"]]
+    access.handle(
+        "remote.devices.grant", {"id": device["id"], "profile": profile_id, "allow": False}
+    )
+    service.dispatch("projects.open", {"path": str(folder)})
+    assert access.rpc(device, "projects.list", {}) == []
+    assert any(item["project"] == opened["id"] for item in access.config["profiles"])
+    access.handle("remote.profiles.remove", {"id": profile_id})
+    service.dispatch("projects.open", {"path": str(folder)})
+    assert access.config["profiles"] == []
+    assert access.rpc(device, "projects.list", {}) == []
+    shared = access.handle("remote.projects.share", {"project": opened["id"]})
+    assert shared["ok"] is True
+    assert shared["harness"] == "workbench"
+    assert [item["id"] for item in access.rpc(device, "projects.list", {})] == [opened["id"]]
+
+
+def test_auto_share_respects_20_profile_cap(desktop, tmp_path):
+    service, _, _ = desktop
+    access = enable_remote(service)
+    connect_model(service)
+    device = pair_opt_in(access, auto_share=True)
+    access.config["profiles"] = [
+        {
+            "id": f"project:p{index}",
+            "project": f"p{index}",
+            "harness": "core",
+            "provider": "ollama",
+            "model": "fixture",
+        }
+        for index in range(20)
+    ]
+    folder = tmp_path / "twenty-first"
+    folder.mkdir()
+    opened = service.dispatch("projects.open", {"path": str(folder)})
+    assert opened["name"] == "twenty-first"
+    assert len(access.config["profiles"]) == 20
+    assert "20" in access.status()["pending_shares"][opened["id"]]
+    assert access.rpc(device, "projects.list", {}) == []

@@ -1,6 +1,6 @@
 # App Store submission
 
-This is the working checklist for submitting the SuperQode iOS companion, version 0.2.0 (build 4), bundle ID `dev.superqode.companion`. Nothing here uploads or publishes the app. Signing and upload are done by hand in Xcode and App Store Connect.
+This is the working checklist for submitting the SuperQode iOS companion, version 0.2.2 (build 13), bundle ID `dev.superqode.companion`. Nothing here uploads or publishes the app. Signing and upload are done by hand in Xcode and App Store Connect.
 
 ## Before you upload
 
@@ -8,7 +8,7 @@ This is the working checklist for submitting the SuperQode iOS companion, versio
 | --- | --- |
 | Toolchain | Xcode 26 or newer with the iOS 26 SDK. App Store Connect has required it for uploads since 28 April 2026. |
 | Deployment target | iOS 17.0 for iPhone and iPad and watchOS 10.0 for the paired Watch app. |
-| Version | `MARKETING_VERSION = 0.2.0`, `CURRENT_PROJECT_VERSION = 5`. Raise the build number for every new upload. |
+| Version | `MARKETING_VERSION = 0.2.2`, `CURRENT_PROJECT_VERSION = 13`. Raise the build number for every new upload. |
 | Encryption | `ITSAppUsesNonExemptEncryption = NO` in `Resources/Info.plist`. The app uses only Apple's HTTPS and Keychain. |
 | Privacy manifest | `SuperQode/PrivacyInfo.xcprivacy` declares UserDefaults (reason `CA92.1`), no tracking and no collected data. |
 | Permissions | Camera only, requested when Scan is tapped. Photos use the system picker, which needs no permission. |
@@ -21,13 +21,13 @@ This is the working checklist for submitting the SuperQode iOS companion, versio
 ## Signing and upload
 
 1. Open Xcode → Settings → Apple Accounts and confirm access to the team that owns the approved app.
-2. Use the existing SuperQode listing in App Store Connect and prepare version 0.2.0.
+2. Use the existing SuperQode listing in App Store Connect and prepare version 0.2.2.
 3. Check the identifiers and App Store profiles for the iPhone app `dev.superqode.companion` and its embedded Watch app `dev.superqode.companion.watchkitapp`.
 4. Open `apps/ios/SuperQodeCompanion.xcodeproj`. Use the same team for SuperQodeCompanion and SuperQodeWatch under Signing & Capabilities.
 5. Check that the marketing and build versions match across both targets. Keep automatic signing enabled.
 6. Choose Any iOS Device (arm64), then Product, Archive. Or run `bash apps/ios/scripts/archive.sh --team YOURTEAMID --allow-provisioning`.
 7. In Organizer, select the archive, Validate App, then Distribute App, App Store Connect, Upload.
-8. When the build has processed, add it to TestFlight for an internal test on a real iPhone paired with a real Mac. Then attach it to version 0.2.0 and Submit for Review.
+8. When the build has processed, add it to TestFlight for an internal test on a real iPhone paired with a real Mac. Then attach it to version 0.2.2 and Submit for Review.
 
 ## App information
 
@@ -72,12 +72,15 @@ Description:
 >
 > Requires SuperQode for macOS with Private remote access turned on, and Tailscale on both devices. Cloud models receive prompts from the providers you configure on your desktop. Not paired yet? Tap "Explore the app with sample data" to look around.
 
-What's New (0.2.0):
+What's New (0.2.2):
 
-> - Sessions-first coding: pick up active conversations across shared projects or start a new session in seconds with your native harnesses and connected agents.
-> - Software Factories on mobile: monitor live factory stages, inspect SuperTrace acceptance evidence, review approval gates, and launch authorized trials directly on your Mac.
-> - Apple Watch companion (works even with a locked iPhone): works out of the box when paired — start new coding sessions by voice, dictate follow-ups, and launch authorized Software Factory trials from your wrist.
-> - Simpler private pairing: scan a QR code from Settings → Remote on your Mac over your own Tailscale network — no manual workspace setup required.
+> - The Native list shows SuperQode harnesses only. Workbench is recommended. SystemOne, Core, PiPy, RLM, No-Tool, Apple on-device, CodeGem, and Silicon follow.
+> - New projects you open on the Mac show up on the phone automatically and start on Workbench.
+> - Installed CLIs that already have a subscription stay on the CLIs tab.
+> - Agent activity stays folded. Tap the arrow above the message field to see what the agent is doing.
+> - If a run stops without an answer, the reason appears in the reply, including a quota or rate-limit message.
+> - Changing harness updates the thread and names the harness the next message will use.
+> - Send stays on the keyboard while you type. On Apple Watch, speak a prompt and tap Send without scrolling past the reply.
 
 ## Age rating
 

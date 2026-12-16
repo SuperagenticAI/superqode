@@ -99,7 +99,7 @@ struct SessionsScreen: View {
       } else if store.reachable {
         ContentUnavailableView(store.projects.isEmpty ? "No shared projects" : "No recent sessions",
           systemImage: "bubble.left.and.bubble.right",
-          description: Text(store.projects.isEmpty ? "Open a project on your Mac. In Settings → Remote, choose Share beside this device." : "Find older sessions in Explore or start a new session."))
+          description: Text(store.projects.isEmpty ? "Open a project on your Mac. New projects show up here automatically and start on Workbench. Installed CLIs with a subscription stay on the CLIs tab." : "Find older sessions in Explore or start a new session."))
       }
       NavigationLink("Browse all projects and older sessions") { ProjectsScreen() }.accessibilityIdentifier("sessions.projects")
         .listRowBackground(Color.clear)

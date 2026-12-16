@@ -1894,6 +1894,14 @@ func conversationEvents(_ events: [[String: Any]], includeDetails: Bool) -> [[St
   return visible
 }
 
+/// Events kept out of the reply and shown in the folded Agent activity row.
+func groupedActivityEvents(_ events: [[String: Any]]) -> [[String: Any]] {
+  guard let group = conversationEvents(events, includeDetails: false).first(where: {
+    string($0, "type") == "activity_group"
+  }), let data = group["data"] as? [String: Any] else { return [] }
+  return data["events"] as? [[String: Any]] ?? []
+}
+
 /// Completed turns do not rerender their Markdown on every live agent delta.
 struct HistoricalConversationTurn: View, Equatable {
   let prompt: String
@@ -1973,6 +1981,7 @@ struct EventStream: View {
   }
   private var transcript: some View {
     let rows = conversationEvents(app.events, includeDetails: false)
+    let activityEvents = groupedActivityEvents(app.events)
     let stats = RunStats(detail: app.detail, response: string(app.detail, "status") == "completed" ? app.selectedResponseText : "")
     let isTask = string(app.detail, "kind") == "task"
     let plan = isTask ? app.selectedPlan : []
@@ -2078,12 +2087,7 @@ struct EventStream: View {
                 .hoverCopy("Copy response as Markdown") { app.selectedResponseText }
                 .id("response:" + app.selectedJob)
             }
-            let activities = rows.filter { string($0, "type") == "activity_group" }
-            if !activities.isEmpty {
-              ForEach(Array(activities.enumerated()), id: \.offset) { _, event in
-                EventRow(event: event)
-              }
-            }
+            // Agent activity is pinned above the composer so the transcript can follow the reply.
             if isTask {
               TurnChangesView(job: app.selectedJob, current: true,
                 prompt: string(app.detail["request"] as? [String: Any] ?? [:], "prompt"),
@@ -2159,7 +2163,7 @@ struct EventStream: View {
           }
         }
       }
-      if app.showsWorking || app.acpForegroundIdle {
+      if app.showsWorking || app.acpForegroundIdle || !activityEvents.isEmpty {
         Divider()
         VStack(spacing: 4) {
           if app.active && app.acpProtocolStatus.negotiated == 2 {
@@ -2171,6 +2175,7 @@ struct EventStream: View {
               planLine: PlanSnapshot.compactLine(plan),
               onStop: app.cancel, stopDisabled: app.busy)
           }
+          AgentActivityView(events: activityEvents, active: app.showsWorking)
         }
         .frame(maxWidth: 1440).frame(maxWidth: .infinity)
         .padding(.horizontal, 14).padding(.vertical, 6)

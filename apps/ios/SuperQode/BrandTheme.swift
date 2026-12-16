@@ -348,7 +348,26 @@ enum HarnessChoiceGroup {
     let model = profile?.text("model") ?? ""
     return model.isEmpty || provider.isEmpty || provider == "agent"
   }
+  /// SuperQode's own harnesses, in display order. Workbench is recommended.
+  /// Third-party integrations and RLM variants are not offered on the phone.
+  static let nativeOrder = [
+    "workbench", "systemone", "core", "pipy", "rlm",
+    "no-tool", "apple-local", "codegem", "silicon",
+  ]
+  static let recommendedHarness = "workbench"
+  static func isRecommended(_ row: RemoteRecord) -> Bool {
+    row.id == recommendedHarness || row.flag("recommended")
+  }
+  /// Native rows limited to `nativeOrder` and sorted by it; other groups untouched.
+  static func curated(_ rows: [RemoteRecord]) -> [RemoteRecord] {
+    let rank = Dictionary(uniqueKeysWithValues: nativeOrder.enumerated().map { ($1, $0) })
+    let native = rows
+      .filter { groupID($0) == "harness" && rank[$0.id] != nil }
+      .sorted { rank[$0.id, default: 0] < rank[$1.id, default: 0] }
+    return native + rows.filter { groupID($0) != "harness" }
+  }
   static func sections(_ rows: [RemoteRecord]) -> [HarnessChoiceSection] {
+    let rows = curated(rows)
     let known = Set(order.map(\.id))
     var buckets: [String: [RemoteRecord]] = [:]
     var other: [RemoteRecord] = []

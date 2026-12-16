@@ -379,7 +379,7 @@ def visible_answer(events) -> str:
     return "".join(parts)
 
 
-def answer(service, identity):
+def _job_events(service, identity):
     # Read every event page; long answers must not stop at the UI's first page.
     events = []
     cursor = 0
@@ -389,12 +389,77 @@ def answer(service, identity):
     ):
         events.extend(json.loads(row["payload"]) for row in rows)
         cursor = rows[-1]["seq"]
-    return visible_answer(events)
+    return events
+
+
+def answer(service, identity):
+    return visible_answer(_job_events(service, identity))
+
+
+def _problem_text(value, keys):
+    if not isinstance(value, dict):
+        return ""
+    for key in keys:
+        text = value.get(key)
+        if isinstance(text, str) and text.strip() and text.strip() != "No result recorded":
+            return text.strip()[:4000]
+    return ""
+
+
+def visible_problem(events, result=None, *, include_output=False) -> str:
+    """The message a person should see when a turn has no normal reply.
+
+    Explicit errors win. Plain command output is included only when the caller
+    says the turn never produced an answer, because that is where a CLI reports
+    a quota or rate limit.
+    """
+    explicit: list[str] = []
+    output: list[str] = []
+    if isinstance(result, dict):
+        text = _problem_text(result, ("error", "message"))
+        if text:
+            explicit.append(text)
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        data = event.get("data") if isinstance(event.get("data"), dict) else {}
+        kind = event.get("type")
+        if kind == "error":
+            text = _problem_text(data, ("message", "error", "text"))
+            if text:
+                explicit.append(text)
+            continue
+        if kind == "output":
+            text = _problem_text(data, ("text", "message"))
+            if text:
+                output.append(text)
+            continue
+        if kind != "harness_event":
+            continue
+        name = str(data.get("event") or "")
+        payload = data.get("payload") if isinstance(data.get("payload"), dict) else {}
+        lowered = name.lower()
+        if lowered in {"error", "failure", "failed", "exception"} or "error" in lowered:
+            text = _problem_text(payload, ("message", "error", "text")) or _problem_text(
+                data, ("message", "error", "text")
+            )
+            if text:
+                explicit.append(text)
+            continue
+        update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+        if str(update.get("stopReason") or "") == "error":
+            explicit.append(
+                _problem_text(update, ("message", "error", "text"))
+                or "The agent stopped because of an error."
+            )
+    if explicit:
+        return explicit[-1]
+    if include_output and output:
+        return "\n".join(output[-8:])[:4000]
+    return ""
 
 
 def history(service, identity, before=None):
-    from .run_stats import normalize_usage, timing
-
     nodes = lineage(service, identity)
     previous = nodes[:-1]
     if before:
@@ -406,21 +471,27 @@ def history(service, identity, before=None):
     return {
         "conversation_id": nodes[0]["id"],
         "earlier": page[0]["id"] if len(previous) > len(page) else "",
-        "turns": [
-            {
-                "id": node["id"],
-                "prompt": node["request"].get("prompt", ""),
-                "response": answer(service, node["id"]),
-                "harness": node["request"].get("harness", ""),
-                "status": node["status"],
-                "model": node["request"].get("model", ""),
-                "created": node.get("created"),
-                **timing(service, node),
-                "usage": (node["result"] or {}).get("usage_summary")
-                or normalize_usage((node["result"] or {}).get("usage")),
-            }
-            for node in page
-        ],
+        "turns": [_history_turn(service, node) for node in page],
+    }
+
+
+def _history_turn(service, node):
+    from .run_stats import normalize_usage, timing
+
+    events = _job_events(service, node["id"])
+    response = visible_answer(events)
+    result = node.get("result") or {}
+    return {
+        "id": node["id"],
+        "prompt": node["request"].get("prompt", ""),
+        "response": response,
+        "error": visible_problem(events, result, include_output=not response),
+        "harness": node["request"].get("harness", ""),
+        "status": node["status"],
+        "model": node["request"].get("model", ""),
+        "created": node.get("created"),
+        **timing(service, node),
+        "usage": result.get("usage_summary") or normalize_usage(result.get("usage")),
     }
 
 

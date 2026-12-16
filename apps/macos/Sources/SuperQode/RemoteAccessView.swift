@@ -24,6 +24,7 @@ struct RemoteAccessSettingsView: View {
   @State private var optimizerModel = ""
   @State private var selectedProfiles: Set<String> = []
   @State private var profileChoices: [String: [[String: Any]]] = [:]
+  @State private var autoShareNewProjects = true
   @State private var rootsInfo: [String: Any] = [:]
   private var allowHomeBrowse: Bool { rootsInfo["allow_home"] as? Bool == true }
   private var customRoots: [String] { rootsInfo["custom_roots"] as? [String] ?? [] }
@@ -218,19 +219,34 @@ struct RemoteAccessSettingsView: View {
           .multilineTextAlignment(.center).frame(maxWidth: 400)
         if canShare {
           Button("Approve and share \(currentProject)") { action {
-            let profile = try await currentProfile()
-            _ = try await call("remote.pairing.approve", ["id": id, "profile": profile])
+            if autoShareNewProjects {
+              _ = try await call("remote.pairing.approve", [
+                "id": id, "auto_share": true, "project": app.projectID,
+              ])
+            } else {
+              let profile = try await currentProfile()
+              _ = try await call("remote.pairing.approve", ["id": id, "profile": profile])
+            }
             invitation = [:]
           } }.buttonStyle(.borderedProminent).controlSize(.large)
-          Text("Uses the Mac connection. Cloud providers may receive prompts.").font(.caption).foregroundStyle(.secondary)
+          Text(autoShareNewProjects
+            ? "Starts on Workbench. An installed CLI with a subscription stays available on the phone."
+            : "Uses the Mac connection. Cloud providers may receive prompts.")
+            .font(.caption).foregroundStyle(.secondary)
         }
+        Toggle("Add new projects automatically", isOn: $autoShareNewProjects)
+          .accessibilityIdentifier("remote.autoShare")
+        Text("Projects you open on this Mac show up on this phone and start on Workbench. An installed CLI with a subscription stays available on the phone.")
+          .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
       } else {
         Text(profiles.filter { selected.contains(string($0, "id")) }.map { string($0, "name") }.joined(separator: ", "))
         Text(permissions.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary)
       }
       HStack {
         Button(quick ? "Pair without sharing" : "Approve") { action {
-          _ = try await call("remote.pairing.approve", ["id": id])
+          var params: [String: Any] = ["id": id]
+          if quick { params["auto_share"] = autoShareNewProjects }
+          _ = try await call("remote.pairing.approve", params)
           invitation = [:]
         } }
         Button("Deny", role: .destructive) { action {
@@ -285,6 +301,8 @@ struct RemoteAccessSettingsView: View {
       .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
       .onAppear { keepAwake.sync(remoteRunning: running) }
       .onChange(of: running) { _, isRunning in keepAwake.sync(remoteRunning: isRunning) }
+      Text("Add new projects automatically sends each project you open to that phone. It starts on Workbench. Installed CLIs with a subscription stay available on the phone.")
+        .font(.caption).foregroundStyle(.secondary)
       ForEach(activeDevices, id: \.remoteID) { device in
         let shared = device["profiles"] as? [String] ?? []
         let current = profiles.first { string($0, "project") == app.projectID }
@@ -300,7 +318,7 @@ struct RemoteAccessSettingsView: View {
               _ = try await call("remote.devices.grant", ["id": string(device, "id"), "profile": profile, "allow": true])
             } }.controlSize(.small)
           } else if shared.isEmpty {
-            Text("Open a project and connect an agent to share it.").foregroundStyle(.secondary).font(.caption)
+            Text("Open a project on this Mac and it is added when the switch below is on.").foregroundStyle(.secondary).font(.caption)
           }
           Button("Disconnect", role: .destructive) { action {
             _ = try await call("remote.devices.revoke", ["id": string(device, "id")])
@@ -309,6 +327,18 @@ struct RemoteAccessSettingsView: View {
           .controlSize(.small)
           .help("Disconnect and revoke access for " + string(device, "name"))
         }
+        Toggle("Add new projects automatically", isOn: Binding(
+          get: { device["auto_share"] as? Bool == true },
+          set: { enabled in
+            action {
+              var params: [String: Any] = ["id": string(device, "id"), "enabled": enabled]
+              if enabled, !app.projectID.isEmpty { params["project"] = app.projectID }
+              _ = try await call("remote.devices.auto_share", params)
+            }
+          }
+        ))
+        .font(.callout)
+        .accessibilityIdentifier("remote.autoShare." + string(device, "id"))
         if hasAccess {
           factoryGrant(device: string(device, "id"), project: app.projectID)
         }

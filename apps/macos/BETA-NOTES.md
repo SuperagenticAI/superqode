@@ -1,5 +1,13 @@
 # SuperQode for macOS public beta
 
+## 0.8.31 (build 108)
+
+This version bundles Python engine 2.43.0. Publication is manual.
+
+- The iPhone Native list shows SuperQode harnesses only. Workbench is recommended, then SystemOne, Core, PiPy, RLM, No-Tool, Apple on-device, CodeGem, and Silicon. Other integrations stay on the Mac.
+- Pairing a phone adds new projects automatically. They start on Workbench. An installed CLI with a subscription stays available on the phone.
+- The Mac status pill shares the open project in one click. Removing a project, or turning it off for one phone, keeps it from coming back on its own. The share limit stays at 20 projects.
+
 ## 0.8.21 (build 98) — prepared for release
 
 This version is configured to bundle Python engine 2.38.0. Publication is manual.

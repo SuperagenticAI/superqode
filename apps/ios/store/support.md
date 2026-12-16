@@ -28,7 +28,7 @@ On iPhone, enable Show recent sessions to share titles and status with a paired 
 1. Connect both devices to the same Tailscale network.
 2. On your Mac, open SuperQode → Settings → Remote. Choose Show QR code or Pair another device if needed.
 3. On the phone, tap Scan QR code. For manual pairing, choose Enter a code instead on both devices.
-4. Verify the phone name and Tailscale identity on the Mac. Choose Approve and share for the current project or Pair without sharing.
+4. Verify the phone name and Tailscale identity on the Mac, then approve it. Add new projects automatically is on, so a project you open on the Mac shows up on the phone and starts on Workbench. An installed CLI with a subscription stays available on the phone.
 
 ## Common questions
 
@@ -36,7 +36,7 @@ On iPhone, enable Show recent sessions to share titles and status with a paired 
 
 **The invitation expired.** Invitations last five minutes and work once. Create a new one in SuperQode on your desktop.
 
-**I don't see a project.** Open the project on your Mac, connect an agent and choose Share beside your device in Settings → Remote.
+**I don't see a project.** Open the project on your Mac while the phone is paired. New projects are added automatically and start on Workbench. If one is missing, click Share on the Mac status pill, or turn on Add new projects automatically in Settings → Remote. An installed CLI with a subscription stays available on the phone's CLIs tab.
 
 **A harness or model is missing.** The companion lists what your desktop has connected and allowed. Set it up in SuperQode on your desktop.
 

@@ -1279,6 +1279,26 @@ def test_handoff_bounds_privacy_route_revision_and_failed_session(desktop):
         prepare_continuation(service, {**params, "parent_id": "busy"}, project["id"], root)
 
 
+def test_visible_problem_surfaces_quota_and_cli_output():
+    from superqode.desktop_service.conversations import visible_problem
+
+    quota = [
+        {
+            "type": "harness_event",
+            "data": {
+                "event": "provider_error",
+                "payload": {"message": "Quota finished for this account."},
+            },
+        }
+    ]
+    assert visible_problem(quota) == "Quota finished for this account."
+    stdout = [{"type": "output", "data": {"text": "HTTP 429: rate limit reached"}}]
+    assert visible_problem(stdout) == ""
+    assert visible_problem(stdout, include_output=True) == "HTTP 429: rate limit reached"
+    assert visible_problem([], {"error": "No result recorded"}) == ""
+    assert visible_problem([], {"error": "The worker exited."}) == "The worker exited."
+
+
 def test_visible_answer_includes_a_committed_message_once():
     from superqode.desktop_service.conversations import visible_answer
 

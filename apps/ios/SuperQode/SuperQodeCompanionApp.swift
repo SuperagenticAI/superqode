@@ -191,7 +191,7 @@ struct ProjectsScreen: View {
         }
         if store.projects.isEmpty {
           ContentUnavailableView("A workspace of your own", systemImage: "folder.badge.plus",
-            description: Text("Open a project on your Mac and choose Share in Settings → Remote."))
+            description: Text("Open a project on your Mac. New projects show up here automatically and start on Workbench."))
         }
         DisclosureGroup("More on your Mac") {
           VStack(alignment: .leading, spacing: 10) {

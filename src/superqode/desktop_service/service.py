@@ -1705,7 +1705,9 @@ class DesktopService:
                 "platform": sys.platform,
             }
         if method == "projects.open":
-            return self.open_project(params["path"])
+            opened = self.open_project(params["path"])
+            self.companion.note_opened_project(opened)
+            return opened
         if method.startswith("worktree."):
             from . import worktree_isolation
 
