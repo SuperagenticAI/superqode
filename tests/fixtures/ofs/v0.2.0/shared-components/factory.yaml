@@ -1,0 +1,15 @@
+schemaVersion: "0.2.0"
+name: shared-example
+repositories: []
+workerDefaults:
+  model: provider/model
+blueprint:
+  worker: foreman
+  start:
+    to: engineering
+  stages:
+    engineering:
+      extends: warp/core@^1
+      workers:
+        warp/core/task-worker: task-worker
+      to: end

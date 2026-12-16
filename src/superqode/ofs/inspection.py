@@ -57,6 +57,14 @@ def inspect(root="."):
     if "blueprint" in tree.factory:
         scope(tree.factory["blueprint"])
     result["stages"] = stages
+    if tree.factory.get("schemaVersion") == "0.2.0":
+        from .hooks import hooks_summary, shared_references
+
+        result["hooks"] = hooks_summary(tree)
+        result["shared_components"] = [
+            {key: ref[key] for key in ("path", "pointer", "kind")}
+            for ref in shared_references(tree)
+        ]
     result["runner_platforms"] = {
         name: resource.data.get("platform", {}).get("os", "linux")
         for name, resource in tree.group("runner").items()

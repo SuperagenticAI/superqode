@@ -10,7 +10,16 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource as SchemaResource
 
 from ._schemas import SCHEMA_TEXTS, UPSTREAM_COMMIT
+from ._schemas_v020 import SCHEMA_TEXTS_V020, UPSTREAM_COMMIT_V020
+from .extensions import extension_report
+from .hooks import check_hooks, hook_declarations, shared_references
 from .reader import InvalidTree, Reader, Tree
+
+# Declared schemaVersion -> (schema texts, pinned upstream commit).
+SCHEMA_SETS = {
+    "0.1": (SCHEMA_TEXTS, UPSTREAM_COMMIT),
+    "0.2.0": (SCHEMA_TEXTS_V020, UPSTREAM_COMMIT_V020),
+}
 
 
 @dataclass(frozen=True)
@@ -25,6 +34,9 @@ class Diagnostic:
 class Report:
     diagnostics: list[Diagnostic] = field(default_factory=list)
     tree: Tree | None = field(default=None, repr=False)
+    warnings: list[Diagnostic] = field(default_factory=list)
+    schema_version: str | None = None
+    extensions: dict | None = field(default=None, repr=False)
 
     @property
     def valid(self):
@@ -34,11 +46,16 @@ class Report:
         if len(self.diagnostics) < 100:
             self.diagnostics.append(Diagnostic(path, code, message, pointer))
 
+    def warn(self, path, code, message, pointer=""):
+        if len(self.warnings) < 100:
+            self.warnings.append(Diagnostic(path, code, message, pointer))
+
     def to_dict(self):
-        return {
+        version = self.schema_version if self.schema_version in SCHEMA_SETS else "0.1"
+        result = {
             "format": "superqode.ofs-validation/1",
-            "schema_version": "0.1",
-            "upstream_commit": UPSTREAM_COMMIT,
+            "schema_version": version,
+            "upstream_commit": SCHEMA_SETS[version][1],
             "valid": self.valid,
             "diagnostics": [vars(d) for d in self.diagnostics],
             "resources": {kind: len(items) for kind, items in sorted(self.tree.resources.items())}
@@ -49,10 +66,17 @@ class Report:
             "execution_assessed": False,
             "execution_started": False,
         }
+        # Added for v0.2.0 reporting; the v0.1 fields above keep their meaning.
+        result["declared_schema_version"] = self.schema_version
+        result["supported_schema_versions"] = list(SCHEMA_SETS)
+        result["warnings"] = [vars(w) for w in self.warnings]
+        if self.extensions is not None:
+            result.update(self.extensions)
+        return result
 
 
-def _schemas():
-    schemas = {name: json.loads(text) for name, text in SCHEMA_TEXTS.items()}
+def _schemas(version="0.1"):
+    schemas = {name: json.loads(text) for name, text in SCHEMA_SETS[version][0].items()}
     registry = Registry()
     for name, schema in schemas.items():
         registry = registry.with_resource(name, SchemaResource.from_contents(schema))
@@ -62,6 +86,70 @@ def _schemas():
     }
 
 
+def _declared_version(tree):
+    version = tree.factory.get("schemaVersion")
+    return version if isinstance(version, str) else None
+
+
+def _v01_only_fields(report):
+    """Explain v0.2.0 fields used under schemaVersion 0.1 instead of a bare schema error."""
+    tree = report.tree
+    for path, pointer, _sources, _scope in hook_declarations(tree):
+        report.add(
+            path,
+            "version.hooks",
+            'hooks requires schemaVersion "0.2.0"; OFS 0.1 does not accept hooks',
+            pointer,
+        )
+    for ref in shared_references(tree):
+        report.add(
+            ref["path"],
+            "version.shared_component",
+            'Shared components (extends) require schemaVersion "0.2.0"',
+            ref["pointer"],
+        )
+
+
+def _shared_components(report):
+    for ref in shared_references(report.tree):
+        report.add(
+            ref["path"],
+            "shared_component.unresolved",
+            "SuperQode cannot resolve shared components; the referenced component is not "
+            "available locally and is not omitted silently",
+            ref["pointer"],
+        )
+
+
+def _extensions(report):
+    summary, sites, handler = extension_report(report.tree)
+    report.extensions = summary
+    if sites and handler is None:
+        for site in sites:
+            report.warn(
+                site.path,
+                "extension.supergauge_unhandled",
+                "x-supergauge is declared but no SuperGauge handler is registered; "
+                "the extension is preserved and not interpreted",
+                site.pointer,
+            )
+    elif sites:
+        try:
+            produced = handler(report.tree, sites) or []
+        except Exception:  # A handler failure must not pass silently.
+            report.add(sites[0].path, "extension.supergauge_error", "SuperGauge handler failed")
+            return
+        for item in produced:
+            if not isinstance(item, Diagnostic):
+                report.add(
+                    sites[0].path,
+                    "extension.supergauge_error",
+                    "SuperGauge handler returned an invalid diagnostic",
+                )
+                continue
+            report.add(item.path, item.code, item.message, item.pointer)
+
+
 def validate(root=".") -> Report:
     report = Report()
     try:
@@ -69,7 +157,17 @@ def validate(root=".") -> Report:
     except InvalidTree as exc:
         report.add(exc.path, exc.code, exc.message)
         return report
-    validators = _schemas()
+    report.schema_version = _declared_version(report.tree)
+    if report.schema_version is not None and report.schema_version not in SCHEMA_SETS:
+        report.add(
+            "factory.yaml",
+            "version.unsupported",
+            "Unsupported OFS schemaVersion; supported versions are 0.1 and 0.2.0",
+            "/schemaVersion",
+        )
+        return report
+    version = report.schema_version or "0.1"
+    validators = _schemas(version)
     for kind, resources in sorted(report.tree.resources.items()):
         if kind == "skill":
             continue
@@ -85,8 +183,29 @@ def validate(root=".") -> Report:
                     "OFS schema constraint failed: " + str(error.validator),
                     pointer,
                 )
+    if version == "0.1":
+        _v01_only_fields(report)
+    elif not report.diagnostics:
+        _shared_components(report)
     if not report.diagnostics:
         _invariants(report)
+    if not report.diagnostics and version == "0.2.0":
+        check_hooks(report)
+    if not report.diagnostics:
+        _extensions(report)
+        if version == "0.2.0":
+            from .hooks import hooks_summary
+
+            summary = hooks_summary(report.tree)
+            for item in summary["declared"]:
+                if not item["supported"]:
+                    report.warn(
+                        item["path"],
+                        "hooks.unsupported_format",
+                        "SuperQode does not enforce OFS hook sources; this hook is reported, "
+                        "not applied, and planning blocks execution for affected workers",
+                        item["pointer"],
+                    )
     return report
 
 
