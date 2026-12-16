@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **macOS public beta 0.8.35 (build 112)** bundling Python engine 2.43.1. A long Grok CLI reply keeps its opening. Token fragments are folded before the 1,200-event window. The Mac says the reply was cut only when the reply text itself does not fit.
 - **macOS public beta 0.8.34 (build 111)** bundling Python engine 2.43.1. Installed CLIs includes Grok CLI beside Grok (ACP). Grok CLI runs the installed `grok` CLI on the X/SuperGrok login, the same way as Codex CLI and Antigravity CLI. The iPhone lists both on the CLIs tab.
 - **macOS public beta 0.8.33 (build 110)** bundling Python engine 2.43.1. Local Gemma on CodeGem can save a Google API key on the Local model screen. Image, speech, music, video, and research requests call the Gemini API CLI with that key.
 - **macOS public beta 0.8.32 (build 109)** bundling Python engine 2.43.1. CodeGem calls the Gemini API CLI with an AI Studio key for images, speech, music, video, analysis, captions, decisions, and Deep Research.

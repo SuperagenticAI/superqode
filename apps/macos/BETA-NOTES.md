@@ -1,5 +1,11 @@
 # SuperQode for macOS public beta
 
+## 0.8.35 (build 112)
+
+This version bundles Python engine 2.43.1. Publication is manual.
+
+- A long Grok CLI reply keeps its opening. Token fragments are folded before the 1,200-event window, so the transcript no longer starts mid-sentence. The note that the latest part of the reply is showing appears only when the reply text itself does not fit.
+
 ## 0.8.34 (build 111)
 
 This version bundles Python engine 2.43.1. Publication is manual.
