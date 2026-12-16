@@ -7,6 +7,7 @@ superqode-codegem-api image "Robot mascot, transparent background" --background 
 superqode-codegem-api image "Add a scarf" -i public/mascot.png --out public/mascot-winter.png
 superqode-codegem-api tts "Welcome to the application." --voice Kore --out public/welcome.wav
 superqode-codegem-api music "Warm ambient acoustic loop" --out public/background.mp3
+superqode-codegem-api generate "Reply with one sentence" --model gemini-4-hydrogen
 superqode-codegem-api analyze -i docs/brief.pdf "List UI requirements and open questions"
 superqode-codegem-api transcribe -i recordings/demo.mp4 --format srt --out captions.srt
 superqode-codegem-api generate "Return a title and summary" --body '{"response_format":{"type":"text","mime_type":"application/json"}}'
@@ -20,6 +21,8 @@ superqode-codegem-api files upload recordings/demo.mp4 --wait
 superqode-codegem-api models list
 superqode-codegem-api voices list
 superqode-codegem-api decide "Does the screenshot show an error?" -i screenshot.png
+superqode-codegem-api doctor --online
+superqode-codegem-api help schema image
 ```
 
 Image masks, repeated `-i` reference images, dimensions, aspect ratios, SVG
@@ -29,7 +32,10 @@ are all registered. Pass explicit output MIME when required for a file format.
 
 TTS text is a transcript; put delivery direction in `--style` and voice identity
 in `--voice`. For two speakers use `--multi-speaker "Alice=Kore,Bob=Puck"` and
-speaker-labeled turns. Music and video have separate model entitlements.
+speaker-labeled turns. `music` selects `lyria-4` and `decide` selects
+`gemini-decision-2` when `--model` is omitted. Pass `--model` to keep an older
+id such as `lyria-3.5`. Music, video, images, and the CLI's default Neon text
+model need a paid API key. Free-tier text uses `--model gemini-4-hydrogen`.
 
 For large/reused inputs upload once, retain the returned Files URI, and wait for
 readiness. Uploaded resources expire; retain local originals. Analysis accepts

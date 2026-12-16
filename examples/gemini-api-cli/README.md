@@ -1,7 +1,8 @@
 # Gemini API tools in CodeGem
 
-Select CodeGem and leave **Enable Gemini API tools** on. Configure your Google
-provider credential. The managed CLI is downloaded on the first API task and
+Select CodeGem and leave **Enable Gemini API tools** on. Set an AI Studio API
+key (`GEMINI_API_KEY` or the Google provider API key). Antigravity sign-in and
+Google One are not used. The managed CLI is downloaded on the first API task and
 updated automatically before new jobs. Other harnesses do not trigger setup.
 Open `:codegem` in the TUI or the CodeGem panel in Connections/Harness Studio to
 disable it, inspect jobs, or collect results.

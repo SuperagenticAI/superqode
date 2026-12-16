@@ -169,8 +169,9 @@ class CodeGemHarnessProtocolAdapter(PiPyHarnessProtocolAdapter):
                             "Use superqode-codegem-api via bash (timeout 300 for installation). "
                             "It installs the latest Gemini API CLI (gemini-api) only when an API task needs it. "
                             "Never call the unrelated `gemini` CLI or silently fall back to `agy`, SVG, or `sips` "
-                            "when the user asks for Gemini API CLI; if superqode-codegem-api is disabled or missing "
-                            "a Google API key, stop and tell the user clearly."
+                            "when the user asks for Gemini API CLI. Use an AI Studio API key only, "
+                            "not Antigravity, Google One, or an OAuth token. "
+                            "If superqode-codegem-api is disabled or missing that key, stop and tell the user clearly."
                             if api_enabled
                             else "",
                         ],

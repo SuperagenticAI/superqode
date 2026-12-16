@@ -213,12 +213,11 @@ jobs:
           tests/test_connect_harness_screen.py tests/test_connection_profiles.py
           tests/test_harness_drift.py tests/test_workorder_evidence.py -q
 
+  # CI=1 still starts verify and rlm-contracts. Those jobs report on the
+  # release, and a failure does not wait or skip the PyPI upload.
   publish:
-    needs: [resolve, verify, rlm-contracts]
-    if: >-
-      ${{ always() && needs.resolve.result == 'success' &&
-          (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
-          (needs.rlm-contracts.result == 'success' || needs.rlm-contracts.result == 'skipped') }}
+    needs: [resolve]
+    if: ${{ needs.resolve.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout tag

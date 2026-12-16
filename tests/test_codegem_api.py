@@ -27,24 +27,38 @@ def isolated(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def binary(tmp_path):
+def binary(tmp_path, monkeypatch):
     script = tmp_path / "user/versions/v0.7.0/gemini-api"
     script.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("CODEGEM_FAKE_LOG", str(script.parent))
     script.write_text(
         f"#!{sys.executable}\n"
         + """
-import json,sys,pathlib
+import json,os,sys,pathlib
 args=sys.argv[1:]
+log=os.environ.get('CODEGEM_FAKE_LOG')
+if log:
+ pathlib.Path(log,'last-args.json').write_text(json.dumps(args))
+ pathlib.Path(log,'last-env.json').write_text(json.dumps({k:os.environ.get(k) for k in ('GEMINI_API_KEY','GOOGLE_API_KEY','GEMINI_ACCESS_TOKEN','GEMINI_NO_KEYRING')}))
 if args==['version']:
  print('gemini-api 0.7.0');sys.exit()
 if args and args[0]=='install-skill':
  p=pathlib.Path('.agents/skills/gemini-api-cli/SKILL.md');p.parent.mkdir(parents=True,exist_ok=True);p.write_text('---\\nname: gemini-api-cli\\ndescription: fixture\\n---\\nfixture');sys.exit()
+if '--schema' in args:
+ print('{"type":"object","properties":{"input":{"type":"string"}}}');sys.exit()
+if args==['--usage'] or args[:1]==['--usage']:
+ print('command generate');sys.exit()
 if '--help' in args:
  print('Example help');sys.exit()
 if '--dry-run' in args:
  print(json.dumps({'dry_run':True,'request':{'body':{'input':'test'}}}));sys.exit()
 if 'fail-auth' in args:
  print(json.dumps({'error':'bad key'}),file=sys.stderr);sys.exit(3)
+if 'fail-billing' in args:
+ print('Free Tier quota is zero. Enable billing.',file=sys.stderr);sys.exit(1)
+if args[:3]==['models','get','gemini-4-hydrogen']:
+ print(json.dumps({'name':'gemini-4-hydrogen'}));sys.exit()
 if args[0]=='video' and '--async' in args:
  print(json.dumps({'id':'remote-video','status':'in_progress'}));sys.exit()
 if args[:2]==['agent','run']:
@@ -113,6 +127,10 @@ def test_precedence_and_skill_resolution(tmp_path):
         ["analyze", "-i", "../secret"],
         ["generate", "hi", "--body", '{"stream":true}'],
         ["image", "hi", "--raw-response"],
+        ["files", "register", "gs://bucket/object"],
+        ["research", "topic", "--agent", "antigravity-preview-09-2026"],
+        ["agent", "run", "--agent", "antigravity-preview-09-2026", "task"],
+        ["agent", "run", "--body", '{"agent":"antigravity-preview-09-2026"}'],
     ],
 )
 def test_managed_flag_and_path_validation(tmp_path, args):
@@ -512,13 +530,99 @@ def test_premature_collect_on_running_research_allows_later_collect(tmp_path, bi
 def test_doctor_clears_needs_api_key_when_credential_configured(tmp_path, binary, monkeypatch):
     from superqode.codegem.api.config import atomic_json, user_root
 
+    monkeypatch.setenv("GEMINI_API_KEY", "rejected-key")
     api = API(tmp_path, installer=FixedInstaller(binary))
     failed = api.submit(["image", "fail-auth"])
     assert failed["status"] == "failed"
     assert api.doctor()["status"] == "Needs API key"
+    assert api.doctor()["credential_source"] == "AI Studio API key"
     atomic_json(user_root() / "current.json", {"version": "v0.7.0", "binary": str(binary)})
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "replacement-key")
     assert api.doctor()["status"] == "Ready"
+
+
+def _last_json(binary, name):
+    return json.loads((binary.parent / name).read_text())
+
+
+def test_api_key_only_child_environment(tmp_path, binary, monkeypatch):
+    monkeypatch.setenv("GEMINI_ACCESS_TOKEN", "ya29.should-not-pass")
+    monkeypatch.setenv("GOOGLE_API_KEY", "should-not-win")
+    api = API(tmp_path, installer=FixedInstaller(binary))
+    api.submit(["generate", "ping"])
+    env = _last_json(binary, "last-env.json")
+    assert env["GEMINI_API_KEY"] == "test-gemini-key"
+    assert env["GEMINI_ACCESS_TOKEN"] is None
+    assert env["GOOGLE_API_KEY"] is None
+    assert env["GEMINI_NO_KEYRING"] == "true"
+
+
+def test_google_api_key_is_exported_as_gemini_api_key(tmp_path, binary, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY")
+    monkeypatch.setenv("GOOGLE_API_KEY", "google-studio-key")
+    api = API(tmp_path, installer=FixedInstaller(binary))
+    api.submit(["generate", "ping"])
+    env = _last_json(binary, "last-env.json")
+    assert env["GEMINI_API_KEY"] == "google-studio-key"
+    assert env["GOOGLE_API_KEY"] is None
+
+
+def test_oauth_and_missing_key_are_rejected(tmp_path, binary, monkeypatch):
+    from superqode.auth import ApiAuth, OAuthAuth
+
+    monkeypatch.delenv("GEMINI_API_KEY")
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    api = API(tmp_path, installer=FixedInstaller(binary))
+    with pytest.raises(ValueError, match="AI Studio API key"):
+        api.submit(["generate", "ping"])
+    monkeypatch.setattr("superqode.auth.get", lambda _provider: OAuthAuth(access="ya29.oauth"))
+    with pytest.raises(ValueError, match="AI Studio API key"):
+        api.submit(["generate", "ping"])
+    monkeypatch.setattr("superqode.auth.get", lambda _provider: ApiAuth(key="stored-studio-key"))
+    api.submit(["generate", "ping"])
+    assert _last_json(binary, "last-env.json")["GEMINI_API_KEY"] == "stored-studio-key"
+
+
+def test_official_model_and_research_pins(tmp_path, binary):
+    api = API(tmp_path, installer=FixedInstaller(binary))
+    api.submit(["decide", "Is the build green?"])
+    assert "gemini-decision-2" in _last_json(binary, "last-args.json")
+    api.submit(["music", "soft loop", "--out", "public/loop.mp3"])
+    assert "lyria-4" in _last_json(binary, "last-args.json")
+    api.submit(["music", "soft loop", "--model", "lyria-3.5", "--out", "public/loop2.mp3"])
+    args = _last_json(binary, "last-args.json")
+    assert "lyria-3.5" in args and "lyria-4" not in args
+    job = api.submit(["research", "Compare onboarding"])
+    args = _last_json(binary, "last-args.json")
+    assert args[0:2] == ["agent", "run"]
+    assert "deep-research-preview-04-2026" in args and "--background" in args
+    assert job["interaction_id"] == "remote-research"
+    with pytest.raises(ValueError, match="deep-research"):
+        api.submit(["research", "topic", "--agent", "custom-agent"])
+
+
+def test_schema_and_live_check_stay_small(tmp_path, binary):
+    api = API(tmp_path, installer=FixedInstaller(binary))
+    written = api.write_reference("schema", "image")
+    path = tmp_path / written["path"]
+    assert path.read_text().startswith("{")
+    assert "properties" not in written
+    usage = api.write_reference("usage", "")
+    assert (tmp_path / usage["path"]).read_text() == "command generate\n" or (
+        tmp_path / usage["path"]
+    ).read_text().startswith("command")
+    live = api.live_check()
+    assert live["status"] == "Ready" and live["model"] == "gemini-4-hydrogen"
+    assert _last_json(binary, "last-args.json")[:3] == ["models", "get", "gemini-4-hydrogen"]
+    with pytest.raises(ValueError, match="Schema is available"):
+        api.write_reference("schema", "files")
+
+
+def test_billing_failure_includes_free_tier_hint(tmp_path, binary):
+    api = API(tmp_path, installer=FixedInstaller(binary))
+    job = api.submit(["generate", "fail-billing"])
+    assert job["status"] == "failed"
+    assert "gemini-4-hydrogen" in job["error"]["hint"]
 
 
 def test_sanitized_preserves_non_credential_value_keys():

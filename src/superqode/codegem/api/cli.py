@@ -21,15 +21,26 @@ def main(argv=None):
             session=ctx.get("session_id") or "manual",
             run_id=ctx.get("run_id"),
         )
-        if not args or args[0] in {"--help", "help"}:
+        if args[:2] == ["help", "schema"]:
+            result = api.write_reference("schema", args[2] if len(args) > 2 else "")
+        elif args[:2] == ["help", "usage"]:
+            result = api.write_reference("usage", "")
+        elif not args or args[0] in {"--help", "help"}:
             result = dict(
                 commands=list(GROUPS),
                 management=[
                     "doctor",
+                    "doctor --online",
                     "settings on|off [--project]",
                     "jobs list|status|collect|cancel ID",
+                    "help schema COMMAND",
+                    "help usage",
                 ],
-                usage="Use task names and flags from gemini-api. Output is always managed JSON. Use --dry-run to preview.",
+                usage=(
+                    "Use task names and flags from gemini-api. Output is always managed JSON. "
+                    "Use --dry-run to preview. An AI Studio API key is required. "
+                    "help schema and help usage write discovery files and return a path."
+                ),
             )
             if len(args) > 1:
                 from .config import read_json, user_root
@@ -46,7 +57,12 @@ def main(argv=None):
                     code, out, err = run_process(binary, [*args[1:], "--help"], cwd, 10)
                     result["help"] = out[:16000] if not code else err[:2000]
         elif args[0] == "doctor":
-            result = api.doctor()
+            if args[1:] == ["--online"]:
+                result = api.live_check()
+            elif not args[1:]:
+                result = api.doctor()
+            else:
+                raise ValueError("Use doctor or doctor --online")
         elif args[0] == "settings":
             scope = "project" if "--project" in args else "user"
             if len(args) > 2 and args[1] == "capabilities":

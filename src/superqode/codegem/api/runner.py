@@ -58,27 +58,126 @@ BLOCKED = {
     "--config",
     "--config-file",
 }
+# Official pins from Google's API announcements. The CLI's own defaults lag:
+# decide is gemini-decision-1 and music is lyria-3.5 in gemini-api v0.7.0.
+PINNED_MODELS = {"decide": "gemini-decision-2", "music": "lyria-4"}
+DEEP_RESEARCH_AGENT = "deep-research-preview-04-2026"
+LIVE_CHECK_MODEL = "gemini-4-hydrogen"
+SCHEMA_COMMANDS = ("generate", "image", "music", "video", "decide", "agent")
+MISSING_KEY = (
+    "Set an AI Studio API key as GEMINI_API_KEY or in SuperQode's Google provider. "
+    "CodeGem does not use Antigravity, Google One, OAuth access tokens, or the "
+    "Gemini API CLI keychain."
+)
+
+
+def api_key():
+    """AI Studio API key only. OAuth, Antigravity sign-in, and keychain are ignored."""
+    gemini = os.environ.get("GEMINI_API_KEY", "").strip()
+    if gemini:
+        return gemini
+    google = os.environ.get("GOOGLE_API_KEY", "").strip()
+    if google:
+        return google
+    from superqode.auth import ApiAuth, get as local_auth
+
+    stored = local_auth("google")
+    if isinstance(stored, ApiAuth):
+        return (stored.key or "").strip()
+    return ""
 
 
 def secret_environment():
-    from superqode.providers.credentials import provider_api_key
-    from superqode.providers.registry import PROVIDERS
-
-    key = provider_api_key(PROVIDERS["google"])
-    token = os.environ.get("GEMINI_ACCESS_TOKEN") if not key else None
-    if key and not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
-        from superqode.auth import OAuthAuth, get as local_auth
-
-        stored = local_auth("google")
-        if isinstance(stored, OAuthAuth):
-            token, key = key, None
+    key = api_key()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GEMINI_", "GOOGLE_"))}
+    # Exact string "true": the CLI skips the OS keychain. An exported API key
+    # also wins over ~/.config/gemini-api/config.yaml.
+    env["GEMINI_NO_KEYRING"] = "true"
     if key:
         env["GEMINI_API_KEY"] = key
-    elif token:
-        env["GEMINI_ACCESS_TOKEN"] = token
-    # Explicit server URL supplied by the runner wins over local preferences.
-    return env, key or token or ""
+    return env, key
+
+
+def credential_fingerprint(secret):
+    if not secret:
+        return ""
+    return hashlib.sha256(secret.encode()).hexdigest()[:16]
+
+
+def billing_hint(message):
+    text = (message or "").lower()
+    if any(token in text for token in ("free tier", "free-tier", "billing", "prepay", "paid api")):
+        return (
+            "Free-tier text needs --model gemini-4-hydrogen. "
+            "Gemini 4 Neon, images, video, and music need a paid AI Studio API key."
+        )
+    return ""
+
+
+def _has_model(args):
+    return any(item.split("=", 1)[0] in {"-m", "--model"} for item in args)
+
+
+def _flag_values(args, flag_name):
+    values = []
+    for index, item in enumerate(args):
+        flag = item.split("=", 1)[0]
+        if flag == flag_name:
+            values.append(_flag_value(args, index, item))
+    return values
+
+
+def _strip_flag(args, flag_name):
+    result = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+            continue
+        flag = arg.split("=", 1)[0]
+        if flag == flag_name:
+            if "=" not in arg:
+                skip = True
+            continue
+        result.append(arg)
+    return result
+
+
+def _body_agents(value):
+    found = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key.lower() in {"agent", "agent_id"} and isinstance(item, str):
+                found.append(item)
+            else:
+                found.extend(_body_agents(item))
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(_body_agents(item))
+    return found
+
+
+def _reject_blocked_use(args):
+    if args[:2] == ["files", "register"]:
+        raise ValueError(
+            "files register uses OAuth and is disabled. Upload local files with files upload and an AI Studio API key."
+        )
+    agents = list(_flag_values(args, "--agent"))
+    for index, item in enumerate(args):
+        flag = item.split("=", 1)[0]
+        if flag in {"--body", "-b"}:
+            raw = _flag_value(args, index, item)
+            try:
+                body = json.loads(raw)
+            except json.JSONDecodeError:
+                body = None
+            if isinstance(body, dict):
+                agents.extend(_body_agents(body))
+    for agent in agents:
+        if "antigravity" in agent.lower():
+            raise ValueError(
+                "Antigravity agents are not available. Use an AI Studio API key with model, media, or Deep Research commands."
+            )
 
 
 def redact(value, secret):
@@ -130,10 +229,6 @@ def run_process(binary, args, cwd, timeout, *, env=None):
     """Spool both pipes independently; never retain unbounded output in memory."""
     child_env, secret = secret_environment() if env is None else (env, "")
     args = list(args)
-    if args[:2] == ["files", "register"] and os.environ.get("GEMINI_ACCESS_TOKEN"):
-        child_env.pop("GEMINI_API_KEY", None)
-        child_env["GEMINI_ACCESS_TOKEN"] = os.environ["GEMINI_ACCESS_TOKEN"]
-        secret = os.environ["GEMINI_ACCESS_TOKEN"]
     bodies = []
     for i, arg in enumerate(args):
         if arg.split("=", 1)[0] in {"--body", "-b"}:
@@ -221,6 +316,7 @@ def prepare(args, cwd):
         raise ValueError(
             "Self-hosted workers must be launched in an isolated deployment; use the worker guide"
         )
+    _reject_blocked_use(args)
     output = None
     dry_run = False
     for index, item in enumerate(args):
@@ -259,6 +355,11 @@ def prepare(args, cwd):
                 raise ValueError("--body requires a JSON object")
             if body.get("stream") is True:
                 raise ValueError("Streaming request bodies are unsupported by managed jobs")
+            for agent in _body_agents(body):
+                if "antigravity" in agent.lower():
+                    raise ValueError(
+                        "Antigravity agents are not available. Use an AI Studio API key with model, media, or Deep Research commands."
+                    )
             if "=" in item:
                 args[index] = flag + "=" + json.dumps(body)
             else:
@@ -342,18 +443,92 @@ class API:
         state = read_json(user_root() / "state.json")
         _, secret = secret_environment()
         raw_status = state.get("status", "Ready" if current else "Not installed")
-        if raw_status == "Needs API key" and secret:
+        stored_fp = state.get("credential_fingerprint")
+        fingerprint = credential_fingerprint(secret)
+        if raw_status == "Needs API key" and secret and stored_fp and stored_fp == fingerprint:
+            pass
+        elif raw_status == "Needs API key" and secret:
             raw_status = "Ready" if current else "Not installed"
         return dict(
             enabled=settings["enabled"],
             status="Disabled" if not settings["enabled"] else raw_status,
             version=current.get("version"),
-            credential_source="Google provider/environment"
-            if secret
-            else "CLI keychain/config (unverified)",
+            credential_source="AI Studio API key" if secret else "missing",
             settings=settings,
             error=state.get("error"),
             jobs=self.store.list(),
+        )
+
+    def require_api_key(self):
+        _, secret = secret_environment()
+        if not secret:
+            raise ValueError(MISSING_KEY)
+        return secret
+
+    def write_reference(self, kind, command):
+        """Write a large CLI discovery document to disk and return its path."""
+        if kind not in {"schema", "usage"}:
+            raise ValueError("Use schema or usage")
+        if kind == "schema" and command not in SCHEMA_COMMANDS:
+            raise ValueError(
+                "Schema is available for generate, image, music, video, decide, and agent"
+            )
+        _version, binary = self.installer.ensure_latest()
+        argv = ["--usage"] if kind == "usage" else [command, "--schema"]
+        code, stdout, stderr = run_process(binary, argv, self.cwd, 20)
+        if code:
+            raise ValueError(stderr[:2000] or "CLI discovery command failed")
+        directory = self.cwd / ".superqode/codegem/api" / kind
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / ("usage.kdl" if kind == "usage" else f"{command}.json")
+        path.write_text(stdout)
+        return dict(
+            path=str(path.relative_to(self.cwd)),
+            bytes=path.stat().st_size,
+            command=command or "usage",
+        )
+
+    def live_check(self):
+        """Official low-cost check: models get on the free-tier text model."""
+        settings = self.settings()
+        if not settings["enabled"]:
+            raise ValueError("Gemini API tools are disabled in CodeGem settings")
+        self.require_api_key()
+        version, binary = self.installer.ensure_latest()
+        code, stdout, stderr = run_process(
+            binary, ["models", "get", LIVE_CHECK_MODEL, *flags()], self.cwd, 30
+        )
+        hint = billing_hint(stderr)
+        if code:
+            if code == 3:
+                atomic_json(
+                    user_root() / "state.json",
+                    {
+                        "status": "Needs API key",
+                        "version": version,
+                        "credential_fingerprint": credential_fingerprint(api_key()),
+                    },
+                )
+            return dict(
+                enabled=True,
+                status="Needs API key" if code == 3 else "Offline",
+                version=version,
+                model=LIVE_CHECK_MODEL,
+                credential_source="AI Studio API key",
+                error=dict(code=code, message=stderr[:2000], **({"hint": hint} if hint else {})),
+            )
+        try:
+            payload = json.loads(stdout)
+        except json.JSONDecodeError:
+            payload = {}
+        name = payload.get("name") or payload.get("id") or LIVE_CHECK_MODEL
+        return dict(
+            enabled=True,
+            status="Ready",
+            version=version,
+            model=LIVE_CHECK_MODEL,
+            name=name,
+            credential_source="AI Studio API key",
         )
 
     def submit(self, argv):
@@ -361,17 +536,24 @@ class API:
         if not settings["enabled"]:
             raise ValueError("Gemini API tools are disabled in CodeGem settings")
         args, output, dry_run = prepare(argv, self.cwd)
+        secret = self.require_api_key()
         operation = args[0]
         group = GROUPS[operation]
         if operation == "voices" and len(args) > 1 and args[1] in {"list", "get"}:
             group = "create"
         if group not in settings["capabilities"]:
             raise ValueError(f"Enable the {group} capability in CodeGem API settings")
+        if operation in PINNED_MODELS and not _has_model(args):
+            args.extend(["--model", PINNED_MODELS[operation]])
         if operation == "research":
-            args = ["agent", "run", *args[1:]]
-            if not any(a == "--agent" or a.startswith("--agent=") for a in args):
-                args.extend(["--agent", "deep-research-preview-04-2026"])
-            args.append("--background")
+            specified = _flag_values(args, "--agent")
+            if any(agent != DEEP_RESEARCH_AGENT for agent in specified):
+                raise ValueError(
+                    "research runs deep-research-preview-04-2026. "
+                    "Omit --agent, or pass that id. Antigravity agents are not available."
+                )
+            args = ["agent", "run", *_strip_flag(args[1:], "--agent")]
+            args.extend(["--agent", DEEP_RESEARCH_AGENT, "--background"])
         elif operation == "video":
             args.append("--async")
         elif operation == "generate":
@@ -450,14 +632,23 @@ class API:
                 binary, [*args, *flags()], self.cwd, settings["foreground_timeout_seconds"]
             )
             if code:
+                hint = billing_hint(stderr)
                 if code == 3:
                     atomic_json(
-                        user_root() / "state.json", {"status": "Needs API key", "version": version}
+                        user_root() / "state.json",
+                        {
+                            "status": "Needs API key",
+                            "version": version,
+                            "credential_fingerprint": credential_fingerprint(secret),
+                        },
                     )
+                error = dict(code=code, message=stderr[:2000])
+                if hint:
+                    error["hint"] = hint
                 return self.store.update(
                     identity,
-                    status="failed" if code in {2, 3} else "unknown",
-                    error=dict(code=code, message=stderr[:2000]),
+                    status="failed" if code in {2, 3} or hint else "unknown",
+                    error=error,
                 )
             value = json.loads(stdout)
             if not isinstance(value, dict):

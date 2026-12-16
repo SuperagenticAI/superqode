@@ -18,12 +18,27 @@ latest official stable CLI release, checks its archive checksum and offline
 compatibility, and installs it in managed user storage. Each new API job checks
 for updates. Existing jobs retain their version for recovery and collection.
 
-Provide a Google API key through SuperQode's Google provider settings or
-`GEMINI_API_KEY`/`GOOGLE_API_KEY`. The helper maps the selected credential into
-the CLI's environment. `GEMINI_ACCESS_TOKEN` is supported when no API key wins.
-The CLI's own keychain/config credential is an unverified fallback. Do not put
-keys in harness YAML, prompts or command arguments. Gemini media/research usage
+Provide an AI Studio API key through SuperQode's Google provider settings or
+`GEMINI_API_KEY`. A `GOOGLE_API_KEY` value is copied into `GEMINI_API_KEY` for
+the child process, because `gemini-api` does not read `GOOGLE_API_KEY`.
+Antigravity sign-in, Google One, OAuth access tokens, and the CLI keychain are
+not used. The child process sets `GEMINI_NO_KEYRING=true`. Do not put keys in
+harness YAML, prompts, or command arguments. Gemini media and research usage
 is separate from coding-model billing and local Gemma inference.
+
+`superqode-codegem-api doctor` is offline. `doctor --online` calls
+`models get gemini-4-hydrogen`, the official low-cost text check. It does not
+generate an image, a song, or a video. Free-tier text needs
+`--model gemini-4-hydrogen`. Gemini 4 Neon, images, video, and music need a
+paid API key. A billing failure includes that hint and is not retried.
+
+`decide` needs `-i` or `--stdin` plus the question. It selects
+`gemini-decision-2`, and `music` selects `lyria-4`, unless `--model` is passed. `research` always starts
+`deep-research-preview-04-2026` in the background. `files register` is
+disabled. `help schema COMMAND` and `help usage` write the CLI discovery
+files under `.superqode/codegem/api/` and return a path, so the schema stays
+out of the coding context. This CLI is not the way to embed Gemini in
+application code, the Live API, or WebRTC. Those use the Google GenAI SDK.
 
 Turn the feature off to stop new managed submissions, release checks and
 installation. Existing files/jobs are retained. Explicit status/collect/cancel
