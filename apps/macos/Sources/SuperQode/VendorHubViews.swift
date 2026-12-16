@@ -327,7 +327,7 @@ struct GrokSubscriptionCard: View {
   var body: some View {
     let isCLILoop = string(catalog, "runtime") == "grok-cli"
     let cliID = app.harnesses.first { string($0, "runtime") == "grok-cli" }
-      .map { string($0, "id") } ?? "connection:grok"
+      .map { string($0, "id") } ?? "connection:grok-cli"
     let acpID = app.harnesses.first {
       let id = string($0, "id")
       return id == "acp:grok" || string($0, "agent_id") == "grok"

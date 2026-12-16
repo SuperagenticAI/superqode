@@ -185,7 +185,7 @@ struct ConnectionView: View {
     let rows = menu["rows"] as? [[String: Any]] ?? []
     guard page == "menu:root" else { return rows }
     let routes: [[String: Any]] = [
-      ["id": "subscriptions", "name": "Installed CLIs", "description": "Drive pre-installed, authenticated coding CLIs (Claude Code, Codex, Gemini CLI, Antigravity, Copilot, OpenCode) directly."],
+      ["id": "subscriptions", "name": "Installed CLIs", "description": "Drive pre-installed, authenticated coding CLIs (Claude Code, Codex, Gemini CLI, Antigravity, Grok CLI, Copilot, OpenCode) directly."],
       ["id": "models", "name": "Native harnesses (API Key & Local)",
         "description": "Core, Workbench, CodeGem, PiPy, and RLM with your API keys (Doubleword, Cerebras, Alibaba, Moonshot, Google) or local Ollama.", "next": "harness"],
       ["id": "acp", "name": "ACP agents", "description": "Connect coding agents that speak Agent Client Protocol on this Mac."],

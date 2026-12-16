@@ -303,7 +303,8 @@ PROVIDERS: Dict[str, ProviderDef] = {
         ],
         notes=(
             "SuperQode harness on a `grok login` session via :grok api "
-            "(provider grok-cli). Interactive Grok Build is :connect grok (ACP). "
+            "(provider grok-cli). The installed CLI is :connect grok-cli. "
+            "Interactive Grok Build is :connect grok (ACP). "
             "Headless vendor loop is :runtime grok-cli."
         ),
         dynamic=True,  # per-request api_base/api_key routing, no env mutation

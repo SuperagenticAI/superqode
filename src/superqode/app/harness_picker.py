@@ -17,6 +17,7 @@ VENDOR_HARNESS_IDS = (
     "antigravity-acp",
     "antigravity-managed",
     "gemini-cli",
+    "grok-cli",
     "grok",
     "copilot",
     "cursor",

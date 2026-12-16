@@ -1,13 +1,14 @@
 # xAI Grok
 
-SuperQode supports Grok through three distinct routes. Grok Build is xAI's
-coding-agent harness. The subscription and BYOK model routes can instead run a
-SuperQode-owned harness.
+SuperQode supports Grok through four distinct routes. Grok CLI and Grok Build
+are xAI's coding-agent harnesses. The subscription and BYOK model routes can
+instead run a SuperQode-owned harness.
 
 ## Connection routes
 
 | Route | Primary command | Authentication | Harness owner |
 | --- | --- | --- | --- |
+| Grok CLI | `:connect grok-cli` | `grok login` | xAI Grok Build |
 | Grok Build (ACP) | `:connect grok` | `grok login` | xAI Grok Build |
 | Grok headless CLI | `:runtime grok-cli` | `grok login` (no token copy) | xAI Grok Build |
 | Grok subscription models | `:grok api [model]` | Local Grok CLI session | SuperQode |
@@ -30,6 +31,24 @@ For a headless host, use the device authentication flow:
 ```bash
 grok login --device-auth
 ```
+
+## Grok CLI
+
+On the Mac, open **Installed CLIs** and choose **Grok CLI**. On the iPhone,
+open **Choose harness**, stay on **CLIs**, and choose **Grok CLI**. Both start
+the installed `grok` CLI on the Mac with your `grok login`, the same way
+**Codex CLI** and **Antigravity CLI** run. **Grok (ACP)** stays beside it.
+
+In the TUI:
+
+```text
+:connect grok-cli
+```
+
+That selects the `grok-cli` runtime (`grok -p`). `:runtime grok-cli` is the
+same runtime.
+
+## Grok Build ACP
 
 Connect Grok Build in the TUI:
 

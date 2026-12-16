@@ -164,6 +164,8 @@ def connection_requirements(profile, route=None):
                 "instruction": profile.unavailable_hint,
                 "docs_url": "https://antigravity.google/docs/cli-install"
                 if profile.id == "antigravity"
+                else "https://x.ai/cli"
+                if profile.id == "grok-cli"
                 else (entry.homepage or entry.repository)
                 if entry
                 else "",

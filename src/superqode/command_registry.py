@@ -106,6 +106,7 @@ COMMANDS = [
     ":connect amp",
     ":connect antigravity",
     ":connect grok",
+    ":connect grok-cli",
     ":connect copilot",
     ":connect devin",
     ":connect droid",
@@ -1584,6 +1585,11 @@ DEFAULT_COMMANDS: list[SlashCommand] = [
         category="workflow",
     ),
     SlashCommand(":connect grok", "Grok Build on your X/SuperGrok login", category="workflow"),
+    SlashCommand(
+        ":connect grok-cli",
+        "Installed Grok CLI on your X/SuperGrok login",
+        category="workflow",
+    ),
     SlashCommand(":connect devin", "Cognition Devin CLI over ACP", category="workflow"),
     SlashCommand(":connect glm-cli", "Community GLM ACP agent", category="workflow"),
     SlashCommand(

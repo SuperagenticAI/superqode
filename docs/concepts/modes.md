@@ -447,7 +447,7 @@ that matches the account, runtime, and harness ownership required for the task.
 | Google Antigravity | Authenticated Antigravity CLI runtime and native ACP session | `:connect antigravity`, `:connect antigravity-acp` |
 | Google Gemini | Gemini CLI Google sign-in, Google AI Studio BYOK, Google ADK runtime | `:connect gemini-cli`, `:connect acp gemini`, `:connect byok google <model>`, `:runtime adk` |
 | GitHub Copilot | Copilot SDK, Copilot CLI ACP | `:connect copilot`, `:connect copilot-cli`, `:connect acp copilot` |
-| xAI Grok | Grok Build ACP, Grok headless CLI, Grok subscription models, xAI BYOK | `:connect grok`, `:runtime grok-cli`, `:grok api [model]`, `:connect byok xai <model>` |
+| xAI Grok | Grok CLI, Grok Build ACP, Grok subscription models, xAI BYOK | `:connect grok-cli`, `:connect grok`, `:runtime grok-cli`, `:grok api [model]`, `:connect byok xai <model>` |
 | OpenCode | OpenCode ACP, OpenCode Zen BYOK | `:connect acp opencode`, `:connect byok opencode <model>` |
 | Z.AI GLM | Z.AI BYOK, GLM Coding Plan ACP | `:connect byok zai <model>`, `:connect glm-cli`, `:connect acp glm` |
 | Poolside | Pool CLI ACP, Laguna S 2.1 through DwarfStar or llama.cpp | `:connect acp poolside`, `:connect local ds4 laguna-s-2.1` |

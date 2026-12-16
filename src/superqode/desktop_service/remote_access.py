@@ -66,6 +66,7 @@ _RUNTIME_ICONS = {
     "droid": "factory-droid",
     "opencode": "opencode",
     "antigravity-cli": "antigravity",
+    "grok-cli": "grok",
     "antigravity-acp": "antigravity",
     "antigravity-sdk": "antigravity",
     "antigravity-managed": "antigravity",

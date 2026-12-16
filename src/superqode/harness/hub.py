@@ -177,6 +177,7 @@ _COMMANDS_BY_ID = {
         ":agy plugin list",
     ),
     "grok": (":connect grok", ":grok status", ":grok models", ":grok api"),
+    "grok-cli": (":connect grok-cli", ":runtime grok-cli", ":grok cli"),
     "prime-agent": (
         ":prime connect",
         ":prime status",

@@ -156,6 +156,7 @@ _FLAT_PROFILE_IDS_V1 = [
     "other-harnesses",
     "codex",
     "codex-sdk",
+    "grok-cli",
     "grok",
     "cursor",
     "amp",
@@ -776,21 +777,54 @@ def test_antigravity_detect_requires_compatible_cli(monkeypatch):
 
 
 def test_grok_profile_defaults_to_grok_build_acp():
-    """`:connect grok` runs xAI's own Grok Build agent (ACP), like Codex/Claude.
+    """`:connect grok` stays on Grok Build over ACP.
 
-    SuperQode's harness on the same subscription is the explicit opt-in
-    `:grok api` (grok-cli provider), not the bare connect.
+    The installed CLI is the separate Grok CLI row. SuperQode's harness on the
+    same subscription remains `:grok api`.
     """
     grok = get_connection_profile("grok")
 
     assert grok.connector == "acp"
     assert grok.acp_agent == "grok"
-    # Print/CI path only — Subscriptions must not prefer this over ACP.
+    assert grok.label == "Grok (ACP)"
     assert grok.runtime == "grok-cli"
-    # Grok Build is Apache-2.0; SuperGrok login stays on Subscriptions.
     assert grok.harness_openness == "open"
-    # Points users to the SuperQode-harness opt-in.
     assert ":grok api" in grok.description
+
+
+def test_grok_cli_profile_matches_codex_and_antigravity(tmp_path):
+    """Installed CLIs offer Grok CLI as its own runtime, and keep ACP beside it."""
+    from superqode.desktop_service.connect_workflow import desktop_routes, profile_route
+    from superqode.desktop_service.remote_access import connection_choice, connection_group
+
+    cli = get_connection_profile("grok-cli")
+    assert cli.connector == "runtime"
+    assert cli.runtime == "grok-cli"
+    assert cli.label == "Grok CLI"
+    assert cli.transport == "CLI"
+    assert cli.self_contained is True
+
+    route = profile_route(tmp_path, "grok-cli")
+    assert route["id"] == "connection:grok-cli"
+    assert route["runtime"] == "grok-cli"
+    assert route["desktop_kind"] == "connection"
+    assert route["kind"] == "runtime"
+    assert route["subscription_vendor"] == "grok"
+    assert connection_group(route, "routes.list") == "subscription"
+
+    routes = {row["id"]: row for row in desktop_routes(tmp_path)}
+    assert routes["connection:grok-cli"]["runtime"] == "grok-cli"
+    acp = routes["grok"]
+    assert acp["desktop_kind"] == "acp"
+    assert acp["agent_id"] == "grok"
+    assert connection_group(acp, "routes.list") == "subscription"
+    phone_cli = connection_choice(routes["connection:grok-cli"], "routes.list")
+    phone_acp = connection_choice(acp, "routes.list")
+    assert phone_cli["group"] == "subscription"
+    assert phone_cli["name"] == "Grok CLI"
+    assert phone_cli["icon_key"] == "grok"
+    assert phone_acp["name"] == "Grok (ACP)"
+    assert phone_acp["group"] == "subscription"
 
 
 def test_lookup_by_id_and_label():
@@ -809,9 +843,16 @@ def test_vendor_labels_are_the_product_name_alone():
     labels = [profile.label for profile in list_connection_profiles(CONNECT_MENU_SUBSCRIPTIONS)]
 
     assert not [label for label in labels if "subscription" in label.lower()]
-    assert {"Codex CLI", "Codex SDK", "Cursor", "Amp", "Grok", "Factory Droid", "Kiro"} <= set(
-        labels
-    )
+    assert {
+        "Codex CLI",
+        "Codex SDK",
+        "Cursor",
+        "Amp",
+        "Grok CLI",
+        "Grok (ACP)",
+        "Factory Droid",
+        "Kiro",
+    } <= set(labels)
 
 
 def test_codex_readiness_checks_cli_without_reading_credentials(monkeypatch):
@@ -1338,6 +1379,13 @@ def test_dispatch_grok_routes_to_grok_build_acp(_dispatch):
     assert ("subscription", "grok-build") not in stub.calls
 
 
+def test_dispatch_grok_cli_routes_to_the_cli_runtime(_dispatch):
+    stub = _DispatchStub()
+    _dispatch(stub, get_connection_profile("grok-cli"), log=None)
+    assert ("runtime", "grok-cli") in stub.calls
+    assert ("acp", "grok") not in stub.calls
+
+
 def test_dispatch_subscriptions_opens_the_submenu(_dispatch):
     stub = _DispatchStub()
     _dispatch(stub, get_connection_profile("subscriptions"), log=None)
@@ -1454,6 +1502,7 @@ def test_connect_profiles_in_commands_and_completion():
     assert ":connect claude" not in COMMANDS
     assert ":connect antigravity" in COMMANDS
     assert ":connect grok" in COMMANDS
+    assert ":connect grok-cli" in COMMANDS
     assert ":connect zai" in COMMANDS
     assert ":grok status" in COMMANDS
     values = {c.value for c in SuperQodeApp._connect_profile_completion_candidates()}

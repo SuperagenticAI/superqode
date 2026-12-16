@@ -71,6 +71,7 @@ final class ACPOnboardingTests: XCTestCase {
     XCTAssertEqual(quotaBadgeVendor(harness: "acp:grok", provider: "", routes: []), "grok")
     XCTAssertEqual(quotaBadgeVendor(harness: "grok", provider: "", routes: []), "grok")
     XCTAssertEqual(quotaBadgeVendor(harness: "connection:grok", provider: "", routes: []), "grok")
+    XCTAssertEqual(quotaBadgeVendor(harness: "connection:grok-cli", provider: "", routes: []), "grok")
     XCTAssertEqual(quotaBadgeVendor(harness: "core", provider: "grok-cli", routes: []), "grok")
     XCTAssertEqual(
       quotaBadgeVendor(

@@ -33,6 +33,7 @@ CONNECT_COMPLETION_COMMANDS = (
     ":connect codex",
     ":connect codex-sdk",
     ":connect grok",
+    ":connect grok-cli",
     ":connect copilot",
     ":connect copilot-cli",
     ":connect antigravity",

@@ -69,6 +69,7 @@ _VENDOR_ALIASES: Dict[str, str] = {
     "antigravity-cli": "antigravity",
     "antigravity-acp": "antigravity",
     "antigravity-sdk": "antigravity",
+    "grok-cli": "grok",
     "glm-cli": "glm",
     "qwen-code": "qwen",
     "kimi-code": "kimi",

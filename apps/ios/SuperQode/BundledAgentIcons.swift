@@ -38,6 +38,7 @@ enum BundledAgentIcons {
     "glm-acp-agent": "Agent-glm-acp-agent",
     "goose": "Agent-goose",
     "grok": "Agent-grok-build",
+    "grok-cli": "Agent-grok-build",
     "grok-build": "Agent-grok-build",
     "harn": "Agent-harn",
     "junie": "Agent-junie",

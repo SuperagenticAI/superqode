@@ -219,7 +219,7 @@ class ConnectionProfile:
             return ""
         if self.id in {"codex", "codex-sdk"}:
             return "Use your Codex CLI’s ChatGPT login. Sign in with Codex if needed."
-        if self.id in {"copilot", "grok"}:
+        if self.id in {"copilot", "grok", "grok-cli"}:
             return "Use your existing CLI sign-in, or sign in if needed."
         if self.id in {"muse", "prime-agent", "fx"}:
             return "Use your existing CLI setup, or sign in through the vendor’s terminal."
@@ -978,18 +978,32 @@ _AGENT_PROFILES: List[ConnectionProfile] = [
         unavailable_hint='Install "superqode[codex-sdk]", then run `codex login`',
     ),
     ConnectionProfile(
+        id="grok-cli",
+        harness_openness="open",
+        model_openness="Grok models",
+        transport="CLI",
+        label="Grok CLI",
+        description=(
+            "Use the installed Grok CLI with your X/SuperGrok login, the same way as "
+            "Codex CLI and Antigravity CLI"
+        ),
+        connector="runtime",
+        menu=CONNECT_MENU_VENDORS,
+        runtime="grok-cli",
+        self_contained=True,
+        detect=_grok_cli_ready,
+        unavailable_hint="install the Grok CLI, then run `grok login` (or `grok login --device-auth`)",
+    ),
+    ConnectionProfile(
         id="grok",
         harness_openness="open",
         model_openness="Grok models",
-        transport="ACP or CLI",
-        label="Grok",
+        transport="ACP",
+        label="Grok (ACP)",
         description=(
-            "Grok Build coding agent on your X/SuperGrok login (xAI's own harness, "
-            "over ACP). Headless vendor loop: :runtime grok-cli. SuperQode harness "
-            "on the same plan: :grok api"
+            "Grok Build coding agent on your X/SuperGrok login over ACP "
+            "(`grok agent stdio`). SuperQode harness on the same plan: :grok api"
         ),
-        # Interactive Subscriptions stay on ACP. runtime= is the print/CI path
-        # only — do not prefer grok-cli the way Copilot prefers its SDK.
         connector="acp",
         menu=CONNECT_MENU_VENDORS,
         acp_agent="grok",
@@ -1322,7 +1336,7 @@ _LEGACY_PLAN_PROFILES.extend(
         transport=p.transport,
     )
     for p in _AGENT_PROFILES
-    if p.id not in {"copilot", "kimi-code"}
+    if p.id not in {"copilot", "kimi-code", "grok-cli"}
 )
 
 

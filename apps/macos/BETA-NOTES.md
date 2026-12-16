@@ -1,5 +1,11 @@
 # SuperQode for macOS public beta
 
+## 0.8.34 (build 111)
+
+This version bundles Python engine 2.43.1. Publication is manual.
+
+- Installed CLIs includes Grok CLI beside Grok (ACP). Grok CLI runs the installed `grok` CLI with your `grok login`, the same way as Codex CLI and Antigravity CLI. The iPhone CLIs tab lists both once this Mac build is running.
+
 ## 0.8.33 (build 110)
 
 This version bundles Python engine 2.43.1. Publication is manual.

@@ -274,6 +274,7 @@ def test_every_connection_profile_has_a_sidebar_page(monkeypatch):
         "antigravity-managed": "providers/antigravity.md",
         "muse": "concepts/modes.md",
         "prime-agent": "providers/prime-agent.md",
+        "grok-cli": "providers/grok.md",
         "grok": "providers/grok.md",
         "jev": "advanced/jev-tool-routing.md",
         "glm-cli": "providers/zai.md",
