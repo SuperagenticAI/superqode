@@ -310,6 +310,7 @@ COMMAND_DESCRIPTIONS = {
     ":factory operations verify": "Verify a package against its receipt digest.",
     ":factory operations verify-runtime": "Verify a runtime checkpoint's digest and key.",
     ":factory release-challenge": "Request a short-lived signature challenge for the exact verified change.",
+    ":factory release-record": "Print the signed SuperGauge record of an authorized release.",
     ":factory resolve": "Print a pinned definition/component snapshot as JSON, without writes.",
     ":factory show": "Show the FactorySpec, its release policy and recent runs.",
     ":factory sources": "Review and commit Factory source files to Git.",

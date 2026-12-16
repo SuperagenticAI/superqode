@@ -211,7 +211,7 @@ def _require_ship_ready(
     gauge = gauge_evidence(order, plan, candidate, verification_id)
     if gauge["problems"]:
         raise ValueError("SuperGauge blocks delivery: " + "; ".join(gauge["problems"][:6]))
-    _, aqr = _latest_quality_record(order, verification_id)
+    quality_artifact, aqr = _latest_quality_record(order, verification_id)
     if aqr is None:
         raise ValueError("SuperGauge quality record is missing; run protected verification first")
 
@@ -228,6 +228,9 @@ def _require_ship_ready(
                 )
         else:
             require_authorization(order)
+            from .release import signed_record_for
+
+            aqr = signed_record_for(order, quality_artifact) or aqr
     return store, order, candidate, aqr, preview
 
 
@@ -310,11 +313,14 @@ def deliver_pull_request(
     )
     _git(root_path, "update-ref", f"refs/heads/{resolved_branch}", commit_sha)
 
-    # Stamp delivery_target into persisted AQR receipt copy
+    # A signed release record is persisted untouched so its signature still
+    # verifies; the delivery target is in the delivery record. An unsigned copy
+    # is stamped with its delivery target.
     receipt_aqr = json.loads(json.dumps(aqr))
-    receipt_aqr.setdefault("subject", {}).setdefault("candidate", {})["delivery_target"] = (
-        "pull_request"
-    )
+    if not (receipt_aqr.get("decision") or {}).get("signature"):
+        receipt_aqr.setdefault("subject", {}).setdefault("candidate", {})["delivery_target"] = (
+            "pull_request"
+        )
     receipt_path = _persist_receipt(root_path, work_order_id, receipt_aqr)
 
     pushed = False
@@ -444,8 +450,11 @@ def deliver_direct_main(
     _git(root_path, "update-ref", f"refs/heads/{resolved_branch}", commit_sha, baseline_commit)
 
     receipt_aqr = json.loads(json.dumps(aqr))
-    receipt_aqr.setdefault("subject", {}).setdefault("candidate", {})["delivery_target"] = "branch"
-    receipt_aqr.setdefault("decision", {})["actor"] = resolved_owner
+    if not (receipt_aqr.get("decision") or {}).get("signature"):
+        receipt_aqr.setdefault("subject", {}).setdefault("candidate", {})["delivery_target"] = (
+            "branch"
+        )
+        receipt_aqr.setdefault("decision", {})["actor"] = resolved_owner
     receipt_path = _persist_receipt(root_path, work_order_id, receipt_aqr)
 
     pushed = False

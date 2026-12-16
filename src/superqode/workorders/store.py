@@ -197,7 +197,7 @@ class WorkOrderStore:
             return {**dict(row), "payload": json.loads(row["payload"])}
 
     def authorize_factory_release(self, reference, *, challenge_id, signature):
-        from superqode.factory.release import verify_signature
+        from superqode.factory.release import authenticate
 
         with self._transaction() as conn:
             order = self._load_tx(conn, reference)
@@ -207,7 +207,7 @@ class WorkOrderStore:
             if row is None or row["work_order_id"] != order.work_order_id:
                 raise ValueError("Release challenge is missing or belongs to another run")
             payload = json.loads(row["payload"])
-            actor = verify_signature(order, payload, signature, fresh=not row["used"])
+            actor, signed_record = authenticate(order, payload, signature, fresh=not row["used"])
             prior = order.metadata.get("factory_release", {})
             if row["used"]:
                 if (
@@ -223,6 +223,8 @@ class WorkOrderStore:
                 )
             now = time.time()
             authorization = {"payload": payload, "signature": signature, "authorized_at": now}
+            if signed_record is not None:
+                authorization["record"] = signed_record
             updated = replace(
                 order,
                 decision=WorkOrderDecision(

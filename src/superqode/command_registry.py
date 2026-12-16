@@ -625,6 +625,7 @@ COMMANDS = [
     ":factory pr",
     ":factory pr open",
     ":factory release-challenge",
+    ":factory release-record",
     ":factory resolve",
     ":factory revert",
     ":factory ship",

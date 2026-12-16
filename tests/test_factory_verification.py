@@ -105,7 +105,7 @@ def test_pinned_evaluators_bind_exact_candidate_and_emit_ship_record(completed, 
     assert len(simulated_probes) == 2
     record = result["record"]
     assert record["decision"]["verdict"] == "ship"
-    assert record["decision"]["actor"] == "superqode-gauge"
+    assert record["decision"]["actor"] == "service:superqode-gauge"
     assert record["assurance"]["evaluator_independent"] is True
     assert record["task_set"]["sealed"] is True
     assert highest_level(record) == "L2"
