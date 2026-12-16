@@ -56,6 +56,7 @@ sq gauge gate record.yaml --level L2 --require-ship --quiet
 | `--require-ship` | off | Require at least L2, a ship verdict, a named actor and passing gates |
 | `--factory-digest` | none | Fail unless the record binds this Factory revision |
 | `--candidate-digest` | none | Fail unless the record binds this exact candidate |
+| `--verify-signature KEY` | none | Fail unless `decision.signature` verifies with this PEM or base64 public key file |
 
 Conformance records may carry hold or reject decisions. Use `--require-ship`
 in deployment jobs to check the recorded verdict as well as the level, and the

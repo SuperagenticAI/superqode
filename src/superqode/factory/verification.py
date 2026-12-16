@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from superqode.gauge.signing import EMITTER_ACTOR
+
 from contextlib import nullcontext
 import hashlib
 import json
@@ -611,7 +613,7 @@ def verification_record(order, artifact, *, judges=(), ledger_events: int | None
     }
     decision_block: dict[str, object] = {
         "verdict": decision["verdict"],
-        "actor": "superqode-gauge",
+        "actor": EMITTER_ACTOR,
         "rationale": "; ".join(decision["reasons"]),
         "reasons": list(decision["reasons"]),
         "rolls_back_to": digest(canonical({"baseline_commit": binding["baseline_commit"]})),

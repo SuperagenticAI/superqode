@@ -217,6 +217,13 @@ def _add_reliability(record, runs: list[dict]) -> None:
 @click.option(
     "--candidate-digest", default="", help="Require the record to bind this exact candidate."
 )
+@click.option(
+    "--verify-signature",
+    "signer_key",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Require decision.signature to verify with this PEM or base64 public key file.",
+)
 def gauge_gate(
     record_path: Path,
     level: str,
@@ -224,6 +231,7 @@ def gauge_gate(
     require_ship: bool = False,
     factory_digest: str = "",
     candidate_digest: str = "",
+    signer_key: Path | None = None,
 ) -> None:
     """Exit non-zero when the record does not reach LEVEL. The CI verb."""
     from superqode.gauge.verdict import binding_failures
@@ -249,7 +257,22 @@ def gauge_gate(
     if blockers and not quiet:
         for blocker in blockers:
             click.echo(f"release blocked: {blocker}")
-    if blockers or reached is None or LEVELS.index(reached) < LEVELS.index(required_level):
+    signature_errors: list[str] = []
+    if signer_key is not None:
+        from superqode.gauge.signing import verify_record
+
+        signature_errors = verify_record(record, signer_key)
+        if not quiet:
+            for error in signature_errors:
+                click.echo(f"signature invalid: {error}")
+            if not signature_errors:
+                click.echo("signature  valid")
+    if (
+        signature_errors
+        or blockers
+        or reached is None
+        or LEVELS.index(reached) < LEVELS.index(required_level)
+    ):
         raise SystemExit(1)
 
 

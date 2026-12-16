@@ -673,6 +673,35 @@ An already completed application can be acknowledged without applying it again.
 The SuperGauge record is the quality decision; the authenticated release
 decision is recorded separately and requires it.
 
+### Signed release record
+
+The `message` in a release challenge is the canonical signing bytes of the final
+SuperGauge record for this release. That record is the verification record with
+`decision.actor` set to the authenticated approver (`p256:<key_id>`) and two
+lines added to `decision.reasons`: the verifier that produced the verdict
+(`verifier: service:superqode-gauge`) and the digest of the challenge
+(`release-challenge: sha256:...`). Signing it signs the challenge binding too,
+so a signature cannot be replayed onto a later challenge. The challenge
+response also returns that `record` so you can read exactly what you sign.
+
+After `authorize`, the engine embeds the signature as
+`decision.signature: ecdsa-p256:<base64 DER>` and keeps the signed record with
+the approval. Export it and check it with the signer's public key:
+
+```bash
+sq factory release-record WORK_ID --out .superqode/release.aqr.json
+sq gauge gate .superqode/release.aqr.json --level L2 --verify-signature owner.p256.b64
+```
+
+The key file holds the same base64 public key as `release_authority`, or a PEM
+key. The SuperGauge checker accepts the same file with its own
+`--verify-signature`. Delivery receipts for a signed release keep the signed
+record unchanged so the signature still verifies.
+
+A challenge issued by an earlier engine, signed over the challenge payload,
+still authorizes. It produces no signed record. Records emitted before this
+change still load and check as before.
+
 The native **Factory Studio** can enroll a user-presence protected Secure Enclave
 key, add its public key to the draft policy, authenticate an exact candidate
 approval and apply it. Enrollment and signing happen only after explicit actions.
