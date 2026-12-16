@@ -159,6 +159,12 @@ async def call(method, params):
         if any(result["checks"][key] != "notChecked" for key in ("signature", "evidenceReplay")):
             raise ValueError("The peer claimed checks outside this extension's scope")
         output = {"result": result, "endpoint": url}
+        from superqode.gauge.agent_card import agent_card_measure
+
+        freshness = agent_card_measure(record, client._card_body, client._card_url)
+        if freshness is not None:
+            # Observed from the card this call fetched; the record is not rewritten.
+            output["measures"] = [freshness]
         if method == "exchange-record":
             preserved = result.get("recordJson") == json.dumps(record, allow_nan=False)
             manifest_preserved = manifest is None or result.get("manifestJson") == json.dumps(
