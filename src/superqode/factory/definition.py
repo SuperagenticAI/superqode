@@ -310,6 +310,7 @@ SCHEMA = obj(
                     {
                         "level": {"enum": ["L1", "L2", "L3", "L4"]},
                         "require_ship": {"const": True},
+                        "repeats": {"type": "integer", "minimum": 1, "maximum": 5},
                     }
                 ),
                 "release_authority": obj(

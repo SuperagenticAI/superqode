@@ -13,6 +13,7 @@ import contextvars
 from dataclasses import replace
 import os
 from pathlib import Path, PurePosixPath
+import re
 import subprocess
 import tempfile
 
@@ -23,6 +24,95 @@ _HIDDEN: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
     "superqode_factory_hidden_paths", default=()
 )
 _WORKER = contextvars.ContextVar("superqode_factory_worker_boundary", default=None)
+
+#: Evidence label recorded on each task workspace whose worker shell ran with
+#: push and release credentials removed. `delivery.credential_split` is true
+#: only when every task workspace carries it.
+CREDENTIAL_BOUNDARY = "push-credentials-stripped/1"
+
+#: Variables that can push code, open pull requests, publish packages or sign
+#: releases. Model provider keys are not listed: they are not delivery
+#: credentials, and the shell environment policy governs them separately.
+PUSH_CREDENTIAL_NAMES = frozenset(
+    {
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+        "GITLAB_TOKEN",
+        "GL_TOKEN",
+        "CI_JOB_TOKEN",
+        "BITBUCKET_TOKEN",
+        "GITEA_TOKEN",
+        "SSH_AUTH_SOCK",
+        "SSH_AGENT_PID",
+        "GIT_ASKPASS",
+        "SSH_ASKPASS",
+        "GIT_SSH",
+        "GIT_SSH_COMMAND",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "TWINE_USERNAME",
+        "TWINE_PASSWORD",
+        "PYPI_TOKEN",
+        "PYPI_API_TOKEN",
+        "UV_PUBLISH_TOKEN",
+        "UV_PUBLISH_USERNAME",
+        "UV_PUBLISH_PASSWORD",
+        "NPM_TOKEN",
+        "NODE_AUTH_TOKEN",
+        "CARGO_REGISTRY_TOKEN",
+        "GEM_HOST_API_KEY",
+        "DOCKER_PASSWORD",
+        "DOCKER_AUTH_CONFIG",
+        "SUPERAGENTIC_RELEASE_TOKEN",
+        "GPG_PASSPHRASE",
+        "COSIGN_PASSWORD",
+        "COSIGN_PRIVATE_KEY",
+        "SIGSTORE_ID_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+        "ACTIONS_RUNTIME_TOKEN",
+    }
+)
+_PUSH_CREDENTIAL_PATTERN = re.compile(
+    r"^(GH|GITHUB|GITLAB|GL|BITBUCKET|GITEA|CODEBERG)_[A-Z0-9_]*(TOKEN|PAT|PASSWORD|SECRET)$"
+    r"|^GIT_CONFIG_(KEY|VALUE)_[0-9]+$"
+    r"|^POETRY_PYPI_TOKEN_[A-Z0-9_]+$"
+    r"|^POETRY_HTTP_BASIC_[A-Z0-9_]+_PASSWORD$"
+    r"|^CARGO_REGISTRIES_[A-Z0-9_]+_TOKEN$",
+    re.IGNORECASE,
+)
+#: Set in worker shells so global or system git config (and its credential
+#: helpers) cannot supply push credentials, and git never prompts.
+_WORKER_GIT_ENV = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_TERMINAL_PROMPT": "0",
+}
+
+
+def is_push_credential(name):
+    return name in PUSH_CREDENTIAL_NAMES or bool(_PUSH_CREDENTIAL_PATTERN.match(name))
+
+
+def push_credential_names(env=None):
+    """Names (never values) of push or release credentials present in `env`."""
+    source = os.environ if env is None else env
+    return sorted(name for name in source if is_push_credential(name))
+
+
+def strip_push_credentials(env):
+    """A worker shell environment without push or release credentials.
+
+    Everything else is kept, so ordinary toolchains (PATH, HOME, LANG, language
+    and build settings, model keys the shell policy allows) keep working.
+    """
+    source = dict(os.environ if env is None else env)
+    cleaned = {name: value for name, value in source.items() if not is_push_credential(name)}
+    cleaned.update(_WORKER_GIT_ENV)
+    return cleaned
+
+
 WORKER_BOUNDARY = "sanitized-repository/1"
 
 
@@ -33,7 +123,9 @@ def worker_scope(root, controller, *, allow_network=False):
         from superqode.pipy.tools.host import tool_operations_scope
 
         with tool_operations_scope(
-            validate_path=confine_tool_path, prepare_command=_prepare_command
+            validate_path=confine_tool_path,
+            prepare_command=_prepare_command,
+            prepare_env=strip_push_credentials,
         ):
             yield
     finally:
@@ -327,8 +419,12 @@ def provenance(order) -> dict:
         and a.metadata.get("sandbox_masking") is True
         for a in tasks
     )
+    credential_split = bool(tasks) and all(
+        a.metadata.get("credential_boundary") == CREDENTIAL_BOUNDARY for a in tasks
+    )
     return {
         "evaluators_hidden": hidden,
+        "credential_split": credential_split,
         "task_workspaces": len(tasks),
         "hidden_paths": sorted({p for a in tasks for p in a.metadata.get("hidden_paths", [])}),
         "flags": flags(order),
