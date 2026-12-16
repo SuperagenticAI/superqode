@@ -1,0 +1,32 @@
+schemaVersion: "0.1"
+name: reviewed-change
+description: OFS document example for offline validation; execution is not yet supported.
+repositories: []
+workerDefaults:
+  model: auto
+  runner: linux
+networkPolicy: {}
+blueprint:
+  worker: foreman
+  start:
+    to: prepare
+  stages:
+    prepare:
+      worker: foreman
+      prompt:
+        file: stages/prepare.md
+      gates:
+        scope-approval:
+          prompt: Ask the requester to approve or revise the proposed scope.
+          outputs: An explicit approved or revise response with feedback.
+      to:
+        - stage: prepare
+          when: scope-approval requests revisions.
+        - stage: handoff
+          when: scope-approval approves the scope.
+    handoff:
+      worker: foreman
+      prompt: Return the approved scope and verification plan to the requester.
+      to: end
+x-superqode:
+  exampleOnly: true

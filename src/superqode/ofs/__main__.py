@@ -98,13 +98,19 @@ def main(argv=None):
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=True))
     else:
-        print("OFS v0.1 document validation: " + ("valid" if result["valid"] else "invalid"))
+        version = result.get("declared_schema_version") or result["schema_version"]
+        print(f"OFS v{version} document validation: " + ("valid" if result["valid"] else "invalid"))
         for issue in result["diagnostics"]:
             print(f"{issue['path']}{issue['pointer']}: [{issue['code']}] {issue['message']}")
         if result["valid"]:
             print(
                 "Resources: "
                 + ", ".join(f"{kind}={count}" for kind, count in result["resources"].items())
+            )
+        for warning in result.get("warnings", []):
+            print(
+                f"{warning['path']}{warning['pointer']}: warning [{warning['code']}] "
+                + warning["message"]
             )
         if args.command == "inspect" and result["valid"]:
             print("Foreman: " + result["foreman"])
