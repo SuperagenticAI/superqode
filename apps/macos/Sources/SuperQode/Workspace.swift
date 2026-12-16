@@ -1818,8 +1818,12 @@ private func jobStamp(_ row: [String: Any]) -> Double {
           guard id == selectedJob, generation == detailGeneration else { return }
         }
         if events.count > 1200 {
-          omittedRunEvents += events.count - 1200
-          events.removeFirst(events.count - 1200)
+          // A subscribed Grok CLI turn emits one event per token, with thinking
+          // notes between fragments. Fold the reply first. Dropping the oldest
+          // raw events starts the conversation in the middle of a sentence.
+          let retained = retainRunEvents(events, limit: 1200)
+          if retained.replyTruncated { omittedRunEvents += retained.omitted }
+          events = retained.events
         }
         let status = string(metadata, "status")
         if status != previousStatus, ["completed", "failed", "cancelled"].contains(status) {

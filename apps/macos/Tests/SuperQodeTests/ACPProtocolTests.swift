@@ -202,6 +202,46 @@ final class ACPProtocolTests: XCTestCase {
     XCTAssertEqual(app.pendingApprovalRequestID, "second")
   }
 
+  func testRetainRunEventsKeepsTheReplyWhenTokenEventsExceedTheWindow() {
+    func delta(_ text: String) -> [String: Any] {
+      ["type": "harness_event", "data": ["event": "model_delta", "payload": ["text": text]]]
+    }
+    func thinking(_ text: String) -> [String: Any] {
+      ["type": "harness_event", "data": ["event": "thinking", "payload": ["text": text]]]
+    }
+    let prose = "I'll research what people are saying. "
+    var streamed: [[String: Any]] = []
+    for word in prose.split(separator: " ") { streamed.append(delta(String(word) + " ")) }
+    streamed.append(thinking("reading the spec"))
+    streamed.append(thinking("checking the posts"))
+    let ending = "Factory Studio already covers versioned FactorySpecs."
+    streamed.append(delta(ending))
+    let noise = (0..<2000).map { _ in delta("x") }
+    let flooded = streamed + noise
+    let retained = retainRunEvents(flooded, limit: 1200)
+    XCTAssertFalse(retained.replyTruncated)
+    XCTAssertLessThanOrEqual(retained.events.count, 3)
+    let text = RunStats.responseText(retained.events)
+    XCTAssertTrue(text.hasPrefix("I'll research"))
+    XCTAssertTrue(text.contains(ending))
+    XCTAssertEqual(text.filter { $0 == "x" }.count, 2000)
+    let shown = presentedActivityEvents(retained.events)
+    XCTAssertEqual(shown.thinking, 2)
+
+    var bounded: [[String: Any]] = [delta("START ")]
+    for index in 0..<10 {
+      bounded.append(["type": "checkpoint", "data": ["id": index]])
+      bounded.append(thinking("note \(index)"))
+    }
+    bounded.append(delta("END"))
+    let trimmed = retainRunEvents(bounded, limit: 12)
+    XCTAssertFalse(trimmed.replyTruncated)
+    let trimmedText = RunStats.responseText(trimmed.events)
+    XCTAssertTrue(trimmedText.contains("START"))
+    XCTAssertTrue(trimmedText.contains("END"))
+    XCTAssertLessThanOrEqual(trimmed.events.count, 12)
+  }
+
   @MainActor func testForegroundIdleKeepsBackgroundSessionAndDraft() {
     let suite = "ACPProtocolTests." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!

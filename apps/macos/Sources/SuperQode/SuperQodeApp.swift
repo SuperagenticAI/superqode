@@ -2015,7 +2015,7 @@ struct EventStream: View {
           .font(.caption).foregroundStyle(.secondary).padding(.top, 8)
       }
       if app.omittedRunEvents > 0 {
-        Text("Showing recent run activity. Export to include all events.")
+        Text("Showing the latest part of this reply. Export to include all events.")
           .font(.caption).foregroundStyle(.secondary).padding(.top, 8)
       }
       if !positionNotice.isEmpty {

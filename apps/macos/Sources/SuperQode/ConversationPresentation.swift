@@ -230,11 +230,123 @@ func presentedActivityEvents(_ events: [[String: Any]]) -> (rows: [[String: Any]
     let data = event["data"] as? [String: Any] ?? [:]
     let name = string(data, "event", string(event, "type"))
     if hidden.contains(name) {
-      thinking += 1
+      let folded = data["folded_count"] as? Int ?? 1
+      thinking += max(1, folded)
       continue
     }
     if name == "tool_call" { toolCalls += 1 }
     rows.append(event)
   }
   return (rows, thinking, toolCalls)
+}
+
+/// Events kept after a long vendor-CLI stream is folded for the transcript.
+struct RetainedRunEvents {
+  var events: [[String: Any]]
+  var omitted: Int
+  var replyTruncated: Bool
+}
+
+/// Fold a token-by-token CLI stream so the reply survives the live event cap.
+///
+/// Grok CLI writes one `model_delta` per fragment. Thinking notes land between
+/// those fragments. The transcript used to keep the last 1,200 raw events,
+/// which starts a long reply in the middle of a sentence. Reply fragments
+/// that are only separated by thinking or usage fold into one event. Tool
+/// calls, errors, and approvals still break the reply. Past `limit`, the
+/// oldest thinking notes and usage ledgers go first. Reply text is dropped
+/// only when it alone exceeds the cap, and then `replyTruncated` is set.
+func retainRunEvents(_ events: [[String: Any]], limit: Int = 1200) -> RetainedRunEvents {
+  let folded = foldRunEvents(events)
+  guard folded.count > limit else {
+    return RetainedRunEvents(events: folded, omitted: 0, replyTruncated: false)
+  }
+  let overflow = folded.count - limit
+  var omitted = 0
+  var kept: [[String: Any]] = []
+  kept.reserveCapacity(limit)
+  for event in folded {
+    if omitted < overflow, isDisposableRunEvent(event) {
+      omitted += 1
+      continue
+    }
+    kept.append(event)
+  }
+  var replyTruncated = false
+  if kept.count > limit {
+    let extra = kept.count - limit
+    kept.removeFirst(extra)
+    omitted += extra
+    replyTruncated = true
+  }
+  return RetainedRunEvents(events: kept, omitted: omitted, replyTruncated: replyTruncated)
+}
+
+private func foldRunEvents(_ events: [[String: Any]]) -> [[String: Any]] {
+  var result: [[String: Any]] = []
+  var reply: [[String: Any]] = []
+  var thinking: [[String: Any]] = []
+  var usage: [String: Any]?
+  func flush() {
+    if !reply.isEmpty {
+      let text = reply.map(runEventText).joined()
+      if !text.isEmpty {
+        var event = reply[reply.count - 1]
+        var data = event["data"] as? [String: Any] ?? [:]
+        var payload = data["payload"] as? [String: Any] ?? [:]
+        payload["text"] = text
+        data["payload"] = payload
+        data["event"] = string(reply[0]["data"] as? [String: Any] ?? [:], "event", "model_delta")
+        event["data"] = data
+        result.append(event)
+      }
+      reply = []
+    }
+    if !thinking.isEmpty {
+      var event = thinking[thinking.count - 1]
+      var data = event["data"] as? [String: Any] ?? [:]
+      if thinking.count > 1 { data["folded_count"] = thinking.count }
+      event["data"] = data
+      result.append(event)
+      thinking = []
+    }
+    if let held = usage {
+      result.append(held)
+      usage = nil
+    }
+  }
+  for event in events {
+    switch runEventKind(event) {
+    case "reply":
+      reply.append(event)
+    case "thinking":
+      thinking.append(event)
+    case "turn_usage":
+      usage = event
+    default:
+      flush()
+      result.append(event)
+    }
+  }
+  flush()
+  return result
+}
+
+private func runEventKind(_ event: [String: Any]) -> String {
+  guard string(event, "type") == "harness_event" else { return "" }
+  let name = string(event["data"] as? [String: Any] ?? [:], "event")
+  if ["delta", "model_delta", "message.delta"].contains(name) { return "reply" }
+  if ["thinking", "reasoning", "model.thinking", "model.reasoning"].contains(name) { return "thinking" }
+  if name == "turn_usage" { return "turn_usage" }
+  return ""
+}
+
+private func runEventText(_ event: [String: Any]) -> String {
+  let payload = (event["data"] as? [String: Any])?["payload"] as? [String: Any] ?? [:]
+  return string(payload, "text", string(payload, "content"))
+}
+
+private func isDisposableRunEvent(_ event: [String: Any]) -> Bool {
+  let kind = runEventKind(event)
+  return kind == "thinking" || kind == "turn_usage"
 }
