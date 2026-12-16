@@ -435,6 +435,30 @@ def factory_authorize(project, work_order_id, proof):
     click.echo(json.dumps(result.to_dict(), indent=2))
 
 
+@factory.command("release-record")
+@_project_option
+@click.argument("work_order_id")
+@click.option(
+    "--out", "out_path", default="", help="Write the record here, relative to the project"
+)
+def factory_release_record(project, work_order_id, out_path):
+    """Print the signed SuperGauge record of an authorized release."""
+    from pathlib import Path
+    from superqode.factory.definition import project_path
+    from superqode.factory.runtime import factory_store
+
+    order = factory_store(project, read_only=True).get(work_order_id)
+    record = order.metadata.get("factory_release", {}).get("record")
+    if not record:
+        raise click.ClickException(
+            "No signed release record: authorize the release with a current challenge first"
+        )
+    text = json.dumps(record, indent=2) + "\n"
+    if out_path:
+        project_path(Path(project).resolve(), out_path).write_text(text, encoding="utf-8")
+    click.echo(text, nl=False)
+
+
 @factory.command("apply")
 @_project_option
 @click.argument("work_order_id")

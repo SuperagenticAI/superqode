@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import time
 from uuid import uuid4
@@ -16,6 +17,14 @@ from superqode.workorders.store import _require_factory_verification
 from .runtime import _pinned_plan, factory_store, validate_factory_order
 from .verification import prepare_verified_candidate
 from .snapshot import canonical, digest
+from superqode.gauge.signing import (
+    embed_signature,
+    release_record,
+    signing_bytes,
+    verify_p256,
+)
+
+MESSAGE_FORMAT = "supergauge-aqr-signing-bytes"
 
 DOMAIN = "superqode.factory.delivery-authorization/1"
 DEFAULT_GAUGE_POLICY = {"level": "L2", "require_ship": True}
@@ -204,10 +213,34 @@ def release_status(reference, *, root="."):
         and bool(order.decision)
         and order.decision.verdict == "accepted",
         "applied": order.status == WorkOrderStatus.MERGED,
+        "signed_record": bool(release.get("record")),
     }
 
 
-def verify_signature(order, payload, signature, *, fresh=True):
+def _gauge_record(order, payload):
+    """The unsigned SuperGauge record a release challenge was issued for."""
+    artifact = next(
+        (
+            a
+            for a in reversed(order.artifacts)
+            if a.kind == "factory_quality_record" and a.digest == payload.get("gauge_record_digest")
+        ),
+        None,
+    )
+    if artifact is None or artifact.digest != digest(artifact.content):
+        raise ValueError("SuperGauge record for this release challenge is missing or changed")
+    return json.loads(artifact.content)
+
+
+def authenticate(order, payload, signature, *, fresh=True):
+    """Verify a release signature; return the actor and the signed record.
+
+    Current challenges ask the signer to sign the canonical bytes of the final
+    SuperGauge record, so the returned record carries a checker-verifiable
+    ``decision.signature``. A challenge issued before that change was signed
+    over the challenge payload itself; it still authorizes, and the signed
+    record is None.
+    """
     policy, expected = release_context(order)
     if any(payload.get(key) != value for key, value in expected.items()):
         raise ValueError("Release challenge no longer matches the verified candidate")
@@ -225,15 +258,37 @@ def verify_signature(order, payload, signature, *, fresh=True):
     if signer is None:
         raise ValueError("Release signer is not authorized by the pinned factory policy")
     try:
+        raw_signature = base64.b64decode(signature, validate=True)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("Release signature is invalid") from exc
+    if len(raw_signature) > 128:
+        raise ValueError("Release signature is invalid")
+    actor = "p256:" + payload["key_id"]
+    final = release_record(_gauge_record(order, payload), payload)
+    if verify_p256(signing_bytes(final), raw_signature, signer["public_key"]):
+        return actor, embed_signature(final, raw_signature)
+    try:
         public = base64.b64decode(signer["public_key"], validate=True)
         key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), public)
-        raw_signature = base64.b64decode(signature, validate=True)
-        if len(raw_signature) > 128:
-            raise ValueError("Oversized release signature")
         key.verify(raw_signature, canonical(payload).encode(), ec.ECDSA(hashes.SHA256()))
     except (InvalidSignature, ValueError, TypeError) as exc:
         raise ValueError("Release signature is invalid") from exc
-    return "p256:" + payload["key_id"]
+    return actor, None
+
+
+def verify_signature(order, payload, signature, *, fresh=True):
+    return authenticate(order, payload, signature, fresh=fresh)[0]
+
+
+def signed_record_for(order, artifact):
+    """The signed release record for this verification record, if one exists."""
+    if artifact is None:
+        return None
+    release = order.metadata.get("factory_release", {})
+    record = release.get("record")
+    if not record or release.get("payload", {}).get("gauge_record_digest") != artifact.digest:
+        return None
+    return record
 
 
 def issue_challenge(reference, *, root=".", key_id):
@@ -257,10 +312,14 @@ def issue_challenge(reference, *, root=".", key_id):
         "expires_at": now + policy.get("challenge_ttl_seconds", 120),
     }
     store.issue_factory_release_challenge(reference, payload)
+    record = release_record(_gauge_record(order, payload), payload)
+    message = signing_bytes(record)
     return {
         "challenge": payload,
-        "message": base64.b64encode(canonical(payload).encode()).decode(),
-        "message_digest": digest(canonical(payload)),
+        "message": base64.b64encode(message).decode(),
+        "message_digest": "sha256:" + hashlib.sha256(message).hexdigest(),
+        "message_format": MESSAGE_FORMAT,
+        "record": record,
     }
 
 
