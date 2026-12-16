@@ -1,5 +1,11 @@
 # SuperQode for macOS public beta
 
+## 0.8.32 (build 109)
+
+This version bundles Python engine 2.43.1. Publication is manual.
+
+- CodeGem calls the Gemini API CLI with an AI Studio key. Images, speech, music, video, analysis, captions, decisions, and Deep Research stay on disk. The helper accepts that key only.
+
 ## 0.8.31 (build 108)
 
 This version bundles Python engine 2.43.0. Publication is manual.
