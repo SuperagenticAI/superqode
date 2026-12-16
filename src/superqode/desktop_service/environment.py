@@ -7,6 +7,10 @@ def selected_providers(kind, request):
     if kind == "factory":
         return set(request.get("factory_providers", []))
     providers = {str(request.get("provider") or "")}
+    # CodeGem's image, speech, music, video, and research calls use the saved
+    # Google key even when the coding model is local Gemma.
+    if str(request.get("harness") or "") == "codegem":
+        providers.add("google")
     if kind == "studio":
         route = (request.get("studio_plan") or {}).get("route") or {}
         return (

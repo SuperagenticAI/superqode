@@ -109,7 +109,13 @@ def test_precedence_and_skill_resolution(tmp_path):
 
     dirs = skill_directories(tmp_path, [".agents/skills"], enabled=True)
     assert dirs[0] == tmp_path / ".agents/skills"
-    assert any(s.name == "codegem-gemini-api" for s in load_skills(list(dirs), cwd=tmp_path).skills)
+    loaded = load_skills(list(dirs), cwd=tmp_path).skills
+    skill = next(s for s in loaded if s.name == "codegem-gemini-api")
+    assert skill.disable_model_invocation
+    from superqode.pipy.skills import format_skills_for_prompt
+
+    assert "codegem-gemini-api" not in format_skills_for_prompt(loaded)
+    assert "SKILL.md" not in format_skills_for_prompt([skill])
     assert not any(
         s.name == "codegem-gemini-api"
         for s in load_skills(
@@ -292,6 +298,20 @@ def test_abandoned_submit_recovers_as_unknown(tmp_path):
     assert store.list()[0]["status"] == "unknown"
 
 
+def test_bash_names_the_image_command_when_api_tools_are_on(tmp_path):
+    from superqode.codegem.tools import create_tools
+
+    bash = next(
+        tool
+        for tool in create_tools(tmp_path, config={"gemini_api_tools": True})
+        if tool.name == "bash"
+    )
+    assert 'superqode-codegem-api image "DESCRIPTION"' in bash.description
+    assert "SKILL.md" in bash.description
+    plain = next(tool for tool in create_tools(tmp_path) if tool.name == "bash")
+    assert "superqode-codegem-api" not in plain.description
+
+
 def test_codegem_shell_context_and_tools_remain_six(tmp_path):
     from superqode.codegem.tools import create_tools, TOOL_NAMES
 
@@ -314,11 +334,15 @@ def test_desktop_controls_are_offline_and_scoped(tmp_path, monkeypatch):
     from superqode.desktop_service.codegem_api import handle
     from types import SimpleNamespace
 
-    service = SimpleNamespace(project=lambda identity: tmp_path)
+    service = SimpleNamespace(
+        project=lambda identity: tmp_path, credentials={"google": "AIza-session"}
+    )
     monkeypatch.setattr(
         Installer, "ensure_latest", lambda *_: pytest.fail("offline settings installed a CLI")
     )
-    assert handle(service, "codegem.api.status", {"project": "p"})["enabled"]
+    status = handle(service, "codegem.api.status", {"project": "p"})
+    assert status["enabled"]
+    assert status["credential_source"] == "AI Studio API key"
     assert not handle(service, "codegem.api.settings", {"project": "p", "enabled": False})[
         "enabled"
     ]

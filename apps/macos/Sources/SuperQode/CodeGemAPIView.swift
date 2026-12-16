@@ -15,6 +15,8 @@ struct CodeGemAPIView: View {
   @State private var showKeyForm = false
   @State private var keySaved = false
   @State private var savingKey = false
+  @State private var credential = ""
+  @State private var triedRestore = false
 
   var body: some View {
     GroupBox("CodeGem · Gemini API CLI tools") {
@@ -57,7 +59,7 @@ struct CodeGemAPIView: View {
           .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
           .transition(.move(edge: .top).combined(with: .opacity))
         }
-        if enabled && (state == "Needs API key" || showKeyForm) {
+        if enabled && (state == "Needs API key" || credential == "missing" || showKeyForm) {
           VStack(alignment: .leading, spacing: 8) {
             Text(state == "Needs API key" ? "Add your Google API key to enable Gemini API CLI" : "Update Google API key")
               .font(.caption.weight(.semibold))
@@ -123,8 +125,13 @@ struct CodeGemAPIView: View {
       guard identity == app.projectID else { return }
       enabled = result["enabled"] as? Bool ?? true
       state = string(result, "status"); version = string(result, "version")
+      credential = string(result, "credential_source")
       failure = string(result, "error")
       jobs = result["jobs"] as? [[String: Any]] ?? []; loaded = true
+      if credential == "missing" && !triedRestore {
+        triedRestore = true
+        if await app.restoreSavedProviderKey("google") { await refresh() }
+      }
     } catch { failure = error.localizedDescription }
   }
   private func save(_ value: Bool) async {
@@ -148,7 +155,7 @@ struct CodeGemAPIView: View {
     failure = ""
     defer { savingKey = false }
     do {
-      _ = try await app.engine.call("providers.credentials.set", ["provider": "google", "key": trimmed])
+      try await app.storeProviderCredential("google", key: trimmed, remember: true)
       apiKeyInput = ""
       await refresh()
       withAnimation(.spring(response: 0.35, dampingFraction: 0.78)) {

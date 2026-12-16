@@ -1029,6 +1029,12 @@ struct InstalledLocalModelPicker: View {
     get { form.harness }
     nonmutating set { form.harness = newValue }
   }
+  /// Local Gemma still needs the Google key for Gemini API CLI tools.
+  private var codeGemLocal: Bool {
+    if form.appleSelected { return false }
+    if harness == "codegem" { return true }
+    return harness.isEmpty && preferredHarness == "codegem"
+  }
   private var selected: String {
     get { form.selected }
     nonmutating set { form.selected = newValue }
@@ -1155,6 +1161,7 @@ struct InstalledLocalModelPicker: View {
         Text("Choose a harness").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
         Label(string(row, "name", string(row, "model")) + " · " + modelCaption(row), systemImage: "cpu")
           .font(.callout).foregroundStyle(.secondary)
+        if codeGemLocal { CodeGemAPIView().environmentObject(app) }
         harnessStep
       }
       if !failure.isEmpty { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
@@ -1728,6 +1735,7 @@ extension InstalledLocalModelPicker {
           VStack(alignment: .leading, spacing: 22) {
             startHeader
             if let saved = continueSetup { continueCard(saved) }
+            if codeGemLocal { CodeGemAPIView().environmentObject(app) }
             appleCard
             if let openAdvanced {
               HStack(spacing: 12) {

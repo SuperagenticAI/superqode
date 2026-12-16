@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **macOS public beta 0.8.33 (build 110)** bundling Python engine 2.43.1. Local Gemma on CodeGem can save a Google API key on the Local model screen. Image, speech, music, video, and research requests call the Gemini API CLI with that key.
 - **macOS public beta 0.8.32 (build 109)** bundling Python engine 2.43.1. CodeGem calls the Gemini API CLI with an AI Studio key for images, speech, music, video, analysis, captions, decisions, and Deep Research.
 - **macOS public beta 0.8.31 (build 108)** and **iOS companion 0.2.2 (build 13)**. The phone Native list shows SuperQode harnesses only, with Workbench recommended. Pairing adds new Mac projects automatically and starts them on Workbench. Installed CLIs with a subscription stay on the CLIs tab. The Mac status pill can share the open project in one click. Agent activity stays folded until opened. A run that stops without an answer shows the reason in the reply. Changing harness updates the thread. Send stays on the iPhone keyboard, and the Watch keeps Speak and Send at the top of a reply.
 

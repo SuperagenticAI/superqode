@@ -111,7 +111,11 @@ class CodeGemHarnessProtocolAdapter(PiPyHarnessProtocolAdapter):
             model.context_window // 4 if model.context_window else default_reserve,
         )
         keep_recent = min(int(config.get("keep_recent_tokens", default_keep_recent)), reserve)
-        from superqode.codegem.api.config import resolve as api_settings, skill_directories
+        from superqode.codegem.api.config import (
+            MEDIA_INSTRUCTION,
+            resolve as api_settings,
+            skill_directories,
+        )
 
         from uuid import uuid4
 
@@ -122,6 +126,7 @@ class CodeGemHarnessProtocolAdapter(PiPyHarnessProtocolAdapter):
             and config.get("execution_policy", {}).get("allow_shell", True)
             and api_settings(working_directory, config.get("gemini_api"))["enabled"]
         )
+        config["gemini_api_tools"] = api_enabled
         tools = [] if config.get("no_tools") else create_tools(working_directory, config=config)
         policy = config.get("execution_policy", {})
         guarded = []
@@ -165,15 +170,7 @@ class CodeGemHarnessProtocolAdapter(PiPyHarnessProtocolAdapter):
                         None,
                         [
                             config.get("append_system_prompt", ""),
-                            "For media, document analysis or research, read the codegem-gemini-api skill. "
-                            "Use superqode-codegem-api via bash (timeout 300 for installation). "
-                            "It installs the latest Gemini API CLI (gemini-api) only when an API task needs it. "
-                            "Never call the unrelated `gemini` CLI or silently fall back to `agy`, SVG, or `sips` "
-                            "when the user asks for Gemini API CLI. Use an AI Studio API key only, "
-                            "not Antigravity, Google One, or an OAuth token. "
-                            "If superqode-codegem-api is disabled or missing that key, stop and tell the user clearly."
-                            if api_enabled
-                            else "",
+                            MEDIA_INSTRUCTION if api_enabled else "",
                         ],
                     )
                 ),

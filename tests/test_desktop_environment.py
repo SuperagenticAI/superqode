@@ -28,6 +28,12 @@ def test_check_cannot_opt_into_credentials():
     ) == {"PATH": "/usr/bin"}
 
 
+def test_codegem_local_model_still_receives_the_google_key():
+    assert selected_providers(
+        "task", {"provider": "ollama", "model": "gemma4:12b", "harness": "codegem"}
+    ) == {"ollama", "google"}
+
+
 def test_explicit_optimizer_models_do_not_add_unrequested_default_providers():
     assert selected_providers(
         "optimization",

@@ -1,5 +1,11 @@
 # SuperQode for macOS public beta
 
+## 0.8.33 (build 110)
+
+This version bundles Python engine 2.43.1. Publication is manual.
+
+- A local Gemma model on CodeGem can save a Google API key on the Local model screen. Image, speech, music, video, and research requests call the Gemini API CLI with that key.
+
 ## 0.8.32 (build 109)
 
 This version bundles Python engine 2.43.1. Publication is manual.

@@ -21,6 +21,17 @@ DEFAULTS = dict(
     foreground_timeout_seconds=45,
 )
 CONTEXT_ENV = "SUPERQODE_CODEGEM_API_CONTEXT"
+# Shown to the coding model, including local Gemma. The command is inline so a
+# short request such as "generate an image" does not turn into a search for SKILL.md.
+MEDIA_INSTRUCTION = (
+    "When the user asks for an image, speech, music, video, or research, "
+    "call the bash tool once with timeout 300 and this command: "
+    'superqode-codegem-api image "THE REQUEST" --out public/image.png. '
+    "Replace image with tts, music, video, or research when that is the request. "
+    "Do not search the project and do not look for SKILL.md. "
+    "The helper runs the Gemini API CLI with the saved AI Studio API key. "
+    "If it reports a missing key, stop and say so. Reply with the file path from the JSON."
+)
 
 
 def user_root():

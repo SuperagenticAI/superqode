@@ -1,6 +1,7 @@
 ---
 name: codegem-gemini-api
 description: Create/edit images, speech, music and video, understand PDFs and recordings, transcribe captions, and run background research from CodeGem through Gemini API CLI.
+disable-model-invocation: true
 ---
 
 Use `superqode-codegem-api` through the existing bash tool. If the executable is

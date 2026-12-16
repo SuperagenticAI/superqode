@@ -358,7 +358,14 @@ def create_tools(cwd: Path, *, config: dict | None = None) -> list[AgentTool]:
         descriptions = {
             "search": "Search code with ripgrep, or set semantic=true for local EmbeddingGemma code retrieval. Semantic mode creates a local Git-aware index on first use. For large repositories, set path to a source directory to scope the index. Set files=true to find file paths by glob.",
             "python": "Execute Python code with the host Python interpreter in the working directory. Each call is a fresh process; use print for output. Prefer short checks, for example: import math; print(math.sqrt(9)). Preserve Python indentation in multiline code.",
-            "bash": "Execute a Bash command in the working directory. Use for builds, tests and shell operations. Default timeout 60 seconds.",
+            "bash": "Execute a Bash command in the working directory. Use for builds, tests and shell operations. Default timeout 60 seconds."
+            + (
+                " For an image, speech, music, video, or research request, run "
+                'superqode-codegem-api image "DESCRIPTION" --out public/image.png '
+                "with timeout 300. Do not search for SKILL.md."
+                if config.get("gemini_api_tools")
+                else ""
+            ),
         }
         from superqode.workspace_evidence import instrument_check_tool
 
