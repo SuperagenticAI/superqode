@@ -12,7 +12,7 @@ import click
 from superqode.main import cli_main
 
 
-EXPECTED_COMMAND_COUNT = 491
+EXPECTED_COMMAND_COUNT = 492
 # Rebaselined for `superqode update` (261 -> 262: exactly one command added),
 # and again for the `copilot-cli` / `grok-cli` subscription runtimes, which
 # widen the --runtime choice list without adding a Click command. The same work
@@ -230,11 +230,12 @@ EXPECTED_COMMAND_COUNT = 491
 # Factory work origin adds options to `factory trial` and `factory compile`.
 # The SuperGauge extension adds `serve a2a --supergauge-extension`.
 # Both Click renderers still expose 491 commands.
-EXPECTED_HELP_TREE_SHA256 = "458ca7a36751dd75df615c570036bf97d0bacff40ad8d8b6223c3f44a82fdded"
+# Rebaselined for signed SuperGauge records: factory release-record (491 -> 492) and gauge gate --verify-signature.
+EXPECTED_HELP_TREE_SHA256 = "5ca2e08d3022b88c53cf33bcac507c0c3aaa2371229ee691a66c95efe13c9189"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "3f0891765f1b6bc51e74cd2bbc744cb413fd6b2550bb690005ab94c82617ae5d"
+    "fbc354c19458ae3e450e43a31c8d3b04be70cc8d7f3924ab8fcb2f9615668c1a"
 )
 
 
