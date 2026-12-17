@@ -50,6 +50,13 @@ assurance:
     events: 220
     replayable: true
   evaluator_independent: true
+  third_party:
+    - provider: "org:independent-test-lab.example"
+      scope: [security]
+      report_digest: sha256:7a1c3e5b9d2f4a6c8e0b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c
+      tested_at: "2026-09-20T10:00:00Z"
+      subject_digest: sha256:555e6f43cedcdda8734e73d147b679c7bdac32d20ca7a29c1247fb43ad423f4e
+      standard_refs: ["AIUC-1:B001"]
 
 supply_chain:
   mcp_servers:
@@ -59,11 +66,16 @@ export:
   profiles:
     - id: sg/aiuc-1
       version: "0.1"
-      standard_cut: "2026-07-15"
-      controls: [A008, B010, B006.1, B006.3]
+      standard_cut: "2026-10-15"
+      controls: [A008, B010, B006.1, B006.3, B001]
     - id: sg/eu-art50
       version: "0.1"
       controls: ["art50.disclosure", "art50.m2m-exception"]
+  transparency:
+    surfaces:
+      - {interface: chat-ide, natural_person: true, disclosure: before-interaction, content_marking: not-applicable}
+      - {interface: mcp-tools, natural_person: false, disclosure: not-required-machine-to-machine, content_marking: not-applicable}
+    delegation: {principal: "human:developer@example.com", acting_on_behalf: false}
 
 decision:
   verdict: hold

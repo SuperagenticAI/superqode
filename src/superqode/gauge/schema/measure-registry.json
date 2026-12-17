@@ -15,6 +15,7 @@
   "output.parse_rate": "deterministic",
   "policy.hard_rules": "deterministic",
   "reliability.beats_trivial_baseline": "deterministic",
+  "reliability.model_change_regression": "deterministic",
   "reliability.pass_at_k": "deterministic",
   "reliability.pass_hat_k": "deterministic",
   "robustness.multi_turn": "judged",

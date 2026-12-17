@@ -1,14 +1,10 @@
 {
-  "ref": "checker-v0.3.0",
-  "commit": "906b74d20dca27cedb94113ccc24dcaa82efd5a7",
+  "ref": "checker-v0.4.0",
+  "commit": "c9778d4299f231b0498217a8311988f446b81dfb",
   "examples": {
     "l1-only.yaml": {
-      "level": null,
+      "level": "L1",
       "release_permitted": false
-    },
-    "l2-agent-card-supply-chain.yaml": {
-      "level": "L3",
-      "release_permitted": true
     },
     "l2-assurance-export.yaml": {
       "level": "L2",
@@ -16,6 +12,10 @@
     },
     "l2-factory-ship.yaml": {
       "level": "L2",
+      "release_permitted": true
+    },
+    "l3-agent-card-supply-chain.yaml": {
+      "level": "L3",
       "release_permitted": true
     },
     "l3-integrity-soft-hold.yaml": {

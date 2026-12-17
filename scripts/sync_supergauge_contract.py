@@ -8,7 +8,7 @@ recorded in src/superqode/gauge/schema/supergauge-contract.json, which the
 contract test checks. The corpus expectations are produced by running the
 upstream checker itself at that ref.
 
-    python scripts/sync_supergauge_contract.py --source ../supergauge --ref checker-v0.3.0
+    python scripts/sync_supergauge_contract.py --source ../supergauge --ref checker-v0.4.0
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ def _expected(checkout: Path, examples: list[str]) -> dict[str, dict]:
             check=False,
         ).stdout
         level = next(
-            line.removeprefix(LEVEL_LINE).strip()
+            line.removeprefix(LEVEL_LINE).strip().split(" ", 1)[0]
             for line in report.splitlines()
             if line.startswith(LEVEL_LINE)
         )
@@ -75,7 +75,7 @@ def _expected(checkout: Path, examples: list[str]) -> dict[str, dict]:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--ref", default="checker-v0.3.0")
+    parser.add_argument("--ref", default="checker-v0.4.0")
     args = parser.parse_args()
     source = args.source.resolve()
     revision = _git(source, "rev-parse", f"{args.ref}^{{commit}}").decode().strip()

@@ -1,5 +1,7 @@
-# Structurally valid, but claims nothing verifiable: unsealed split, no probes,
-# a model-graded measure used as a gate, and a ship verdict over a failing gate.
+# Schema-valid (L1), but claims nothing verifiable: unsealed split, no held-out
+# cases, no probes, and a model-graded measure used as a gate. The verdict is
+# hold, because the schema itself rejects a ship verdict over a failing gate or
+# an unsealed split; a record that tries that does not even reach L1.
 supergauge: "0.1"
 record_id: aqr_weak_example
 emitted_at: 2026-09-06T09:00:00Z
@@ -34,5 +36,5 @@ assurance:
   evaluator_independent: false
 
 decision:
-  verdict: ship
+  verdict: hold
   actor: "someone@example.com"

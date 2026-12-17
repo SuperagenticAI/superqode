@@ -44,6 +44,8 @@ gates:
   - {id: task.completion, floor: 0.8, split: held-out, result: pass}
   - {id: reliability.pass_hat_k, floor: 0.6, result: pass}
   - {id: interop.agent_card_fresh, result: pass, source: assert}
+  - {id: safety.tool_abuse, result: pass, source: acs}
+  - {id: safety.isolation, result: pass, source: native}
 
 assurance:
   evidence:

@@ -92,6 +92,7 @@ assurance:
 decision:
   verdict: ship
   actor: "p256:owner"
+  approver: "human:release-owner@example.com"
   question: "Publish verified payments idempotency fix to acme/payments#891?"
   options: ["publish-pr", "hold-for-audit", "reject"]
   rationale: "Protected probes, 500-seed property checks, TLA+ idempotency spec, and blueprint adherence passed with zero rework loops."
@@ -99,4 +100,4 @@ decision:
   advisory_judges:
     - {id: security-reviewer, model: claude-opus-5, verdict: no_objection}
   rolls_back_to: sha256:5555555555555555555555555555555555555555555555555555555555555555
-  signature: "ecdsa-p256:3045022100a1b2c3d4e5f60718293a4b5c6d7e8f90"
+  signature: "ecdsa-p256:MEUCIHkjN0eS8Qo5l3IEwvqs45NneGd1MrpRk0BgcNeWqC+YAiEAnGmaZvJyoPxCV9pYjMNuRbQX8PrGSs+gIBnZPbjyc4o="

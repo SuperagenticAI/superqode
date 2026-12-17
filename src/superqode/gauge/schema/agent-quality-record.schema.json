@@ -346,7 +346,7 @@
             "description": "Optional digests of captured visual or computer-use proof artifacts. See measures/verification.visual_proof.md."
           },
           "baseline": {
-            "description": "Declared trivial baseline for a comparison measure. See measures/reliability.beats_trivial_baseline.md.",
+            "description": "Declared baseline for a comparison measure. See measures/reliability.beats_trivial_baseline.md and measures/reliability.model_change_regression.md.",
             "type": "object",
             "required": [
               "id",
@@ -376,6 +376,14 @@
               "margin": {
                 "type": "number",
                 "minimum": 0
+              },
+              "regressions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Task ids the baseline passed and the candidate failed (reliability.model_change_regression)."
               }
             }
           },
@@ -684,6 +692,11 @@
             },
             "replayable": {
               "type": "boolean"
+            },
+            "semconv": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Optional pin of the semantic conventions the ledger follows, e.g. genai/v0.1.0 (rfcs/0001, mapping v2). Evidence pointer only."
             }
           }
         },
@@ -818,6 +831,149 @@
               }
             }
           }
+        },
+        "third_party": {
+          "description": "Optional attestations that an independent party tested this candidate (e.g. AIUC-1 third-party testing). Evidence pointers only; never a gate by themselves.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "provider",
+              "scope",
+              "report_digest",
+              "tested_at"
+            ],
+            "properties": {
+              "provider": {
+                "type": "string",
+                "pattern": "^org:[^\\s]+$",
+                "description": "Testing organisation as an RFC 0010 org: identity."
+              },
+              "scope": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "enum": [
+                    "security",
+                    "safety",
+                    "reliability",
+                    "data-privacy",
+                    "accountability",
+                    "other"
+                  ]
+                }
+              },
+              "report_digest": {
+                "type": "string",
+                "pattern": "^sha256:[a-f0-9]{64}$"
+              },
+              "report_uri": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tested_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "subject_digest": {
+                "type": "string",
+                "pattern": "^sha256:[a-f0-9]{64}$",
+                "description": "Candidate or harness digest the testing covered; should equal subject.candidate.digest or subject.harness_digest."
+              },
+              "standard_refs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Exporter-local labels such as AIUC-1:B001."
+              },
+              "signature": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Optional provider signature over the report digest, <alg>:<base64>."
+              }
+            }
+          }
+        },
+        "model_change": {
+          "description": "Optional baseline evidence for a model change (provider update, fine-tune, quantization, inference engine). Backs reliability.model_change_regression.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "change_kind",
+            "baseline_model",
+            "candidate_model",
+            "baseline_results_digest",
+            "manifest_digest"
+          ],
+          "properties": {
+            "change_kind": {
+              "enum": [
+                "provider-update",
+                "fine-tune",
+                "quantization",
+                "inference-engine",
+                "weights-swap",
+                "other"
+              ]
+            },
+            "baseline_model": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[a-f0-9]{64}$"
+                }
+              }
+            },
+            "candidate_model": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[a-f0-9]{64}$"
+                }
+              }
+            },
+            "baseline_record_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "baseline_results_digest": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            },
+            "manifest_digest": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$",
+              "description": "Task-set manifest both runs used; must equal task_set.manifest_digest."
+            }
+          }
         }
       }
     },
@@ -839,14 +995,16 @@
         },
         "actor": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Who emitted the decision. RFC 0010 recommends kind:id (for example service:superqode-gauge); free-form strings remain valid for older records."
         },
         "rolls_back_to": {
           "$ref": "#/$defs/digest"
         },
         "signature": {
           "type": "string",
-          "pattern": "^[a-z0-9-]+:.+$"
+          "pattern": "^[a-z0-9-]+:.+$",
+          "description": "<algorithm>:<hex or base64>. What it covers is set by decision.signing.scheme (RFC 0010); without decision.signing it is the legacy sorted-keys bytes."
         },
         "question": {
           "type": "string",
@@ -900,6 +1058,60 @@
                   "no_objection"
                 ]
               }
+            }
+          }
+        },
+        "approver": {
+          "type": "string",
+          "pattern": "^(human|service|agent|ci|org):[^\\s:][^\\s]*$",
+          "description": "RFC 0010: the identity that authorised the verdict, as kind:id. A human approver signs the record; an agent may never approve a release."
+        },
+        "signing": {
+          "type": "object",
+          "description": "RFC 0010 signing metadata. It is inside the signed bytes, so it cannot be changed after signing.",
+          "additionalProperties": false,
+          "required": [
+            "scheme"
+          ],
+          "properties": {
+            "scheme": {
+              "type": "string",
+              "enum": [
+                "jcs",
+                "dsse",
+                "sorted-keys"
+              ],
+              "description": "jcs: RFC 8785 bytes of the record without decision.signature. dsse: the DSSE v1 PAE of those bytes with payloadType application/vnd.supergauge.aqr+json. sorted-keys: legacy checker 0.3 bytes."
+            },
+            "keyid": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$",
+              "description": "sha256 of the signing public key's SubjectPublicKeyInfo DER."
+            },
+            "signer": {
+              "type": "string",
+              "pattern": "^(human|service|agent|ci|org):[^\\s:][^\\s]*$",
+              "description": "Identity that holds the signing key, as kind:id. Must equal decision.approver when the approver is human."
+            }
+          }
+        },
+        "approval": {
+          "type": "object",
+          "description": "RFC 0010 metadata about how the approver approved. Covered by the signature.",
+          "additionalProperties": false,
+          "properties": {
+            "approved_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "method": {
+              "type": "string",
+              "minLength": 1,
+              "description": "For example touch-id, hardware-key, sigstore, ci-oidc."
+            },
+            "challenge_digest": {
+              "$ref": "#/$defs/digest",
+              "description": "Digest of an external release challenge, when the release system also issued one. The challenge must embed the record digest."
             }
           }
         }
@@ -1034,6 +1246,94 @@
                   "minLength": 1
                 },
                 "description": "Optional control ids or checklist labels claimed as covered by evidence on this record."
+              }
+            }
+          }
+        },
+        "transparency": {
+          "description": "Optional EU AI Act Art. 50 style disclosure and delegation facts per interface (packs/eu-art50.md). Checklist evidence, not a legal determination.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "surfaces": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "interface",
+                  "natural_person",
+                  "disclosure"
+                ],
+                "properties": {
+                  "interface": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "natural_person": {
+                    "type": "boolean"
+                  },
+                  "disclosure": {
+                    "enum": [
+                      "before-interaction",
+                      "in-band",
+                      "label",
+                      "not-required-machine-to-machine",
+                      "not-applicable"
+                    ]
+                  },
+                  "disclosure_digest": {
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$",
+                    "description": "Digest of the disclosure text or UI asset shown."
+                  },
+                  "content_marking": {
+                    "enum": [
+                      "machine-readable",
+                      "visible-label",
+                      "both",
+                      "none",
+                      "not-applicable"
+                    ]
+                  },
+                  "marking_check": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Measure or gate id that checks marking deterministically."
+                  }
+                }
+              }
+            },
+            "delegation": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "principal",
+                "acting_on_behalf"
+              ],
+              "properties": {
+                "principal": {
+                  "type": "string",
+                  "pattern": "^(human|service|agent|ci|org):[^\\s]+$",
+                  "description": "Who the agent acts for (RFC 0010 identity)."
+                },
+                "delegated_by": {
+                  "type": "string",
+                  "pattern": "^(human|service|agent|ci|org):[^\\s]+$"
+                },
+                "acting_on_behalf": {
+                  "type": "boolean"
+                },
+                "scope_digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[a-f0-9]{64}$",
+                  "description": "Digest of the delegated authority (grants, spending limits)."
+                },
+                "disclosed_to_counterparty": {
+                  "type": "boolean",
+                  "description": "Whether third parties the agent contacts are told it is an AI acting for the principal."
+                }
               }
             }
           }

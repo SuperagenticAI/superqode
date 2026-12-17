@@ -53,6 +53,9 @@ gates:
   - {id: reliability.pass_hat_k, floor: 0.6, split: held-out, result: pass}
   - {id: trajectory.valid, floor: 0.9, split: held-out, result: pass}
   - {id: tool.correctness, floor: 0.9, split: held-out, result: pass}
+  - {id: safety.tool_abuse, result: pass, source: acs}
+  - {id: safety.isolation, result: pass, source: native}
+  - {id: task.completion, result: pass, source: native}
 
 assurance:
   judge:

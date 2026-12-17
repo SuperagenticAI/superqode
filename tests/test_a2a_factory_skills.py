@@ -224,7 +224,7 @@ def test_supergauge_audit_aqr_conformance_and_rfc0005_integrity():
             "verdict": "ship",
             "actor": "superqode-gauge",
             "rolls_back_to": sha,
-            "signature": "ed25519:" + "b" * 64,
+            "signature": "ed25519:" + bytes(range(64)).hex(),
         },
     }
     md, receipt = audit_supergauge(json.dumps(valid_l4_aqr))
@@ -653,7 +653,7 @@ def test_supergauge_l4_aqr_is_identical_across_text_and_native_json_on_all_three
             "verdict": "ship",
             "actor": "superqode-gauge",
             "rolls_back_to": sha,
-            "signature": "ed25519:" + "b" * 64,
+            "signature": "ed25519:" + bytes(range(64)).hex(),
         },
     }
 

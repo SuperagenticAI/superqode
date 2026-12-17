@@ -35,7 +35,7 @@
           "supergaugeVersions": [
             "0.1"
           ],
-          "checkerVersion": "0.3.0",
+          "checkerVersion": "0.4.0",
           "a2aVersions": [
             "1.0"
           ],
@@ -49,7 +49,7 @@
               "id": "sg/app-verification"
             }
           ],
-          "checkerCommit": "906b74d20dca27cedb94113ccc24dcaa82efd5a7",
+          "checkerCommit": "c9778d4299f231b0498217a8311988f446b81dfb",
           "execution": "none"
         },
         "required": false
@@ -117,7 +117,7 @@
     {
       "id": "supergauge-audit",
       "name": "SuperGauge Quality & Diff Integrity Audit",
-      "description": "Independent non-authorizing static audit using SuperGauge checker-v0.3.0: audit a submitted Agent Quality Record (L1-L4 conformance and RFC 0005 mechanical integrity) or inspect a unified git diff for test tampering, CI check bypasses, credential leaks, migration hazards, and sensitive blast radius.",
+      "description": "Independent non-authorizing static audit using SuperGauge checker-v0.4.0: audit a submitted Agent Quality Record (L1-L4 conformance and RFC 0005 mechanical integrity) or inspect a unified git diff for test tampering, CI check bypasses, credential leaks, migration hazards, and sensitive blast radius.",
       "tags": [
         "supergauge",
         "verification",

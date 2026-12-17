@@ -1,6 +1,8 @@
+# L4-shaped record using assurance.evidence.format: opentelemetry/1.x.
+# Digests are synthetic but well-formed. See rfcs/0001-otel-evidence-mapping.md.
 # A record that reaches L4. Digests are synthetic but well-formed.
 supergauge: "0.1"
-record_id: aqr_01J9F3QK7B2N
+record_id: aqr_01J9F3QK7B2N_otel
 emitted_at: 2026-09-06T11:04:22Z
 
 profile: {id: sg/coding-agent, version: "0.1", tier: T2}
@@ -41,8 +43,8 @@ gates:
 
 assurance:
   evidence:
-    ledger: .superqode/harness-protocol/
-    format: superqode.harness-protocol/1
+    ledger: otel://traces/aqr_01J9F3QK7B2N
+    format: opentelemetry/1.x
     events: 4182
     replayable: true
   evaluator_independent: true
@@ -50,8 +52,9 @@ assurance:
 decision:
   verdict: ship
   actor: "priya@acme.example"
+  approver: "human:release-owner@example.com"
   question: "Promote candidate harness c_9f21 to the default review path?"
   options: ["promote", "extend canary to 25%", "reject"]
   rationale: "Held-out completion 0.83 against a 0.80 floor; pass^5 0.66 against 0.60."
   rolls_back_to: sha256:c120737106c0cd7a39102797cba5528781586a70469c289d3119c7f3dc4507e7
-  signature: "ed25519:3045022100c1e4b6d8f0a3c5e7b9d1f4a6c8e0b3d5f7a9"
+  signature: "ed25519:b782441216bc66391a1f14c59d22cc00d33ee079015edaa56a4242debd7bae57f2230acb995631be5844974952fc7da52b8a6aa7459c349265831d44199bba08"

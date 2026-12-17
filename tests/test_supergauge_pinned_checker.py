@@ -71,6 +71,16 @@ def test_release_policy_corpus(case):
     assert (not blockers) == case["release_permitted"], blockers
 
 
+def test_placeholder_and_truncated_signatures_do_not_reach_l4():
+    record = _load(CORPUS / "examples" / "l4-passing.yaml")
+    assert levels.highest_level(record) == "L4"
+    for signature in ("placeholder", "ed25519:" + "ab" * 16, "ecdsa-p256:" + "aa" * 21):
+        broken = copy.deepcopy(record)
+        broken["decision"]["signature"] = signature
+        assert levels.highest_level(broken) != "L4"
+        assert any("signature" in item for item in levels.check_levels(broken)["L4"])
+
+
 def test_l1_fails_closed_without_jsonschema(monkeypatch):
     record = _load(CORPUS / "examples" / "l4-passing.yaml")
     assert levels.highest_level(record) == "L4"
