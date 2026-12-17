@@ -20,7 +20,7 @@
       ]
     },
     "factory": {
-      "blueprint_digest": "sha256:279740c6fe9de7c181c29964a567fc1618d7e00c0370d789d9bf5ce61f62074b",
+      "blueprint_digest": "sha256:28c3a509e903ac14c1bde0098a636dae89dff231052a1f40f8651c43767e3327",
       "stage_graph_digest": "sha256:62677c602e5c16b06ba89691606db5ab81b19a6c70e0262b1ef082d0809f3564",
       "revision_id": "ofs-0.2.0"
     },

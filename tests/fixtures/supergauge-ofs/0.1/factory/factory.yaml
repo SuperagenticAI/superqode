@@ -65,8 +65,8 @@ x-supergauge:
   checker:
     repository: https://github.com/SuperagenticAI/supergauge
     tag: checker-v0.4.0
-    commit: "0000000000000000000000000000000000000000"
-    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    commit: "d63d6efe408557d38001dbe35adab6e729ea2afc"
+    sha256: "68bc891ba8d79164f415841f3ae2f46ad0b74c7dc369e02b196a94ad2ef7e07f"
   requiredMeasures:
     - verification.tests_preserved
     - delivery.credential_split

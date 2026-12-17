@@ -86,13 +86,25 @@ where each one appears, by file and JSON pointer, without emitting its value.
 The `x-supergauge` key carries SuperGauge policy, a verify stage marker, a
 merge guard marker or a task-set marker.
 
-SuperQode ships a built-in `x-supergauge` handler, vendored from
-[SuperGauge pull request #11](https://github.com/SuperagenticAI/supergauge/pull/11)
-at head commit `66cdab276b9b6f7c062c13aee5f242ca06363620`. That pull request is
-stacked on unmerged SuperGauge pull requests and is not merged yet, so the
-vendored copy must be re-pinned to the `checker-v0.4.0` tag after SuperGauge
-merges. The vendored files live in `superqode.ofs.supergauge` with the pinned
-commit and the Apache-2.0 license recorded there.
+SuperQode ships a built-in `x-supergauge` handler, vendored from SuperGauge
+at tag `checker-v0.4.0`, commit
+`c9778d4299f231b0498217a8311988f446b81dfb`. At that tag,
+`conformance/check.py` has sha256
+`68bc891ba8d79164f415841f3ae2f46ad0b74c7dc369e02b196a94ad2ef7e07f` and
+`conformance/checker-files.sha256` has sha256
+`52b827f913735eb88a8832c13a86ec270e42094da70faae6e7d28856a3850ca9`. The
+adapter first came from
+[SuperGauge pull request #11](https://github.com/SuperagenticAI/supergauge/pull/11).
+The vendored files live in `superqode.ofs.supergauge` with the pinned tag,
+commit, hashes and the Apache-2.0 license recorded there.
+
+The SuperGauge OFS examples pin `checker-v0.4.0` with commit
+`d63d6efe408557d38001dbe35adab6e729ea2afc`, the release commit just before the
+tag. The checker files are identical at both commits. Following SuperGauge
+`conformance/PINNING.md` section 6, a checker pin matches by sha256, and the
+pinned commit is accepted when it is the tag commit or that release commit.
+The examples now carry real pins, so the `sg.checker-unpinned` warning no
+longer appears for them.
 
 With the built-in handler registered, a declared `x-supergauge` reports the
 status `handled`. The handler validates every value against
@@ -100,8 +112,8 @@ status `handled`. The handler validates every value against
 such as exactly one root policy, a marked verify stage, allowed locations for
 each kind, known profiles and measures, and a human gate for tier T2. SuperGauge
 errors make the tree invalid. SuperGauge warnings, such as
-`sg.checker-unpinned` for the placeholder checker commit in the examples, are
-reported as warnings. `Diagnostic` gained an optional `severity` field for
+`sg.checker-unpinned` for a placeholder checker commit, are reported as
+warnings. `Diagnostic` gained an optional `severity` field for
 this, which defaults to `error`.
 
 To leave `x-supergauge` opaque, set
@@ -142,6 +154,10 @@ passes on a fresh record for the current candidate, and denies when its
 configuration is missing. SuperQode does not execute OFS hook sources, so
 planning still reports `hooks_enforcement_adapter_required` for trees that
 declare them, and the guard has to run in a hook executor or in CI.
+
+The vendored `_jcs.py` canonicalizer is copied from SuperGauge
+`conformance/check.py` at `checker-v0.4.0`. It may later be replaced by the
+pinned checker from SuperQode pull request #71.
 
 OFS fixtures for 0.1 and 0.2.0 live under `tests/fixtures/ofs/`. The
 SuperGauge example trees, evidence files and expected records live under

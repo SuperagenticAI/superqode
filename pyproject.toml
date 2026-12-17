@@ -272,6 +272,7 @@ superqode = [
     "ofs/supergauge/profiles/floors/*.yaml",
     "ofs/supergauge/measures/*.md",
     "ofs/supergauge/LICENSE-APACHE-2.0.txt",
+    "ofs/supergauge/checker-files.sha256",
 ]
 
 [tool.uv]
