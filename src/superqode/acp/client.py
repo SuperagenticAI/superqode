@@ -379,6 +379,9 @@ class ACPClient(ACPv2ClientMixin):
             if self.subscription_vendor:
                 env, removed = subscription_child_env(self.subscription_vendor, env)
                 self.stripped_api_keys = list(dict.fromkeys([*self.stripped_api_keys, *removed]))
+            from superqode.factory.protection import worker_environment
+
+            env = worker_environment(env)
 
             # OpenCode's verbose logs are useful for debugging, but expensive on
             # normal runs because every non-JSON line has to be parsed and routed
@@ -2105,6 +2108,9 @@ class ACPClient(ACPv2ClientMixin):
         env = os.environ.copy()
         for var in env_vars:
             env[var["name"]] = var["value"]
+        from superqode.factory.protection import worker_environment
+
+        env = worker_environment(env)
 
         # Build full command
         if args:

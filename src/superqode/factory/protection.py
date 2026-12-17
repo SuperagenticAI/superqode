@@ -90,6 +90,25 @@ _WORKER_GIT_ENV = {
     "GIT_TERMINAL_PROMPT": "0",
 }
 
+#: User-level credential stores a worker sandbox must not expose, especially
+#: when the task policy permits network access. Environment stripping alone
+#: cannot remove keys stored on disk.
+WORKER_CREDENTIAL_PATHS = (
+    ".ssh",
+    ".git-credentials",
+    ".netrc",
+    ".config/gh",
+    ".config/glab-cli",
+    ".config/gitea",
+    ".config/hub",
+)
+
+
+def worker_credential_paths(home=None):
+    """Host paths holding push or signing credentials outside the environment."""
+    root = Path(home) if home is not None else Path.home()
+    return tuple(root / name for name in WORKER_CREDENTIAL_PATHS)
+
 
 def is_push_credential(name):
     return name in PUSH_CREDENTIAL_NAMES or bool(_PUSH_CREDENTIAL_PATTERN.match(name))
@@ -111,6 +130,11 @@ def strip_push_credentials(env):
     cleaned = {name: value for name, value in source.items() if not is_push_credential(name)}
     cleaned.update(_WORKER_GIT_ENV)
     return cleaned
+
+
+def worker_environment(env):
+    """Strip push credentials when running inside a worker scope, else keep env."""
+    return strip_push_credentials(env) if worker_boundary() is not None else env
 
 
 WORKER_BOUNDARY = "sanitized-repository/1"

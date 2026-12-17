@@ -75,7 +75,7 @@ def test_ship_record_binds_revision_candidate_and_backs_signed_release(
 ):
     key = _authority(project)
     root, store, run = make_completed(project, monkeypatch)
-    result = verification.verify_factory(run, root=root)
+    result = verification.verify_factory(run, root=root, repeats=2)
     assert result["record"]["decision"]["verdict"] == "ship"
     status = release.release_status(run, root=root)
     assert status["ready_for_signature"] is True, status["blockers"]

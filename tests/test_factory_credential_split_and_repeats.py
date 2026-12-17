@@ -143,6 +143,103 @@ def test_single_attempt_reports_no_pass_hat_k(completed, simulated_probes):  # n
     assert not any(m["id"] == "reliability.pass_hat_k" for m in record["measures"])
 
 
+def test_incomplete_repeats_hold_and_omit_pass_hat_k(completed, monkeypatch):  # noqa: F811
+    root, store, run_id = completed
+    calls = []
+
+    def interrupted(argv, *, candidate, scratch, stdin, deadline):
+        calls.append(argv)
+        if argv[1] == "-c":
+            return {
+                "kind": "completed",
+                "backend": "sim",
+                "returncode": 0,
+                "stdout": "superqode-verifier-ready\n",
+                "stderr": "",
+            }
+        if len(calls) == 3:
+            raise ValueError("repeat interrupted")
+        return {
+            "kind": "completed",
+            "backend": "sim",
+            "returncode": 0,
+            "stdout": "43\n",
+            "stderr": "",
+        }
+
+    monkeypatch.setattr(verification, "run_python_probe", interrupted)
+    result = verification.verify_factory(run_id, root=root, repeats=2)
+    assert result["report"]["attempts_completed"] == 1
+    record = result["record"]
+    assert not any(m["id"] == "reliability.pass_hat_k" for m in record["measures"])
+    assert record["decision"]["verdict"] == "hold"
+    assert any(
+        "not every repeated acceptance attempt produced a result" in r
+        for r in record["decision"]["reasons"]
+    )
+
+
+def test_worker_shell_env_strips_credentials_even_under_inherit_policy(tmp_path, monkeypatch):
+    from superqode.tools import env_policy
+
+    monkeypatch.setenv("SUPERQODE_SHELL_ENV_POLICY", "inherit")
+    monkeypatch.setenv("GH_TOKEN", "x")
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+    outside = env_policy.build_shell_env()
+    assert outside is None or outside.get("GH_TOKEN") == "x"
+    with protection.worker_scope(tmp_path, tmp_path):
+        inside = env_policy.build_shell_env()
+    assert inside is not None
+    assert "GH_TOKEN" not in inside and "SSH_AUTH_SOCK" not in inside
+    assert inside["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert inside["GIT_TERMINAL_PROMPT"] == "0"
+
+
+async def test_codegem_spawn_strips_worker_credentials(tmp_path, monkeypatch):
+    from superqode.codegem import tools as codegem_tools
+
+    captured = {}
+
+    async def fake_exec(*argv, **kwargs):
+        captured.update(kwargs.get("env") or {})
+        raise RuntimeError("stop before launch")
+
+    monkeypatch.setenv("GH_TOKEN", "x")
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+    monkeypatch.setattr(codegem_tools.asyncio, "create_subprocess_exec", fake_exec)
+    with protection.worker_scope(tmp_path, tmp_path):
+        with pytest.raises(RuntimeError, match="stop before launch"):
+            await codegem_tools._process(["true"], tmp_path, {})
+    assert "GH_TOKEN" not in captured and "SSH_AUTH_SOCK" not in captured
+    assert captured["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_worker_sandbox_hides_on_disk_credentials_with_network(tmp_path, monkeypatch):
+    from superqode.sandbox import local_sandbox
+
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(local_sandbox, "_backend_for_platform", lambda: "seatbelt")
+    with protection.worker_scope(tmp_path, tmp_path, allow_network=True):
+        plan = local_sandbox.build_sandboxed_command("true", tmp_path, mode="workspace-write")
+    profile = plan.argv[2]
+    assert f'(deny file-read* file-write* (subpath "{home / ".ssh"}"))' in profile
+
+
+def test_network_with_unmasked_host_credentials_withholds_boundary(tmp_path, monkeypatch):
+    from superqode.sandbox import local_sandbox
+    from superqode.workorders.runner import _credential_boundary_evidence
+
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(local_sandbox, "_backend_for_platform", lambda: "none")
+    evidence = _credential_boundary_evidence(allow_network=True)
+    assert "credential_boundary" not in evidence
+    assert "credential_boundary" in _credential_boundary_evidence(allow_network=False)
+
+
 @pytest.mark.parametrize("bad", [0, 6, True, "2"])
 def test_repeats_are_bounded(completed, simulated_probes, bad):  # noqa: F811
     root, store, run_id = completed

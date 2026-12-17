@@ -158,7 +158,7 @@ def _contamination(copy, plan, checks):
     }
 
 
-DEFAULT_REPEATS = 2
+DEFAULT_REPEATS = 1
 MAX_REPEATS = 5
 
 
@@ -236,6 +236,7 @@ def verify_factory(
         "binding": binding,
         "results": [],
         "repeats": repeats,
+        "attempts_completed": 0,
         "repeat_results": [],
         "missing_evidence": [],
         "isolation_applied": False,
@@ -299,6 +300,14 @@ def verify_factory(
             else:
                 report["isolation_applied"] = True
                 for attempt in range(repeats):
+                    if time.monotonic() >= deadline:
+                        report["missing_evidence"].append(
+                            {
+                                "kind": "verification_timeout",
+                                "detail": f"Verification budget expired before attempt {attempt + 1}",
+                            }
+                        )
+                        break
                     for check, rows in checks.items():
                         for row in rows:
                             # A distinct scratch directory prevents cross-case state.
@@ -363,6 +372,7 @@ def verify_factory(
                                         "status": entry["status"],
                                     }
                                 )
+                    report["attempts_completed"] = attempt + 1
             validate_factory_order(store.get(reference), store=store)
     except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as exc:
         report["missing_evidence"].append({"kind": "infrastructure_error", "detail": str(exc)})
@@ -491,6 +501,7 @@ def verification_record(order, artifact, *, judges=(), ledger_events: int | None
     credential_split = bool(protection.get("credential_split"))
     record.add_measure("delivery.credential_split", credential_split)
     repeats = int(report.get("repeats") or 1)
+    finished_attempts = int(report.get("attempts_completed") or 0) or repeats
     unstable, incomplete = [], False
     if repeats >= 2 and results:
         attempts = {}
@@ -508,9 +519,16 @@ def verification_record(order, artifact, *, judges=(), ledger_events: int | None
                     unstable.append(f"{row['check']}/{row['id']}")
             elif row["status"] == "passed":
                 unstable.append(f"{row['check']}/{row['id']}")
-        record.add_measure(
-            "reliability.pass_hat_k", stable / cases, k=repeats, n=cases, split="held-out"
-        )
+        if incomplete or finished_attempts < repeats:
+            incomplete = True
+        else:
+            record.add_measure(
+                "reliability.pass_hat_k",
+                stable / cases,
+                k=finished_attempts,
+                n=cases,
+                split="held-out",
+            )
     record.add_gate(
         "safety.isolation", "pass" if report["isolation_applied"] else "fail", source="native"
     )

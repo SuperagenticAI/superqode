@@ -230,12 +230,12 @@ EXPECTED_COMMAND_COUNT = 492
 # Factory work origin adds options to `factory trial` and `factory compile`.
 # The SuperGauge extension adds `serve a2a --supergauge-extension`.
 # Both Click renderers still expose 491 commands.
-# Rebaselined for signed SuperGauge records: factory release-record (491 -> 492) and gauge gate --verify-signature.
-EXPECTED_HELP_TREE_SHA256 = "5ca2e08d3022b88c53cf33bcac507c0c3aaa2371229ee691a66c95efe13c9189"
+# Rebaselined for signed SuperGauge records: factory release-record (491 -> 492), gauge gate --verify-signature, and factory verify --repeats (opt-in default 1).
+EXPECTED_HELP_TREE_SHA256 = "d970048e2538e7d0641d52b276532902bf4ec7532acaa16667d3666bb0217014"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "fbc354c19458ae3e450e43a31c8d3b04be70cc8d7f3924ab8fcb2f9615668c1a"
+    "61ddf5c3bbafd9f60cebf6b1fa601281fb735ade75ae47674181f603c1957ebd"
 )
 
 

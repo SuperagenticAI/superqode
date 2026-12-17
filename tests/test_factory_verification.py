@@ -98,7 +98,7 @@ def simulated_probes(monkeypatch):
 
 def test_pinned_evaluators_bind_exact_candidate_and_emit_ship_record(completed, simulated_probes):
     root, store, run_id = completed
-    result = verification.verify_factory(run_id, root=root)
+    result = verification.verify_factory(run_id, root=root, repeats=2)
     report = result["report"]
     assert report["status"] == "passed"
     assert len(report["results"]) == 1
@@ -138,6 +138,18 @@ def test_pinned_evaluators_bind_exact_candidate_and_emit_ship_record(completed, 
     assert prepared.artifact_id == report["binding"]["candidate_id"]
     with pytest.raises(ValueError, match="release authorization"):
         merge_integration(store, run_id)
+
+
+def test_default_verification_runs_once_without_pass_hat_k(completed, simulated_probes):
+    root, store, run_id = completed
+    result = verification.verify_factory(run_id, root=root)
+    report = result["report"]
+    assert report["repeats"] == 1
+    assert report["attempts_completed"] == 1
+    assert report["repeat_results"] == []
+    assert len(simulated_probes) == 2  # readiness, then the single case
+    assert not any(m["id"] == "reliability.pass_hat_k" for m in result["record"]["measures"])
+    assert highest_level(result["record"]) == "L2"
 
 
 def test_unavailable_os_isolation_records_missing_evidence_and_never_runs_app(

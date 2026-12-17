@@ -76,16 +76,21 @@ def build_shell_env(base: Optional[Dict[str, str]] = None) -> Optional[Dict[str,
         }
     policy = env_policy()
     if policy in ("inherit", "off", "none", ""):
-        return None if base is None else dict(base)
-    source = dict(base) if base is not None else dict(os.environ)
-    if policy != "filter-secrets":
-        return source
-    allow = _allowlist() | _ALWAYS_KEEP
-    return {
-        name: value
-        for name, value in source.items()
-        if name in allow or not _SECRET_NAME_RE.search(name)
-    }
+        env = None if base is None else dict(base)
+    else:
+        source = dict(base) if base is not None else dict(os.environ)
+        if policy != "filter-secrets":
+            env = source
+        else:
+            allow = _allowlist() | _ALWAYS_KEEP
+            env = {
+                name: value
+                for name, value in source.items()
+                if name in allow or not _SECRET_NAME_RE.search(name)
+            }
+    from superqode.factory.protection import worker_environment
+
+    return worker_environment(env)
 
 
 __all__ = ["ALLOW_ENV", "POLICY_ENV", "build_shell_env", "env_policy", "is_secret_name"]

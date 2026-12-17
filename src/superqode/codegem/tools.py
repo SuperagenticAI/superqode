@@ -95,19 +95,22 @@ async def _process(argv, cwd, args, signal=None, on_update=None, *, extra_env=No
     timeout = min(300.0, max(0.1, float(args.get("timeout", 60))))
     if is_aborted(signal):
         raise RuntimeError("Command aborted")
+    from superqode.factory.protection import worker_environment
+
+    env = child_env(
+        {
+            **os.environ,
+            **(extra_env or {}),
+            "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""),
+        }
+    )
     proc = await asyncio.create_subprocess_exec(
         *argv,
         cwd=str(cwd),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
-        env=child_env(
-            {
-                **os.environ,
-                **(extra_env or {}),
-                "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""),
-            }
-        ),
+        env=worker_environment(env),
         start_new_session=os.name == "posix",
     )
     retained = bytearray()

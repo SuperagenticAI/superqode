@@ -250,7 +250,9 @@ async def _execute_claimed_task(
                         "hidden_paths": list(workspace.hidden_paths),
                         "sandbox_masking": _sandbox_masking_active(),
                         "worker_boundary": workspace.worker_boundary,
-                        **_credential_boundary_evidence(),
+                        **_credential_boundary_evidence(
+                            allow_network=_task_allows_network(order, task.task_id)
+                        ),
                     }
                     if workspace.hidden_paths
                     else {}
@@ -342,14 +344,7 @@ async def _execute_claimed_task(
                     else ()
                 )
                 if workspace.hidden_paths:
-                    from superqode.factory.runtime import _pinned_plan
-
-                    network = (
-                        _pinned_plan(order)
-                        .harnesses[task.task_id]
-                        .get("execution_policy", {})
-                        .get("allow_network", False)
-                    )
+                    network = _task_allows_network(order, task.task_id)
                     boundary = worker_scope(workspace.path, order.repository, allow_network=network)
                 else:
                     boundary = contextlib.nullcontext()
@@ -1485,16 +1480,35 @@ async def _record_workspace_evidence(
     )
 
 
-def _credential_boundary_evidence() -> dict:
-    """Workers in this workspace run inside `worker_scope`, which strips push
-    and release credentials from every shell. Records which were present (names
-    only) so the receipt shows what was removed."""
-    from superqode.factory.protection import CREDENTIAL_BOUNDARY, push_credential_names
+def _task_allows_network(order, task_id: str) -> bool:
+    from superqode.factory.runtime import _pinned_plan
 
-    return {
-        "credential_boundary": CREDENTIAL_BOUNDARY,
-        "stripped_credentials": push_credential_names(),
-    }
+    return bool(
+        _pinned_plan(order)
+        .harnesses[task_id]
+        .get("execution_policy", {})
+        .get("allow_network", False)
+    )
+
+
+def _credential_boundary_evidence(*, allow_network: bool = False) -> dict:
+    """Workers in this workspace run inside `worker_scope`, which strips push
+    and release credentials from every shell and hides on-disk credential
+    stores in the worker sandbox. Records which names were present (never
+    values) and withholds the boundary label if network access could reach
+    host credentials the sandbox cannot hide."""
+    from superqode.factory.protection import (
+        CREDENTIAL_BOUNDARY,
+        push_credential_names,
+        worker_credential_paths,
+    )
+    from superqode.sandbox.local_sandbox import sandbox_available
+
+    evidence = {"stripped_credentials": push_credential_names()}
+    host_credentials = [path for path in worker_credential_paths() if path.exists()]
+    if not (allow_network and host_credentials and not sandbox_available()):
+        evidence["credential_boundary"] = CREDENTIAL_BOUNDARY
+    return evidence
 
 
 def _sandbox_masking_active() -> bool:

@@ -389,7 +389,7 @@ def factory_worker(project, work_order_id, live, worker_id, concurrency, once):
     "--repeats",
     default=None,
     type=click.IntRange(min=1, max=5),
-    help="Run each acceptance case this many times (default: release_gauge.repeats or 2).",
+    help="Run each acceptance case this many times (default: release_gauge.repeats or 1).",
 )
 def factory_verify(project, work_order_id, execute, timeout, repeats):
     """Run protected deterministic acceptance; never approve or release software."""

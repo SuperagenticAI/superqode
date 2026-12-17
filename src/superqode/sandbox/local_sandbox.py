@@ -64,10 +64,17 @@ def sandbox_available() -> bool:
 def _hidden_paths() -> list[Path]:
     """Host paths the active Factory worker scope must not expose to commands."""
     try:
-        from superqode.factory.protection import hidden_paths
+        from superqode.factory.protection import (
+            hidden_paths,
+            worker_boundary,
+            worker_credential_paths,
+        )
     except Exception:  # pragma: no cover - optional during partial installs
         return []
-    return [Path(path) for path in hidden_paths()]
+    paths = [Path(path) for path in hidden_paths()]
+    if worker_boundary() is not None:
+        paths.extend(worker_credential_paths())
+    return list(dict.fromkeys(paths))
 
 
 def _seatbelt_profile(

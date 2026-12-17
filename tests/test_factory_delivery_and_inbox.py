@@ -311,7 +311,7 @@ def test_a2a_supergauge_audit_accepts_superqode_emitted_l2_record(
     git(project, "add", "test_app.py")
     git(project, "commit", "-qm", "Keep regression test in the baseline")
     root, store, run = make_completed(project, monkeypatch)
-    verified = verification.verify_factory(run, root=root)
+    verified = verification.verify_factory(run, root=root, repeats=2)
     record = verified["record"]
     md, receipt = audit_supergauge(json.dumps(record))
     assert receipt["outcome"] == "noFindings", receipt
