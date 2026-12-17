@@ -1,9 +1,20 @@
-"""Vendored SuperGauge Open Factory Spec adapter, pinned to an unmerged PR.
+"""Vendored SuperGauge Open Factory Spec adapter, pinned to checker-v0.4.0.
 
-Source: https://github.com/SuperagenticAI/supergauge, pull request #11
-(branch ofs-adapter), head commit
-66cdab276b9b6f7c062c13aee5f242ca06363620. PR #11 is stacked on unmerged
-PRs #8 to #10. Re-pin to the checker-v0.4.0 tag once SuperGauge merges.
+Source: https://github.com/SuperagenticAI/supergauge, tag checker-v0.4.0 at
+commit c9778d4299f231b0498217a8311988f446b81dfb. The adapter first landed in
+SuperGauge pull request #11, vendored earlier at its head
+66cdab276b9b6f7c062c13aee5f242ca06363620.
+
+Pinned checker hashes at the tag:
+- conformance/check.py sha256
+  68bc891ba8d79164f415841f3ae2f46ad0b74c7dc369e02b196a94ad2ef7e07f
+- conformance/checker-files.sha256 sha256
+  52b827f913735eb88a8832c13a86ec270e42094da70faae6e7d28856a3850ca9
+
+The OFS examples pin release commit d63d6efe408557d38001dbe35adab6e729ea2afc,
+the parent of the tag, whose checker files are identical. Per SuperGauge
+conformance/PINNING.md section 6, a pin matches by sha256 rather than by
+requiring the commit to equal the tag commit.
 
 License: Apache-2.0, see LICENSE-APACHE-2.0.txt.
 
@@ -16,6 +27,7 @@ Vendored files and local changes:
 - hooks/supergauge/hooks.json and merge_guard.py: unchanged.
 - profiles/floors/*.yaml and measures/*.md: unchanged, used by the validator's
   profile and measure checks.
+- checker-files.sha256: unchanged copy of conformance/checker-files.sha256.
 
 handler adapts the validator to SuperQode's extension registry.
 """
@@ -23,8 +35,13 @@ handler adapts the validator to SuperQode's extension registry.
 from __future__ import annotations
 
 SUPERGAUGE_PR = 11
-SUPERGAUGE_COMMIT = "66cdab276b9b6f7c062c13aee5f242ca06363620"
-PINNED_CHECKER_TAG = "checker-v0.4.0"
+SUPERGAUGE_COMMIT = "c9778d4299f231b0498217a8311988f446b81dfb"
+SUPERGAUGE_TAG = "checker-v0.4.0"
+CHECKER_SHA256 = "68bc891ba8d79164f415841f3ae2f46ad0b74c7dc369e02b196a94ad2ef7e07f"
+CHECKER_FILES_SHA256 = "52b827f913735eb88a8832c13a86ec270e42094da70faae6e7d28856a3850ca9"
+# Release commit that set checker 0.4.0; parent of the tag with identical checker files.
+CHECKER_RELEASE_COMMIT = "d63d6efe408557d38001dbe35adab6e729ea2afc"
+ACCEPTED_CHECKER_COMMITS = frozenset({SUPERGAUGE_COMMIT, CHECKER_RELEASE_COMMIT})
 
 
 def docs_from_tree(tree) -> dict:

@@ -40,8 +40,9 @@ def edit_factory(root, transform):
     path.write_text(yaml.safe_dump(data, sort_keys=False))
 
 
-def test_vendored_files_record_the_pinned_pr_commit():
-    assert supergauge.SUPERGAUGE_COMMIT == "66cdab276b9b6f7c062c13aee5f242ca06363620"
+def test_vendored_files_record_the_pinned_tag():
+    assert supergauge.SUPERGAUGE_COMMIT == "c9778d4299f231b0498217a8311988f446b81dfb"
+    assert supergauge.SUPERGAUGE_TAG == "checker-v0.4.0"
     pinned = {
         "schema/x-supergauge.schema.json": "3965cd6e0b65882cdd1d58182fb052943aafa473c53de7826421b1cbc68fbec9",
         "ofs_to_aqr.py": None,
@@ -51,7 +52,15 @@ def test_vendored_files_record_the_pinned_pr_commit():
     for name, digest in pinned.items():
         if digest:
             assert hashlib.sha256((VENDORED / name).read_bytes()).hexdigest() == digest
-    assert "66cdab276b9b6f7c062c13aee5f242ca06363620" in (VENDORED / "__init__.py").read_text()
+    assert "c9778d4299f231b0498217a8311988f446b81dfb" in (VENDORED / "__init__.py").read_text()
+    manifest = VENDORED / "checker-files.sha256"
+    assert hashlib.sha256(manifest.read_bytes()).hexdigest() == supergauge.CHECKER_FILES_SHA256
+    entries = dict(
+        (line.split()[1], line.split()[0])
+        for line in manifest.read_text().splitlines()
+        if line.strip()
+    )
+    assert entries["conformance/check.py"] == supergauge.CHECKER_SHA256
     assert "Apache License" in (VENDORED / "LICENSE-APACHE-2.0.txt").read_text()
 
 
@@ -63,7 +72,7 @@ def test_example_trees_are_valid_and_handled(version):
     assert result["supergauge"]["status"] == "handled"
     assert result["supergauge"]["handler_registered"] is True
     assert result["supergauge"]["declared"] is True
-    assert {w.code for w in report.warnings} >= {"sg.checker-unpinned"}
+    assert "sg.checker-unpinned" not in {w.code for w in report.warnings}
     assert "extension.supergauge_unhandled" not in {w.code for w in report.warnings}
 
 
@@ -178,3 +187,26 @@ def test_merge_guard_denies_when_checker_is_missing(tmp_path):
 def test_hooks_example_still_blocks_planning_in_superqode():
     plan = prepare(factory("0.2.0"))
     assert "hooks_enforcement_adapter_required" in plan["blockers"]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_example_checker_pin_matches_by_sha256(version):
+    # PINNING.md section 6: the examples pin the release commit before the tag,
+    # whose checker files are identical, so match the sha256, not the tag commit.
+    policy = yaml.safe_load((factory(version) / "factory.yaml").read_text())["x-supergauge"]
+    checker = policy["checker"]
+    assert checker["tag"] == supergauge.SUPERGAUGE_TAG
+    assert checker["sha256"] == supergauge.CHECKER_SHA256
+    assert checker["commit"] in supergauge.ACCEPTED_CHECKER_COMMITS
+    assert checker["commit"] == supergauge.CHECKER_RELEASE_COMMIT
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_placeholder_checker_pin_still_warns(tmp_path, version):
+    root = tmp_path / "factory"
+    shutil.copytree(factory(version), root)
+    edit_factory(
+        root,
+        lambda d: d["x-supergauge"]["checker"].update(commit="0" * 40, sha256="0" * 64),
+    )
+    assert "sg.checker-unpinned" in {w.code for w in validate(root).warnings}
