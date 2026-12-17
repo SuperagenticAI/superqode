@@ -127,9 +127,10 @@ def diagnostics_for_sites(sites: list[Any], docs: dict[str, Any] | None = None) 
                 add("error", "sg.location", site, "verify-stage belongs on a blueprint stage")
             stages.append(site)
         elif kind == "merge-guard":
-            if not HOOK_POINTER.match(pointer):
-                add("error", "sg.location", site, "merge-guard belongs on a hook source (OFS 0.2.0 hooks)")
-            guards.append(site)
+            if path != "factory.yaml" or not HOOK_POINTER.match(pointer):
+                add("error", "sg.location", site, "merge-guard belongs on a factory hook source (OFS 0.2.0 hooks)")
+            else:
+                guards.append(site)
         elif kind == "task-set":
             if not re.match(r"^benchmarks/[^/]+/suite\.yaml$", path) or pointer != "/x-supergauge":
                 add("error", "sg.location", site, "task-set belongs at the root of a benchmark suite.yaml")

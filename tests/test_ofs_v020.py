@@ -91,6 +91,10 @@ def test_unknown_schema_version_is_reported_clearly(hooks):
     report = validate(hooks)
     assert not report.valid
     assert codes(report) == {"version.unsupported"}
+    result = report.to_dict()
+    assert result["schema_version"] == "0.3.0"
+    assert result["declared_schema_version"] == "0.3.0"
+    assert result["upstream_commit"] is None
 
 
 def test_hooks_in_v01_tree_are_rejected_with_version_message(tmp_path):
@@ -120,6 +124,8 @@ def test_hooks_fixture_is_valid_and_warns_about_unsupported_enforcement():
         ("factory.yaml", "/workerDefaults/hooks/0"),
         ("workers/reviewer/worker.md", "/hooks/0"),
     }
+    assert {w.severity for w in warnings} == {"warning"}
+    assert {w["severity"] for w in report.to_dict()["warnings"]} == {"warning"}
 
 
 def test_effective_hooks_follow_v020_inheritance_and_order():

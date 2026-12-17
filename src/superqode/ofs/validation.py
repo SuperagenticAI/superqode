@@ -49,14 +49,19 @@ class Report:
 
     def warn(self, path, code, message, pointer=""):
         if len(self.warnings) < 100:
-            self.warnings.append(Diagnostic(path, code, message, pointer))
+            self.warnings.append(Diagnostic(path, code, message, pointer, "warning"))
 
     def to_dict(self):
-        version = self.schema_version if self.schema_version in SCHEMA_SETS else "0.1"
+        if self.schema_version is None:
+            version, upstream_commit = "0.1", SCHEMA_SETS["0.1"][1]
+        elif self.schema_version in SCHEMA_SETS:
+            version, upstream_commit = self.schema_version, SCHEMA_SETS[self.schema_version][1]
+        else:
+            version, upstream_commit = self.schema_version, None
         result = {
             "format": "superqode.ofs-validation/1",
             "schema_version": version,
-            "upstream_commit": SCHEMA_SETS[version][1],
+            "upstream_commit": upstream_commit,
             "valid": self.valid,
             "diagnostics": [vars(d) for d in self.diagnostics],
             "resources": {kind: len(items) for kind, items in sorted(self.tree.resources.items())}

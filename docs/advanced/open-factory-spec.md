@@ -44,9 +44,10 @@ The nine unmodified 0.2.0 schemas are pinned to
 and ship beside the 0.1 schemas as Python data.
 
 JSON reports keep the existing `schema_version` and `upstream_commit` fields,
-which now follow the declared version. They also include
-`declared_schema_version`, `supported_schema_versions`, a `warnings` list,
-and an inventory of `x-` extensions. Warnings never change the exit code.
+which now follow the declared version. An unsupported declared version keeps its
+value in `schema_version` and reports a null `upstream_commit`. Reports also
+include `declared_schema_version`, `supported_schema_versions`, a `warnings`
+list, and an inventory of `x-` extensions. Warnings never change the exit code.
 
 ### Hooks
 

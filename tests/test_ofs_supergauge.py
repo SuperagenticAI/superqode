@@ -210,3 +210,40 @@ def test_placeholder_checker_pin_still_warns(tmp_path, version):
         lambda d: d["x-supergauge"]["checker"].update(commit="0" * 40, sha256="0" * 64),
     )
     assert "sg.checker-unpinned" in {w.code for w in validate(root).warnings}
+
+
+def test_merge_guard_must_live_on_a_factory_hook(tmp_path):
+    root = tmp_path / "factory"
+    shutil.copytree(factory("0.2.0"), root)
+    worker = root / "workers" / "foreman" / "worker.md"
+    text = worker.read_text()
+    _, front, body = text.split("---\n", 2)
+    data = yaml.safe_load(front)
+    data["hooks"] = [
+        {
+            "format": "cursor",
+            "path": "/etc/worker-hooks",
+            "x-supergauge": {"kind": "merge-guard", "version": "1"},
+        }
+    ]
+    worker.write_text("---\n" + yaml.safe_dump(data, sort_keys=False) + "---\n" + body)
+    report = validate(root)
+    assert not report.valid
+    assert {
+        ("sg.location", d.path, d.pointer) for d in report.diagnostics if d.code == "sg.location"
+    } == {("sg.location", "workers/foreman/worker.md", "/hooks/0/x-supergauge")}
+
+
+def test_merge_guard_not_strict_warns_on_the_hook_source(tmp_path):
+    root = tmp_path / "factory"
+    shutil.copytree(factory("0.2.0"), root)
+
+    def loosen(data):
+        data["hooks"][0]["strict"] = False
+
+    edit_factory(root, loosen)
+    report = validate(root)
+    assert report.valid, report.diagnostics
+    assert {(w.code, w.path, w.pointer) for w in report.warnings if w.code.startswith("sg.")} == {
+        ("sg.guard-not-strict", "factory.yaml", "/hooks/0/x-supergauge")
+    }
