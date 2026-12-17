@@ -22,6 +22,7 @@ from superqode.gauge.signing import (
     release_record,
     signing_bytes,
     verify_p256,
+    verify_record,
 )
 
 MESSAGE_FORMAT = "supergauge-aqr-signing-bytes"
@@ -264,9 +265,15 @@ def authenticate(order, payload, signature, *, fresh=True):
     if len(raw_signature) > 128:
         raise ValueError("Release signature is invalid")
     actor = "p256:" + payload["key_id"]
-    final = release_record(_gauge_record(order, payload), payload)
+    final = release_record(_gauge_record(order, payload), payload, signer["public_key"])
     if verify_p256(signing_bytes(final), raw_signature, signer["public_key"]):
-        return actor, embed_signature(final, raw_signature)
+        signed = embed_signature(final, raw_signature)
+        errors = verify_record(signed, signer["public_key"])
+        if errors:
+            raise ValueError(
+                "Release signature does not verify with checker 0.4.0: " + "; ".join(errors)
+            )
+        return actor, signed
     try:
         public = base64.b64decode(signer["public_key"], validate=True)
         key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), public)
@@ -312,7 +319,9 @@ def issue_challenge(reference, *, root=".", key_id):
         "expires_at": now + policy.get("challenge_ttl_seconds", 120),
     }
     store.issue_factory_release_challenge(reference, payload)
-    record = release_record(_gauge_record(order, payload), payload)
+    record = release_record(
+        _gauge_record(order, payload), payload, policy["keys"][key_id]["public_key"]
+    )
     message = signing_bytes(record)
     return {
         "challenge": payload,

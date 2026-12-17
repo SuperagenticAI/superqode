@@ -21,10 +21,9 @@ from superqode.factory import release, verification
 from superqode.factory.snapshot import canonical
 from superqode.gauge.levels import check_levels
 from superqode.gauge.signing import (
-    CHALLENGE_REASON,
     EMITTER_ACTOR,
-    VERIFIER_REASON,
     challenge_digest,
+    keyid_for_public_key,
     signing_bytes,
     verify_record,
 )
@@ -53,16 +52,27 @@ def test_verification_record_names_the_emitter_not_a_human(verified):
     assert "signature" not in record["decision"]
 
 
-def test_challenge_message_is_the_final_record_signing_bytes(verified):
+def test_challenge_message_is_the_final_record_signing_bytes(verified, tmp_path):
     root, store, run, key, record = verified
     challenge = release.issue_challenge(run, root=root, key_id="owner")
     final = challenge["record"]
     assert base64.b64decode(challenge["message"]) == signing_bytes(final)
-    assert final["decision"]["actor"] == "p256:owner"
-    reasons = final["decision"]["reasons"]
-    assert VERIFIER_REASON + EMITTER_ACTOR in reasons
-    assert CHALLENGE_REASON + challenge_digest(challenge["challenge"]) in reasons
+    decision = final["decision"]
+    assert decision["actor"] == EMITTER_ACTOR
+    assert decision["approver"] == "human:owner"
+    assert decision["signing"] == {
+        "scheme": "jcs",
+        "keyid": keyid_for_public_key(_public(key)),
+        "signer": "human:owner",
+    }
+    assert decision["approval"]["challenge_digest"] == challenge_digest(challenge["challenge"])
+    assert all("release-challenge:" not in reason for reason in decision["reasons"])
     assert final["record_id"] == record["record_id"]
+    path = tmp_path / "final.json"
+    path.write_text(json.dumps(final))
+    upstream = run_checker(path, "--signing-payload")
+    assert upstream.returncode == 0, upstream.stderr
+    assert upstream.stdout.encode() == signing_bytes(final)
 
 
 def test_signed_record_round_trips_and_tampering_fails(verified, tmp_path):
@@ -71,6 +81,9 @@ def test_signed_record_round_trips_and_tampering_fails(verified, tmp_path):
     approved = release.authorize_release(run, signed(challenge, key), root=root)
     record = approved.metadata["factory_release"]["record"]
     assert record["decision"]["signature"].startswith("ecdsa-p256:")
+    assert record["decision"]["actor"] == EMITTER_ACTOR
+    assert record["decision"]["approver"] == "human:owner"
+    assert record["decision"]["signing"]["scheme"] == "jcs"
     assert verify_record(record, _public(key)) == []
     assert not check_levels(record)["L1"] and not check_levels(record)["L2"]
     assert "record is unsigned" not in check_levels(record)["L4"]

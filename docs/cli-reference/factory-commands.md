@@ -675,14 +675,16 @@ decision is recorded separately and requires it.
 
 ### Signed release record
 
-The `message` in a release challenge is the canonical signing bytes of the final
-SuperGauge record for this release. That record is the verification record with
-`decision.actor` set to the authenticated approver (`p256:<key_id>`) and two
-lines added to `decision.reasons`: the verifier that produced the verdict
-(`verifier: service:superqode-gauge`) and the digest of the challenge
-(`release-challenge: sha256:...`). Signing it signs the challenge binding too,
-so a signature cannot be replayed onto a later challenge. The challenge
-response also returns that `record` so you can read exactly what you sign.
+The `message` in a release challenge is the RFC 0010 JCS signing bytes of the
+final SuperGauge record for this release. That record keeps `decision.actor` as
+the service that produced it (`service:superqode-gauge`), sets
+`decision.approver` to the authenticated human approver (`human:<key_id>`), and
+adds `decision.signing` with `scheme: jcs`, the key id (`sha256:` of the SPKI
+DER) and the same human signer. The release challenge digest is recorded in
+`decision.approval.challenge_digest`, not in `decision.reasons`. Signing it
+signs the challenge binding too, so a signature cannot be replayed onto a later
+challenge. The challenge response also returns that `record` so you can read
+exactly what you sign.
 
 After `authorize`, the engine embeds the signature as
 `decision.signature: ecdsa-p256:<base64 DER>` and keeps the signed record with
