@@ -1,6 +1,7 @@
 # Open Factory Spec execution
 
-SuperQode provides OFS v0.1 validation, planning and an opt-in execution profile.
+SuperQode provides OFS v0.1 and v0.2.0 validation, planning and an opt-in execution
+profile. Execution support for 0.2.0 hooks and shared components is described below.
 Workers use the existing builtin harness in separate processes with private
 sessions and candidate clones. Existing FactorySpec execution, coding engines,
 harness implementations, WorkOrders, release controls and native CLI registration
@@ -28,6 +29,139 @@ targets, webhook declarations, scorer rubrics and labels, and benchmark task
 correspondence. Inspection shows worker-local skill precedence, session topology,
 nested scopes, conditional edges, gate counts and runner platforms. Opaque
 extensions remain intact and are not interpreted as instructions.
+
+## Open Factory Spec 0.2.0
+
+SuperQode validates OFS 0.1 and OFS 0.2.0 trees. Validation reads
+`schemaVersion` in `factory.yaml` and selects the matching pinned schemas.
+OFS 0.1 trees keep their previous results. Any other version is reported as
+`version.unsupported`. A 0.1 tree that uses `hooks` or shared component
+`extends` is invalid, and the diagnostic says the field requires
+`schemaVersion: "0.2.0"`.
+
+The nine unmodified 0.2.0 schemas are pinned to
+[OFS b1eb020dfc8de1c475c6bfdc8d2a9b6274370785](https://github.com/warpdotdev/open-factory-spec/tree/b1eb020dfc8de1c475c6bfdc8d2a9b6274370785)
+and ship beside the 0.1 schemas as Python data.
+
+JSON reports keep the existing `schema_version` and `upstream_commit` fields,
+which now follow the declared version. They also include
+`declared_schema_version`, `supported_schema_versions`, a `warnings` list,
+and an inventory of `x-` extensions. Warnings never change the exit code.
+
+### Hooks
+
+OFS 0.2.0 allows ordered `hooks` lists in `factory.yaml`, in
+`workerDefaults`, and in worker frontmatter. SuperQode parses these lists and
+checks the cross-file rules: a hook `repository` must be attached to the
+Factory, a path inside a repository must be relative with `/` separators and no
+`..`, and a path without a repository must be absolute. It also resolves the
+effective hooks for each worker. A worker uses its own list, or
+`workerDefaults.hooks` when it declares none, and the Factory-level list is
+appended after it. An empty worker list clears the defaults but cannot remove
+Factory-level hooks.
+
+SuperQode does not enforce OFS hook sources yet, and it supports no hook format.
+Each declared hook produces a `hooks.unsupported_format` warning, so the
+declaration is reported and never dropped silently. Inspection lists the declared
+hooks, the effective hook count per worker, and the supported formats, without
+printing hook paths. Planning adds the `hooks_enforcement_adapter_required`
+blocker whenever a worker has effective hooks in an unsupported format, so a run
+cannot start while its hooks would go unenforced. Hook directories are not read
+or executed.
+
+### Shared components
+
+OFS 0.2.0 lets workers and blueprints reuse shared components with `extends`,
+including the `params`, `staffing`, `workers` and `gateOverrides`
+customizations on an imported blueprint. SuperQode has no shared component
+source and does not resolve these references. Validation reports each authored
+reference, including a shared worker named in `worker` or `staffing`, as
+`shared_component.unresolved`. The tree is invalid, and planning refuses it.
+A shared component is never omitted silently.
+
+### Extensions and the SuperGauge extension point
+
+Extension keys prefixed with `x-` stay opaque to OFS itself. Validation lists
+where each one appears, by file and JSON pointer, without emitting its value.
+The `x-supergauge` key carries SuperGauge policy, a verify stage marker, a
+merge guard marker or a task-set marker.
+
+SuperQode ships a built-in `x-supergauge` handler, vendored from SuperGauge
+at tag `checker-v0.4.0`, commit
+`c9778d4299f231b0498217a8311988f446b81dfb`. At that tag,
+`conformance/check.py` has sha256
+`68bc891ba8d79164f415841f3ae2f46ad0b74c7dc369e02b196a94ad2ef7e07f` and
+`conformance/checker-files.sha256` has sha256
+`52b827f913735eb88a8832c13a86ec270e42094da70faae6e7d28856a3850ca9`. The
+adapter first came from
+[SuperGauge pull request #11](https://github.com/SuperagenticAI/supergauge/pull/11).
+The vendored files live in `superqode.ofs.supergauge` with the pinned tag,
+commit, hashes and the Apache-2.0 license recorded there.
+
+The SuperGauge OFS examples pin `checker-v0.4.0` with commit
+`d63d6efe408557d38001dbe35adab6e729ea2afc`, the release commit just before the
+tag. The checker files are identical at both commits. Following SuperGauge
+`conformance/PINNING.md` section 6, a checker pin matches by sha256, and the
+pinned commit is accepted when it is the tag commit or that release commit.
+The examples now carry real pins, so the `sg.checker-unpinned` warning no
+longer appears for them.
+
+With the built-in handler registered, a declared `x-supergauge` reports the
+status `handled`. The handler validates every value against
+`schema/x-supergauge.schema.json` and applies SuperGauge's cross-site rules,
+such as exactly one root policy, a marked verify stage, allowed locations for
+each kind, known profiles and measures, and a human gate for tier T2. SuperGauge
+errors make the tree invalid. SuperGauge warnings, such as
+`sg.checker-unpinned` for a placeholder checker commit, are reported as
+warnings. `Diagnostic` gained an optional `severity` field for
+this, which defaults to `error`.
+
+To leave `x-supergauge` opaque, set
+`superqode.ofs.extensions.BUILTIN_SUPERGAUGE = False` and unregister the
+handler. A declared extension then produces an
+`extension.supergauge_unhandled` warning and the status
+`declared_unhandled`. A caller can also register its own handler, which the
+built-in registration never replaces:
+
+    from superqode.ofs import extensions
+
+    extensions.REGISTRY.register(extensions.SUPERGAUGE_EXTENSION, handler)
+
+A handler receives the loaded tree and the `x-supergauge` sites, each with its
+path, pointer and value, and returns `Diagnostic` objects from
+`superqode.ofs.validation`. If the handler raises or returns anything else,
+validation fails with `extension.supergauge_error`.
+
+### SuperGauge verify stage mapping and merge guard
+
+The verify stage mapping and the merge guard are vendored as an optional
+integration. SuperQode does not run them automatically.
+
+The mapping is `superqode.ofs.supergauge.ofs_to_aqr`. It projects an OFS tree
+plus a verify stage evidence file into a SuperGauge Agent Quality Record. It
+runs nothing. Values derived from the tree, such as digests, the credential
+split and the stage graph, are computed, and run outcomes come from the
+evidence file. The pinned SuperGauge checker remains the only judge of the
+record.
+
+    python -m superqode.ofs.supergauge.ofs_to_aqr FACTORY_DIR EVIDENCE.json > record.aqr.json
+
+The merge guard is `superqode/ofs/supergauge/hooks/supergauge/`, with
+`hooks.json` for the `cursor` hook format and `merge_guard.py`. It is meant
+to sit at the hook source path in the attached repository. It denies guarded
+commands such as `gh pr merge` and `git push` unless the pinned checker
+passes on a fresh record for the current candidate, and denies when its
+configuration is missing. SuperQode does not execute OFS hook sources, so
+planning still reports `hooks_enforcement_adapter_required` for trees that
+declare them, and the guard has to run in a hook executor or in CI.
+
+The vendored `_jcs.py` canonicalizer is copied from SuperGauge
+`conformance/check.py` at `checker-v0.4.0`. It may later be replaced by the
+pinned checker from SuperQode pull request #71.
+
+OFS fixtures for 0.1 and 0.2.0 live under `tests/fixtures/ofs/`. The
+SuperGauge example trees, evidence files and expected records live under
+`tests/fixtures/supergauge-ofs/`.
 
 ## Execute a factory
 

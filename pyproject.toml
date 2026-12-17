@@ -267,6 +267,12 @@ superqode = [
     "supertrace/assets/*.png",
     "codegem/api/skills/**/*.md",
     "py.typed",
+    "ofs/supergauge/schema/*.json",
+    "ofs/supergauge/hooks/supergauge/*",
+    "ofs/supergauge/profiles/floors/*.yaml",
+    "ofs/supergauge/measures/*.md",
+    "ofs/supergauge/LICENSE-APACHE-2.0.txt",
+    "ofs/supergauge/checker-files.sha256",
 ]
 
 [tool.uv]
@@ -355,7 +361,7 @@ convention = "google"
 
 [tool.ruff.format]
 # This module is vendored byte-for-byte and validated by content locks.
-exclude = ["src/superqode/gauge/app_verification.py"]
+exclude = ["src/superqode/gauge/app_verification.py", "src/superqode/ofs/supergauge/**"]
 quote-style = "double"
 indent-style = "space"
 skip-magic-trailing-comma = false

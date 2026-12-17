@@ -5,6 +5,7 @@ import hashlib
 import json
 import platform
 
+from .hooks import SUPPORTED_HOOK_FORMATS, effective_hooks
 from .resolution import resolve
 from .validation import validate
 
@@ -97,6 +98,14 @@ def prepare(
                     block("schedule_expression_unsupported")
     if len(factory["repositories"]) > 1:
         block("multi_repository_adapter_required")
+    # OFS 0.2.0 hooks are never dropped silently: unsupported enforcement blocks the plan.
+    if any(
+        source.get("format") not in SUPPORTED_HOOK_FORMATS
+        for sources in effective_hooks(tree).values()
+        for source in sources
+        if isinstance(source, dict)
+    ):
+        block("hooks_enforcement_adapter_required")
     if "blueprint" not in factory and automation is None and len(resolved["workers"]) > 1:
         block("dynamic_spawning_adapter_required")
     for worker in resolved["workers"].values():

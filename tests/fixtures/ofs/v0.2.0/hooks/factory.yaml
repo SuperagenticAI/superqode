@@ -1,0 +1,27 @@
+schemaVersion: "0.2.0"
+name: hooks-example
+repositories:
+  - owner: acme-eng
+    name: storefront
+workerDefaults:
+  model: provider/model
+  hooks:
+    - format: cursor
+      repository:
+        owner: acme-eng
+        name: storefront
+      path: .cursor
+hooks:
+  - format: cursor
+    path: /etc/factory-hooks
+    strict: true
+    onAsk: fail_run
+blueprint:
+  worker: foreman
+  start:
+    to: prepare
+  stages:
+    prepare:
+      worker: foreman
+      prompt: Prepare the change.
+      to: end

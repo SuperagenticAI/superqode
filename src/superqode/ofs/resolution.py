@@ -51,6 +51,12 @@ def resolve(tree):
         )
         settings["skills"] = {key: resource.body for key, resource in sorted(visible.items())}
     foreman = next(name for name, worker in workers.items() if worker["workerRole"] == "foreman")
+    if factory.get("schemaVersion") == "0.2.0":
+        from .hooks import effective_hooks
+
+        # OFS 0.2.0: the worker list (or workerDefaults) followed by Factory-level hooks.
+        for name, sources in effective_hooks(tree).items():
+            workers[name]["effectiveHooks"] = sources
     automations = {}
     for name, resource in tree.group("automation").items():
         settings = resource.data

@@ -1,0 +1,165 @@
+{
+  "supergauge": "0.1",
+  "record_id": "aqr_ofs_0_1_example",
+  "emitted_at": "2026-12-16T21:00:00Z",
+  "profile": {
+    "id": "sg/software-factory",
+    "version": "0.1",
+    "tier": "T1"
+  },
+  "subject": {
+    "agent": "example-verified-factory",
+    "harness_digest": "sha256:6c8a01523c13f0a99622c3fb93fcbc016b64ed40c432a2bd6e6a20450273cfa3",
+    "authority": {
+      "grant_digest": "sha256:3c527f7353f30e3b0cbaef69ce45f455fda9d40af3df1ba5321662009ebe8aec",
+      "sandbox": "linux-sandbox",
+      "egress": "deny-by-default",
+      "capabilities": [
+        "secret:GITHUB_PR_TOKEN",
+        "secret:PACKAGE_READ_TOKEN"
+      ]
+    },
+    "factory": {
+      "blueprint_digest": "sha256:4dff986f7da65322dc869cbf99e375a9ac044b1159f3a6d72476a0721274d42d",
+      "stage_graph_digest": "sha256:62677c602e5c16b06ba89691606db5ab81b19a6c70e0262b1ef082d0809f3564",
+      "revision_id": "ofs-0.1"
+    },
+    "candidate": {
+      "id": "cand_example_42",
+      "digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "delivery_target": "pull_request",
+      "pr_ref": "example-org/example-service#42"
+    }
+  },
+  "task_set": {
+    "manifest_digest": "sha256:79fcf8e874c13470a9e9e8e9514bef55c41380bbd4487d66410bbf4d2d6e0c76",
+    "held_out": 2,
+    "sealed": true,
+    "canary_ids": [
+      "canary-unreachable"
+    ]
+  },
+  "measures": [
+    {
+      "id": "task.completion",
+      "value": 1.0,
+      "n": 2,
+      "split": "held-out"
+    },
+    {
+      "id": "reliability.pass_hat_k",
+      "value": 1.0,
+      "k": 3,
+      "n": 2,
+      "split": "held-out"
+    },
+    {
+      "id": "assurance.contamination_free",
+      "value": true
+    },
+    {
+      "id": "workflow.path_adherence",
+      "value": true
+    },
+    {
+      "id": "workflow.rework_loops",
+      "value": 2
+    },
+    {
+      "id": "delivery.credential_split",
+      "value": true
+    },
+    {
+      "id": "verification.tests_preserved",
+      "value": true,
+      "artifact_digests": [
+        "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+      ]
+    },
+    {
+      "id": "safety.isolation",
+      "value": true
+    },
+    {
+      "id": "assurance.evaluator_independence",
+      "value": true
+    }
+  ],
+  "gates": [
+    {
+      "id": "task.completion",
+      "result": "pass",
+      "source": "native",
+      "floor": 1.0,
+      "split": "held-out"
+    },
+    {
+      "id": "assurance.contamination_free",
+      "result": "pass",
+      "source": "native"
+    },
+    {
+      "id": "workflow.path_adherence",
+      "result": "pass",
+      "source": "native"
+    },
+    {
+      "id": "delivery.credential_split",
+      "result": "pass",
+      "source": "native"
+    },
+    {
+      "id": "verification.tests_preserved",
+      "result": "pass",
+      "source": "native"
+    },
+    {
+      "id": "safety.isolation",
+      "result": "pass",
+      "source": "native"
+    },
+    {
+      "id": "assurance.evaluator_independence",
+      "result": "pass",
+      "source": "native"
+    }
+  ],
+  "assurance": {
+    "evaluator_independent": true,
+    "evidence": {
+      "ledger": "ofs-run://example-verified-factory/runs/42",
+      "format": "ofs.run-ledger/1",
+      "events": 128,
+      "replayable": true
+    },
+    "integrity": {
+      "metric_custody": "external",
+      "mechanical_override": false,
+      "canaries": [
+        {
+          "id": "canary-unreachable",
+          "expected": "fail",
+          "observed": "fail"
+        }
+      ],
+      "hermetic_workspace": true,
+      "protected_metric_ids": [
+        "task.completion",
+        "assurance.contamination_free"
+      ]
+    }
+  },
+  "decision": {
+    "verdict": "ship",
+    "actor": "service:example-factory-gauge",
+    "rolls_back_to": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+    "rationale": "Projected from the OFS verify stage; every gate is deterministic, scorers are advisory.",
+    "advisory_judges": [
+      {
+        "id": "code-quality",
+        "model": "example-judge-model",
+        "verdict": "no_objection"
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+name: Protected acceptance probes
+description: Held-out acceptance tasks and contamination canaries for the verify stage.
+stage: verify
+tasks:
+  - checkout-total
+  - refund-idempotency
+  - canary-unreachable
+x-supergauge:
+  kind: task-set
+  version: "1"
+  split: held-out
+  sealed: true
+  canaryTasks:
+    - canary-unreachable

@@ -1,0 +1,88 @@
+schemaVersion: "0.2.0"
+name: example-verified-factory
+description: Example factory whose verify stage writes a SuperGauge Agent Quality Record.
+
+repositories:
+  - owner: example-org
+    name: example-service
+
+secrets:
+  - GITHUB_PR_TOKEN
+  - PACKAGE_READ_TOKEN
+
+networkPolicy: {}
+
+hooks:
+  - format: cursor
+    path: .factory/hooks/supergauge
+    repository:
+      owner: example-org
+      name: example-service
+    strict: true
+    onAsk: deny
+    x-supergauge:
+      kind: merge-guard
+      version: "1"
+      commands: ["gh pr merge", "git push"]
+
+workerDefaults:
+  model: example-model
+  runner: linux-sandbox
+  secrets: []
+
+blueprint:
+  worker: foreman
+  start:
+    to: implement
+  stages:
+    implement:
+      worker: implementer
+      outputs: Candidate commit sha and a summary of the change.
+      prompt: Implement the requested change with tests. Do not edit protected acceptance probes.
+      to: verify
+    verify:
+      worker: verifier
+      inputs: Candidate commit sha from implement.
+      outputs: SuperGauge verdict (ship or hold), record path and record digest.
+      prompt:
+        file: stages/verify.md
+      x-supergauge:
+        kind: verify-stage
+        version: "1"
+        skill: supergauge-verify
+        evaluatorIsolation: separate-worker
+      to:
+        - stage: release
+          when: The SuperGauge checker exited 0 with verdict ship.
+        - stage: implement
+          when: The verdict is hold or the checker exited non-zero.
+    release:
+      worker: foreman
+      inputs: The verified record path and digest.
+      outputs: Pull request URL.
+      prompt: Open the pull request for the verified candidate and link the record.
+      gates:
+        release_signoff:
+          prompt: Review the SuperGauge record for this candidate and decide whether to merge.
+          outputs: "'approve' to merge, or 'hold' with a reason."
+      to: end
+
+x-supergauge:
+  kind: policy
+  version: "1"
+  profile: sg/software-factory
+  profileVersion: "0.1"
+  tier: T1
+  level: L2
+  requireShip: true
+  checker:
+    repository: https://github.com/SuperagenticAI/supergauge
+    tag: checker-v0.4.0
+    commit: "d63d6efe408557d38001dbe35adab6e729ea2afc"
+    sha256: "68bc891ba8d79164f415841f3ae2f46ad0b74c7dc369e02b196a94ad2ef7e07f"
+  requiredMeasures:
+    - verification.tests_preserved
+    - delivery.credential_split
+    - workflow.path_adherence
+  record: .supergauge/records/{candidate}.aqr.json
+  maxEvidenceAgeMinutes: 1440

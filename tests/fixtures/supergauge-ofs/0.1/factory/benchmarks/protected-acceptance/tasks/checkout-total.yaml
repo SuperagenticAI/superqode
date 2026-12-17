@@ -1,0 +1,5 @@
+title: Checkout total includes tax
+prompt: Verify the candidate against this acceptance probe.
+successCriteria: The checkout total equals subtotal plus tax for every fixture order.
+startingRepoRefs:
+  - "github:example-org/example-service@1111111111111111111111111111111111111111"
