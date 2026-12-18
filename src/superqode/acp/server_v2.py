@@ -646,6 +646,9 @@ class SuperQodeAcpV2Agent:
 
     async def dispatch_event(self, identity, event, tracker, namespace, messages):
         data, kind = dict(event.data or {}), event.type
+        from superqode.harness.events import tool_fields
+
+        data = tool_fields(data)
         if kind in {"subagent_start", "subagent_result", "subagent_message"}:
             await self.subagent_event(identity, kind, data)
             return
@@ -666,7 +669,7 @@ class SuperQodeAcpV2Agent:
                 )
         elif kind == "tool_call":
             name = str(data.get("tool_name") or "tool")
-            call_id = namespace + "-" + tracker.start(name)
+            call_id = namespace + "-" + tracker.start(name, data.get("tool_call_id"))
             await self.emit(
                 identity,
                 {
@@ -681,8 +684,8 @@ class SuperQodeAcpV2Agent:
             )
         elif kind == "tool_result":
             name = str(data.get("tool_name") or "tool")
-            previous = tracker.finish(name)
-            call_id = namespace + "-" + (previous or tracker.start(name))
+            previous = tracker.finish(name, data.get("tool_call_id"))
+            call_id = namespace + "-" + (previous or tracker.start(name, data.get("tool_call_id")))
             output = (
                 data.get("output")
                 if data.get("success", True)

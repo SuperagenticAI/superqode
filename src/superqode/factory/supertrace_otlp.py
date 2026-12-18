@@ -92,6 +92,13 @@ def _observation_spans(trace_id, parent, events):
         elif kind == "tool":
             span_kind, name = INTERNAL, "execute_tool"
             attrs["gen_ai.operation.name"] = "execute_tool"
+            key = first.get("observation_key")
+            if (
+                isinstance(key, str)
+                and len(key) == 32
+                and all(c in "0123456789abcdef" for c in key)
+            ):
+                attrs["superqode.observation_id"] = key
         else:
             span_kind, name = CLIENT, "chat"
             attrs["gen_ai.operation.name"] = "chat"

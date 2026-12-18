@@ -91,6 +91,17 @@ def _protocol_stopped_reason(events) -> str | None:
 )
 @click.option("--json", "json_output", is_flag=True, help="Emit JSON")
 @click.option(
+    "--atif-v2",
+    type=click.Path(file_okay=False, path_type=Path),
+    metavar="DIR",
+    help="Capture private ATIF v2 events and trajectories (requires superqode[atif]).",
+)
+@click.option(
+    "--atif-messages",
+    is_flag=True,
+    help="Include filtered visible prompt and answer in v2. Review before sharing.",
+)
+@click.option(
     "--atif",
     "atif_path",
     type=click.Path(dir_okay=False, path_type=Path),
@@ -132,6 +143,8 @@ def harness_run(
     single_step,
     json_output,
     atif_path,
+    atif_v2,
+    atif_messages,
 ):
     """Run a HarnessSpec or installed Python harness."""
     import asyncio
@@ -157,6 +170,18 @@ def harness_run(
         raise click.UsageError("A task is required; pass it as an argument or --prompt")
     if not reference and spec_path is None:
         raise click.UsageError("A harness name/path or --spec is required")
+
+    if atif_messages and atif_v2 is None:
+        raise click.UsageError("--atif-messages requires --atif-v2")
+
+    def exported(answers=None):
+        if not archive:
+            return {}
+        paths = archive.finish(answers)
+        if not json_output:
+            for path in paths:
+                click.echo(f"ATIF v2 {path['trajectory']}", err=True)
+        return {"atif_v2": paths}
 
     async def _run_spec():
         from superqode.harness.catalog import resolve_harness
@@ -221,6 +246,7 @@ def harness_run(
                 sandbox_backend=sandbox_backend,
                 session_id=session_id,
             )
+            v2_output = exported({r.run_id: r.content for r in workflow_result.results})
             atif_written = None
             if atif_path is not None and workflow_result.results:
                 for index, item in enumerate(workflow_result.results, start=1):
@@ -270,6 +296,7 @@ def harness_run(
                                 for item in workflow_result.results
                             ],
                             **({"atif": atif_written} if atif_written else {}),
+                            **v2_output,
                         },
                         indent=2,
                     )
@@ -292,17 +319,15 @@ def harness_run(
                 working_directory=working_dir,
                 sandbox_backend=sandbox_backend,
             ):
-                item = {
-                    "type": event.type,
-                    "data": event.data,
-                    "session_id": event.session_id,
-                    "run_id": event.run_id,
-                }
+                item = event.to_dict()
                 events.append(item)
                 if json_output:
                     click.echo(json.dumps(item))
                 elif event.type in {"delta", "model_delta"}:
                     click.echo(event.data.get("text", ""), nl=False)
+            v2_output = exported()
+            if json_output and v2_output:
+                click.echo(json.dumps({"type": "atif.exported", "data": v2_output}))
             _write_atif(
                 atif_path,
                 events,
@@ -324,6 +349,7 @@ def harness_run(
             working_directory=working_dir,
             sandbox_backend=sandbox_backend,
         )
+        v2_output = exported({result.run_id: result.content})
         pending_approvals = list(session_obj.pending_approvals())
         atif_written = _write_atif(
             atif_path,
@@ -361,6 +387,7 @@ def harness_run(
                         "cost_currency": result.response.cost_currency,
                         "pending_approvals": pending_approvals,
                         **({"atif": atif_written} if atif_written else {}),
+                        **v2_output,
                         "context_events": [
                             event.to_dict()
                             for event in result.events
@@ -430,6 +457,8 @@ def harness_run(
         )
         async for event in controller.send(session, send_message):
             events.append(event)
+            if archive and getattr(adapter, "_kernel", None) is None:
+                archive(event)
             if stream:
                 if json_output:
                     click.echo(json.dumps(event.to_dict()))
@@ -448,6 +477,7 @@ def harness_run(
             None,
         )
         content = str(assistant.data.get("content") or "") if assistant else ""
+        v2_output = exported({key: content for key in archive.runs} if archive else None)
         usage = _protocol_usage(events)
         descriptor_meta = {}
         started = next((event for event in events if event.type == "run.started"), None)
@@ -487,6 +517,7 @@ def harness_run(
                         "cost_usd": usage.get("cost_usd"),
                         "stopped_reason": _protocol_stopped_reason(events),
                         **({"atif": atif_written} if atif_written else {}),
+                        **v2_output,
                         "events": [event.to_dict() for event in events],
                     },
                     indent=2,
@@ -501,13 +532,37 @@ def harness_run(
         # Strands executes as a catalog HarnessSpec through HarnessKernel;
         # it is not an independently installed Harness Protocol adapter.
         catalog_spec = reference and reference.strip().lower() in {"strands", "aws-strands"}
-        asyncio.run(_run_spec() if spec_path is not None or catalog_spec else _run_adapter())
+        from contextlib import nullcontext
+        from superqode.harness.atif_v2 import Archive
+
+        if atif_v2 and atif_path:
+            click.echo(
+                "Legacy --atif is a separate content-bearing export. Keep it private.", err=True
+            )
+        with Archive(atif_v2, prompt, atif_messages) if atif_v2 else nullcontext() as archive:
+            asyncio.run(_run_spec() if spec_path is not None or catalog_spec else _run_adapter())
     except Exception as exc:
         if json_output:
             click.echo(json.dumps({"error": str(exc), "success": False}, indent=2))
         else:
             click.echo(f"Error: {exc}", err=True)
         raise click.Abort() from exc
+
+
+@harness.command("atif-recover")
+@click.argument("source", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.argument("target", type=click.Path(dir_okay=False, path_type=Path))
+def harness_atif_recover(source, target):
+    """Consolidate complete v2 event lines offline without replaying actions."""
+    from superqode.harness.atif_v2 import recover_file
+
+    try:
+        recover_file(source, target)
+    except Exception as exc:
+        raise click.ClickException(
+            "Recovery failed. Check the SDK, input and unused destination."
+        ) from exc
+    click.echo(str(target))
 
 
 @harness.command("events")

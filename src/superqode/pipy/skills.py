@@ -10,6 +10,7 @@ tool, which is what keeps the system prompt small however many skills exist.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -169,6 +170,26 @@ def format_skills_for_prompt(skills: list[Skill]) -> str:
         "",
         "<available_skills>",
     ]
+    if os.environ.get("SUPERQODE_COMPACT_CATALOGS") == "1" and len(visible) > 12:
+        from itertools import groupby
+
+        def group(skill):
+            return str(Path(skill.file_path).parent.parent)
+
+        ordered = sorted(
+            visible, key=lambda skill: (group(skill), skill.name, str(skill.file_path))
+        )
+        for root, items in groupby(ordered, group):
+            lines.append(f'  <group directory="{_escape_xml(root)}">')
+            for skill in items:
+                rel = Path(skill.file_path).relative_to(root)
+                purpose = " ".join(skill.description.split())[:120]
+                lines.append(
+                    f"    {_escape_xml(skill.name)} | {_escape_xml(str(rel))} | {_escape_xml(purpose)}"
+                )
+            lines.append("  </group>")
+        lines.append("</available_skills>")
+        return "\n".join(lines)
     for skill in visible:
         lines.append("  <skill>")
         lines.append(f"    <name>{_escape_xml(skill.name)}</name>")

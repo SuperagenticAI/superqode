@@ -7,6 +7,21 @@ on the call, before the HTTP request returns, and again on the result.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar
+
+# Maintain the two-argument callback API, including async parallel dispatch.
+invocation: ContextVar[str | None] = ContextVar("tool_invocation", default=None)
+child_scope: ContextVar[str | None] = ContextVar("tool_child", default=None)
+
+
+def identity_fields(identity=None):
+    fields = {}
+    if raw := identity or invocation.get():
+        fields["tool_call_id"] = raw
+    if child := child_scope.get():
+        fields["child_id"] = child
+    return fields
+
 
 _ACTIVITY_TEXT_LIMIT = 12_000
 
@@ -46,7 +61,7 @@ def _activity_text(value: str) -> str:
 
 
 def tool_call_event_data(name: str, args: dict | None) -> dict:
-    data = {"tool_name": name, "arguments": dict(args or {})}
+    data = {"tool_name": name, "arguments": dict(args or {}), **identity_fields()}
     if name == "web_search":
         provider = _announced_web_search_provider_for_args(args)
         if provider:
@@ -61,6 +76,7 @@ def tool_result_event_data(name: str, result) -> dict:
         if provider:
             metadata["provider"] = provider
     return {
+        **identity_fields(metadata.get("invocation_id")),
         "tool_name": name,
         "success": bool(getattr(result, "success", False)),
         "output": _activity_text(str(getattr(result, "output", "") or "")),

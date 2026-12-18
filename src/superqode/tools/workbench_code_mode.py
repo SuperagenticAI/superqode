@@ -293,7 +293,12 @@ class WorkbenchRunCodeTool(Tool):
             for name in (read_tool_names or WORKBENCH_CODE_MODE_READ_TOOLS)
             if self._registry.get(name) is not None
         )
-        self._mcp_catalog = _extract_mcp_catalog(mcp_runtime)
+        self._mcp_catalog = sorted(
+            _extract_mcp_catalog(mcp_runtime), key=lambda t: (t["server"], t["name"])
+        )
+        self._compact_catalog = (
+            os.environ.get("SUPERQODE_COMPACT_CATALOGS") == "1" and len(self._mcp_catalog) > 12
+        )
         self._snapshot: bytes | None = None
         self._pool: Any | None = None
         self._pool_loop: asyncio.AbstractEventLoop | None = None
@@ -370,6 +375,20 @@ class WorkbenchRunCodeTool(Tool):
             )
             lines.append("  - `await mcp.search(query='', server=None, limit=10)`")
             lines.append("  - `await mcp.call(server, tool, arguments={})`")
+            if self._compact_catalog:
+                from collections import Counter
+
+                counts = Counter(t["server"] for t in self._mcp_catalog)
+                lines.append(
+                    "  - Servers (tool counts): "
+                    + ", ".join(
+                        f"{_safe_identifier(k, fallback='server')} ({v})" for k, v in counts.items()
+                    )
+                )
+                lines.append(
+                    "  - Search by keyword for names and schemas. For all matches page with offset=0, 10, ... and an empty query. Call with the exact returned server and name."
+                )
+                return "\n".join(lines)
             for entry in self._mcp_catalog[:40]:
                 s_alias = _safe_identifier(entry["server"], fallback="server")
                 t_alias = _safe_identifier(entry["name"], fallback="tool")
@@ -528,12 +547,13 @@ class WorkbenchRunCodeTool(Tool):
             return _decode_tool_result(result, label=full_name)
 
         async def _mcp_search(
-            query: str = "", server: str | None = None, limit: int = 10
+            query: str = "", server: str | None = None, limit: int = 10, offset: int = 0
         ) -> list[dict[str, Any]]:
             on_call()
             bounded = max(1, min(int(limit or 10), 25))
             words = str(query or "").lower().split()
             server_filter = str(server).strip() if server else None
+            offset = max(0, int(offset))
             scored: list[tuple[int, int, dict[str, Any]]] = []
             for idx, entry in enumerate(self._mcp_catalog):
                 if server_filter and entry["server"] != server_filter:
@@ -551,7 +571,7 @@ class WorkbenchRunCodeTool(Tool):
                     "description": entry["description"],
                     "input_schema": entry["input_schema"],
                 }
-                for _, _, entry in scored[:bounded]
+                for _, _, entry in scored[offset : offset + bounded]
             ]
 
         async def _mcp_call(server: str, tool: str, arguments: dict[str, Any] | None = None) -> Any:
@@ -568,7 +588,7 @@ class WorkbenchRunCodeTool(Tool):
         top_stubs: list[str] = [
             "from typing import Any",
             "",
-            "async def search(query: str = ..., server: str | None = ..., limit: int = ...) -> list[dict[str, Any]]: ...",
+            "async def search(query: str = ..., server: str | None = ..., limit: int = ..., offset: int = ...) -> list[dict[str, Any]]: ...",
             "async def call(server: str, tool: str, arguments: dict[str, Any] | None = ...) -> Any: ...",
             "",
         ]

@@ -1,4 +1,4 @@
-# Local AI validation — 18 December 2026
+# Local AI validation, 18 December 2026
 
 Basic live checks on an M4 Max with 128 GiB, macOS 27.0 and Ollama 0.40.24.
 Coding tasks ran through the desktop RPC/worker path on disposable calculator
@@ -11,7 +11,7 @@ competitive benchmark or a guarantee for every model, quantization or harness.
 | DS4 DeepSeek V4 Flash, 100K server context | Workbench | With thinking Off, no premature compaction; resumed follow-up edited code, passed tests and independent acceptance. Original exploration took 185 s; follow-up 165 s. Functional but slow. Low-thinking attempt reached the 300 s limit. |
 | Gemma 4 12B / Ollama MLX | CodeGem | Native tool parser failed after an edit; a follow-up recovered and passed tests/acceptance. Final JSON fallback and error propagation have focused regression coverage; no live rerun of the final fallback. Keep this lane experimental. |
 | Qwen4 35B-A3B / Ollama MLX | Workbench | Coding and resumed follow-up passed tests and independent acceptance. Cancellation acknowledgement about 0.25 s. Initial turn had repeated reads. Timings overlapped a Gemma check and are not comparable performance evidence. |
-| Gemma E2B / LiteRT Core AI nightly | Local gateway, helper only | Warm readiness 0.52–0.71 s; sample summary 3.57 s and retained requested facts; eight-token cap obeyed. Initial request timed out with an ANE compiler warning. No energy or full-context claims. |
+| Gemma E2B / LiteRT Core AI nightly | Local gateway, helper only | Warm readiness 0.52 to 0.71 s; sample summary 3.57 s and retained requested facts; eight-token cap obeyed. Initial request timed out with an ANE compiler warning. No energy or full-context claims. |
 
 DS4 cancellation acknowledgement was about 0.26 s. Gemma cancellation also
 completed promptly. These measure the desktop worker acknowledgement, not

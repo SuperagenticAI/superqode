@@ -12,6 +12,6 @@ opentelemetry-proto==1.44.0 --hash=sha256:898b155a0e1557afd867478fb6158e8122a463
 protobuf==7.35.1 --hash=sha256:24f857477359a85c0c235261b8ba905fd51b2562f4a64ca1df5473f29850cbf6 --hash=sha256:4bc97768d8fe4ad6743c8a19403e314511ed9f6d13205b687e52421c023ac1b9
 
 # Monty 1.x for Silicon code mode. The native hashes are for the arm64 Mac app's Python 3.13.
-pydantic-monty==1.0.0 --hash=sha256:8146c699ec66e619013780d05193bf097ea6508dcaaca2a2dd19f8a382a0a286
-pydantic-monty-client==1.0.0 --hash=sha256:65ab53d4d54d9c645402d24835ed1e6afa17b0304c8cf30b0d6c13f8f351617b
-pydantic-monty-runtime==1.0.0 --hash=sha256:0eb6ad7aef7a8e6e0b00082476ef9c969a9592ef706760cbb499bab654424977
+pydantic-monty==1.7.0 --hash=sha256:e74fb9dc4f0b28dc600816ffc39a5aae5e67275b5b71152cb9e21a1dfd6e0665
+pydantic-monty-client==1.7.0 --hash=sha256:0a4abbd41ba66069c8d9e3eb1de43d9e028df716a09e64655f006700c5b7b104
+pydantic-monty-runtime==1.7.0 --hash=sha256:206a7533bdb1743f6ac1d55dd608dbaca509da7d0c865a9ebc0ea3244d2ca112

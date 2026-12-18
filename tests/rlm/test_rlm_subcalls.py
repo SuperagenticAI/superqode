@@ -277,3 +277,17 @@ async def test_an_unconfigured_kernel_says_subcalls_are_unavailable(tmp_path):
     result = await kernel.execute("llm_query('anything')")
 
     assert "not configured" in str(result.error)
+
+
+async def test_explicit_disable_survives_worker_config_roundtrip():
+    config = SubcallPolicy.from_config({"subcall_enabled": False, "subcall_max_calls": 0})
+    executor = _executor(lambda text: "not called")
+    executor.policy = SubcallPolicy.from_config(config.to_dict())
+    with pytest.raises(SubcallLimitError, match="disabled"):
+        await executor.query("hi")
+    with pytest.raises(SubcallLimitError, match="disabled"):
+        await executor.query_batch(["hi"])
+    assert executor.usage.calls == 0
+    assert executor.stream_fn.prompts == []
+    with pytest.raises(ValueError):
+        SubcallPolicy.from_config({"subcall_enabled": "false"})

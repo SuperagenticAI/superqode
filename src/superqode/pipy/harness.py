@@ -445,6 +445,11 @@ class AgentHarness:
                 first_kept_entry_id=preparation.first_kept_entry_id,
                 usage=usage,
             )
+            await self._emit_own(
+                SavePointEvent(
+                    had_pending_mutations=True, compacted_tokens_before=preparation.tokens_before
+                )
+            )
             return CompactResult(
                 summary=summary,
                 first_kept_entry_id=preparation.first_kept_entry_id,
@@ -795,7 +800,9 @@ class AgentHarness:
             usage=summary_usage,
         )
         await self._emit_own(
-            SavePointEvent(had_pending_mutations=True),
+            SavePointEvent(
+                had_pending_mutations=True, compacted_tokens_before=preparation.tokens_before
+            ),
         )
 
     def _create_stream_fn(self, get_state: Callable[[], TurnState]) -> StreamFn:

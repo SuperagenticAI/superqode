@@ -223,6 +223,9 @@ def _usage(raw_usage: Any, raw_cost: Any) -> Usage:
     if raw_usage is not None:
         usage.input = int(getattr(raw_usage, "prompt_tokens", 0) or 0)
         usage.output = int(getattr(raw_usage, "completion_tokens", 0) or 0)
+        usage.cache_read = int(getattr(raw_usage, "cached_tokens", 0) or 0)
+        usage.cache_write = int(getattr(raw_usage, "cache_write_tokens", 0) or 0)
+        usage.reasoning = getattr(raw_usage, "reasoning_tokens", None)
         usage.total_tokens = int(getattr(raw_usage, "total_tokens", 0) or 0) or (
             usage.input + usage.output
         )

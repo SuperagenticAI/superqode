@@ -63,6 +63,9 @@ class BuiltinRuntime:
         if self._closed:
             return
         self._closed = True
+        from ..agent.background_compaction import cancel
+
+        cancel(self._loop)
         tools = self._tools_to_close
         if tools is None:
             tools_reg = getattr(self._loop, "tools", None)
@@ -157,6 +160,7 @@ class BuiltinRuntime:
 
         queue: asyncio.Queue = asyncio.Queue()
         finished = object()
+        previous_execution = getattr(self._loop, "on_execution_event", None)
         previous_tool_call = self._loop.on_tool_call
         previous_tool_result = self._loop.on_tool_result
         previous_thinking = self._loop.on_thinking
@@ -190,7 +194,9 @@ class BuiltinRuntime:
                 async for chunk in self._loop.run_streaming(prompt, images=images):
                     if chunk:
                         queue.put_nowait(HarnessEvent(type="model_delta", data={"text": chunk}))
-                if self._loop.config.tool_contract_version == "silicon-v1":
+                if self._loop.config.tool_contract_version == "silicon-v1" or getattr(
+                    self._loop, "last_stream_error", None
+                ):
                     queue.put_nowait(
                         HarnessEvent(
                             type="model_result",
@@ -207,11 +213,28 @@ class BuiltinRuntime:
             finally:
                 queue.put_nowait(finished)
 
+        self._loop.on_execution_event = lambda kind, data: queue.put_nowait(
+            HarnessEvent(type=kind, data=data)
+        )
         self._loop.on_tool_call = on_tool_call
         self._loop.on_tool_result = on_tool_result
         self._loop.on_thinking = on_thinking
         self._loop.on_systemone = on_systemone
         yield HarnessEvent(type="model_request", data={"runtime": self.name})
+        from superqode.agent.hooks import AFTER_COMPACT
+
+        def compacted(ctx, tokens=0, messages=None, strategy="", *_):
+            queue.put_nowait(
+                HarnessEvent(
+                    type="harness.compaction.end",
+                    data={"tokens_before": tokens, "strategy": strategy},
+                )
+            )
+
+        hooks = getattr(self._loop, "hooks", None)
+        hook_name = f"stream_compaction_{id(queue)}"
+        if hooks is not None:
+            hooks.register(AFTER_COMPACT, compacted, name=hook_name)
         pump_task = asyncio.create_task(pump())
         try:
             while True:
@@ -222,6 +245,9 @@ class BuiltinRuntime:
                     raise item
                 yield item
         finally:
+            if hooks is not None:
+                hooks.unregister(AFTER_COMPACT, hook_name)
+            self._loop.on_execution_event = previous_execution
             self._loop.on_tool_call = previous_tool_call
             self._loop.on_tool_result = previous_tool_result
             self._loop.on_thinking = previous_thinking

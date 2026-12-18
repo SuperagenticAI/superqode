@@ -58,6 +58,7 @@ class SubcallPolicy:
     timeout: float = 120.0
     token_budget: int = 0
     models: tuple[str, ...] = ()
+    enabled: bool = True
 
     @classmethod
     def from_config(cls, config: Mapping[str, Any] | None = None) -> "SubcallPolicy":
@@ -68,7 +69,11 @@ class SubcallPolicy:
             value = data.get(f"subcall_{name}", data.get(name))
             return fallback if value is None else value
 
+        enabled = data.get("subcall_enabled", data.get("enabled", True))
+        if type(enabled) is not bool:
+            raise ValueError("subcall_enabled must be a boolean")
         return cls(
+            enabled=enabled,
             max_calls=max(0, int(number("max_calls", default.max_calls))),
             max_batch=max(1, int(number("max_batch", default.max_batch))),
             max_concurrency=max(1, int(number("max_concurrency", default.max_concurrency))),
@@ -87,6 +92,7 @@ class SubcallPolicy:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "enabled": self.enabled,
             "max_calls": self.max_calls,
             "max_batch": self.max_batch,
             "max_concurrency": self.max_concurrency,
@@ -210,6 +216,11 @@ class SubcallExecutor:
         self.usage, self._counter = self._restore()
         self._lock = asyncio.Lock()
         self.ledger = ledger
+        self.observations = []
+
+    def drain_observations(self):
+        rows, self.observations = self.observations, []
+        return rows
 
     async def query(
         self,
@@ -229,6 +240,8 @@ class SubcallExecutor:
         model: str | None = None,
     ) -> list[RLMResponse]:
         """Run subcalls concurrently and return them in the order given."""
+        if not self.policy.enabled:
+            raise SubcallLimitError("Semantic subcalls are disabled by the harness")
         requests = [str(item) for item in prompts]
         if not requests:
             return []
@@ -262,6 +275,15 @@ class SubcallExecutor:
                 result = await self._one(number, requests[index], supplied[index], selected)
                 if self.ledger is not None:
                     self.ledger.finish(number, result.usage, failed=not result.ok)
+                if len(self.observations) < 1024:
+                    self.observations.append(
+                        {
+                            "type": "semantic",
+                            "id": result.id,
+                            "success": result.ok,
+                            "usage": dict(result.usage or {}),
+                        }
+                    )
                 return result
 
         # gather preserves input order, which a caller zipping prompts to

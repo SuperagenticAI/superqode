@@ -185,7 +185,7 @@ class RLMCodingSession(PiPyCodingSession):
                     history,
                 ),
                 manager.owner,
-                drain_events=_supervisor_drain(supervisor),
+                drain_events=_supervisor_drain(supervisor, executor),
                 cwd=cwd,
             )
         else:
@@ -443,6 +443,12 @@ class RLMCodingSession(PiPyCodingSession):
             if sandbox.backend != "monty"
             else "- Monty permits context exploration, history and semantic queries; it cannot edit files, run commands or start coding children.\n"
         )
+        semantic = getattr(self.options, "subcall_policy", None) or SubcallPolicy()
+        if semantic.enabled:
+            capabilities += "- llm_query(prompt, context=text) interprets selected evidence. Use llm_query_batched for independent questions. Read answer handles via .text.\n"
+        else:
+            recursion = recursion.replace("history and semantic queries", "and history")
+            tool_intro = tool_intro.replace(" and recursive model calls", "")
         return (
             "You are an expert coding agent operating inside SuperQode's native RLM harness.\n\n"
             + tool_intro
@@ -450,17 +456,12 @@ class RLMCodingSession(PiPyCodingSession):
             "The namespace provides:\n"
             + capabilities
             + recursion
-            + "- llm_query(prompt, context=text) asks a model one question about text you "
-            "already hold, and llm_query_batched(prompts) runs several at once\n"
-            "- context holds the repository as data: len(context), context.files(), "
+            + "- context holds the repository as data: len(context), context.files(), "
             "context.select('src/*.py'), context.search(pattern), context.read(path) "
             "and context.chunk(size) which returns slices carrying their source\n\n"
             "Work over the corpus rather than pulling it into this conversation. "
-            "Measure it with len(context), narrow it with select, chunk it, and query "
-            "the chunks with llm_query_batched, keeping answers in variables. Answers "
-            "and chunks are handles, so they show a summary rather than their full "
-            "text; use .text when you need the content. Use rlm.run only for work that "
-            "needs its own repository session.\n\n"
+            "Filter, join and count with Python first. Retrieve only relevant slices. "
+            "Delegate interpretation only when the enabled capabilities allow it.\n\n"
             "Inspect the repository before editing, make focused changes, run relevant "
             "verification, and give a concise final answer. Never claim a command passed "
             "unless its returned result shows success."
@@ -594,13 +595,13 @@ def _usage_dict(usage) -> dict[str, int | float]:
     }
 
 
-def _supervisor_drain(supervisor: AgentSupervisor):
+def _supervisor_drain(supervisor: AgentSupervisor, executor=None):
     """Child lifecycle events come from the host supervisor, not the sandbox."""
     cursor = {"value": 0}
 
     def drain() -> list[dict[str, Any]]:
         events, cursor["value"] = supervisor.events_since(cursor["value"])
-        return events
+        return events + (executor.drain_observations() if executor else [])
 
     return drain
 

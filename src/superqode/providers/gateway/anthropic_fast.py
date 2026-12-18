@@ -258,6 +258,7 @@ def _build_usage(usage_dict: Any) -> Optional[Usage]:
         completion_tokens=completion,
         total_tokens=prompt + completion,
         cached_tokens=cache_read,
+        cache_write_tokens=cache_create if "cache_creation_input_tokens" in usage_dict else None,
     )
 
 

@@ -56,7 +56,13 @@ class V1Agent(SuperQodeAcpAgent):
         identity = "test-" + uuid.uuid4().hex
         session = HarnessSession(identity, getattr(self, "owner", None))
         self._sessions[identity] = _AcpSessionState(
-            session, coding_template(), "test", "fixture", Path(cwd)
+            # Resume reconstructs a real kernel from this persisted provider.
+            # Use the offline echo gateway so a successful turn really executes.
+            session,
+            coding_template(),
+            "synthetic",
+            "passthrough",
+            Path(cwd),
         )
         return NewSessionResponse(session_id=identity)
 

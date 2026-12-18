@@ -44,6 +44,9 @@ class RLMHarnessBackend:
         stopped_reason = "complete"
         error: str | None = None
         async for event in self._events(request):
+            from ..events import observe_backend
+
+            observe_backend(request, event)
             events.append(event)
             if event.type == "model_delta":
                 text.append(str(event.data.get("text") or ""))

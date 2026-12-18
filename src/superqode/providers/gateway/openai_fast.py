@@ -198,7 +198,12 @@ def _build_usage(usage_dict: Any) -> Optional[Usage]:
     total = _usage_count(usage_dict, "total_tokens")
     if total <= 0:
         total = prompt + completion
+    details = usage_dict.get("completion_tokens_details") or usage_dict.get("output_tokens_details")
+    reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
     return Usage(
+        reasoning_tokens=reasoning
+        if type(reasoning) is int and 0 <= reasoning <= completion
+        else None,
         prompt_tokens=prompt,
         completion_tokens=completion,
         total_tokens=total,

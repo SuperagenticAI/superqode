@@ -1,5 +1,13 @@
 # SuperQode for macOS public beta
 
+## 0.8.39 (build 116)
+
+This version bundles Python engine 2.47.0. Publication is manual.
+
+- Workbench uses the updated Monty runtime for read-only Code Mode programs.
+- Concurrent tool calls retain their identities and interrupted model streams report failures.
+- Compact catalogs and experimental background compaction remain off by default. ATIF v2 export is available separately through the Python CLI.
+
 ## 0.8.38 (build 115)
 
 This version bundles Python engine 2.46.1. Publication is manual.

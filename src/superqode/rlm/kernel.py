@@ -591,6 +591,9 @@ def create_python_tool(kernel: PersistentPythonKernel) -> AgentTool:
             raise ValueError("Python code cannot be empty")
         result = await kernel.execute(code)
         agent_events = kernel.drain_agent_events()
+        executor = getattr(kernel.subcalls, "_executor", None)
+        if hasattr(executor, "drain_observations"):
+            agent_events.extend(executor.drain_observations())
         observed, truncated = observation(result)
         if result.error:
             raise RuntimeError(observed)

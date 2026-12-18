@@ -38,6 +38,7 @@ class SavePointEvent:
 
     had_pending_mutations: bool = False
     type: Literal["save_point"] = "save_point"
+    compacted_tokens_before: int | None = None
 
 
 @dataclass(slots=True)

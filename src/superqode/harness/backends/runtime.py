@@ -14,13 +14,26 @@ from ...tools.base import ToolResult
 from ...tools.base import ToolRegistry
 from ...tools.permissions import PermissionManager
 from ..compiler import compile_to_headless_profile
-from ..events import HarnessEvent
+from ..events import HarnessEvent, observe_backend
+from ...runtime.tool_events import identity_fields
 from ..mcp_bridge import HarnessMCPRuntime, create_harness_mcp_runtime
 from ..model_policy import EffectiveModelPolicy, resolve_harness_model_policy
 from ..sandbox import apply_backend_permissions
 from ..silicon import check_failure, render_checks, run_checks
 from ..spec import HarnessFlavor, HarnessSpec
 from .base import HarnessBackendCapabilities, HarnessBackendRequest, HarnessBackendResult
+
+
+class _RuntimeEvents(list):
+    """Forward fresh observations before returning the buffered backend result."""
+
+    def __init__(self, request):
+        super().__init__()
+        self.request = request
+
+    def append(self, event):
+        super().append(event)
+        observe_backend(self.request, event)
 
 
 class RuntimeHarnessBackend:
@@ -32,7 +45,7 @@ class RuntimeHarnessBackend:
         self.capabilities = _runtime_capabilities(runtime_name)
 
     async def run(self, request: HarnessBackendRequest) -> HarnessBackendResult:
-        runtime_events: list[HarnessEvent] = []
+        runtime_events = _RuntimeEvents(request)
         mcp_runtime = await create_harness_mcp_runtime(request.spec, cwd=request.working_directory)
         keep_mcp_runtime = False
         runtime_obj = None
@@ -43,6 +56,10 @@ class RuntimeHarnessBackend:
                 event_sink=runtime_events,
                 mcp_runtime=mcp_runtime,
             )
+            if runtime_name == "builtin" and hasattr(runtime_obj, "loop"):
+                runtime_obj.loop.on_execution_event = lambda kind, data: runtime_events.append(
+                    HarnessEvent(type=kind, data=data)
+                )
             if observer := getattr(self, "_runtime_observer", None):
                 observer(runtime_obj)
             runtime_events.insert(
@@ -143,13 +160,7 @@ class RuntimeHarnessBackend:
                         completed = event.data.get(
                             "stopped_reason"
                         ) == "complete" and not event.data.get("error")
-                    normalized = HarnessEvent(
-                        type=event.type,
-                        data=event.data,
-                        timestamp=event.timestamp,
-                        session_id=request.session_id,
-                        run_id=event.run_id,
-                    )
+                    normalized = replace(event, session_id=request.session_id)
                     if (
                         event.type == "model_result"
                         and completed
@@ -634,7 +645,7 @@ def _builtin_event_callbacks(event_sink: list[HarnessEvent]) -> dict:
         event_sink.append(
             HarnessEvent(
                 type="tool_call",
-                data={"tool_name": name, "arguments": args},
+                data={"tool_name": name, "arguments": args, **identity_fields()},
             )
         )
 
@@ -644,6 +655,7 @@ def _builtin_event_callbacks(event_sink: list[HarnessEvent]) -> dict:
                 type="tool_result",
                 data={
                     "tool_name": name,
+                    **identity_fields((result.metadata or {}).get("invocation_id")),
                     "success": result.success,
                     "output": result.output,
                     "error": result.error,

@@ -115,4 +115,4 @@ def test_round_trip_json_and_optional_atif_package(tmp_path):
     loaded = json.loads(path.read_text())
     assert loaded["steps"][0]["source"] == "user"
     atif = pytest.importorskip("atif")
-    atif.Trajectory.model_validate(loaded)
+    atif.v1.Trajectory.model_validate(loaded)

@@ -83,6 +83,10 @@ def observation(event):
         if value:
             result[key] = value
     if phase.startswith("tool."):
+        from superqode.harness.events import observation_key
+
+        if getattr(event, "event_id", None):
+            result["observation_key"] = observation_key(event)
         for key in ("tool_name", "name", "tool"):
             if name := _label(data.get(key)):
                 result["tool"] = name

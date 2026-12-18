@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **macOS public beta 0.8.32 (build 109)** bundling Python engine 2.43.1. CodeGem calls the Gemini API CLI with an AI Studio key for images, speech, music, video, analysis, captions, decisions, and Deep Research.
 - **macOS public beta 0.8.31 (build 108)** and **iOS companion 0.2.2 (build 13)**. The phone Native list shows SuperQode harnesses only, with Workbench recommended. Pairing adds new Mac projects automatically and starts them on Workbench. Installed CLIs with a subscription stay on the CLIs tab. The Mac status pill can share the open project in one click. Agent activity stays folded until opened. A run that stops without an answer shows the reason in the reply. Changing harness updates the thread. Send stays on the iPhone keyboard, and the Watch keeps Speak and Send at the top of a reply.
 
+## [2.47.0] - 2026-12-18
+
+- **Harness trajectories**. Optional local ATIF v2 capture, recovery and v1.8 dual export. Tool identities survive parallel execution and ACP forwarding. SuperTrace can correlate actions using opaque identifiers.
+- **Programmable harnesses**. Opt-in compact catalogs and experimental Workbench background compaction, explicit RLM semantic query controls and updated macOS Monty packaging. See the [guide](https://github.com/SuperagenticAI/superqode/blob/v2.47.0/docs/advanced/atif.md).
+- **macOS public beta 0.8.39 (build 116)** is prepared for manual release with Python engine 2.47.0.
+
 ## [2.46.1] - 2026-12-18
 
 ### Fixed

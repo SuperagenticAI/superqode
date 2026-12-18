@@ -101,8 +101,12 @@ python3 "$APP_DIR/scripts/stamp-runtime.py" "$DEST/Contents/Resources/runtime"
 python3 "$APP_DIR/scripts/collect-runtime-notices.py" "$DEST/Contents/Resources/runtime"
 IDENTITY="${SIGNING_IDENTITY:--}"
 python3 "$APP_DIR/scripts/sign-bundle.py" "$DEST" --identity "$IDENTITY"
-"$RUNTIME_PYTHON" - <<'PY'
+PYTHONPATH="$DEST/Contents/Resources/runtime/backend" "$RUNTIME_PYTHON" - <<'PY'
 from pydantic_monty import Monty
+from superqode.tools.workbench_code_mode import load_monty_v1
+
+if load_monty_v1() is None:
+    raise SystemExit("Bundled Monty does not support Workbench Code Mode.")
 
 with Monty() as pool, pool.checkout() as session:
     if session.feed_run("20 + 22") != 42:

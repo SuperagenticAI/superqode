@@ -376,6 +376,7 @@ async def test_restart_resume_replay_and_idempotent_retry(tmp_path, monkeypatch)
         history = instance.sessions.get(session_id)
         assert len([m for m in history.messages.values() if m["role"] == "user_message"]) == 1
         assert await instance.send_prompt("another") == "end_turn"
+        assert "another" in instance.get_message_buffer()
     finally:
         await instance.stop()
 

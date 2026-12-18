@@ -120,3 +120,63 @@ async def test_disabled_via_env_is_noop(monkeypatch):
     msgs = [AgentMessage(role="user", content="x" * 100000)]  # way over any window
     out = await loop._maybe_summarize(msgs)
     assert out is msgs  # opted out -> no compaction even when huge
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["none", "prefix", "model", "cap", "cancel"])
+async def test_background_snapshot_never_replaces_newer_work(monkeypatch, change):
+    import asyncio
+    from superqode.agent import background_compaction as bg
+    from superqode.harness.templates import workbench_template
+
+    monkeypatch.setenv("SUPERQODE_BACKGROUND_COMPACTION", "1")
+    monkeypatch.delenv("SUPERQODE_MAX_SESSION_TOKENS", raising=False)
+    monkeypatch.delenv("SUPERQODE_MAX_SESSION_COST_USD", raising=False)
+    loop = _make_loop(window=8192, harness_spec=workbench_template())
+    loop.session_id = "demo"
+    loop.gateway = object()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def compact(head, *args, **kwargs):
+        assert [m.role for m in head] == ["assistant", "tool"]
+        started.set()
+        await release.wait()
+        return "first result"
+
+    monkeypatch.setattr("superqode.agent.compaction.compact_history", compact)
+
+    def messages():
+        return [
+            AgentMessage(role="system", content="policy"),
+            AgentMessage(role="user", content="task"),
+            AgentMessage(role="assistant", content="", tool_calls=[{"id": "a"}]),
+            AgentMessage(role="tool", content="result", tool_call_id="a"),
+            AgentMessage(role="assistant", content="still working"),
+        ]
+
+    current = messages()
+    rows = [vars(m) for m in current]
+    await bg.prepare(loop, current, rows, 1)
+    task = loop._pending_summary.task
+    await asyncio.wait_for(started.wait(), timeout=1)
+    await bg.prepare(loop, current, rows, 1)
+    assert loop._pending_summary.task is task
+    current.append(AgentMessage(role="user", content="new work"))
+    if change == "prefix":
+        current[0].content = "new policy"
+    elif change == "model":
+        loop.config.model = "other"
+    elif change == "cap":
+        monkeypatch.setenv("SUPERQODE_MAX_SESSION_TOKENS", "500")
+    elif change == "cancel":
+        loop.cancel()
+    release.set()
+    result = await bg.apply(loop, current, [vars(m) for m in current], 500)
+    await asyncio.gather(task, return_exceptions=True)
+    if change == "none":
+        assert result[:2] == current[:2] and result[-2:] == current[-2:]
+        assert result[2].content.endswith("first result")
+    else:
+        assert result is None
+    assert loop._pending_summary is None

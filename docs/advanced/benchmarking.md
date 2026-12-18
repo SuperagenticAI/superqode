@@ -135,7 +135,7 @@ uv tool install "harbor==0.23.0"
 pip install "superqode[bench]"
 ```
 
-`superqode[bench]` installs `atif`, which checks ATIF-v1.8 files. `atif-scan` reads those files. Harbor stays the `uv tool install` command above.
+`superqode[bench]` includes the ATIF 2.0 SDK with v1 compatibility. Keep Harbor in the isolated environment above. The local [ATIF v2 exporter](atif.md) is independent of Harbor's ACP converter. The newer runner flags in that guide apply to Harbor 0.30.0 only.
 
 Harbor 0.23's runner imports `text_block` from `agent-client-protocol`. Release 0.9.0 still exports that helper. SuperQode depends on `agent-client-protocol==1.1.0`, and 1.1.0 no longer exports `text_block`. Harbor installs the runner package unpinned, so a current install pulls 1.1.0 and the runner exits at import. Pin that one install to `agent-client-protocol==0.9.0` in Harbor's ACP setup command (`harbor/agents/installed/acp.py`). The agent process keeps 1.1.0. A container-wide `UV_CONSTRAINT` of 0.9.0 also applies to `uvx` and makes the SuperQode package uninstallable.
 

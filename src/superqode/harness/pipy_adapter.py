@@ -381,6 +381,14 @@ def translate_event(event: Any, *, runtime: str = "pipy") -> list[HarnessEvent]:
     """
     kind = getattr(event, "type", "")
 
+    if kind == "save_point" and getattr(event, "compacted_tokens_before", None) is not None:
+        return [
+            HarnessEvent(
+                type="harness.compaction.end",
+                data={"strategy": "summary", "tokens_before": event.compacted_tokens_before},
+            )
+        ]
+
     if kind == "agent_start":
         return [HarnessEvent(type="run_start", data={"runtime": runtime})]
 
@@ -438,9 +446,35 @@ def translate_event(event: Any, *, runtime: str = "pipy") -> list[HarnessEvent]:
         details = getattr(event.result, "details", None)
         if isinstance(details, dict):
             for child_event in details.get("agent_events") or []:
+                if isinstance(child_event, dict) and child_event.get("type") == "semantic":
+                    identity = f"{event.tool_call_id}:{child_event['id']}"
+                    translated.insert(
+                        -1,
+                        HarnessEvent(
+                            type="nested_call",
+                            data={
+                                "tool_call_id": identity,
+                                "tool_name": "llm_query",
+                                "parent_tool_call_id": event.tool_call_id,
+                            },
+                        ),
+                    )
+                    translated.insert(
+                        -1,
+                        HarnessEvent(
+                            type="nested_result",
+                            data={
+                                "tool_call_id": identity,
+                                "success": child_event["success"],
+                                **child_event["usage"],
+                            },
+                        ),
+                    )
+                    continue
                 mapped = _subagent_event(child_event)
                 if mapped is not None:
-                    translated.append(mapped)
+                    mapped.data["parent_tool_call_id"] = event.tool_call_id
+                    translated.insert(-1, mapped)
         return translated
 
     if kind == "turn_end":
@@ -558,6 +592,12 @@ def _usage_dict(usage: Any) -> dict[str, Any]:
         "input_tokens": int(getattr(usage, "input", 0) or 0),
         "output_tokens": int(getattr(usage, "output", 0) or 0),
         "thinking_tokens": int(getattr(usage, "reasoning", 0) or 0),
+        **(
+            {"reasoning_tokens": usage.reasoning}
+            if getattr(usage, "reasoning", None) is not None
+            else {}
+        ),
+        **({"cache_write_tokens": usage.cache_write} if getattr(usage, "cache_write", 0) else {}),
         "cached_tokens": int(getattr(usage, "cache_read", 0) or 0),
         "total_tokens": int(getattr(usage, "total_tokens", 0) or 0),
         "cost_usd": float(getattr(getattr(usage, "cost", None), "total", 0.0) or 0.0),

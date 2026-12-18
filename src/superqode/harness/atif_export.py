@@ -1,9 +1,7 @@
 """Write an ATIF-v1.8 trajectory from harness events.
 
-Harbor's atif-scan reads this JSON shape. SuperQode's own log is session
-JSONL plus harness events, which do not carry tool-call ids or per-call
-token splits. This module pairs each tool call with the next result of the
-same name and puts the run's token totals on the last agent step.
+Normalize runtime aliases and match explicit invocation IDs before legacy
+anonymous events. Run totals stay on the last agent step for compatibility.
 """
 
 from __future__ import annotations
@@ -12,6 +10,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from .events import tool_fields
 
 ATIF_SCHEMA_VERSION = "ATIF-v1.8"
 
@@ -146,9 +145,9 @@ class _Observed:
 
 def _observe(rows: list[Any]) -> _Observed:
     observed = _Observed()
-    for event in rows:
+    for position, event in enumerate(rows):
         kind = _type_of(event)
-        data = _data_of(event)
+        data = tool_fields(_data_of(event))
         stamp = _timestamp_of(event)
         if observed.session_id is None:
             observed.session_id = _text(data.get("session_id") or _field(event, "session_id"))
@@ -165,10 +164,12 @@ def _observe(rows: list[Any]) -> _Observed:
                 observed.reasoning.append(text)
         elif kind in _TOOL_EVENTS:
             observed.tool_timestamp = observed.tool_timestamp or stamp
-            observed.calls.append(_call_record(data, len(observed.calls) + 1))
+            observed.calls.append(
+                {**_call_record(data, len(observed.calls) + 1), "_position": position}
+            )
         elif kind in _RESULT_EVENTS:
             observed.tool_timestamp = observed.tool_timestamp or stamp
-            observed.results.append(_result_record(data))
+            observed.results.append({**_result_record(data), "_position": position})
         elif kind == "model.completed":
             usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
             observed.prompt_tokens = _int_or_none(
@@ -196,6 +197,13 @@ def _observe(rows: list[Any]) -> _Observed:
         elif kind == "message.created" and data.get("role") == "assistant":
             observed.final_message = str(data.get("content") or "")
             observed.final_timestamp = stamp or observed.final_timestamp
+    seen = set()
+    for i, call in enumerate(observed.calls):
+        key = call["tool_call_id"]
+        while key in seen:
+            key = f"{i}-{key}"
+        call["tool_call_id"] = key
+        seen.add(key)
     paired, orphans = _pair(observed.calls, observed.results)
     observed.results = paired
     observed.orphan_results = orphans
@@ -205,38 +213,28 @@ def _observe(rows: list[Any]) -> _Observed:
 def _pair(
     calls: list[dict[str, Any]], results: list[dict[str, Any]]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Match results to calls. Explicit ids win, then same-name FIFO order."""
-    used: set[int] = set()
-    paired: list[dict[str, Any]] = []
-    for call in calls:
-        match = _match_index(call, results, used, by_id=True)
-        if match is None:
-            match = _match_index(call, results, used, by_id=False)
-        if match is None:
-            continue
-        used.add(match)
-        paired.append({**results[match], "source_call_id": call["tool_call_id"]})
-    orphans = [results[index] for index in range(len(results)) if index not in used]
-    return paired, orphans
-
-
-def _match_index(
-    call: dict[str, Any],
-    results: list[dict[str, Any]],
-    used: set[int],
-    *,
-    by_id: bool,
-) -> int | None:
-    for index, result in enumerate(results):
-        if index in used:
-            continue
-        if by_id:
-            result_id = result.get("tool_call_id") or ""
-            if result_id and result_id == call.get("tool_call_id"):
-                return index
-        elif result.get("tool_name") == call.get("function_name"):
-            return index
-    return None
+    """An explicit result must never be consumed by another invocation."""
+    matched = {}
+    orphans = []
+    for result in results:
+        raw = result.get("tool_call_id")
+        candidates = [
+            i
+            for i, call in enumerate(calls)
+            if i not in matched
+            and call["_position"] < result["_position"]
+            and (
+                call["_wire_id"] == raw
+                if raw
+                else call["function_name"] == result.get("tool_name") and not call["_wire_id"]
+            )
+        ]
+        if len(candidates) == 1:
+            index = candidates[0]
+            matched[index] = {**result, "source_call_id": calls[index]["tool_call_id"]}
+        else:
+            orphans.append(result)
+    return [matched[i] for i in sorted(matched)], orphans
 
 
 def _tool_step(
@@ -301,6 +299,7 @@ def _call_record(data: dict[str, Any], index: int) -> dict[str, Any]:
     if not isinstance(arguments, dict):
         arguments = {}
     return {
+        "_wire_id": raw_id,
         "tool_call_id": raw_id or f"call_{index}",
         "function_name": name,
         "arguments": _json_object(arguments),

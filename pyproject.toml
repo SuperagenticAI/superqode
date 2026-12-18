@@ -1,6 +1,6 @@
 [project]
 name = "superqode"
-version = "2.46.1"
+version = "2.47.0"
 description = "The harness layer for coding agents"
 readme = "README.md"
 license = "Apache-2.0"
@@ -219,8 +219,9 @@ observability = [
 # Harbor 0.23 requires litellm>=1.92. SuperQode pins litellm<1.92, so
 # `uv tool install "harbor==0.23.0"` is the Harbor install. This extra
 # is the trajectory checker that shares the SuperQode environment.
+atif = ["atif[pydantic]>=2.0.0,<2.1"]
 bench = [
-    "atif>=1.8.0,<2",
+    "atif[pydantic]>=2.0.0,<2.1",
 ]
 
 [project.urls]

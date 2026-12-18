@@ -91,6 +91,8 @@ async def compact_history(
     provider: str,
     model: str,
     instructions: str = "",
+    *,
+    observe=None,
 ) -> Optional[str]:
     """Ask the model to produce a structured summary of ``messages``.
 
@@ -129,5 +131,7 @@ async def compact_history(
     except Exception:
         return None
 
+    if observe is not None:
+        observe(response)
     summary = (response.content or "").strip()
     return summary or None

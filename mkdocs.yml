@@ -273,6 +273,7 @@ nav:
     - 📈 Run, Measure, Optimize: advanced/harness-optimization.md
     - 📊 Optimization Story: advanced/optimization.md
     - 🧠 Self-Improving Harnesses: advanced/self-improving-harness.md
+    - ATIF trajectories: advanced/atif.md
     - 🧪 Benchmarking SuperQode: advanced/benchmarking.md
     - 🧪 HarnessBench: advanced/harnessbench.md
     - 📐 Benchmark Runner: advanced/benchmark-runner.md

@@ -31,6 +31,7 @@ import re
 import uuid
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
+from . import background_compaction
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 
@@ -1628,7 +1629,28 @@ class AgentLoop:
         tool_call_id: Optional[str] = None,
     ) -> ToolResult:
         """Governed call from inside a sandbox; ASK is refused instead of pausing."""
-        return await self._execute_tool(name, arguments, tool_call_id, _nested=True)
+        return await self._observed_nested(name, arguments, tool_call_id)
+
+    async def _observed_nested(self, name, arguments, identity, target=None):
+        from ..runtime.tool_events import invocation
+
+        identity = identity or uuid.uuid4().hex
+        self._observe_execution(
+            "nested_call",
+            tool_name=name,
+            tool_call_id=identity,
+            parent_tool_call_id=invocation.get(),
+            mcp_target=target,
+        )
+        try:
+            result = await self._execute_tool(
+                name, arguments, tool_call_id=identity, _mcp_target=target, _nested=True
+            )
+        except BaseException:
+            self._observe_execution("nested_result", tool_call_id=identity, success=False)
+            raise
+        self._observe_execution("nested_result", tool_call_id=identity, success=result.success)
+        return result
 
     async def _execute_mcp_tool(
         self,
@@ -1637,15 +1659,10 @@ class AgentLoop:
         arguments: Dict[str, Any],
         tool_call_id: Optional[str] = None,
     ) -> ToolResult:
-        """Execute an MCP tool through the full governed ``_execute_tool`` pipeline."""
         full_name = f"mcp_{server_id}_{tool_name}"
         self._mcp_targets[full_name] = (server_id, tool_name)
-        return await self._execute_tool(
-            full_name,
-            arguments,
-            tool_call_id=tool_call_id,
-            _mcp_target=(server_id, tool_name),
-            _nested=True,
+        return await self._observed_nested(
+            full_name, arguments, tool_call_id, (server_id, tool_name)
         )
 
     def _record_discovery_event(self, event: Dict[str, Any]) -> None:
@@ -1831,7 +1848,23 @@ class AgentLoop:
             return ctx
 
         child_loop._create_tool_context = create_child_context  # type: ignore[method-assign]
-        result = await child_loop.run(task_description)
+        from ..runtime.tool_events import child_scope, invocation
+
+        child_loop.on_execution_event = getattr(self, "on_execution_event", None)
+        child_id = uuid.uuid4().hex
+        parent = invocation.get()
+        self._observe_execution("subagent_start", agent_id=child_id, parent_tool_call_id=parent)
+        token = child_scope.set(child_id)
+        try:
+            result = await child_loop.run(task_description)
+        except BaseException:
+            self._observe_execution("subagent_result", agent_id=child_id, success=False)
+            raise
+        finally:
+            child_scope.reset(token)
+        self._observe_execution(
+            "subagent_result", agent_id=child_id, success=result.stopped_reason == "complete"
+        )
 
         if result.stopped_reason == "complete":
             return result.content
@@ -2688,6 +2721,7 @@ class AgentLoop:
         4. If compaction fails, fall back to mechanical prune-from-front.
         """
         if self.config.tool_contract_version == "silicon-v1" or not self._compaction_active():
+            background_compaction.cancel(self)
             return messages
 
         msg_dicts = [
@@ -2704,7 +2738,14 @@ class AgentLoop:
         ]
         token_count = self.context_manager.count_tokens(msg_dicts)
         threshold, keep_recent, window = self._compaction_budgets()
-        if token_count <= threshold:
+        speculative = background_compaction.enabled(self)
+        if not speculative:
+            background_compaction.cancel(self)
+        if token_count <= threshold and (
+            not speculative
+            or token_count < threshold * 0.7
+            or getattr(self, "_pending_summary", None)
+        ):
             return messages
 
         # before_compact handler hooks may skip this round (DENY) - e.g. to defer
@@ -2719,7 +2760,20 @@ class AgentLoop:
             threshold,
         )
         if pre.denied:
+            background_compaction.cancel(self)
             return messages
+
+        if token_count <= threshold:
+            await background_compaction.prepare(self, messages, msg_dicts, keep_recent)
+            return messages
+
+        if speculative:
+            summary_view = await background_compaction.apply(self, messages, msg_dicts, threshold)
+            if summary_view is not None:
+                await self.hooks.fire(
+                    AFTER_COMPACT, lifecycle_ctx, token_count, summary_view, "background"
+                )
+                return summary_view
 
         jev_event: Dict = {}
         from ..systemone.context_prune import context_mode
@@ -3080,6 +3134,53 @@ class AgentLoop:
             ],
         )
 
+    def _observe_execution(self, kind, **data):
+        sink = getattr(self, "on_execution_event", None)
+        if sink is not None:
+            from ..runtime.tool_events import child_scope
+
+            if child := child_scope.get():
+                data.setdefault("child_id", child)
+            sink(kind, data)
+
+    def _observe_response(self, response, *, maintenance=False):
+        usage = getattr(response, "usage", None)
+        cost = getattr(response, "cost", None)
+        self._observe_execution(
+            "compaction_usage" if maintenance else "model_response",
+            tokens_in=getattr(usage, "prompt_tokens", None),
+            tokens_out=getattr(usage, "completion_tokens", None),
+            tokens_cached=getattr(usage, "cached_tokens", None),
+            cache_write_tokens=getattr(usage, "cache_write_tokens", None),
+            reasoning_tokens=getattr(usage, "reasoning_tokens", None),
+            cost_usd=getattr(cost, "total_cost", None)
+            if getattr(cost, "currency", "USD") == "USD"
+            else None,
+        )
+
+    async def _dispatch_observed(self, name, call_id, args, rejected=None):
+        from ..runtime.tool_events import invocation
+        from inspect import isawaitable
+
+        token = invocation.set(call_id)
+        try:
+            if self.on_tool_call:
+                cb = self.on_tool_call(name, args)
+                if isawaitable(cb):
+                    await cb
+            result = (
+                rejected
+                if rejected is not None
+                else await self._execute_tool(name, args, tool_call_id=call_id)
+            )
+            if self.on_tool_result:
+                cb = self.on_tool_result(name, result)
+                if isawaitable(cb):
+                    await cb
+            return result
+        finally:
+            invocation.reset(token)
+
     async def _execute_tool_batch(
         self,
         tool_calls: List[Dict],
@@ -3098,7 +3199,6 @@ class AgentLoop:
           bash, MCP, unknown) runs sequentially in call order so concurrent
           mutations can never race.
         """
-        from inspect import isawaitable
 
         from .loop_guard import DoomLoopAbort
         from .tool_args import invalid_arguments_message
@@ -3130,14 +3230,7 @@ class AgentLoop:
                         error=f"Batch not executed: {error} Send only listed tools with schema-matching JSON arguments.",
                         metadata={"invalid_arguments": True, "tool": name},
                     )
-                    if self.on_tool_call:
-                        callback = self.on_tool_call(name, args)
-                        if isawaitable(callback):
-                            await callback
-                    if self.on_tool_result:
-                        callback = self.on_tool_result(name, result)
-                        if isawaitable(callback):
-                            await callback
+                    await self._dispatch_observed(name, call_id, args, result)
                     rejected.append((name, call_id, args, result))
                 return rejected
             counters("valid_calls", len(parsed))
@@ -3157,10 +3250,7 @@ class AgentLoop:
                     error=invalid_arguments_message(tool_name or "unknown", parse_error),
                     metadata={"invalid_arguments": True, "tool": tool_name},
                 )
-                if self.on_tool_call:
-                    self.on_tool_call(tool_name, {})
-                if self.on_tool_result:
-                    self.on_tool_result(tool_name, result)
+                await self._dispatch_observed(tool_name, tool_call_id, {}, result)
                 results[i] = (tool_name, tool_call_id, {}, result)
                 continue
 
@@ -3179,21 +3269,14 @@ class AgentLoop:
                         await self.on_thinking(
                             f"Loop guard: blocked repeated identical call to '{tool_name}'."
                         )
-                    if self.on_tool_call:
-                        self.on_tool_call(tool_name, tool_args)
-                    if self.on_tool_result:
-                        self.on_tool_result(tool_name, result)
+                    await self._dispatch_observed(tool_name, tool_call_id, tool_args, result)
                     results[i] = (tool_name, tool_call_id, tool_args, result)
 
         runnable = [i for i in range(n) if i not in results]
 
         async def dispatch(i: int) -> None:
             tool_name, tool_call_id, tool_args = prepared[i]
-            if self.on_tool_call:
-                self.on_tool_call(tool_name, tool_args)
-            result = await self._execute_tool(tool_name, tool_args, tool_call_id=tool_call_id)
-            if self.on_tool_result:
-                self.on_tool_result(tool_name, result)
+            result = await self._dispatch_observed(tool_name, tool_call_id, tool_args)
             results[i] = (tool_name, tool_call_id, tool_args, result)
 
         run_parallel = (
@@ -3385,6 +3468,7 @@ class AgentLoop:
                 if chunk:
                     chunks.append(chunk)
         finally:
+            background_compaction.cancel(self)
             self.run_active = False
         content = "".join(chunks)
         stats = self.last_stream_stats
@@ -3482,6 +3566,7 @@ class AgentLoop:
                 cost_seen = True
 
         async def _finish(response: AgentResponse) -> AgentResponse:
+            background_compaction.cancel(self)
             if usage_seen:
                 response.input_tokens = (
                     usage_input_tokens if response.input_tokens is None else response.input_tokens
@@ -3728,6 +3813,7 @@ class AgentLoop:
                         error=str(e),
                     )
                 )
+            self._observe_response(response)
             _record_gateway_usage(response)
             await self.hooks.fire(AFTER_LLM_CALL, lifecycle_ctx, response)
 
@@ -4135,6 +4221,7 @@ class AgentLoop:
             ):
                 yield chunk
         finally:
+            background_compaction.cancel(self)
             self.run_active = False
 
     async def _run_streaming_loop(
@@ -4317,6 +4404,7 @@ class AgentLoop:
                 # than extending half-merged fragments.
                 tool_calls.extend(streamed_tool_calls.finalize())
 
+                self._observe_response(stream_usage_chunk)
                 if stream_usage_chunk is not None:
                     record_usage(stream_usage_chunk)
 
@@ -4353,6 +4441,7 @@ class AgentLoop:
                         reasoning_effort=self.config.reasoning_effort,
                         **self._profile_kwargs(),
                     )
+                    self._observe_response(fallback)
                     record_usage(fallback)
                     if fallback.tool_calls:
                         tool_calls.extend(fallback.tool_calls)
@@ -4391,6 +4480,7 @@ class AgentLoop:
                         reasoning_effort=self.config.reasoning_effort,
                         **self._profile_kwargs(),
                     )
+                    self._observe_response(fallback)
                     record_usage(fallback)
                     if fallback.tool_calls:
                         tool_calls.extend(fallback.tool_calls)
@@ -4575,6 +4665,7 @@ class AgentLoop:
 
     def cancel(self):
         """Cancel the current agent operation."""
+        background_compaction.cancel(self)
         self._cancelled = True
 
     def reset_cancellation(self):

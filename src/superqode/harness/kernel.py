@@ -11,7 +11,7 @@ import inspect
 import uuid
 import time
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,7 @@ from ..agent.loop import AgentResponse
 from ..agent.system_prompts import SystemPromptLevel
 from .backends.base import HarnessBackendRequest
 from .backends.registry import create_harness_backend
-from .events import HarnessEvent
+from .events import HarnessEvent, trajectory_observer, tool_fields
 from .output import build_typed_output_prompt, parse_typed_output
 from .spec import HarnessSpec
 from .store import FileHarnessStore, MemoryHarnessStore, SQLiteHarnessStore, create_harness_store
@@ -105,6 +105,8 @@ class HarnessKernel:
         )
 
     def emit(self, event: HarnessEvent) -> None:
+        if observer := trajectory_observer.get():
+            observer(event)
         if self.event_callback is not None:
             self.event_callback(event)
 
@@ -272,6 +274,8 @@ class HarnessSession:
         if self._runtime_observer is not None:
             backend._runtime_observer = self._runtime_observer
         self._active_backend = backend
+        stream_usage = []
+        response_usage = []
         stream_error = None
         cancelled = False
         try:
@@ -285,6 +289,11 @@ class HarnessSession:
                     event_data = dict(event.data)
                     if event.type == "error":
                         stream_error = str(event_data.get("error") or "Harness stream failed")
+                    elif event.type == "model_result" and (
+                        event_data.get("error")
+                        or event_data.get("stopped_reason") in {"error", "incomplete"}
+                    ):
+                        stream_error = stream_error or "Model stream did not complete"
                     elif event.type == "turn_complete" and event_data.get("stop_reason") == "error":
                         stream_error = stream_error or "Model turn failed"
                     elif event.type == "run_end":
@@ -297,11 +306,22 @@ class HarnessSession:
                     if event.type == "approval_required":
                         self._capture_pending_approval_state(event_data, run_id=run_id)
                         event_data.pop("pending_runtime", None)
-                    normalized = HarnessEvent(
-                        type=event.type,
-                        data=event_data,
-                        session_id=self.session_id,
-                        run_id=run_id,
+                    if event.type in {"tool_call", "tool_result"}:
+                        event_data = tool_fields(event_data)
+                    if event.type == "turn_complete" and isinstance(event_data.get("usage"), dict):
+                        raw = event_data["usage"]
+                        stream_usage.append(
+                            {
+                                "tokens_in": raw.get("input_tokens"),
+                                "tokens_out": raw.get("output_tokens"),
+                                "tokens_cached": raw.get("cached_tokens"),
+                                "cost_usd": raw.get("cost_usd"),
+                            }
+                        )
+                    if event.type == "model_response" and not event_data.get("child_id"):
+                        response_usage.append(event_data)
+                    normalized = replace(
+                        event, data=event_data, session_id=self.session_id, run_id=run_id
                     )
                     self._events.append(normalized)
                     self.kernel.store.append_event(run_id, normalized)
@@ -341,7 +361,7 @@ class HarnessSession:
                 **({"error": stream_error} if status == "failed" else {}),
                 "stream": True,
                 "latency_ms": latency_ms,
-                **_unknown_usage_metadata(),
+                **_stream_usage(response_usage or stream_usage),
                 **(
                     {"pending_approvals": self._pending_approvals}
                     if self._pending_approvals
@@ -355,7 +375,7 @@ class HarnessSession:
             metadata={
                 "stream": True,
                 "latency_ms": latency_ms,
-                **_unknown_usage_metadata(),
+                **_stream_usage(response_usage or stream_usage),
                 **(
                     {"pending_approvals": self._pending_approvals}
                     if self._pending_approvals
@@ -556,7 +576,14 @@ class HarnessSession:
         self._emit(
             "approval_decision",
             pending_run_id,
-            {"action": "approve", "index": index, "always": always},
+            {
+                "action": "approve",
+                "tool_call_id": self._pending_approvals[index].get("tool_call_id")
+                if 0 <= index < len(self._pending_approvals)
+                else None,
+                "index": index,
+                "always": always,
+            },
         )
         response = await self._pending_runtime.approve_and_resume(index=index, always=always)
         self._handle_resumed_approval_response(response, pending_run_id)
@@ -576,7 +603,15 @@ class HarnessSession:
         self._emit(
             "approval_decision",
             pending_run_id,
-            {"action": "reject", "index": index, "always": always, "message": message},
+            {
+                "action": "reject",
+                "tool_call_id": self._pending_approvals[index].get("tool_call_id")
+                if 0 <= index < len(self._pending_approvals)
+                else None,
+                "index": index,
+                "always": always,
+                "message": message,
+            },
         )
         response = await self._pending_runtime.reject_and_resume(
             index=index,
@@ -688,13 +723,10 @@ class HarnessSession:
         self.kernel.emit(event)
 
     def _emit_backend_event(self, run_id: str, backend_event: HarnessEvent) -> None:
-        event = HarnessEvent(
-            type=backend_event.type,
-            data=dict(backend_event.data),
-            timestamp=backend_event.timestamp,
-            session_id=self.session_id,
-            run_id=run_id,
-        )
+        data = dict(backend_event.data)
+        if backend_event.type in {"tool_call", "tool_result"}:
+            data = tool_fields(data)
+        event = replace(backend_event, data=data, session_id=self.session_id, run_id=run_id)
         self._events.append(event)
         self.kernel.store.append_event(run_id, event)
         self.kernel.emit(event)
@@ -746,6 +778,19 @@ def _usage_metadata(response: AgentResponse) -> dict[str, Any]:
         "cost_usd": response.cost_usd,
         "cost_currency": response.cost_currency,
     }
+
+
+def _stream_usage(rows):
+    out = _unknown_usage_metadata()
+    if rows:
+        for key in ("tokens_in", "tokens_out", "tokens_cached", "cost_usd"):
+            if all(row.get(key) is not None for row in rows):
+                out[key] = sum(row[key] for row in rows)
+        if out["tokens_in"] is not None and out["tokens_out"] is not None:
+            out["total_tokens"] = out["tokens_in"] + out["tokens_out"]
+        if out["cost_usd"] is not None:
+            out["cost_currency"] = "USD"
+    return out
 
 
 def _unknown_usage_metadata() -> dict[str, Any]:

@@ -819,3 +819,94 @@ async def test_phase1_mcp_code_mode_captures_stdout_and_fixes_error_classificati
             search_fn=lambda q, s, limit: asyncio.sleep(0, result=[]),
             call_fn=lambda s, t, a: asyncio.sleep(0, result={}),
         )
+
+
+@pytest.mark.asyncio
+async def test_compact_discovery_pages_stable_and_governed(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUPERQODE_COMPACT_CATALOGS", "1")
+    servers = [("git_team", f"tool_{i:02}", "Read issues") for i in range(50)]
+    prompts = []
+    for entries in (servers, servers[::-1]):
+        req = HarnessBackendRequest(
+            spec=workbench_template(),
+            prompt="test",
+            working_directory=tmp_path,
+            provider="synthetic",
+            model="passthrough",
+            session_id="compact",
+        )
+        _, rt = _create_runtime_for_request(
+            req, "builtin", event_sink=[], mcp_runtime=_make_fake_mcp_runtime(entries)
+        )
+        try:
+            prompts.append(rt.loop.tools.get("run_code").prompt_catalog())
+            result = await rt.loop._execute_tool(
+                "run_code",
+                {"code": "[x['name'] for x in await mcp.search('issues',offset=49)]"},
+                "test",
+            )
+            assert result.success, result.error
+            assert json.loads(result.output) == ["tool_49"]
+            assert not any(t.name.startswith("mcp_") for t in rt.loop._compute_tool_definitions())
+        finally:
+            await rt.aclose()
+    assert prompts[0] == prompts[1] and "tool_00" not in prompts[0]
+    assert "git_team" in prompts[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False])
+async def test_atif_records_nested_reads_before_finish(tmp_path, monkeypatch, stream):
+    pytest.importorskip("atif.v2")
+    from superqode.harness.atif_v2 import Archive
+    from superqode.providers.gateway.base import Usage
+
+    (tmp_path / "data.txt").write_text("private sentinel")
+    responses = [
+        GatewayResponse(
+            content="",
+            tool_calls=[
+                {
+                    "id": "call_1",
+                    "function": {
+                        "name": "run_code",
+                        "arguments": json.dumps({"code": "await sq.read_file(path='data.txt')"}),
+                    },
+                }
+            ],
+            finish_reason="tool_calls",
+            usage=Usage(prompt_tokens=12, completion_tokens=3, cached_tokens=5),
+        ),
+        GatewayResponse(
+            content="done", finish_reason="stop", usage=Usage(prompt_tokens=15, completion_tokens=2)
+        ),
+    ]
+
+    class Gateway(_ScriptedGateway):
+        async def chat_completion(self, *args, **kwargs):
+            if self.seen_calls:
+                assert "read_file" in archive.first.events.read_text()
+            return await super().chat_completion(*args, **kwargs)
+
+    gateway = Gateway(responses)
+    monkeypatch.setattr(
+        "superqode.harness.backends.runtime._gateway_for_request", lambda provider, model: gateway
+    )
+    kernel = HarnessKernel(workbench_template(), store=None)
+    session = await kernel.session()
+    with Archive(tmp_path / "export", "inspect") as archive:
+        kw = dict(provider="synthetic", model="passthrough", working_directory=tmp_path)
+        if stream:
+            async for _ in session.stream("inspect", **kw):
+                pass
+        else:
+            await session.prompt("inspect", **kw)
+        path = archive.finish()[0]
+    text = Path(path["trajectory"]).read_text()
+    assert "private sentinel" not in text
+    records = [json.loads(row) for row in text.splitlines()]
+    steps = [r["step"] for r in records if r["type"] == "step"]
+    calls = [a for s in steps for a in s.get("actions", [])]
+    assert [a["name"] for a in calls] == ["run_code", "read_file"]
+    assert calls[1]["parent_action_id"] == calls[0]["action_id"]
+    assert sum(s.get("metrics", {}).get("input_tokens", 0) for s in steps) == 27

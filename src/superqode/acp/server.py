@@ -297,13 +297,19 @@ class _ToolCallTracker:
         self._counter = 0
         self._open: dict[str, list[str]] = {}
 
-    def start(self, name: str) -> str:
+    def start(self, name: str, native: str | None = None) -> str:
         self._counter += 1
-        call_id = f"tc-{self._counter}-{name or 'tool'}"
+        call_id = native or f"tc-{self._counter}-{name or 'tool'}"
         self._open.setdefault(name, []).append(call_id)
         return call_id
 
-    def finish(self, name: str) -> str | None:
+    def finish(self, name: str, native: str | None = None) -> str | None:
+        if native:
+            for ids in self._open.values():
+                if native in ids:
+                    ids.remove(native)
+                    return native
+            return None
         stack = self._open.get(name)
         if stack:
             return stack.pop(0)
@@ -751,6 +757,9 @@ class SuperQodeAcpAgent:
         session_id = state.session.session_id
         data = dict(getattr(event, "data", {}) or {})
         event_type = getattr(event, "type", "")
+        from superqode.harness.events import tool_fields
+
+        data = tool_fields(data)
         if event_type in ("delta", "model_delta"):
             text = data.get("text") or ""
             if text:
@@ -762,7 +771,7 @@ class SuperQodeAcpAgent:
         elif event_type == "tool_call":
             name = str(data.get("tool_name") or "tool")
             arguments = data.get("arguments")
-            call_id = tracker.start(name)
+            call_id = tracker.start(name, data.get("tool_call_id"))
             await self._send_update(
                 session_id,
                 start_tool_call(
@@ -776,7 +785,7 @@ class SuperQodeAcpAgent:
             )
         elif event_type == "tool_result":
             name = str(data.get("tool_name") or "tool")
-            call_id = tracker.finish(name)
+            call_id = tracker.finish(name, data.get("tool_call_id"))
             success = data.get("success", True)
             output = data.get("output") if success else (data.get("error") or data.get("output"))
             content = []
@@ -789,8 +798,8 @@ class SuperQodeAcpAgent:
                 arguments = data.get("arguments") or {
                     key: data[key] for key in ("command", "path") if data.get(key)
                 }
-                call_id = tracker.start(name)
-                tracker.finish(name)
+                call_id = tracker.start(name, data.get("tool_call_id"))
+                tracker.finish(name, data.get("tool_call_id"))
                 await self._send_update(
                     session_id,
                     start_tool_call(
