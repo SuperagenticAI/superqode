@@ -532,6 +532,7 @@ def test_the_subscriptions_category_holds_every_plan_alphabetically():
         "copilot",
         "glm-cli",
         "grok",
+        "grok-cli",
         "junie",
         "kimi-code",
         "kiro",
