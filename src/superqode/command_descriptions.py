@@ -546,7 +546,7 @@ COMMAND_DESCRIPTIONS = {
     ":profiles list": "List harness profiles.",
     ":provider": "Manage model providers; alias for :providers",
     ":providers": "Manage BYOK (Bring Your Own Key) providers.",
-    ":providers ds4": "Manage the local DS4 (DeepSeek V4 Flash) server.",
+    ":providers ds4": "Manage the local DS4 (DeepSeek V4 / V4.1) server.",
     ":providers free": "List free-model routes and setup requirements",
     ":providers free --live": "Refresh free-model availability from provider catalogs",
     ":providers free --live litellm": "Refresh free-model metadata from LiteLLM",

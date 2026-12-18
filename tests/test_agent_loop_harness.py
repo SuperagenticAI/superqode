@@ -732,6 +732,13 @@ def test_ds4_session_uses_tuned_system_prompt_at_minimal_level():
     assert "Thinking:" in prompt
 
 
+def test_ds4_v41_session_uses_v41_system_prompt():
+    prompt = _build_loop_system_prompt("ds4", "deepseek-v4.1-flash")
+    assert "DeepSeek V4.1 Flash" in prompt
+    assert "DeepSeek V4 Flash" not in prompt
+    assert "Thinking:" in prompt
+
+
 def test_non_ds4_session_keeps_generic_minimal_prompt():
     prompt = _build_loop_system_prompt("anthropic", "claude-opus-4-7")
     assert prompt.startswith("You are a coding assistant with access to tools.")

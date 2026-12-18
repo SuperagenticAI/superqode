@@ -268,7 +268,7 @@ struct ModelRoutesView: View {
             ).font(.caption).foregroundStyle(.secondary)
             Spacer()
             Button("Save route", action: app.savePreferences)
-            if ["ollama", "lmstudio", "mlx", "llamacpp"].contains(app.provider) {
+            if ["ollama", "lmstudio", "mlx", "ds4", "llamacpp"].contains(app.provider) {
               Button("Use provider configuration") { app.perform { try await app.clearLocalModelBinding() } }
                 .disabled(app.projectID.isEmpty || app.anyActive || app.busy)
                 .help("Clear the selected model’s loopback binding and use the provider’s configured endpoint, which may be remote.")

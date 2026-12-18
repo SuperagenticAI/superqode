@@ -1231,7 +1231,7 @@ struct InstalledLocalModelPicker: View {
       if harnesses.isEmpty && busy {
         ProgressView("Loading harnesses…").controlSize(.small)
       } else if harnesses.isEmpty && !busy {
-        Text("No harness here can run an Ollama or LM Studio model yet.")
+        Text("No harness here can run a local model yet.")
           .foregroundStyle(.secondary)
       } else {
         harnessGrid(harnesses)
@@ -1247,13 +1247,16 @@ struct InstalledLocalModelPicker: View {
       if busy && models.isEmpty {
         ProgressView("Finding local models…").controlSize(.small)
       } else if models.isEmpty {
-        Text("No Ollama or LM Studio models found. Download a model or connect a local server.")
+        Text("No local models found. Set up DwarfStar, download a model, or connect a local server.")
           .foregroundStyle(.secondary)
       } else {
         Picker("Runtime", selection: $form.inferenceEngine) {
           Text("All runtimes").tag("")
           Text("Ollama").tag("ollama")
           Text("LM Studio").tag("lmstudio")
+          if models.contains(where: { string($0, "engine") == "ds4" }) {
+            Text("DwarfStar").tag("ds4")
+          }
         }.pickerStyle(.segmented).disabled(busy)
         ConnectionSearchField(title: "Search models", text: $modelSearch)
         if filteredModels.isEmpty && !busy {
@@ -1340,15 +1343,22 @@ struct InstalledLocalModelPicker: View {
   }
 
   private func readiness(_ row: [String: Any]) -> String {
-    let engine = string(row, "engine") == "lmstudio" ? "LM Studio" : "Ollama"
+    let id = string(row, "engine")
+    let engine = engineName(id)
     if row["advertised"] as? Bool == true { return "\(engine) is ready. Start coding connects this model." }
-    if engineReady(string(row, "engine")) {
-      if row["server_running"] as? Bool == true && string(row, "engine") == "lmstudio" {
+    if engineReady(id) {
+      if id == "lmstudio" && row["server_running"] as? Bool == true {
         return "LM Studio is open. Start and code will load this model, then connect it."
+      }
+      if id == "ds4" {
+        if row["server_running"] as? Bool == true {
+          return "DwarfStar is running. Start and code will check for its advertised model."
+        }
+        return "DwarfStar is configured and stopped. Start and code will launch it, then connect this model."
       }
       return "\(engine) is installed and stopped. Start and code will launch it, then connect this model."
     }
-    return "Install \(engine) to use this model."
+    return id == "ds4" ? "Set up DwarfStar to use this model." : "Install \(engine) to use this model."
   }
 
   private func engineReady(_ id: String) -> Bool {
@@ -1508,6 +1518,9 @@ struct InstalledLocalModelPicker: View {
         failure = "The model connected, but Agent Space did not keep it. Choose the harness and model again."
         return false
       }
+      LocalAISetupMemory.save(
+        engine: string(ready, "engine"), model: modelID,
+        name: string(ready, "name", modelID), harness: harnessID)
       app.showWelcome = false
       let model = modelID
       let harnessName = selectable.first { string($0, "id") == harnessID }
@@ -1541,7 +1554,8 @@ struct InstalledLocalModelPicker: View {
     let engine = string(row, "engine")
     let name = engineName(engine)
     guard engineReady(engine) else {
-      throw EngineError(message: "Install \(name) to use this model.")
+      throw EngineError(
+        message: engine == "ds4" ? "Set up DwarfStar to use this model." : "Install \(name) to use this model.")
     }
     if engine == "mlx" && row["server_running"] as? Bool == true {
       throw EngineError(message: "Stop the current MLX server before switching models.")
@@ -1562,6 +1576,19 @@ struct InstalledLocalModelPicker: View {
   }
 
   private func startServer(_ engine: String, model: String) async throws {
+    if engine == "ds4" {
+      let config = try await app.engine.call("local.models.ds4") as? [String: Any] ?? [:]
+      var request: [String: Any] = [
+        "action": "serve", "engine": engine, "kv_cache": "auto",
+        "context": config["context"] as? Int ?? 32768,
+        "model": model.isEmpty ? string(config, "model") : model,
+      ]
+      for key in ["binary", "kv_disk_dir", "kv_disk_space_mb", "vision", "ssd_streaming"] {
+        if let value = config[key] { request[key] = value }
+      }
+      try await runLocal(request)
+      return
+    }
     if engine == "mlx" {
       guard !model.isEmpty else { throw EngineError(message: "Choose a downloaded MLX model first.") }
       try await runLocal(["action": "serve", "engine": engine, "kv_cache": "auto", "context": 8192, "model": model])
@@ -1610,6 +1637,10 @@ struct InstalledLocalModelPicker: View {
     let engine = string(row, "engine")
     let model = string(row, "model")
     let needle = model.split(separator: "/").last.map(String.init)?.lowercased() ?? model.lowercased()
+    let slug = needle
+      .replacingOccurrences(of: ".gguf", with: "")
+      .replacingOccurrences(of: " ", with: "-")
+      .replacingOccurrences(of: "_", with: "-")
     for _ in 0..<20 {
       try await reloadModels()
       guard !Task.isCancelled else { throw CancellationError() }
@@ -1617,6 +1648,17 @@ struct InstalledLocalModelPicker: View {
       if let exact = advertised.first(where: { string($0, "model") == model }) { return exact }
       let matches = advertised.filter { string($0, "model").lowercased().contains(needle) && !needle.isEmpty }
       if matches.count == 1 { return matches[0] }
+      if engine == "ds4" {
+        if let slugMatch = advertised.first(where: { string($0, "model").lowercased() == slug }) {
+          return slugMatch
+        }
+        if let preferred = advertised.first(where: {
+          ["deepseek-v4-flash", "deepseek-v4.1-flash", "laguna-s-2.1"].contains(string($0, "model").lowercased())
+        }) {
+          return preferred
+        }
+        if let first = advertised.first { return first }
+      }
       try await Task.sleep(for: .seconds(1))
     }
     return nil
@@ -1624,7 +1666,7 @@ struct InstalledLocalModelPicker: View {
 }
 
 // MARK: - Local AI Start layout
-// Apple first, then Ollama and LM Studio, this Mac, models and a compact harness menu.
+// Apple first, then MLX, Ollama, LM Studio and DwarfStar, this Mac, models and a compact harness menu.
 // Connecting reuses startCoding, installSelected and startServer above unchanged.
 
 extension InstalledLocalModelPicker {
@@ -1638,11 +1680,11 @@ extension InstalledLocalModelPicker {
     let rows = form.catalog["other_engines"] as? [[String: Any]] ?? []
     return rows.filter { $0["installed"] as? Bool == true || $0["running"] as? Bool == true }
   }
-  /// Ollama and LM Studio, using the latest installed-model status first.
+  /// MLX, Ollama, LM Studio and DwarfStar, using the latest installed-model status first.
   private var mainEngines: [[String: Any]] {
     let catalogRows = form.catalog["engines"] as? [[String: Any]] ?? []
     var rows: [[String: Any]] = []
-    for id in ["mlx", "ollama", "lmstudio"] {
+    for id in ["mlx", "ollama", "lmstudio", "ds4"] {
       if let row = engines.first(where: { string($0, "id") == id }) ?? catalogRows.first(where: { string($0, "id") == id }) {
         rows.append(row)
       }
@@ -1671,7 +1713,10 @@ extension InstalledLocalModelPicker {
     let engine = saved["engine"] ?? ""
     let model = saved["model"] ?? ""
     let harnessID = saved["harness"] ?? ""
-    guard models.contains(where: { string($0, "engine") == engine && string($0, "model") == model }),
+    let availableModel = models.contains(where: {
+      string($0, "engine") == engine && string($0, "model") == model
+    }) || (engine == "ds4" && models.contains(where: { string($0, "engine") == "ds4" }))
+    guard availableModel,
       selectable.contains(where: { string($0, "id") == harnessID }) else { return nil }
     return saved
   }
@@ -1686,8 +1731,11 @@ extension InstalledLocalModelPicker {
     }
     if harness.isEmpty { return "Choose a harness." }
     if needsInstall { return nil }
-    if row["advertised"] as? Bool != true && !engineReady(string(row, "engine")) {
-      return "Install " + engineName(string(row, "engine")) + " to use this model."
+    let engine = string(row, "engine")
+    if row["advertised"] as? Bool != true && !engineReady(engine) {
+      return engine == "ds4"
+        ? "Set up DwarfStar to use this model."
+        : "Install " + engineName(engine) + " to use this model."
     }
     return nil
   }
@@ -1696,6 +1744,7 @@ extension InstalledLocalModelPicker {
     switch id {
     case "lmstudio": return "LM Studio"
     case "ollama": return "Ollama"
+    case "ds4": return "DwarfStar"
     case "apple": return "Apple on-device"
     default: return id
     }
@@ -1818,7 +1867,7 @@ extension InstalledLocalModelPicker {
     case "ready": return "Ready on this Mac"
     case "intelligence-disabled": return "Turn on Apple Intelligence in System Settings to use it."
     case "model-not-ready": return "Apple Intelligence is still preparing the model. Keep your Mac on power and check again soon."
-    case "device-ineligible", "unsupported-system": return "Not available on this Mac. Ollama or LM Studio below can run models locally instead."
+    case "device-ineligible", "unsupported-system": return "Not available on this Mac. Ollama, LM Studio, or DwarfStar below can run models locally instead."
     default: return string(form.apple, "guidance", "Not available right now.")
     }
   }
@@ -1900,7 +1949,7 @@ extension InstalledLocalModelPicker {
         }
       }.brandSurface()
       if !mainEngines.isEmpty && !anyEngineInstalled {
-        Text("Install LM Studio to get started. It can run quietly in the background.")
+        Text("Install LM Studio or set up DwarfStar to get started. LM Studio can run quietly in the background.")
           .font(.callout).foregroundStyle(.secondary)
       }
       if !otherEngines.isEmpty {
@@ -1920,6 +1969,9 @@ extension InstalledLocalModelPicker {
     if row["running"] as? Bool == true {
       let count = models.filter { string($0, "engine") == id }.count
       return "Running · \(count) " + (count == 1 ? "model" : "models")
+    }
+    if id == "ds4" {
+      return row["installed"] as? Bool == true ? "Configured · not running" : "Not set up"
     }
     return row["installed"] as? Bool == true ? "Installed · not running" : "Not installed"
   }
@@ -1944,7 +1996,19 @@ extension InstalledLocalModelPicker {
         Text(engineStatus(row)).font(.caption).foregroundStyle(.secondary)
       }
       Spacer()
-      if id == "mlx" && !installed && !running {
+      if id == "ds4" {
+        if !running {
+          Button(installed ? "Configure DS4…" : "Set up DS4…") {
+            failure = ""
+            serverRequest = ["action": "serve", "engine": "ds4"]
+          }.disabled(busy || agentBusy)
+            .accessibilityIdentifier("local.engine.setup.ds4")
+          if canServe {
+            Button("Start") { Task { await startEngine(id) } }.disabled(busy || agentBusy)
+              .accessibilityIdentifier("local.engine.start.ds4")
+          }
+        }
+      } else if id == "mlx" && !installed && !running {
         Button("Install Python MLX…") { serverRequest = ["action": "install", "engine": "mlx"] }
           .disabled(busy)
       } else if id == "mlx" {
@@ -2074,7 +2138,7 @@ extension InstalledLocalModelPicker {
 
   @ViewBuilder private var emptyModels: some View {
     if !anyEngineInstalled {
-      Text("Install an engine above to see your models.").foregroundStyle(.secondary)
+      Text("Set up an engine above to see your models.").foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading).padding(10)
     } else if !startStarter.isEmpty && startStarter["installed"] as? Bool != true {
       starterCard
@@ -2191,14 +2255,14 @@ extension InstalledLocalModelPicker {
         .pickerStyle(.menu).fixedSize().disabled(busy)
         .accessibilityIdentifier("local.harnessPicker")
       }
-      if let reason = startBlocker {
+      if !failure.isEmpty {
+        Text(failure).font(.callout).foregroundStyle(.orange).lineLimit(3).textSelection(.enabled)
+      } else if let reason = startBlocker {
         Text(reason).font(.callout).foregroundStyle(.secondary).lineLimit(2)
         if project.isEmpty {
           Button("Open project…", action: openProject ?? app.chooseProject)
             .disabled(app.openingProject || !app.connected)
         }
-      } else if !failure.isEmpty {
-        Text(failure).font(.callout).foregroundStyle(.orange).lineLimit(3).textSelection(.enabled)
       }
       Spacer(minLength: 8)
       if !form.appleSelected && needsInstall {
@@ -2224,7 +2288,9 @@ extension InstalledLocalModelPicker {
     }
     let engine = saved["engine"] ?? ""
     let model = saved["model"] ?? ""
-    guard let row = models.first(where: { string($0, "engine") == engine && string($0, "model") == model }) else { return }
+    let remembered = models.first(where: { string($0, "engine") == engine && string($0, "model") == model })
+      ?? (engine == "ds4" ? models.first(where: { string($0, "engine") == "ds4" }) : nil)
+    guard let row = remembered else { return }
     form.appleSelected = false
     selected = string(row, "id")
     if let remembered = saved["harness"], !remembered.isEmpty { harness = remembered }
@@ -2247,17 +2313,7 @@ extension InstalledLocalModelPicker {
 
   /// Uses the same startCoding path, warm-up card and progress text as before.
   private func beginCoding() {
-    guard let row = selectedRow else { return }
-    let engine = string(row, "engine")
-    let model = string(row, "model")
-    let name = string(row, "name", model)
-    let chosen = harness
-    Task {
-      let connected = await startCoding()
-      if connected {
-        LocalAISetupMemory.save(engine: engine, model: model, name: name, harness: chosen)
-      }
-    }
+    Task { _ = await startCoding() }
   }
 
   /// Apple's system model needs no server or warm-up, so it connects at once.
@@ -2281,10 +2337,10 @@ extension InstalledLocalModelPicker {
 
   private func startEngine(_ id: String) async {
     busy = true
+    failure = ""
     progress = "Starting " + engineName(id) + "…"
     do {
       try await startServer(id, model: "")
-      failure = ""
     } catch is CancellationError {
       busy = false
       progress = ""
@@ -2355,7 +2411,9 @@ extension InstalledLocalModelPicker {
     guard selectedRow == nil, !form.appleSelected else { return }
     let engine = saved["engine"] ?? ""
     let model = saved["model"] ?? ""
-    if let row = models.first(where: { string($0, "engine") == engine && string($0, "model") == model }) {
+    let remembered = models.first(where: { string($0, "engine") == engine && string($0, "model") == model })
+      ?? (engine == "ds4" ? models.first(where: { string($0, "engine") == "ds4" }) : nil)
+    if let row = remembered {
       selected = string(row, "id")
     } else if engine == "apple" && appleReady {
       form.appleSelected = true

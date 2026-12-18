@@ -56,7 +56,13 @@ from superqode.providers.gateway.litellm_gateway import LiteLLMGateway
             "ds4",
             "deepseek-v4-flash",
             "high",
-            {"thinking": {"type": "enabled", "budget_tokens": 16000}},
+            {"reasoning_effort": "high"},
+        ),
+        (
+            "ds4",
+            "deepseek-v4.1-flash",
+            "max",
+            {"reasoning_effort": "max"},
         ),
         # Model-name-based detection: provider isn't "ds4" but the model is
         (

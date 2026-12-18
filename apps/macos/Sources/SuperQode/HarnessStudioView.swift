@@ -178,7 +178,7 @@ struct HarnessStudioView: View {
           ], selection: $library.source, placeholder: "Choose a source")
           if library.source == "local" {
             Picker("Runtime", selection: $library.localEngine) {
-              Text("Ollama").tag("ollama"); Text("LM Studio").tag("lmstudio"); Text("MLX").tag("mlx"); Text("llama.cpp").tag("llama.cpp")
+              Text("Ollama").tag("ollama"); Text("LM Studio").tag("lmstudio"); Text("MLX").tag("mlx"); Text("DwarfStar").tag("ds4"); Text("llama.cpp").tag("llama.cpp")
             }.onChange(of: library.localEngine) { _, _ in availableModels = []; serverFailure = "" }
             HStack {
               TextField("Served model ID", text: $library.model).textFieldStyle(.roundedBorder)

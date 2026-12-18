@@ -30,6 +30,8 @@ def ds4_files(tmp_path):
         "kv_cache": "auto",
         "kv_disk_dir": str(tmp_path / "kv cache"),
         "kv_disk_space_mb": 4096,
+        "vision": "",
+        "ssd_streaming": False,
     }
 
 
@@ -54,6 +56,61 @@ def test_review_reuses_weights_and_remembers_configuration_without_starting(
     assert not service.dispatch("local.models.jobs", {})
 
 
+def test_review_passes_vision_and_ssd_streaming_to_ds4(tmp_path, ds4_files):
+    vision = tmp_path / "vision encoder.gguf"
+    vision.write_bytes(b"GGUF-vision")
+    plan = workbench.prepare(
+        {**ds4_files, "vision": str(vision), "ssd_streaming": True},
+        tmp_path / "registry",
+    )
+    argv = shlex.split(plan["command"])
+    assert argv[argv.index("--vision") + 1] == str(vision)
+    assert "--ssd-streaming" in argv
+    assert plan["vision"] == str(vision)
+    assert plan["ssd_streaming"] is True
+
+
+def test_ds4_models_live_response_reports_v41_vision_and_context(monkeypatch):
+    import urllib.request
+
+    payload = {
+        "data": [
+            {
+                "id": "deepseek-v4.1-flash",
+                "name": "DeepSeek V4.1 Flash",
+                "context_length": 393216,
+                "architecture": {"input_modalities": ["text", "image"]},
+            },
+            {"id": "deepseek-v4-pro", "name": "DeepSeek V4.1 Flash"},
+        ]
+    }
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda url, **kwargs: io.BytesIO(json.dumps(payload).encode()),
+    )
+    route = local_models.available("ds4")
+    assert route["models"] == ["deepseek-v4.1-flash"]
+
+    class FakeResponse:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return payload
+
+    import requests
+
+    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: FakeResponse())
+    from superqode.providers.manager import ProviderManager
+
+    models = {model.id: model for model in ProviderManager()._get_ds4_models()}
+    info = models["deepseek-v4.1-flash"]
+    assert info.name == "DeepSeek V4.1 Flash"
+    assert info.context_size == 393216
+    assert info.supports_vision is True
+
+
 @pytest.mark.parametrize(
     "replacement",
     [
@@ -66,6 +123,9 @@ def test_review_reuses_weights_and_remembers_configuration_without_starting(
         {"kv_disk_space_mb": 1048577},
         {"kv_cache": "q8_0"},
         {"context": 0},
+        {"vision": "/missing/vision.gguf"},
+        {"vision": 12},
+        {"ssd_streaming": "yes"},
     ],
 )
 def test_invalid_ds4_configuration_is_rejected_before_execution(tmp_path, ds4_files, replacement):
@@ -140,3 +200,65 @@ HTTPServer(('127.0.0.1',int(sys.argv[sys.argv.index('--port')+1])),H).serve_fore
         assert manager._load("ds4").owner_job == "ds4-native-fixture"
     finally:
         manager.stop("ds4")
+
+
+def test_stopped_ds4_quickstart_reuses_saved_configuration(desktop, ds4_files, monkeypatch):
+    from superqode.desktop_service import local_quickstart
+
+    service, project, _ = desktop
+    service.dispatch("local.models.prepare", ds4_files)
+    running = False
+    monkeypatch.setattr(
+        local_models,
+        "servers",
+        lambda _: [
+            {
+                "id": "ds4",
+                "name": "DwarfStar",
+                "installed": True,
+                "running": running,
+            }
+        ],
+    )
+    monkeypatch.setattr("superqode.local.inventory.installed_chat_models", lambda: [])
+    monkeypatch.setattr(local_models, "available", lambda _: {"models": ["deepseek-v4-flash"]})
+    choices = local_quickstart.catalog(service, project["id"])["choices"]
+    choice = next(row for row in choices if row["engine"] == "ds4")
+    assert choice["installed"] and choice["model"] == ds4_files["model"]
+    result = local_quickstart.prepare(service, {"project": project["id"], "choice": choice["id"]})
+    assert result["step"] == "serve"
+    assert result["plan"]["binary"] == ds4_files["binary"]
+    assert result["plan"]["context"] == ds4_files["context"]
+    running = True
+    result = local_quickstart.prepare(service, {"project": project["id"], "choice": choice["id"]})
+    assert result["step"] == "verify"
+    assert result["model"] == "deepseek-v4-flash"
+
+
+def test_ds4_warmup_disables_reasoning(desktop, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    service, _, _ = desktop
+    seen = {}
+
+    def bench(endpoint, model, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(ok=True)
+
+    monkeypatch.setattr("superqode.local.bench.run_bench", bench)
+    started = local_models.warm(
+        service,
+        {
+            "endpoint": "http://127.0.0.1:8000/v1",
+            "model": "deepseek-v4-flash",
+            "engine": "ds4",
+        },
+    )
+    for _ in range(100):
+        status = local_models.warm_status(service, {"id": started["id"]})
+        if status["status"] != "running":
+            break
+        time.sleep(0.01)
+    assert status["status"] == "completed"
+    assert seen["extra"] == {"thinking": {"type": "disabled"}}

@@ -5,6 +5,8 @@ import json
 
 from . import local_models
 
+PRIMARY_ENGINES = {"ollama", "lmstudio", "mlx", "ds4"}
+
 
 def _key(project):
     return "local-quickstart:" + project
@@ -36,7 +38,7 @@ def catalog(service, project):
     def add(
         engine, model, name, detail, installed, *, preset="running", context=None, metadata=None
     ):
-        if engine not in {e["id"] for e in engines} or engine not in {"ollama", "lmstudio", "mlx"}:
+        if engine not in {e["id"] for e in engines} or engine not in PRIMARY_ENGINES:
             return
         if any(word in model.lower() for word in ("embed", "rerank", "cloud")):
             return
@@ -89,7 +91,9 @@ def catalog(service, project):
         from superqode.local.inventory import installed_chat_models
 
         for row in installed_chat_models():
-            label = {"ollama": "Ollama", "lmstudio": "LM Studio", "mlx": "MLX"}[row["engine"]]
+            label = {"ollama": "Ollama", "lmstudio": "LM Studio", "mlx": "MLX"}.get(
+                row["engine"], row["engine"]
+            )
             add(
                 row["engine"],
                 row["model"],
@@ -100,6 +104,22 @@ def catalog(service, project):
             )
     except (OSError, ValueError):
         pass
+    ds4 = next((row for row in engines if row["id"] == "ds4"), {})
+    if ds4.get("installed") and not ds4.get("running"):
+        from pathlib import Path
+
+        config = local_models.ds4_configuration(service)
+        weights = Path(config.get("model") or "")
+        if weights.is_file():
+            add(
+                "ds4",
+                str(weights),
+                weights.name,
+                "Configured on this Mac · DwarfStar",
+                True,
+                context=config.get("context"),
+                metadata={"size_bytes": weights.stat().st_size},
+            )
     memory = hardware.available_memory_gb
     from superqode.local.starter_registry import suggestions
 
@@ -139,8 +159,8 @@ def catalog(service, project):
         "selected": saved.get("choice", ""),
         "memory_gb": memory,
         "hardware": asdict(hardware),
-        "engines": [e for e in engines if e["id"] in {"ollama", "lmstudio", "mlx"}],
-        "other_engines": [e for e in engines if e["id"] not in {"ollama", "lmstudio", "mlx"}],
+        "engines": [e for e in engines if e["id"] in PRIMARY_ENGINES],
+        "other_engines": [e for e in engines if e["id"] not in PRIMARY_ENGINES],
         "guardrails": build_guardrails(hardware).to_dict(),
         "note": "Starting suggestions, not measured coding-quality guarantees. Context and other apps also need memory.",
     }
@@ -257,11 +277,25 @@ def prepare(service, params):
         # Reuse existing model-specific configuration for single-model engines.
         step = "serve"
         options["context"] = choice.get("suggested_context") or 8192
+        if engine == "ds4":
+            options.update(local_models.ds4_configuration(service))
         if engine == "lmstudio":
             options["model"] = ""
     else:
         available = local_models.available(engine)
         runtime_model = model
+        if engine == "ds4" and model not in available["models"]:
+            from pathlib import Path
+
+            if Path(model).is_file() and available["models"]:
+                runtime_model = next(
+                    (
+                        item
+                        for item in available["models"]
+                        if item in {"deepseek-v4-flash", "deepseek-v4.1-flash", "laguna-s-2.1"}
+                    ),
+                    available["models"][0],
+                )
         if engine == "lmstudio" and model not in available["models"]:
             # Catalog aliases resolve to the exact downloaded artifact key.
             needle = model.split("/")[-1].lower()

@@ -820,7 +820,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     let selected = model.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !selected.isEmpty, !isManaged, !connectionDisconnected else { return nil }
     switch provider {
-    case "ollama", "lmstudio", "mlx", "llama.cpp":
+    case "ollama", "lmstudio", "mlx", "ds4", "llama.cpp":
       return ["source": "local", "engine": provider, "model": selected]
     case "llamacpp":
       return ["source": "local", "engine": "llama.cpp", "model": selected]

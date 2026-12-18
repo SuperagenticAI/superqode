@@ -1,6 +1,7 @@
 """Native adapters around shared local-AI services and reviewed operation jobs."""
 
 import json
+from pathlib import Path
 import threading
 import time
 import uuid
@@ -25,6 +26,8 @@ def ds4_configuration(service):
         "context": DS4_DEFAULT_CTX,
         "kv_disk_dir": str(DS4_DEFAULT_KV_DIR),
         "kv_disk_space_mb": DS4_DEFAULT_KV_DISK_MB,
+        "vision": "",
+        "ssd_streaming": False,
     }
     rows = service._all(
         "SELECT plan FROM local_model_plans WHERE json_extract(plan,'$.engine')='ds4' "
@@ -87,7 +90,7 @@ def servers(service):
         return {
             **ready,
             "id": engine,
-            "name": "DS4 · DeepSeek V4" if engine == "ds4" else NAMES[engine],
+            "name": "DwarfStar · DS4" if engine == "ds4" else NAMES[engine],
             "can_stop": owned
             or bool(engine == "lmstudio" and ready["running"] and handle and not handle.adopted),
             "install": {
@@ -337,6 +340,9 @@ def _run_warm(job_id, endpoint, model, engine):
         from superqode.local.bench import run_bench
 
         extra = {"think": False} if engine == "ollama" else None
+        if engine == "ds4":
+            # A tiny readiness response must not spend its budget on reasoning.
+            extra = {"thinking": {"type": "disabled"}}
         result = run_bench(
             endpoint,
             model,
@@ -468,10 +474,56 @@ def installed(service):
                     "server_installed": True,
                 }
             )
+    ds4 = status.get("ds4", {})
+    if ds4.get("running"):
+        try:
+            advertised = available("ds4")["models"]
+        except (OSError, ValueError):
+            advertised = []
+        for model in advertised:
+            models.append(
+                {
+                    "id": workbench.fingerprint(["ds4", model])[:24],
+                    "engine": "ds4",
+                    "model": model,
+                    "name": _ds4_display_name(model),
+                    "advertised": True,
+                    "server_running": True,
+                    "server_installed": True,
+                }
+            )
+    if not any(row["engine"] == "ds4" for row in models) and (
+        ds4.get("installed") or ds4.get("running")
+    ):
+        config = ds4_configuration(service)
+        model = str(config.get("model") or "")
+        if model and Path(model).is_file():
+            models.append(
+                {
+                    "id": workbench.fingerprint(["ds4", model])[:24],
+                    "engine": "ds4",
+                    "model": model,
+                    "name": Path(model).name,
+                    "advertised": False,
+                    "on_disk": True,
+                    "loaded": False,
+                    "size_gb": round(Path(model).stat().st_size / 1024**3, 1),
+                    "server_running": bool(ds4.get("running")),
+                    "server_installed": True,
+                }
+            )
     return {
         "models": models,
-        "engines": [status[name] for name in ("mlx", "ollama", "lmstudio") if name in status],
+        "engines": [
+            status[name] for name in ("mlx", "ollama", "lmstudio", "ds4") if name in status
+        ],
     }
+
+
+def _ds4_display_name(model):
+    from superqode.providers.local.ds4 import DEFAULT_DS4_MODELS, DS4_MODEL_DISPLAY_NAMES
+
+    return DS4_MODEL_DISPLAY_NAMES.get(model, dict(DEFAULT_DS4_MODELS).get(model, model))
 
 
 def available(engine):

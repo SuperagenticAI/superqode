@@ -650,7 +650,7 @@ infrastructure.
 | MLX | `mlx` | Apple Silicon inference |
 | Swift MLX | `swift-mlx` | Cached Qwen3 text checkpoints through the native helper on Apple Silicon with macOS 27 or later |
 | vLLM | `vllm` | High-throughput model serving |
-| DwarfStar | `ds4` | Laguna S 2.1 and DeepSeek V4 Flash |
+| DwarfStar | `ds4` | Laguna S 2.1, DeepSeek V4 Flash, and DeepSeek V4.1 Flash (optional vision) |
 | SGLang | `sglang` | Structured and high-throughput serving |
 | Hugging Face TGI | `tgi` | Text Generation Inference |
 | llama.cpp server | `llamacpp` | GGUF and CPU-first inference |

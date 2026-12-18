@@ -488,10 +488,31 @@ def _local_client_for(engine: str):
     help="(mlx) Permit downloading the model from Hugging Face if not cached",
 )
 @click.option(
+    "--vision",
+    default=None,
+    help="(ds4) Path to a compatible vision encoder GGUF (passed as --vision FILE)",
+)
+@click.option(
+    "--ssd-streaming",
+    is_flag=True,
+    help="(ds4) Enable SSD streaming for large or memory-tight models",
+)
+@click.option(
     "--extra", "extra_args", multiple=True, help="Extra flag passed to the server (repeatable)"
 )
 def local_serve(
-    engine, model, port, host, ctx, kv_cache, no_wait, build, allow_download, extra_args
+    engine,
+    model,
+    port,
+    host,
+    ctx,
+    kv_cache,
+    no_wait,
+    build,
+    allow_download,
+    vision,
+    ssd_streaming,
+    extra_args,
 ):
     """Start a local model server as a managed background daemon.
 
@@ -513,6 +534,9 @@ def local_serve(
         is_laguna_model,
         resolve_laguna_gguf,
     )
+
+    if engine != "ds4" and (vision or ssd_streaming):
+        raise click.ClickException("--vision and --ssd-streaming are only supported by ds4")
 
     manager = get_manager()
 
@@ -546,6 +570,8 @@ def local_serve(
                 ctx=ctx,
                 extra_args=list(extra_args),
                 kv_cache=kv_cache,
+                vision=vision,
+                ssd_streaming=ssd_streaming,
             )
             click.echo(f"Starting managed {engine} server:", err=True)
             click.echo(f"  command: {' '.join(shlex.quote(part) for part in cmd)}", err=True)
@@ -572,6 +598,8 @@ def local_serve(
             kv_cache=kv_cache,
             wait=not no_wait,
             allow_download=allow_download,
+            vision=vision,
+            ssd_streaming=ssd_streaming,
         )
     except ServerError as exc:
         raise click.ClickException(str(exc)) from exc

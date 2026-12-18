@@ -174,7 +174,7 @@ Provider API keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, ...)
 | `SUPERQODE_COMPACT_AT_TOKENS` | int or `full` | `200000` | Maximum context size before auto-compaction triggers on large-window (e.g. 1M-token) models. Set `full` or `0` to compact only near the full model window. |
 | `SUPERQODE_MAX_SESSION_TOKENS` | int | unset | Optional per-session token budget guardrail. When reached, the agent loop stops cleanly with a summary instead of continuing to spend tokens. |
 | `SUPERQODE_MAX_SESSION_COST_USD` | float | unset | Optional per-session USD spend guardrail. When reached, the agent loop stops cleanly. |
-| `SUPERQODE_DS4_THINKING` | mode | unset | Force the DS4 thinking mode instead of the per-model default. |
+| `SUPERQODE_DS4_THINKING` | `off`/`low`/`medium`/`high`/`max` or `1`..`100` | unset | Send DS4 native `reasoning_effort` (or disable thinking) instead of the per-model default. Numeric levels apply to DeepSeek V4.1; Think Max still requires `--ctx >= 393216`. |
 | `SUPERQODE_DS4_TOOL_MODE` | `always`/`auto`/`never` | `always` | Control whether DS4 requests include tools. `never` also accepts off/false/0. |
 | `SUPERQODE_DS4_WARMUP` | `0`/`1` | off | Opt into a DS4 warmup request after connecting. Preloading can consume substantial RAM and power. |
 | `SUPERQODE_LOCAL_WARMUP` | `0`/`1` | off | Opt into a warmup request after connecting to a local model. Default setup checks omit warmup generation. Starting a model server can still load weights; DS4 has a separate setting. |

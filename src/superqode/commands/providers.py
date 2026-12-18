@@ -554,7 +554,7 @@ def monty_command(action: str):
 @click.argument("action", type=click.Choice(["doctor", "list", "server"]))
 @click.option("--host", default=None, help="Override DS4 base URL (else uses DS4_HOST or default)")
 def ds4_command(action: str, host: Optional[str]):
-    """Manage the local DS4 (DeepSeek V4 Flash) server.
+    """Manage the local DS4 (DeepSeek V4 / V4.1) server.
 
     Actions:
     - doctor: Connectivity + recommendations (KV-cache, thinking mode)
@@ -592,6 +592,11 @@ def ds4_command(action: str, host: Optional[str]):
         console.print()
         console.print("[dim]Managed SuperQode start:[/dim]")
         console.print("  [cyan]superqode local serve ds4 --ctx 32768[/cyan]")
+        console.print("[dim]DeepSeek V4.1 with optional vision encoder and SSD streaming:[/dim]")
+        console.print(
+            "  [cyan]superqode local serve ds4 --model /path/deepseek-v4.1.gguf "
+            "--vision /path/vision.gguf --ssd-streaming --ctx 32768[/cyan]"
+        )
         console.print("[dim]Notes:[/dim]")
         console.print(
             "[dim]  • --kv-disk-dir is what makes prefixes survive restarts and"
@@ -682,7 +687,8 @@ def ds4_command(action: str, host: Optional[str]):
                 "  • [yellow]Thinking mode:[/yellow] unset"
                 " (DS4 server default applies). For routine coding sessions"
                 " try [cyan]SUPERQODE_DS4_THINKING=low[/cyan]; for tricky"
-                " refactors [cyan]high[/cyan] or [cyan]max[/cyan]."
+                " refactors [cyan]high[/cyan] or [cyan]max[/cyan] (or a"
+                " numeric 1-100 effort on V4.1)."
             )
         else:
             console.print(

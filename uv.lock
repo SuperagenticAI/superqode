@@ -6935,7 +6935,7 @@ wheels = [
 
 [[package]]
 name = "superqode"
-version = "2.45.0"
+version = "2.46.0"
 source = { editable = "." }
 dependencies = [
     { name = "agent-client-protocol", extra = ["http"] },

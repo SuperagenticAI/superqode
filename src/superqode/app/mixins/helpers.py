@@ -1928,6 +1928,15 @@ class HelpersMixin(
             elif tok == "--host" and i + 1 < len(tokens):
                 opts["host"] = tokens[i + 1]
                 i += 2
+            elif tok == "--vision" and i + 1 < len(tokens):
+                opts["vision"] = tokens[i + 1]
+                i += 2
+            elif tok.startswith("--vision="):
+                opts["vision"] = tok.split("=", 1)[1]
+                i += 1
+            elif tok == "--ssd-streaming":
+                opts["ssd_streaming"] = True
+                i += 1
             elif tok == "--extra" and i + 1 < len(tokens):
                 opts.setdefault("extra_args", []).append(tokens[i + 1])
                 i += 2
@@ -1945,6 +1954,7 @@ class HelpersMixin(
                 "--ctx",
                 "--host",
                 "--kv-cache",
+                "--vision",
                 "--extra",
             }:
                 raise ValueError(f"{tok} needs a value")

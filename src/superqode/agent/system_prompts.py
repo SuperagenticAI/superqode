@@ -38,10 +38,10 @@ class SystemPromptLevel(Enum):
 # specific phrasing. Higher levels (STANDARD/FULL/EXPERT) remain unchanged
 # so explicit user choice always wins.
 #
-# The DS4 prompt is intentionally short: DeepSeek V4 Flash sizes its
-# thinking section to the problem complexity, so a long, hand-holdy system
-# prompt makes the model burn tokens reasoning about the prompt itself
-# instead of the task.
+# The DS4 prompt is intentionally short: DeepSeek V4 sizes its thinking
+# section to the problem complexity, so a long, hand-holdy system prompt
+# makes the model burn tokens reasoning about the prompt itself instead of
+# the task.
 DS4_PROMPT = """You are a precise coding assistant powered by DeepSeek V4 Flash.
 
 You have tools for reading, searching, editing files, and running shell commands.
@@ -90,6 +90,12 @@ Stopping:
 LAGUNA_PROMPT = DS4_PROMPT.replace(
     "powered by DeepSeek V4 Flash",
     "powered by Poolside Laguna S 2.1",
+    1,
+)
+
+DS4_V41_PROMPT = DS4_PROMPT.replace(
+    "powered by DeepSeek V4 Flash",
+    "powered by DeepSeek V4.1 Flash",
     1,
 )
 
@@ -446,6 +452,8 @@ def get_provider_prompt(provider: Optional[str], model: Optional[str]) -> str:
     if "laguna-s-2.1" in model_lower or model_lower in {"laguna", "laguna-s2.1"}:
         return LAGUNA_PROMPT + _search_roots_note()
     if provider == "ds4" or "deepseek-v4" in model_lower:
+        if "deepseek-v4.1" in model_lower or "v4.1" in model_lower:
+            return DS4_V41_PROMPT + _search_roots_note()
         return DS4_PROMPT + _search_roots_note()
     if provider in {
         "ollama",

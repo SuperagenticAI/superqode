@@ -157,7 +157,7 @@ def search(query, source="recommended", kind="gguf", *, token=None):
                                 "estimate_gb": None,
                                 "verdict": "Choose your exact GGUF and inspect its size before starting",
                             },
-                            "origin": "DS4 route · requires an existing ds4-server build and compatible DeepSeek GGUF. No automatic download.",
+                            "origin": "DS4 route · requires an existing ds4-server build and compatible DeepSeek V4 / V4.1 GGUF. No automatic download.",
                             "docs_url": "https://github.com/antirez/ds4",
                         }
                     )
@@ -508,11 +508,37 @@ def prepare(params, registry_dir, *, token=None):
             disk_mb = params.get("kv_disk_space_mb", DS4_DEFAULT_KV_DISK_MB)
             if type(disk_mb) is not int or not 512 <= disk_mb <= 1048576:
                 raise ValueError("Choose a disk-KV limit between 512 and 1048576 MB")
+            raw_vision = params.get("vision", "")
+            if raw_vision is None:
+                raw_vision = ""
+            if (
+                not isinstance(raw_vision, str)
+                or len(raw_vision) > 4096
+                or any(ord(c) < 32 for c in raw_vision)
+            ):
+                raise ValueError("Choose an existing vision encoder GGUF or leave it empty")
+            vision = ""
+            if raw_vision.strip():
+                vision_path = Path(raw_vision).expanduser().resolve()
+                if not vision_path.is_file():
+                    raise ValueError("Choose an existing vision encoder GGUF file")
+                vision = str(vision_path)
+            ssd_streaming = params.get("ssd_streaming", False)
+            if type(ssd_streaming) is not bool:
+                raise ValueError("SSD streaming must be enabled or disabled")
             model = str(weights)
             manager = ServerManager(registry_dir=Path(registry_dir), ds4_binary=executable)
             extra = ["--kv-disk-dir", str(directory), "--kv-disk-space-mb", str(disk_mb)]
+            if vision:
+                extra += ["--vision", vision]
+            if ssd_streaming:
+                extra.append("--ssd-streaming")
             plan.update(
-                binary=str(executable), kv_disk_dir=str(directory), kv_disk_space_mb=disk_mb
+                binary=str(executable),
+                kv_disk_dir=str(directory),
+                kv_disk_space_mb=disk_mb,
+                vision=vision,
+                ssd_streaming=ssd_streaming,
             )
         if engine == "lmstudio":
             extra += ["--bind", "127.0.0.1"]
@@ -538,7 +564,10 @@ def prepare(params, registry_dir, *, token=None):
         if engine == "ds4":
             plan["fit"] = fit(model, size_bytes=Path(model).stat().st_size)
             plan["note"] = (
-                "Starts your selected DS4 executable with downloaded weights on 127.0.0.1:8000. Disk-KV cache uses the chosen directory and limit. Existing servers keep their settings; stop them in their owning app before reconfiguring. No build, weight download or inference is started by reviewing this plan."
+                "Starts your selected DS4 executable with downloaded weights on 127.0.0.1:8000. Disk-KV cache uses the chosen directory and limit"
+                + (", optional vision uses the selected encoder GGUF" if vision else "")
+                + (", and SSD streaming is enabled" if ssd_streaming else "")
+                + ". Existing servers keep their settings; stop them in their owning app before reconfiguring. No build, weight download or inference is started by reviewing this plan."
             )
     else:
         handle = manager._load(engine)

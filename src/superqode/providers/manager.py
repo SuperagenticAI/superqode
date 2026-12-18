@@ -54,6 +54,7 @@ class ModelInfo:
     description: Optional[str] = None
     context_size: Optional[int] = None
     available: bool = True
+    supports_vision: bool = False
 
 
 @dataclass
@@ -443,6 +444,13 @@ class ProviderManager:
         """Get models from a local ds4-server, with registry fallback."""
         import os
 
+        from superqode.providers.local.ds4 import (
+            DS4_MODEL_DISPLAY_NAMES,
+            _contradicts_loaded_shape,
+            _extract_context_length,
+            _supports_vision,
+        )
+
         host = os.getenv("DS4_HOST", "http://127.0.0.1:8000/v1").rstrip("/")
         models: List[ModelInfo] = []
         try:
@@ -453,16 +461,22 @@ class ProviderManager:
                 data = response.json()
                 for model_data in data.get("data", []):
                     model_id = model_data.get("id", "")
-                    if model_id:
-                        models.append(
-                            ModelInfo(
-                                id=model_id,
-                                name=model_id,
-                                provider_id="ds4",
-                                description="Model served by local ds4-server",
-                                context_size=1000000,
-                            )
+                    if not model_id:
+                        continue
+                    if _contradicts_loaded_shape(model_id, model_data.get("name")):
+                        continue
+                    models.append(
+                        ModelInfo(
+                            id=model_id,
+                            name=model_data.get("name")
+                            or DS4_MODEL_DISPLAY_NAMES.get(model_id)
+                            or model_id,
+                            provider_id="ds4",
+                            description="Model served by local ds4-server",
+                            context_size=_extract_context_length(model_data) or 1000000,
+                            supports_vision=_supports_vision(model_data),
                         )
+                    )
         except Exception:
             pass
 
@@ -471,16 +485,24 @@ class ProviderManager:
 
         return [
             ModelInfo(
-                "deepseek-v4-flash",
-                "DeepSeek V4 Flash (ds4 local)",
-                "ds4",
+                id="deepseek-v4-flash",
+                name="DeepSeek V4 Flash (ds4 local)",
+                provider_id="ds4",
                 description="DS4 local OpenAI-compatible server",
                 context_size=1000000,
             ),
             ModelInfo(
-                "deepseek-chat",
-                "DeepSeek V4 Flash non-thinking alias",
-                "ds4",
+                id="deepseek-v4.1-flash",
+                name="DeepSeek V4.1 Flash (ds4 local)",
+                provider_id="ds4",
+                description="DS4 local model with optional vision input",
+                context_size=1000000,
+                supports_vision=True,
+            ),
+            ModelInfo(
+                id="deepseek-chat",
+                name="DeepSeek V4 Flash non-thinking alias",
+                provider_id="ds4",
                 description="DS4 local non-thinking alias",
                 context_size=1000000,
             ),
@@ -522,7 +544,7 @@ class ProviderManager:
             ProviderInfo(
                 id="ds4",
                 name="DwarfStar 4",
-                description="Local DeepSeek V4 Flash via ds4-server (OpenAI-compatible)",
+                description="Local DeepSeek V4 / V4.1 Flash via ds4-server (OpenAI-compatible)",
                 requires_api_key=False,
                 configured=self._is_provider_configured("ds4"),
                 models=ds4_models,

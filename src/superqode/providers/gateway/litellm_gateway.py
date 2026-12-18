@@ -1093,10 +1093,11 @@ class LiteLLMGateway(GatewayInterface):
     _HF_GLM52_REASONING_EFFORT_PROVIDERS = {"fireworks-ai", "deepinfra"}
 
     # Per-level thinking budgets for Anthropic-shape APIs (Claude
-    # extended thinking, DS4's /v1/messages). Values mirror what DS4's
-    # model card recommends and what Anthropic publishes for Claude.
+    # extended thinking). Values mirror what Anthropic publishes for Claude.
     # ``max`` is intentionally just below the 32k ceiling to leave room
-    # for the response itself.
+    # for the response itself. DS4 instead uses its native
+    # ``reasoning_effort`` field (names or numeric 1..100 on V4.1), because
+    # ds4-server ignores ``budget_tokens``.
     _THINKING_BUDGETS = {
         "low": 1024,
         "medium": 4096,
@@ -1121,11 +1122,11 @@ class LiteLLMGateway(GatewayInterface):
         - **Anthropic** (Claude extended thinking)  -  emits a top-level
           ``thinking={"type": "enabled", "budget_tokens": N}``. Caller
           must also send ``max_tokens > budget_tokens``.
-        - **DS4**  -  same Anthropic-compatible shape; the gateway's DS4
-          path already reads the thinking config inline via
-          ``_ds4_thinking_config()`` so we mirror the budgets here for
-          parity. The dedicated DS4 path keeps its own env override so
-          ``SUPERQODE_DS4_THINKING`` continues to work session-wide.
+        - **DS4**  -  emits DS4's native ``reasoning_effort`` field
+          (``low``/``medium``/``high``/``max``; V4.1 maps these to numeric
+          effort levels) or ``thinking={"type":"disabled"}`` for ``off``.
+          The dedicated DS4 path keeps its own env override via
+          ``SUPERQODE_DS4_THINKING`` so it continues to work session-wide.
         - **OpenAI** (o1, o3, GPT-5 family)  -  emits ``reasoning_effort``
           as a top-level kwarg with values ``low|medium|high`` (no
           ``max``). We collapse ``max`` to ``high`` since OpenAI doesn't
@@ -1166,12 +1167,15 @@ class LiteLLMGateway(GatewayInterface):
             # none is the only value that turns thinking off.
             return {"reasoning_effort": "none" if level == "off" else level}
 
+        if provider == "ds4":
+            if level == "off":
+                return {"thinking": {"type": "disabled"}}
+            return {"reasoning_effort": level}
+
         model_lower = (model or "").lower()
         if self._requires_openai_responses(provider, model):
             return {"reasoning_effort": "low" if level == "off" else level}
-        is_anthropic_shape = (
-            provider == "anthropic" or provider == "ds4" or "deepseek-v4" in model_lower
-        )
+        is_anthropic_shape = provider == "anthropic" or "deepseek-v4" in model_lower
         if level == "off":
             if is_anthropic_shape:
                 return {"thinking": {"type": "disabled"}}
@@ -2073,37 +2077,36 @@ class LiteLLMGateway(GatewayInterface):
             ) from e
 
     def _ds4_thinking_config(self) -> Optional[Dict[str, Any]]:
-        """Resolve DS4's ``thinking`` request field from env.
+        """Resolve DS4's native reasoning request fields from env.
 
         ``SUPERQODE_DS4_THINKING`` controls reasoning effort for DS4's
         Anthropic-compatible ``/v1/messages`` endpoint:
 
         - ``off`` / ``disabled`` / ``none`` / ``0`` / ``false`` →
-          ``{"type": "disabled"}`` (no thinking section).
-        - ``low`` / ``medium`` / ``high`` / ``max`` →
-          ``{"type": "enabled", "budget_tokens": N}`` with budgets that
-          mirror the model card's regimes; ``max`` requests DS4's Think Max.
+          ``{"thinking": {"type": "disabled"}}``.
+        - ``low`` / ``medium`` / ``high`` / ``max`` → native
+          ``{"reasoning_effort": level}``; ``max`` requests DS4's Think Max
+          (which requires ``--ctx >= 393216``, otherwise DS4 falls back to
+          high effort).
+        - numeric ``1``..``100`` → V4.1 numeric effort level.
         - unset / ``auto`` / ``default`` → return ``None`` so DS4's own
           default applies (thinking enabled, normal regime).
 
-        Returns ``None`` to mean "don't send a thinking field at all", which
+        Returns ``None`` to mean "don't send a reasoning field at all", which
         keeps the rendered prefix stable for sessions that don't pin a level.
         """
         mode = os.getenv("SUPERQODE_DS4_THINKING", "").strip().lower()
         if not mode or mode in {"auto", "default"}:
             return None
         if mode in {"off", "disabled", "none", "no", "0", "false"}:
-            return {"type": "disabled"}
-        budgets = {
-            "low": 1024,
-            "medium": 4096,
-            "high": 16000,
-            "max": 31999,
-        }
-        budget = budgets.get(mode)
-        if budget is None:
-            return None
-        return {"type": "enabled", "budget_tokens": budget}
+            return {"thinking": {"type": "disabled"}}
+        if mode in {"low", "medium", "high", "max"}:
+            return {"reasoning_effort": mode}
+        if mode.isdigit():
+            level = int(mode)
+            if 1 <= level <= 100:
+                return {"reasoning_effort": level}
+        return None
 
     def _ds4_server_url(self) -> str:
         """Return the DS4 server base URL with any trailing ``/v1`` stripped.
@@ -2205,7 +2208,39 @@ class LiteLLMGateway(GatewayInterface):
                         if isinstance(part, str):
                             content_blocks.append({"type": "text", "text": part})
                         elif isinstance(part, dict) and part.get("type") == "text":
-                            content_blocks.append(part)
+                            content_blocks.append(
+                                {"type": "text", "text": str(part.get("text") or "")}
+                            )
+                        elif isinstance(part, dict) and part.get("type") == "image_url":
+                            image_url = part.get("image_url")
+                            if isinstance(image_url, dict):
+                                image_url = image_url.get("url")
+                            if (
+                                isinstance(image_url, str)
+                                and image_url.startswith("data:")
+                                and ";base64," in image_url
+                            ):
+                                header, encoded = image_url.split(";base64,", 1)
+                                media_type = header[5:] or "image/png"
+                                if media_type == "image/jpg":
+                                    media_type = "image/jpeg"
+                                if media_type in {"image/png", "image/jpeg"}:
+                                    content_blocks.append(
+                                        {
+                                            "type": "image",
+                                            "source": {
+                                                "type": "base64",
+                                                "media_type": media_type,
+                                                "data": encoded,
+                                            },
+                                        }
+                                    )
+                        elif (
+                            isinstance(part, dict)
+                            and part.get("type") == "image"
+                            and isinstance(part.get("source"), dict)
+                        ):
+                            content_blocks.append(dict(part))
 
             if msg.tool_calls:
                 for tc in msg.tool_calls:
@@ -2378,26 +2413,23 @@ class LiteLLMGateway(GatewayInterface):
             request_data["temperature"] = temperature
 
         # Per-call reasoning override (kwarg wins over the env-based
-        # SUPERQODE_DS4_THINKING default). Lets a caller bump a single
-        # turn to think_max without changing session-wide config.
+        # SUPERQODE_DS4_THINKING default). DS4 expects the native
+        # reasoning_effort field, not Anthropic budget_tokens.
         reasoning_effort = kwargs.pop("reasoning_effort", None)
         if reasoning_effort:
             resolved = self._resolve_reasoning_effort("ds4", model, reasoning_effort)
-            if "thinking" in resolved:
-                request_data["thinking"] = resolved["thinking"]
         else:
-            thinking_cfg = self._ds4_thinking_config()
-            if thinking_cfg is not None:
-                request_data["thinking"] = thinking_cfg
+            resolved = self._ds4_thinking_config() or {}
+        request_data.update(resolved)
 
         anthropic_tools = self._ds4_convert_tools_anthropic(tools)
         if anthropic_tools:
             request_data["tools"] = anthropic_tools
             request_data["tool_choice"] = {"type": "auto"}
 
-        # DS4 doesn't accept reasoning_effort / structured_output_mode /
-        # task_budget on the wire. Strip so leftover kwargs don't fan out
-        # into aiohttp by accident in any future refactor.
+        # DS4 doesn't accept structured_output_mode / task_budget on the
+        # wire. Strip so leftover kwargs don't fan out into aiohttp by
+        # accident in any future refactor.
         budget_for_credit: Optional[TaskTokenBudget] = kwargs.pop("task_budget", None)
         kwargs.pop("structured_output_mode", None)
 
@@ -2520,9 +2552,12 @@ class LiteLLMGateway(GatewayInterface):
         if temperature is not None:
             request_data["temperature"] = temperature
 
-        thinking_cfg = self._ds4_thinking_config()
-        if thinking_cfg is not None:
-            request_data["thinking"] = thinking_cfg
+        reasoning_effort = kwargs.pop("reasoning_effort", None)
+        if reasoning_effort:
+            resolved = self._resolve_reasoning_effort("ds4", model, reasoning_effort)
+        else:
+            resolved = self._ds4_thinking_config() or {}
+        request_data.update(resolved)
 
         anthropic_tools = self._ds4_convert_tools_anthropic(tools)
         if anthropic_tools:

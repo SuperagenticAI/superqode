@@ -213,3 +213,55 @@ def test_use_binds_whichever_native_harness_was_selected(desktop, monkeypatch):
     assert result["harness"] == selected
     assert result["model"] == "qwen3:8b"
     assert result["provider"] == "ollama"
+
+
+def test_installed_rpc_lists_configured_ds4_model_while_stopped(desktop, monkeypatch, tmp_path):
+    service, _, _ = desktop
+    weights = tmp_path / "ds4flash.gguf"
+    weights.write_bytes(b"GGUF-fixture")
+    monkeypatch.setattr("superqode.local.inventory.installed_chat_models", lambda: [])
+    monkeypatch.setattr(
+        local_models,
+        "servers",
+        lambda service: [{"id": "ds4", "installed": True, "running": False}],
+    )
+    monkeypatch.setattr(
+        local_models,
+        "ds4_configuration",
+        lambda service: {"model": str(weights), "binary": "/fixture/ds4-server"},
+    )
+
+    result = service.dispatch("local.models.installed", {})
+
+    assert {row["id"] for row in result["engines"]} == {"ds4"}
+    row = next(row for row in result["models"] if row["engine"] == "ds4")
+    assert row["model"] == str(weights)
+    assert row["name"] == "ds4flash.gguf"
+    assert row["on_disk"] and not row["advertised"]
+    assert row["server_running"] is False and row["server_installed"] is True
+
+
+def test_installed_rpc_lists_running_ds4_advertised_models_once(desktop, monkeypatch, tmp_path):
+    service, _, _ = desktop
+    weights = tmp_path / "ds4flash.gguf"
+    weights.write_bytes(b"GGUF-fixture")
+    monkeypatch.setattr("superqode.local.inventory.installed_chat_models", lambda: [])
+    monkeypatch.setattr(
+        local_models,
+        "servers",
+        lambda service: [{"id": "ds4", "installed": True, "running": True}],
+    )
+    monkeypatch.setattr(local_models, "available", lambda engine: {"models": ["deepseek-v4-flash"]})
+    monkeypatch.setattr(
+        local_models,
+        "ds4_configuration",
+        lambda service: {"model": str(weights), "binary": "/fixture/ds4-server"},
+    )
+
+    result = service.dispatch("local.models.installed", {})
+
+    ds4_models = [row for row in result["models"] if row["engine"] == "ds4"]
+    assert len(ds4_models) == 1
+    assert ds4_models[0]["model"] == "deepseek-v4-flash"
+    assert ds4_models[0]["name"] == "DeepSeek V4 Flash"
+    assert ds4_models[0]["advertised"] and ds4_models[0]["server_running"]

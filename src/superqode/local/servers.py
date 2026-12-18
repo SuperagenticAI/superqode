@@ -653,6 +653,8 @@ class ServerManager:
         ctx: Optional[int] = None,
         extra_args: Optional[List[str]] = None,
         kv_cache: str = "auto",
+        vision: Optional[str] = None,
+        ssd_streaming: bool = False,
     ) -> tuple[List[str], Dict[str, str], Optional[Path]]:
         """Return (argv, env_overrides, cwd) for launching ``engine``.
 
@@ -736,6 +738,17 @@ class ServerManager:
                 cmd += ["--kv-disk-dir", str(DS4_DEFAULT_KV_DIR)]
             if not _has_extra_arg(extra_args, "--kv-disk-space-mb"):
                 cmd += ["--kv-disk-space-mb", str(DS4_DEFAULT_KV_DISK_MB)]
+            if vision:
+                raw_vision = str(vision).strip()
+                if not raw_vision or any(c in raw_vision for c in "\r\n\x00"):
+                    raise ServerError("Vision encoder path is invalid")
+                vision_path = Path(raw_vision).expanduser()
+                if not vision_path.is_file():
+                    raise ServerError(f"Vision encoder GGUF file does not exist: {vision_path}")
+                if not _has_extra_arg(extra_args, "--vision"):
+                    cmd += ["--vision", str(vision_path)]
+            if ssd_streaming and not _has_extra_arg(extra_args, "--ssd-streaming"):
+                cmd += ["--ssd-streaming"]
             return (cmd + extra_args, {}, binary.parent)
 
         if engine == "llama.cpp":
@@ -780,6 +793,8 @@ class ServerManager:
         allow_download: bool = False,
         owner_job: Optional[str] = None,
         kv_cache: str = "auto",
+        vision: Optional[str] = None,
+        ssd_streaming: bool = False,
     ) -> ServerHandle:
         """Start (or adopt) the engine's server and return a handle.
 
@@ -883,6 +898,8 @@ class ServerManager:
             ctx=ctx,
             extra_args=extra_args,
             kv_cache=kv_cache,
+            vision=vision,
+            ssd_streaming=ssd_streaming,
         )
 
         self.registry_dir.mkdir(parents=True, exist_ok=True)

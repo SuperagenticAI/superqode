@@ -1,6 +1,6 @@
 # DeepSeek V4 family via the DS4 engine.
 name: ds4
-description: "DeepSeek V4 Flash via DS4 starter: compact-JSON tools, low reasoning, tight history"
+description: "DeepSeek V4 / V4.1 Flash via DS4 starter: compact-JSON tools, low reasoning, tight history"
 match: [ds4, deepseek-v4, dwarfstar]
 policy:
   temperature: 0.2

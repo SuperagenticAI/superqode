@@ -590,7 +590,7 @@ superqode connect local mlx mlx-community/Qwen2.5-Coder-3B-4bit
 
 | Provider | Default Port | Notes |
 |----------|--------------|-------|
-| `ds4` | 8000 | Purpose-built DeepSeek V4 Flash server |
+| `ds4` | 8000 | Purpose-built DeepSeek V4 / V4.1 Flash server |
 | `ollama` | 11434 | Easy local deployment |
 | `lmstudio` | 1234 | GUI-based local models |
 | `mlx` | 8080 | General Apple Silicon model serving |

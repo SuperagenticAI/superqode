@@ -516,20 +516,27 @@ def test_ds4_thinking_default_omits_field(monkeypatch):
 def test_ds4_thinking_off_disables_reasoning(monkeypatch):
     monkeypatch.setenv("SUPERQODE_DS4_THINKING", "off")
     gateway = LiteLLMGateway()
-    assert gateway._ds4_thinking_config() == {"type": "disabled"}
+    assert gateway._ds4_thinking_config() == {"thinking": {"type": "disabled"}}
 
 
-@pytest.mark.parametrize(
-    "level,budget",
-    [("low", 1024), ("medium", 4096), ("high", 16000), ("max", 31999)],
-)
-def test_ds4_thinking_levels_set_budget(monkeypatch, level, budget):
+@pytest.mark.parametrize("level", ["low", "medium", "high", "max"])
+def test_ds4_thinking_levels_use_native_reasoning_effort(monkeypatch, level):
     monkeypatch.setenv("SUPERQODE_DS4_THINKING", level)
     gateway = LiteLLMGateway()
-    assert gateway._ds4_thinking_config() == {
-        "type": "enabled",
-        "budget_tokens": budget,
-    }
+    assert gateway._ds4_thinking_config() == {"reasoning_effort": level}
+
+
+@pytest.mark.parametrize("level", [1, 37, 100])
+def test_ds4_thinking_numeric_effort_for_v41(monkeypatch, level):
+    monkeypatch.setenv("SUPERQODE_DS4_THINKING", str(level))
+    gateway = LiteLLMGateway()
+    assert gateway._ds4_thinking_config() == {"reasoning_effort": level}
+
+
+def test_ds4_thinking_numeric_effort_out_of_range_falls_back(monkeypatch):
+    monkeypatch.setenv("SUPERQODE_DS4_THINKING", "101")
+    gateway = LiteLLMGateway()
+    assert gateway._ds4_thinking_config() is None
 
 
 def test_ds4_thinking_unknown_value_falls_back_to_default(monkeypatch):
@@ -574,6 +581,53 @@ def test_ds4_conversion_preserves_laguna_reasoning_between_tool_turns():
     }
     assert converted[0]["content"][1]["type"] == "tool_use"
     assert converted[1]["content"][0]["type"] == "tool_result"
+
+
+def test_ds4_conversion_translates_openai_image_parts_to_anthropic_blocks():
+    gateway = LiteLLMGateway()
+    messages = [
+        Message(
+            role="user",
+            content=[
+                {"type": "text", "text": "what is in this image?"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,aGVsbG8="},
+                },
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/jpg;base64,d29ybGQ="},
+                },
+            ],
+        )
+    ]
+
+    _system, converted = gateway._ds4_convert_to_anthropic(messages)
+
+    assert converted == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "what is in this image?"},
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "image/png",
+                        "data": "aGVsbG8=",
+                    },
+                },
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "image/jpeg",
+                        "data": "d29ybGQ=",
+                    },
+                },
+            ],
+        }
+    ]
 
 
 # ---------------------------------------------------------------------------

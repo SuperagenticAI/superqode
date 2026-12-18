@@ -207,7 +207,7 @@ It checks that the server is reachable, a chat model (not an embedding model) is
 | **SGLang** | Structured generation, high-throughput serving | Advanced |
 | **vLLM** | Production, high throughput | Advanced |
 | **MLX** | General Apple Silicon model serving | Medium |
-| **DwarfStar (DS4)** | Laguna S 2.1, DeepSeek V4 Flash, coding agents | Medium |
+| **DwarfStar (DS4)** | Laguna S 2.1, DeepSeek V4 Flash, DeepSeek V4.1 Flash, coding agents | Medium |
 
 The TUI and CLI list the six primary providers in this order: Ollama, LM Studio,
 llama.cpp, SGLang, vLLM, and MLX. Remaining providers follow them. Commands that
@@ -226,8 +226,11 @@ then prints the local-model adaptation work without changing files.
 
 ## DwarfStar (DS4)
 
-DS4 runs Laguna S 2.1 and DeepSeek V4 Flash locally and exposes
-OpenAI-compatible, Responses, and Anthropic-style endpoints. SuperQode treats it
+DS4 runs Laguna S 2.1, DeepSeek V4 Flash, and DeepSeek V4.1 Flash locally and
+exposes OpenAI-compatible, Responses, and Anthropic-style endpoints. V4.1 can
+also accept image input when the server is started with a matching vision
+encoder GGUF (`--vision FILE`); `/v1/models` advertises `image` input only when
+vision is loaded. SuperQode treats it
 as a local provider named `ds4`, so it can be used from the CLI, TUI, provider
 doctor, and model recommendation flow.
 
@@ -239,8 +242,10 @@ and uses its compact tool profile.
 
 - A working DS4 checkout or release directory.
 - The `ds4-server` binary available in that directory or on `PATH`.
-- A compatible GGUF file, such as `laguna-s-2.1-Q4_K_M.gguf` or
-  `ds4flash.gguf`.
+- A compatible GGUF file, such as `laguna-s-2.1-Q4_K_M.gguf`,
+  `ds4flash.gguf`, or the DeepSeek V4.1 Flash GGUF.
+- Optionally, for V4.1 vision, a matching vision encoder GGUF passed with
+  `--vision FILE`.
 
 See the upstream project for installation and model details: [antirez/ds4](https://github.com/antirez/ds4).
 
@@ -426,12 +431,28 @@ If your DS4 server runs somewhere else, set:
 export DS4_HOST=http://127.0.0.1:8000/v1
 ```
 
-DS4 is moving quickly. To use a new upstream server flag that SuperQode has not
-promoted yet, either start `./ds4-server` manually or pass it through:
+For DeepSeek V4.1 classes on a 128 GB Mac or other memory-tight machine, enable
+SSD streaming and optionally attach a vision encoder:
 
 ```bash
-superqode local serve ds4 --ctx 32768 --extra=--ssd-streaming --extra=--ssd-streaming-cache-experts --extra=32GB
+superqode local serve ds4 \
+  --model /path/to/deepseek-v4.1-flash.gguf \
+  --ctx 32768 \
+  --ssd-streaming \
+  --vision /path/to/vision-encoder.gguf
 ```
+
+`--vision` and `--ssd-streaming` are first-class `local serve ds4` flags and are
+also available in the TUI and macOS Configure & start screen. Advanced upstream
+flags such as `--ssd-streaming-cache-experts` can still be passed through:
+
+```bash
+superqode local serve ds4 --ctx 32768 --ssd-streaming --extra=--ssd-streaming-cache-experts --extra=32GB
+```
+
+Reasoning effort is sent per request. `SUPERQODE_DS4_THINKING` accepts `off`,
+`low`, `medium`, `high`, `max`, or a V4.1 numeric level from `1` to `100`.
+Think Max requires `--ctx 393216` or higher; smaller contexts use high effort.
 
 ### Check SuperQode Connectivity
 
@@ -448,6 +469,8 @@ superqode doctor
 
 ```bash
 superqode -p --provider ds4 --model deepseek-v4-flash "summarize this repository"
+# In the TUI or Mac app, attach an image with a message or use the view_image tool
+# on a server started with --vision; omitted when the encoder is not loaded.
 ```
 
 For a harness run, use the DS4 example or template:

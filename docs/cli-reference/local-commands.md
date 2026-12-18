@@ -348,6 +348,8 @@ superqode local serve llama.cpp --model /path/to/model.gguf --ctx 16384
 | `--no-wait` | Return immediately, do not wait for readiness |
 | `--build` | (ds4) Build the `ds4-server` binary first if missing |
 | `--allow-download` | (mlx) Permit downloading the model from Hugging Face if not cached |
+| `--vision PATH` | (ds4) Vision encoder GGUF passed as `--vision FILE` (for example DeepSeek V4.1 vision) |
+| `--ssd-streaming` | (ds4) Enable SSD streaming for large or memory-tight models |
 | `--extra TEXT` | Extra flag passed to the server (repeatable) |
 
 Engines: `ollama`, `lmstudio`, `mlx`, `ds4`, `llama.cpp`.
@@ -382,15 +384,18 @@ aliases separately even though they use the same GGUF.
 
 For DS4, the managed default is conservative: `--ctx 32768` plus disk KV cache
 under `~/.superqode/ds4-kv`. Use `--ctx 100000` for long coding sessions when
-memory headroom allows. Think Max needs `--ctx 393216` or higher. New DS4 flags
-can be passed with repeated `--extra`, for example:
+memory headroom allows. Think Max needs `--ctx 393216` or higher. Vision and SSD
+streaming are first-class DS4 options:
 
 ```bash
 superqode local serve ds4 --ctx 32768 \
-  --extra=--ssd-streaming \
-  --extra=--ssd-streaming-cache-experts \
-  --extra=32GB
+  --model /path/to/deepseek-v4.1-flash.gguf \
+  --vision /path/to/vision-encoder.gguf \
+  --ssd-streaming
 ```
+
+Advanced DS4 flags can still be passed with repeated `--extra`, for example
+`--extra=--ssd-streaming-cache-experts --extra=32GB`.
 
 For MLX, SuperQode refuses a missing Hugging Face model by default because
 starting `mlx_lm.server` could trigger a multi-GB download. Use

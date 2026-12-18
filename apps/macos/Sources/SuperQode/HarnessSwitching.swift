@@ -44,7 +44,7 @@ import Foundation
     if provider == "apple-foundation" { return harnessIsAppleCompatible(id) }
     if model.isEmpty || harnessIsAppleCompatible(id) { return false }
     // A local model binds its endpoint per harness, so Local AI setup handles that change.
-    let localEngines: Set<String> = ["ollama", "lmstudio", "mlx", "llama.cpp", "llamacpp", "swift-mlx", "exo"]
+    let localEngines: Set<String> = ["ollama", "lmstudio", "mlx", "ds4", "llama.cpp", "llamacpp", "swift-mlx", "exo"]
     if localEngines.contains(provider)
       || providers.first(where: { string($0, "id") == provider })?["local"] as? Bool == true { return false }
     if let allowed = row["byok_providers"] as? [String], !allowed.contains(provider) { return false }

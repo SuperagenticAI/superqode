@@ -7,11 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **macOS public beta 0.8.37 (build 114)** bundling Python engine 2.46.0. DwarfStar · DS4 is a first-class Local AI engine beside MLX, Ollama, and LM Studio. Existing `ds4-server` builds and configured `ds4flash.gguf` weights are detected without a new setup, stopped configurations stay selectable, and Start coding can launch and bind them. No automatic DwarfStar build or weight download.
 - **macOS public beta 0.8.35 (build 112)** bundling Python engine 2.43.1. A long Grok CLI reply keeps its opening. Token fragments are folded before the 1,200-event window. The Mac says the reply was cut only when the reply text itself does not fit.
 - **macOS public beta 0.8.34 (build 111)** bundling Python engine 2.43.1. Installed CLIs includes Grok CLI beside Grok (ACP). Grok CLI runs the installed `grok` CLI on the X/SuperGrok login, the same way as Codex CLI and Antigravity CLI. The iPhone lists both on the CLIs tab.
 - **macOS public beta 0.8.33 (build 110)** bundling Python engine 2.43.1. Local Gemma on CodeGem can save a Google API key on the Local model screen. Image, speech, music, video, and research requests call the Gemini API CLI with that key.
 - **macOS public beta 0.8.32 (build 109)** bundling Python engine 2.43.1. CodeGem calls the Gemini API CLI with an AI Studio key for images, speech, music, video, analysis, captions, decisions, and Deep Research.
 - **macOS public beta 0.8.31 (build 108)** and **iOS companion 0.2.2 (build 13)**. The phone Native list shows SuperQode harnesses only, with Workbench recommended. Pairing adds new Mac projects automatically and starts them on Workbench. Installed CLIs with a subscription stay on the CLIs tab. The Mac status pill can share the open project in one click. Agent activity stays folded until opened. A run that stops without an answer shows the reason in the reply. Changing harness updates the thread. Send stays on the iPhone keyboard, and the Watch keeps Speak and Send at the top of a reply.
+
+## [2.46.0] - 2026-12-18
+
+### Added
+
+- **DwarfStar (DS4) is a first-class Local AI engine.** Local Quick Start and the macOS Local AI start screen list DS4 beside MLX, Ollama, and LM Studio. Existing `ds4-server` builds and configured DeepSeek V4 Flash weights are discovered without a new setup, a configured GGUF stays selectable while the server is stopped, and Start coding can launch and bind the running model. No automatic DwarfStar build or weight download is added.
+- **DeepSeek V4.1 Flash support in DS4.** DS4 accepts V4.1 model IDs and display names, advertises vision only when the loaded server reports image input, and sends native `reasoning_effort` values instead of Anthropic `budget_tokens`, including `off` and V4.1 numeric effort levels from 1 to 100. `local serve ds4`, the TUI command parser, reviewed workbench plans, and the macOS configuration screen add first-class `--vision` and `--ssd-streaming` options.
 
 ## [2.45.0] - 2026-12-18
 

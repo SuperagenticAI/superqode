@@ -247,9 +247,23 @@ struct LocalQuickStartView: View {
         HStack {
           VStack(alignment: .leading) {
             Text(string(row, "name")).font(.headline)
-            Text(running ? "Server running" : installed ? "Installed · server stopped" : "Not installed").font(.caption).foregroundStyle(.secondary)
+            Text(identifier == "ds4"
+              ? (running ? "Server running" : installed ? "Configured · server stopped" : "Not set up")
+              : (running ? "Server running" : installed ? "Installed · server stopped" : "Not installed"))
+              .font(.caption).foregroundStyle(.secondary)
           }
           Spacer()
+          if identifier == "ds4" {
+            Link("Setup guide", destination: URL(string: "https://github.com/antirez/ds4")!)
+            if !installed {
+              Button("Set up DS4…") { operation = ["action": "serve", "engine": "ds4"] }
+                .disabled(agentBusy || busy || state == "working")
+            } else {
+              Button(running ? "Context and server…" : "Configure & start…") {
+                operation = ["action": "serve", "engine": "ds4"]
+              }.disabled(agentBusy || busy || state == "working")
+            }
+          }
           if identifier == "lmstudio" && row["cli_available"] as? Bool != true && !running {
             Button("Install LM Studio (recommended)…") { operation = ["action": "install", "engine": "lmstudio"] }
           }
@@ -259,7 +273,7 @@ struct LocalQuickStartView: View {
               Button("Install with Homebrew…") { operation = ["action": "install", "engine": "ollama"] }
             }
           }
-          if installed && (identifier != "lmstudio" || row["cli_available"] as? Bool == true || running) {
+          if identifier != "ds4" && installed && (identifier != "lmstudio" || row["cli_available"] as? Bool == true || running) {
             Button(running ? "Context and server…" : "Start server…") {
               operation = ["action": "serve", "engine": identifier]
             }.disabled(agentBusy || busy || state == "working")

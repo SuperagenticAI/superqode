@@ -234,11 +234,13 @@ async def test_ds4_falls_back_to_known_models_when_server_unreachable(monkeypatc
 
     assert [model.id for model in models] == [
         "deepseek-v4-flash",
+        "deepseek-v4.1-flash",
         "deepseek-chat",
         "laguna-s-2.1",
         "laguna-s-2.1-chat",
         "laguna-s-2.1-reasoner",
     ]
+    assert next(model for model in models if model.id == "deepseek-v4.1-flash").supports_vision
     assert all(model.supports_tools for model in models)
     assert all(model.running is False for model in models)
 
@@ -277,3 +279,54 @@ async def test_ds4_timeout_env_overrides(monkeypatch):
 
 def test_ds4_is_a_local_provider_for_tui_picker():
     assert "ds4" in get_local_providers()
+
+
+@pytest.mark.asyncio
+async def test_ds4_v41_parses_vision_modalities_from_models_response(monkeypatch):
+    client = DS4Client(host="http://127.0.0.1:8000/v1")
+
+    async def fake_request(method, endpoint, data=None, timeout=10.0):
+        return {
+            "data": [
+                {
+                    "id": "deepseek-v4.1-flash",
+                    "name": "DeepSeek V4.1 Flash",
+                    "context_length": 393216,
+                    "architecture": {"input_modalities": ["text", "image"]},
+                }
+            ]
+        }
+
+    monkeypatch.setattr(client, "_async_request", fake_request)
+
+    [model] = await client.list_models()
+
+    assert model.id == "deepseek-v4.1-flash"
+    assert model.name == "DeepSeek V4.1 Flash"
+    assert model.supports_vision is True
+    assert model.context_window == 393216
+    assert model.details["input_modalities"] == ["text", "image"]
+    assert model.details["thinking_mode"] == "request-controlled"
+
+
+@pytest.mark.asyncio
+async def test_ds4_text_only_models_do_not_advertise_vision(monkeypatch):
+    client = DS4Client(host="http://127.0.0.1:8000/v1")
+
+    async def fake_request(method, endpoint, data=None, timeout=10.0):
+        return {
+            "data": [
+                {
+                    "id": "deepseek-v4.1-flash",
+                    "name": "DeepSeek V4.1 Flash",
+                    "architecture": {"input_modalities": ["text"]},
+                }
+            ]
+        }
+
+    monkeypatch.setattr(client, "_async_request", fake_request)
+
+    [model] = await client.list_models()
+
+    assert model.supports_vision is False
+    assert model.details["input_modalities"] == ["text"]

@@ -1,5 +1,12 @@
 # SuperQode for macOS public beta
 
+## 0.8.37 (build 114)
+
+This version bundles Python engine 2.46.0. Publication is manual.
+
+- **DwarfStar · DS4 is a first-class Local AI engine** beside MLX, Ollama, and LM Studio. Existing `ds4-server` builds and configured `ds4flash.gguf` weights are detected without a new setup, a configured model stays selectable while the server is stopped, and **Start coding** can launch and bind it.
+- Configure DS4 from Local AI with setup guidance for an existing upstream build, optional vision encoder, and SSD streaming. SuperQode still does not build DwarfStar or download weights automatically.
+
 ## 0.8.35 (build 112)
 
 This version bundles Python engine 2.43.1. Publication is manual.

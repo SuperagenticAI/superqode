@@ -223,6 +223,52 @@ def test_build_command_ds4_respects_custom_kv_cache_extra(manager, monkeypatch, 
     assert "--kv-disk-space-mb=4096" in cmd
 
 
+def test_build_command_ds4_adds_vision_and_ssd_streaming(manager, monkeypatch, tmp_path):
+    binary = tmp_path / "ds4-server"
+    binary.write_text("#!/bin/sh\n")
+    binary.chmod(0o755)
+    vision = tmp_path / "vision.gguf"
+    vision.write_bytes(b"gguf")
+    monkeypatch.setattr(manager, "_ds4_binary", lambda: binary)
+    cmd, _env, _cwd = manager.build_command(
+        "ds4",
+        host="127.0.0.1",
+        port=8000,
+        vision=str(vision),
+        ssd_streaming=True,
+    )
+    assert cmd[cmd.index("--vision") + 1] == str(vision)
+    assert "--ssd-streaming" in cmd
+
+
+def test_build_command_ds4_rejects_missing_vision_file(manager, monkeypatch, tmp_path):
+    binary = tmp_path / "ds4-server"
+    binary.write_text("#!/bin/sh\n")
+    binary.chmod(0o755)
+    monkeypatch.setattr(manager, "_ds4_binary", lambda: binary)
+    with pytest.raises(ServerError, match="Vision encoder"):
+        manager.build_command(
+            "ds4",
+            host="127.0.0.1",
+            port=8000,
+            vision=str(tmp_path / "missing.gguf"),
+        )
+
+
+def test_tui_parse_serve_args_accepts_ds4_vision_and_ssd_streaming():
+    from superqode.app_main import SuperQodeApp
+
+    engine, opts = SuperQodeApp._parse_serve_args(
+        'ds4 --vision "/models/vision encoder.gguf" --ssd-streaming --ctx 32768'
+    )
+    assert engine == "ds4"
+    assert opts == {
+        "vision": "/models/vision encoder.gguf",
+        "ssd_streaming": True,
+        "ctx": 32768,
+    }
+
+
 def test_build_command_ds4_errors_when_binary_missing(manager, monkeypatch):
     monkeypatch.setattr(manager, "_ds4_binary", lambda: None)
     with pytest.raises(ServerError, match="not built"):

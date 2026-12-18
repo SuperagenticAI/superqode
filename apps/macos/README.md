@@ -304,14 +304,19 @@ Hugging Face artifacts. Context/KV controls follow each runtime's capabilities.
 Downloads and setup have recorded output, progress and cancellation. Available
 formats, context sizes and cache settings depend on the selected server and model.
 
-**DS4 · DeepSeek V4** uses your separately installed `ds4-server` and downloaded
-GGUF weights. Choose **Configure & start…**, select the executable and weights,
-set context and the disk-KV cache directory/limit, then review the exact local
-command before running it. The last reviewed configuration is remembered.
-This UI does not build DS4 or download weights. The server binds to loopback on
-port 8000; an existing server keeps its current settings. Once ready, choose
-**Use model…** to bind an advertised model to a supported harness, or **Check…**
-for explicit readiness checks. Stop is available only for an app-owned process.
+**DwarfStar · DS4** sits beside MLX, Ollama, and LM Studio in **Local AI**. It
+uses your separately installed `ds4-server` and downloaded GGUF weights, such
+as `ds4flash.gguf`. A configured model is listed even while the server is
+stopped, and **Start coding** can launch and bind it. Choose **Set up DS4…** or
+**Configure DS4…** to select the executable and weights, set context, the
+disk-KV cache directory/limit, an optional vision encoder, and SSD streaming,
+then review the exact local command before running it. The last reviewed
+configuration is remembered. The setup screen links to the upstream
+[antirez/ds4](https://github.com/antirez/ds4) guide. This UI does not build
+DwarfStar or download weights. The server binds to loopback on port 8000; an
+existing server keeps its current settings. Once ready, choose **Use model…**
+to bind an advertised model to a supported harness, or **Check…** for explicit
+readiness checks. Stop is available only for an app-owned process.
 
 **Storage & Hub access…** configures a shared Hub cache location and verifies a
 Hugging Face token, with optional macOS Keychain storage. **Harness compatibility…**

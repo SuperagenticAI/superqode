@@ -47,7 +47,7 @@ struct LocalModelCompatibilityView: View {
                 }
                 Text(string(row, "local_route")).font(.caption)
                 if row["auto_route"] as? Bool == true {
-                  Text("Ollama · LM Studio · MLX · llama.cpp").font(.caption).foregroundStyle(.secondary)
+                  Text("Ollama · LM Studio · MLX · DwarfStar · llama.cpp").font(.caption).foregroundStyle(.secondary)
                 }
                 Text(string(row, "verification")).font(.caption).foregroundStyle(.secondary)
                 if !string(row, "install_hint").isEmpty {

@@ -298,6 +298,8 @@ superqode providers recommend local
 superqode providers recommend large-context --json
 superqode providers scan-free --live --source openrouter
 superqode -p --provider ds4 --model deepseek-v4-flash "summarize this repo"
+# Attach an image in the TUI or Mac app (or use view_image on a server started with --vision)
+superqode -p --provider ds4 --model deepseek-v4.1-flash "inspect this repository"
 ```
 
 For DS4, start `ds4-server` separately and point SuperQode at its OpenAI-compatible endpoint with `DS4_HOST` if it is not running on `http://127.0.0.1:8000/v1`.

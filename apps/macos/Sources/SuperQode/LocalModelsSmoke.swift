@@ -35,7 +35,10 @@ import Foundation
       recipe["automatic"] as? Bool == false
     else { throw EngineError(message: "Native runtime profiles, execution status, Apple availability or manual setup guidance failed.") }
     let setup = try await engine.call("local.models.quickstart.catalog", ["project": projectID]) as? [String: Any] ?? [:]
-    guard (setup["choices"] as? [[String: Any]]) != nil, setup["capacity"] is [String: Any] else { throw EngineError(message: "Local quick start catalog or capacity estimate was missing.") }
+    guard (setup["choices"] as? [[String: Any]]) != nil,
+      (setup["engines"] as? [[String: Any]])?.contains(where: { string($0, "id") == "ds4" }) == true,
+      setup["capacity"] is [String: Any]
+    else { throw EngineError(message: "Local quick start catalog, DwarfStar engine or capacity estimate was missing.") }
     let compareID = "native-compare-" + UUID().uuidString.lowercased()
     let fixtureEndpoint = ProcessInfo.processInfo.environment["OPENAI_API_BASE"] ?? ""
     _ = try await engine.call("local.runtimes.save", ["id": compareID, "template": "custom", "endpoint": fixtureEndpoint, "context": 4096, "tools": true])

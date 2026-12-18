@@ -1018,13 +1018,14 @@ PROVIDERS: Dict[str, ProviderDef] = {
         docs_url="https://github.com/antirez/ds4",
         example_models=[
             "deepseek-v4-flash",
+            "deepseek-v4.1-flash",
             "deepseek-chat",
             "laguna-s-2.1",
             "laguna-s-2.1-chat",
         ],
-        notes="Local DwarfStar server for DeepSeek V4 and Poolside Laguna S 2.1. "
-        "Use one shared Laguna GGUF with either DwarfStar or llama.cpp. "
-        "Safe context default: 32768.",
+        notes="Local DwarfStar server for DeepSeek V4 / V4.1 and Poolside Laguna S 2.1. "
+        "V4.1 adds optional vision input via an encoder GGUF (--vision). "
+        "Use one shared Laguna GGUF with either DwarfStar or llama.cpp. Safe context default: 32768.",
         deployment_mode="local",
     ),
     "sglang": ProviderDef(

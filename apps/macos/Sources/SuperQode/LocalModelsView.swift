@@ -424,6 +424,8 @@ struct LocalModelActionView: View {
   @State private var ds4Binary = ""
   @State private var ds4KVDirectory = ""
   @State private var ds4DiskMB = 8192
+  @State private var ds4Vision = ""
+  @State private var ds4SSDStreaming = false
   @State private var hubSetup = false
   @State private var reviewGeneration = 0
   @State private var fileGeneration = 0
@@ -433,10 +435,10 @@ struct LocalModelActionView: View {
   @State private var closed = false
   @State private var commandID = UUID().uuidString
   @State private var operationJob = ""
-  private var signature: String { [engine, model, filename, String(context), cache, check, ds4Binary, ds4KVDirectory, String(ds4DiskMB)].joined(separator: "\n") }
+  private var signature: String { [engine, model, filename, String(context), cache, check, ds4Binary, ds4KVDirectory, String(ds4DiskMB), ds4Vision, String(ds4SSDStreaming)].joined(separator: "\n") }
   private var parameters: [String: Any] {
     var values: [String: Any] = ["engine": engine, "model": model, "filename": filename, "context": context, "kv_cache": cache, "check": check]
-    if engine == "ds4" { values.merge(["binary": ds4Binary, "kv_disk_dir": ds4KVDirectory, "kv_disk_space_mb": ds4DiskMB]) { _, new in new } }
+    if engine == "ds4" { values.merge(["binary": ds4Binary, "kv_disk_dir": ds4KVDirectory, "kv_disk_space_mb": ds4DiskMB, "vision": ds4Vision, "ssd_streaming": ds4SSDStreaming]) { _, new in new } }
     return request.merging(values) { _, value in value }
   }
   var body: some View {
@@ -454,14 +456,21 @@ struct LocalModelActionView: View {
 
   private var configurationForm: some View {
     VStack(alignment: .leading, spacing: 14) {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
       Text(string(request, "action") == "download" ? "Choose weights to download" : string(request, "action") == "verify" ? "Check model readiness" : "Configure your local runtime").font(.title2)
       if engine == "ds4" && string(request, "action") == "serve" {
-        Text("DS4 · DeepSeek V4").font(.headline)
+        Text("DwarfStar · DS4").font(.headline)
         HStack {
           TextField("ds4-server executable", text: $ds4Binary).textFieldStyle(.roundedBorder)
           Button("Choose executable…") { chooseDS4Location(.executable) }
         }
-        Text("Select an existing build. SuperQode does not install DS4 or download weights when you open this screen.").font(.caption).foregroundStyle(.secondary)
+        HStack {
+          Text("Select an existing build. SuperQode does not install DwarfStar or download weights when you open this screen.")
+            .font(.caption).foregroundStyle(.secondary)
+          Spacer()
+          Link("DS4 setup guide", destination: URL(string: "https://github.com/antirez/ds4")!).font(.caption)
+        }
       }
       if string(request, "action") == "verify" {
         Picker("Served model", selection: $model) { ForEach(servedModels, id: \.self) { Text($0).tag($0) } }
@@ -497,7 +506,13 @@ struct LocalModelActionView: View {
             Button("Choose cache…") { chooseDS4Location(.cache) }
           }
           Stepper("Disk-KV limit: \(ds4DiskMB.formatted()) MB", value: $ds4DiskMB, in: 512...1048576, step: 512)
-          Text("Local endpoint: http://127.0.0.1:8000/v1. Context and disk-KV settings apply when starting a new server. A running server keeps its current settings.").font(.caption).foregroundStyle(.secondary)
+          HStack {
+            TextField("Vision encoder GGUF (optional)", text: $ds4Vision).textFieldStyle(.roundedBorder)
+            Button("Choose vision…") { chooseDS4Location(.vision) }
+            if !ds4Vision.isEmpty { Button("Clear") { ds4Vision = "" } }
+          }
+          Toggle("SSD streaming (large models / limited RAM)", isOn: $ds4SSDStreaming)
+          Text("Local endpoint: http://127.0.0.1:8000/v1. Context, disk-KV, vision and SSD-streaming settings apply when starting a new server. Vision requires a vision-capable ds4-server build and matching encoder GGUF. A running server keeps its current settings.").font(.caption).foregroundStyle(.secondary)
         } else {
         Picker("KV cache", selection: $cache) {
           Text("Automatic").tag("auto"); Text("f16").tag("f16"); Text("q8_0").tag("q8_0"); Text("q4_0").tag("q4_0")
@@ -509,8 +524,7 @@ struct LocalModelActionView: View {
       if busy { ProgressView("Preparing local operation…") }
       if !failure.isEmpty { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
       if !plan.isEmpty {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(string(plan, "title")).font(.headline)
             Text(string(plan["fit"] as? [String: Any] ?? [:], "verdict")).font(.callout)
             if string(request, "action") == "download" {
@@ -523,14 +537,17 @@ struct LocalModelActionView: View {
             Text(string(plan, "note", string(plan, "guidance"))).font(.caption).foregroundStyle(.secondary)
             DisclosureGroup("Operation details") { Text(string(plan, "command")).font(.caption.monospaced()).textSelection(.enabled) }
           }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
-        }.brandSurface()
-      } else { Spacer(minLength: 0) }
+        .brandSurface()
+      }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+      }
+      Divider()
       HStack {
         Text(string(request, "action") == "verify" ? "Running this check sends readiness prompts to the selected server." : "This does not send a coding prompt.").font(.caption).foregroundStyle(.secondary); Spacer()
         Button("Cancel") { closed = true; dismiss() }.keyboardShortcut(.cancelAction)
         Button("Run reviewed operation", action: start).buttonStyle(BrandButtonStyle()).disabled(plan.isEmpty || busy)
       }
-    }.padding(24).frame(width: 760, height: engine == "ds4" && string(request, "action") == "serve" ? 740 : 620)
+    }.padding(24).frame(width: 760, height: min(620, max(300, (NSScreen.main?.visibleFrame.height ?? 800) - 140)))
       .task {
         engine = string(request, "engine", "ollama"); model = string(request, "model")
         if engine == "ds4" && string(request, "action") == "serve" {
@@ -540,6 +557,8 @@ struct LocalModelActionView: View {
             guard !closed, !Task.isCancelled else { return }
             ds4Binary = string(config, "binary"); ds4KVDirectory = string(config, "kv_disk_dir")
             ds4DiskMB = config["kv_disk_space_mb"] as? Int ?? 8192
+            ds4Vision = string(config, "vision")
+            ds4SSDStreaming = config["ssd_streaming"] as? Bool ?? false
             context = config["context"] as? Int ?? 32768
             if model.isEmpty { model = string(config, "model") }
           } catch { failure = error.localizedDescription }
@@ -618,14 +637,15 @@ struct LocalModelActionView: View {
     if engine == "ds4" { panel.allowedContentTypes = [.init(filenameExtension: "gguf") ?? .data] }
     if panel.runModal() == .OK, let url = panel.url { model = url.path }
   }
-  private enum DS4Location { case executable, cache }
+  private enum DS4Location { case executable, cache, vision }
   private func chooseDS4Location(_ location: DS4Location) {
     let panel = NSOpenPanel()
-    panel.canChooseFiles = location == .executable; panel.canChooseDirectories = location == .cache
+    panel.canChooseFiles = location != .cache; panel.canChooseDirectories = location == .cache
     panel.canCreateDirectories = location == .cache; panel.allowsMultipleSelection = false
-    panel.prompt = location == .executable ? "Choose executable" : "Choose cache"
+    panel.prompt = location == .executable ? "Choose executable" : location == .vision ? "Choose vision encoder" : "Choose cache"
+    if location == .vision { panel.allowedContentTypes = [.init(filenameExtension: "gguf") ?? .data] }
     if panel.runModal() == .OK, let url = panel.url {
-      if location == .executable { ds4Binary = url.path } else { ds4KVDirectory = url.path }
+      if location == .executable { ds4Binary = url.path } else if location == .cache { ds4KVDirectory = url.path } else { ds4Vision = url.path }
     }
   }
 }

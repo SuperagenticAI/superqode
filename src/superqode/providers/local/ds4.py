@@ -23,14 +23,20 @@ from superqode.providers.local.base import (
 
 DEFAULT_DS4_HOST = "http://127.0.0.1:8000/v1"
 DS4_MODEL_DISPLAY_NAMES = {
+    "deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
     "laguna-s-2.1": "Poolside Laguna S 2.1 (default)",
     "laguna-s-2.1-chat": "Poolside Laguna S 2.1 Chat (thinking off)",
     "laguna-s-2.1-reasoner": "Poolside Laguna S 2.1 Reasoner (thinking on)",
 }
 DEFAULT_DS4_MODELS = (
     ("deepseek-v4-flash", "DeepSeek V4 Flash"),
+    ("deepseek-v4.1-flash", "DeepSeek V4.1 Flash"),
     ("deepseek-chat", "DeepSeek V4 Flash (thinking off)"),
-    *DS4_MODEL_DISPLAY_NAMES.items(),
+    *(
+        (key, value)
+        for key, value in DS4_MODEL_DISPLAY_NAMES.items()
+        if key != "deepseek-v4.1-flash"
+    ),
 )
 # The DeepSeek shapes ds4-server can be built for, keyed by the name it
 # reports for the GGUF it actually loaded. These ids are mutually exclusive:
@@ -38,6 +44,7 @@ DEFAULT_DS4_MODELS = (
 DS4_SHAPE_MODEL_IDS = {
     "DeepSeek V4 Flash": "deepseek-v4-flash",
     "DeepSeek V4 Pro": "deepseek-v4-pro",
+    "DeepSeek V4.1 Flash": "deepseek-v4.1-flash",
 }
 DEFAULT_DS4_HEALTH_TIMEOUT = 1.0
 DEFAULT_DS4_MODELS_TIMEOUT = 1.5
@@ -62,6 +69,17 @@ def _extract_context_length(model_data: Dict[str, Any]) -> Optional[int]:
         if window > 0:
             return window
     return None
+
+
+def _supports_vision(model_data: Dict[str, Any]) -> bool:
+    """Whether a ``/v1/models`` entry advertises image input."""
+    architecture = model_data.get("architecture")
+    if not isinstance(architecture, dict):
+        return False
+    modalities = architecture.get("input_modalities")
+    if not isinstance(modalities, list):
+        return False
+    return any(str(modality).lower() in {"image", "images", "vision"} for modality in modalities)
 
 
 def _contradicts_loaded_shape(model_id: str, name: Optional[str]) -> bool:
@@ -192,6 +210,7 @@ class DS4Client(LocalProviderClient):
                         name=model_data.get("name"),
                         running=True,
                         context_window=_extract_context_length(model_data),
+                        supports_vision=_supports_vision(model_data),
                     )
                 )
             return result or self._fallback_models()
@@ -258,7 +277,12 @@ class DS4Client(LocalProviderClient):
 
     def _fallback_models(self) -> List[LocalModel]:
         return [
-            self._model_from_id(model_id, name=name, running=False)
+            self._model_from_id(
+                model_id,
+                name=name,
+                running=False,
+                supports_vision=model_id == "deepseek-v4.1-flash",
+            )
             for model_id, name in DEFAULT_DS4_MODELS
         ]
 
@@ -268,8 +292,12 @@ class DS4Client(LocalProviderClient):
         name: Optional[str] = None,
         running: bool = False,
         context_window: Optional[int] = None,
+        supports_vision: Optional[bool] = None,
     ) -> LocalModel:
         laguna = is_laguna_model(model_id)
+        vision = (
+            supports_vision if supports_vision is not None else model_id == "deepseek-v4.1-flash"
+        )
         display_name = DS4_MODEL_DISPLAY_NAMES.get(
             model_id,
             name or model_id.split("/")[-1],
@@ -283,7 +311,7 @@ class DS4Client(LocalProviderClient):
             # a stale 1M default would overflow a server started at --ctx 100000.
             context_window=context_window or (LAGUNA_CONTEXT_WINDOW if laguna else 1_000_000),
             supports_tools=True,
-            supports_vision=False,
+            supports_vision=vision,
             family="laguna" if laguna else "deepseek",
             running=running,
             parameter_count="118B-A8B" if laguna else "",
@@ -298,9 +326,10 @@ class DS4Client(LocalProviderClient):
                     else "on"
                     if model_id == "laguna-s-2.1-reasoner"
                     else "request-controlled"
-                    if laguna
+                    if laguna or model_id == "deepseek-v4.1-flash"
                     else ""
                 ),
+                "input_modalities": ["text", "image"] if vision else ["text"],
             },
         )
 
