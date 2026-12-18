@@ -31,7 +31,9 @@ PROVIDERS = {
         "https://generativelanguage.googleapis.com/v1beta/decisions",
         "GEMINI_API_KEY",
         "https://aistudio.google.com/docs/decisions-api",
-        ("gemini-decision-1",),
+        # decision-2 is opt-in until its confidence calibration is reviewed
+        # against labeled examples; decision-1 remains the default.
+        ("gemini-decision-1", "gemini-decision-2"),
     ),
     "openai": DecisionProvider(
         "openai",

@@ -35,7 +35,7 @@ ENDPOINTS = {
 }
 MODELS = {
     "typesafe": ("jev-1.13.0", "jev-1.14.0"),
-    "google": ("gemini-decision-1",),
+    "google": ("gemini-decision-1", "gemini-decision-2"),
     "openai": ("gpt-6-luna",),
 }
 CASES = [(case, model) for case in FIXTURES for model in MODELS[case["provider"]]]

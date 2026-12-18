@@ -1,6 +1,6 @@
 [project]
 name = "superqode"
-version = "2.44.0"
+version = "2.45.0"
 description = "The harness layer for coding agents"
 readme = "README.md"
 license = "Apache-2.0"

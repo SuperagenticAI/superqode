@@ -9,7 +9,7 @@ select a SystemOne decision engine.
 | Provider | Supported model IDs | Credential | Official setup |
 | --- | --- | --- | --- |
 | TypeSafe | `jev-1.13.0`, `jev-1.14.0` | `TYPESAFE_API_KEY` | [TypeSafe models](https://docs.typesafe.ai/models) |
-| Google | `gemini-decision-1` | `GEMINI_API_KEY` | [Google Decisions API](https://aistudio.google.com/docs/decisions-api) |
+| Google | `gemini-decision-1`, `gemini-decision-2` | `GEMINI_API_KEY` | [Google Decisions API](https://aistudio.google.com/docs/decisions-api) |
 | OpenAI | `gpt-6-luna` | `OPENAI_API_KEY` | [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) |
 
 These are API connections with separate usage billing and account/model access

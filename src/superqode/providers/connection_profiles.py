@@ -578,7 +578,7 @@ _SYSTEMONE_PROFILES = [
     ConnectionProfile(
         id="systemone-google",
         label="Google Gemini Decision",
-        description="Typed decisions with gemini-decision-1; separate Gemini API billing",
+        description="Typed decisions with gemini-decision-1 or gemini-decision-2; separate Gemini API billing",
         connector="systemone",
         menu=CONNECT_MENU_SYSTEMONE,
         detect=lambda: bool(os.environ.get("GEMINI_API_KEY", "").strip()),

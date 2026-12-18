@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **macOS public beta 0.8.32 (build 109)** bundling Python engine 2.43.1. CodeGem calls the Gemini API CLI with an AI Studio key for images, speech, music, video, analysis, captions, decisions, and Deep Research.
 - **macOS public beta 0.8.31 (build 108)** and **iOS companion 0.2.2 (build 13)**. The phone Native list shows SuperQode harnesses only, with Workbench recommended. Pairing adds new Mac projects automatically and starts them on Workbench. Installed CLIs with a subscription stay on the CLIs tab. The Mac status pill can share the open project in one click. Agent activity stays folded until opened. A run that stops without an answer shows the reason in the reply. Changing harness updates the thread. Send stays on the iPhone keyboard, and the Watch keeps Speak and Send at the top of a reply.
 
+## [2.45.0] - 2026-12-18
+
+### Added
+
+- **`gemini-decision-2` for SystemOne (opt-in).** The Google SystemOne provider now accepts `gemini-decision-2` alongside `gemini-decision-1`, which stays the default. The new model is selectable in configuration, connection profiles and `:systemone tune`, and the official-contract, provider-API and provider-configuration suites cover it. Review its confidence calibration against labeled examples in shadow mode before enabling enforcement.
+- **Gemini decision-model shadow comparison runner.** `scripts/compare_gemini_decisions.py` evaluates `gemini-decision-1` and `gemini-decision-2` side by side over labeled `factory_route` examples in shadow mode; nothing is enforced and no policy changes. It writes `report.md`, `report.json` and `evaluations.jsonl` with accuracy, coverage, abstention, Brier score, ECE, cross-model agreement and latency, and supports `--client stub` for an offline plumbing check, `--examples` for your own labels (the `:systemone tune` import format) and `--repetitions` for stability checks. A live 28-example, 2-repetition run decided every non-abstained case correctly for both models with zero errors; `gemini-decision-2` showed lower Brier (0.0028 vs 0.0047) and ECE (0.0491 vs 0.0517) and abstained on the two ambiguous local-routing rows. The bundled starter labels in `tests/fixtures/systemone/factory-route-comparison.jsonl` are a plumbing fixture: human-review labels before treating results as adoption evidence.
+
 ## [2.44.0] - 2026-12-17
 
 ### Added

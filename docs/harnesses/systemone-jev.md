@@ -137,7 +137,7 @@ systemone:
   enabled: true
   client: live                    # stub | replay | live
   provider: typesafe              # typesafe | google | openai
-  model: jev-1.13.0               # jev-1.13.0 | jev-1.14.0 | gemini-decision-1 | gpt-6-luna
+  model: jev-1.13.0               # jev-1.13.0 | jev-1.14.0 | gemini-decision-1 | gemini-decision-2 | gpt-6-luna
   api_key_env: TYPESAFE_API_KEY   # TYPESAFE_API_KEY | GEMINI_API_KEY | OPENAI_API_KEY
   mode: shadow                    # shadow | enforce
   tool_search_mode: shadow        # off | shadow | rerank
@@ -174,5 +174,22 @@ agents:
 
 **Supported Decision Providers:**
 - `typesafe`: TypeSafe Jev (`jev-1.13.0`, `jev-1.14.0`) via `TYPESAFE_API_KEY` (or custom SystemOne-compatible endpoint).
-- `google`: Google Gemini Decision (`gemini-decision-1`) via `GEMINI_API_KEY`.
+- `google`: Google Gemini Decision (`gemini-decision-1`, `gemini-decision-2`) via `GEMINI_API_KEY`. `gemini-decision-2` is opt-in: review its confidence calibration against labeled examples (shadow mode + `:systemone tune`) before enabling enforcement.
 - `openai`: OpenAI Decisions (`gpt-6-luna`) via `OPENAI_API_KEY`.
+
+**Comparing Gemini decision models (shadow calibration):**
+
+```bash
+export GEMINI_API_KEY=...
+python scripts/compare_gemini_decisions.py --output ./decision-comparison-run1
+# offline plumbing check (no key, no network):
+python scripts/compare_gemini_decisions.py --client stub --output ./decision-comparison-stub
+```
+
+The runner evaluates `gemini-decision-1` and `gemini-decision-2` side by side over labeled
+`factory_route` examples in shadow mode; nothing is enforced. It writes `report.md`,
+`report.json`, and `evaluations.jsonl` with accuracy, coverage, abstention, Brier score,
+ECE, cross-model agreement, and latency. Use `--examples your-labels.jsonl` (same format as
+`:systemone tune` imports) and `--repetitions 3` for a sturdier comparison. The bundled
+starter set (`tests/fixtures/systemone/factory-route-comparison.jsonl`) is a plumbing
+fixture: human-review its labels before treating results as adoption evidence.
