@@ -172,6 +172,22 @@ key variable names and default endpoints. **Qwen China API** and **Qwen Internat
 API** keep separate credentials. These are metered API routes; Coding Plan and
 Token Plan keys belong in Qwen Code's interactive `/auth` flow.
 
+### Local response limits
+
+The local model composer offers **Output: 1K / 2K / 4K / 8K**, with 2K selected
+by default. This limits generated tokens per model call, including reasoning;
+it does not reduce the conversation context or cap the whole coding task.
+Use 4K or 8K when a larger edit needs more output. A coding task can make several
+tool/model calls and bounded continuation requests.
+
+DS4 also offers a Thinking menu. Desktop tasks default to Off for
+responsive coding; raise it explicitly for harder work. Local compaction summaries
+are limited to 1K tokens. Context uses the loaded runtime's advertised window
+unless an explicit saved or task limit lowers it.
+
+These limits reduce unnecessary generation, but model size, prompt processing,
+and hardware still determine latency and power use.
+
 ## Your first harness check · no API key needed
 
 1. Open a project and choose **Evaluations** under **Improve & more**.

@@ -217,3 +217,37 @@ async def test_agent_loop_falls_back_to_prune_when_compaction_fails():
     # Fallback path produces non-empty pruned history without raising.
     assert result
     assert len(result) <= len(history)
+
+
+@pytest.mark.asyncio
+async def test_ds4_compaction_is_bounded_and_disables_thinking():
+    from unittest.mock import AsyncMock
+
+    gateway = AsyncMock()
+    gateway.chat_completion.return_value = GatewayResponse(content="Short summary")
+    summary = await compact_history(
+        [AgentMessage(role="user", content="Fix the calculator")],
+        gateway,
+        provider="ds4",
+        model="deepseek-v4-flash",
+    )
+    assert summary == "Short summary"
+    kwargs = gateway.chat_completion.call_args.kwargs
+    assert kwargs["reasoning_effort"] == "off"
+    assert kwargs["max_tokens"] == 1024
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["ollama", "mlx", "lmstudio", "llamacpp", "swift-mlx"])
+async def test_local_compaction_has_small_output_limit(provider):
+    from unittest.mock import AsyncMock
+
+    gateway = AsyncMock()
+    gateway.chat_completion.return_value = GatewayResponse(content="Summary")
+    assert (
+        await compact_history(
+            [AgentMessage(role="user", content="Task")], gateway, provider, "local-model"
+        )
+        == "Summary"
+    )
+    assert gateway.chat_completion.call_args.kwargs["max_tokens"] == 1024

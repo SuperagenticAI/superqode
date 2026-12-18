@@ -288,6 +288,7 @@ struct LocalRuntimeWorkspace: View {
           CatalogPopupOption(id: "omlx", title: "oMLX"),
           CatalogPopupOption(id: "jan", title: "Jan"),
           CatalogPopupOption(id: "gpt4all", title: "GPT4All"),
+          CatalogPopupOption(id: "litert", title: "LiteRT-LM (experimental)"),
           CatalogPopupOption(id: "custom", title: "Other compatible server"),
         ], selection: $form.template, placeholder: "Choose a setup template")
         .onChange(of: template) { _, next in
@@ -419,7 +420,7 @@ struct LocalRuntimeWorkspace: View {
     identity = UUID().uuidString.lowercased()
     name = string(row, "name")
     endpoint = string(row, "endpoint")
-    context = 8192
+    context = row["context"] as? Int ?? 8192
     capability = next == "gpt4all" ? "no" : "unknown"
     apiKey = ""; rememberKey = false; models = []; model = ""; setup = [:]; cluster = [:]; exoModels = []
     includeUsage = row["include_usage"] as? Bool ?? true

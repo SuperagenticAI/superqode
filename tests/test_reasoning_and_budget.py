@@ -508,3 +508,14 @@ async def test_budget_kwarg_not_leaked_to_litellm(monkeypatch):
     )
     assert "task_budget" not in captured
     assert "reasoning_effort" not in captured  # not set, but double-check
+
+
+@pytest.mark.parametrize(
+    "effort,expected", [("off", False), ("low", "low"), ("high", "high"), ("max", "xhigh")]
+)
+def test_qwen4_preserves_native_ollama_thinking_levels(effort, expected):
+    gw = LiteLLMGateway()
+    request = gw._resolve_reasoning_effort("ollama", "qwen4:35b-a3b", effort)
+    gw._apply_local_request_shaping("ollama", "qwen4:35b-a3b", request, True)
+    assert request["think"] == expected
+    assert "reasoning_effort" not in request

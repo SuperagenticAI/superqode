@@ -340,3 +340,68 @@ async def test_desktop_codegem_local_text_arrives_before_generation_finishes(tmp
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["ollama", "openai"])
+async def test_local_summary_can_disable_harness_thinking(protocol):
+    wire = PausedStream(protocol, frames(protocol), pause=False)
+    bodies = []
+    source, model = source_for(protocol, wire, bodies, thinking=True)
+    try:
+        async for _ in source(
+            model,
+            Context("", [UserMessage("Summarize")]),
+            StreamOptions(max_tokens=1024, reasoning="off"),
+        ):
+            pass
+        if protocol == "ollama":
+            assert bodies[0]["think"] is False
+            assert bodies[0]["options"]["num_predict"] == 1024
+        else:
+            assert bodies[0]["chat_template_kwargs"]["enable_thinking"] is False
+            assert bodies[0]["max_tokens"] == 1024
+    finally:
+        await source.aclose()
+
+
+@pytest.mark.asyncio
+async def test_ollama_parser_rejection_falls_back_once_without_replaying_tools(tmp_path):
+    bodies = []
+
+    def respond(request):
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"capabilities": ["tools", "thinking"]})
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "tools" in body:
+            return httpx.Response(
+                500, json={"error": "error parsing tool call: invalid JSON arguments"}
+            )
+        assert body["format"] == "json"
+        return httpx.Response(
+            200,
+            json={
+                "done": True,
+                "done_reason": "stop",
+                "message": {"content": json.dumps({"content": "Ready", "tool_calls": []})},
+                "eval_count": 1,
+            },
+        )
+
+    stream = CodeGemStream({"stream": False}, transport=httpx.MockTransport(respond))
+    try:
+        for _ in range(2):
+            events = [
+                event
+                async for event in stream(
+                    Model("gemma4:12b", "ollama"),
+                    Context("", [UserMessage("Hello")], create_tools(tmp_path)),
+                    StreamOptions(max_tokens=128),
+                )
+            ]
+            assert events[-1].type == "done"
+        assert len(bodies) == 3
+        assert "tools" in bodies[0] and "tools" not in bodies[1] and "tools" not in bodies[2]
+    finally:
+        await stream.aclose()

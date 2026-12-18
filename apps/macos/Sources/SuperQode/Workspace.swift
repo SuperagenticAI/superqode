@@ -633,6 +633,11 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     let label: String
     var id: String { value }
   }
+  @Published var localOutputTokens = 2048
+  var usesLocalCodingModel: Bool {
+    !isManaged && ["ollama", "lmstudio", "mlx", "swift-mlx", "ds4", "llamacpp", "llama.cpp",
+      "vllm", "sglang", "tgi", "local-openai", "apple-foundation", "apple-fm"].contains(provider.lowercased())
+  }
   @Published var reasoningEffort = ""
   @Published var harness = "superqode"
   /// Last `connect.websearch.status` report. Empty until the composer or Settings loads it.
@@ -640,6 +645,32 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   var nativeReasoningOptions: [NativeReasoningOption] {
     guard !isManaged else { return [] }
     let normalizedProvider = provider.lowercased()
+    if normalizedProvider == "ds4" {
+      return [
+        NativeReasoningOption(value: "", label: "Thinking: Default (Off)"),
+        NativeReasoningOption(value: "off", label: "Thinking: Off"),
+        NativeReasoningOption(value: "low", label: "Thinking: Low"),
+        NativeReasoningOption(value: "medium", label: "Thinking: Medium"),
+        NativeReasoningOption(value: "high", label: "Thinking: High"),
+        NativeReasoningOption(value: "max", label: "Thinking: Max"),
+      ]
+    }
+    if normalizedProvider == "ollama" && model.lowercased().hasPrefix("qwen4") {
+      return [
+        NativeReasoningOption(value: "", label: "Thinking: Default (Off)"),
+        NativeReasoningOption(value: "off", label: "Thinking: Off"),
+        NativeReasoningOption(value: "low", label: "Thinking: Low"),
+        NativeReasoningOption(value: "high", label: "Thinking: High"),
+        NativeReasoningOption(value: "max", label: "Thinking: XHigh"),
+      ]
+    }
+    if normalizedProvider == "ollama" && model.lowercased().hasPrefix("gemma4") {
+      return [
+        NativeReasoningOption(value: "", label: "Thinking: Default (Off)"),
+        NativeReasoningOption(value: "off", label: "Thinking: Off"),
+        NativeReasoningOption(value: "high", label: "Thinking: On"),
+      ]
+    }
     guard normalizedProvider == "google" || normalizedProvider == "gemini" else { return [] }
     let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
     guard name.hasPrefix("gemini-3") || name.hasPrefix("gemini-4") else { return [] }
@@ -989,6 +1020,9 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       resetThreadConnection()
       theme = string(settings, "theme", "dark")
       reasoningEffort = string(settings, "reasoning_effort")
+      if let limit = Int(string(settings, "local_output_tokens")), [1024, 2048, 4096, 8192].contains(limit) {
+        localOutputTokens = limit
+      }
       savedCredentialProviders = settings["credential_providers"] as? [String] ?? []
       // Load only the list of saved providers at launch. Reading a legacy
       // login-keychain item can show an access dialog even with a silent LAContext.
@@ -1437,6 +1471,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         ("model", model),
         ("harness", harness),
         ("reasoning_effort", reasoningEffort),
+        ("local_output_tokens", String(localOutputTokens)),
         ("theme", theme),
       ],
       // A phone selection must not be saved back over the shared project as the Mac's choice.
@@ -2100,6 +2135,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       "enable_summarization": summarizeContext,
       "image_ids": submittedImages,
     ]
+    if usesLocalCodingModel { extra["max_tokens"] = localOutputTokens }
     if enforcesSessionControls { extra["permission_mode"] = submittedPermission }
     if !isManaged, !effectiveNativeReasoningEffort.isEmpty {
       extra["reasoning_effort"] = effectiveNativeReasoningEffort
@@ -2206,6 +2242,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       "enable_summarization": summarizeContext,
       "acp_options": sessionACPOptions(permission: permissionMode),
     ]
+    if usesLocalCodingModel { extra["max_tokens"] = localOutputTokens }
     if enforcesSessionControls { extra["permission_mode"] = permissionMode }
     if !isManaged, !effectiveNativeReasoningEffort.isEmpty {
       extra["reasoning_effort"] = effectiveNativeReasoningEffort

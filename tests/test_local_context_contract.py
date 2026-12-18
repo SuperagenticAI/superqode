@@ -420,3 +420,25 @@ def test_lmstudio_model_listing_never_falls_back_after_auth_rejection(monkeypatc
     with pytest.raises(ValueError, match="authentication"):
         api.models()
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("provider", ["ds4", "ollama", "lmstudio", "mlx", "llamacpp"])
+def test_live_context_does_not_use_generic_memory_suggestion(tmp_path, monkeypatch, provider):
+    monkeypatch.delenv("SUPERQODE_LOCAL_CONTEXT_CONTRACT", raising=False)
+    monkeypatch.setattr(cc, "_contract_path", lambda *args: tmp_path / "ds4.json")
+    monkeypatch.setattr(cc, "choose_contract", lambda *a, **k: SimpleNamespace(context=4096))
+    assert cc.effective_context(provider, "deepseek-v4-flash", 100000) == 100000
+    (tmp_path / "ds4.json").write_text(json.dumps({"context": 32768}))
+    assert cc.effective_context(provider, "deepseek-v4-flash", 100000) == 32768
+    assert cc.effective_context(provider, "deepseek-v4-flash", 8192) == 8192
+    monkeypatch.setenv(
+        "SUPERQODE_LOCAL_CONTEXT_CONTRACT",
+        json.dumps(
+            {
+                "provider": provider,
+                "model": "deepseek-v4-flash",
+                "context": 16384,
+            }
+        ),
+    )
+    assert cc.effective_context(provider, "deepseek-v4-flash", 100000) == 16384

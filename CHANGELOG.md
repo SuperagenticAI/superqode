@@ -14,6 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **macOS public beta 0.8.32 (build 109)** bundling Python engine 2.43.1. CodeGem calls the Gemini API CLI with an AI Studio key for images, speech, music, video, analysis, captions, decisions, and Deep Research.
 - **macOS public beta 0.8.31 (build 108)** and **iOS companion 0.2.2 (build 13)**. The phone Native list shows SuperQode harnesses only, with Workbench recommended. Pairing adds new Mac projects automatically and starts them on Workbench. Installed CLIs with a subscription stay on the CLIs tab. The Mac status pill can share the open project in one click. Agent activity stays folded until opened. A run that stops without an answer shows the reason in the reply. Changing harness updates the thread. Send stays on the iPhone keyboard, and the Watch keeps Speak and Send at the top of a reply.
 
+## [2.46.1] - 2026-12-18
+
+### Fixed
+
+- Respect loaded local-model context instead of shrinking it to an approximate memory suggestion; bound local coding output and maintenance summaries.
+- Allow Workbench's local model-family prompt defaults to apply while preserving explicit harness overrides.
+- Propagate streamed harness failures instead of recording successful desktop runs.
+- Preserve Qwen4's native Ollama thinking levels and CodeGem's smaller per-call summary limits. Fall back to JSON tools only after an explicit Ollama native parser rejection.
+
+### Added
+
+- macOS 0.8.38 (build 115): local output-limit picker and DS4, Gemma and Qwen4 thinking controls.
+- Experimental LiteRT-LM compatible-server preset with manual setup guidance and no automatic downloads.
+
 ## [2.46.0] - 2026-12-18
 
 ### Added

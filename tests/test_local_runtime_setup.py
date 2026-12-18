@@ -52,3 +52,15 @@ def test_installation_refuses_an_unreviewed_or_changed_plan(desktop, monkeypatch
 
 
 from test_desktop_service import desktop  # noqa: E402,F401
+
+
+def test_litert_setup_remains_manual_and_uses_a_safe_context_cap():
+    from superqode.local.runtimes import TEMPLATES
+
+    template = next(row for row in TEMPLATES if row.id == "litert")
+    plan = runtime_setup.plan(template.public())
+    assert template.endpoint == "http://127.0.0.1:9379/v1"
+    assert template.context == 4096 and template.tools is None
+    assert not plan["automatic"] and not plan["steps"]
+    assert "--host 127.0.0.1" in plan["guidance"]
+    assert ".litertlm" in plan["guidance"]

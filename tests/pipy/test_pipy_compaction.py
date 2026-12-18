@@ -316,3 +316,29 @@ async def test_navigating_back_recovers_the_branch():
 
     texts = [m.text for m in (await session.build_context()).messages if hasattr(m, "text")]
     assert "branch a" in texts
+
+
+@pytest.mark.parametrize("provider", ["ollama", "lmstudio", "mlx", "ds4"])
+async def test_local_maintenance_has_small_output_and_no_thinking(provider):
+    from dataclasses import replace
+    from superqode.pipy.compaction import _run_summary
+
+    seen = []
+    scripted = FakeStream([text_response("summary")])
+
+    def stream(model, context, options):
+        seen.append(options)
+        return scripted(model, context, options)
+
+    summary, _ = await _run_summary(
+        stream_fn=stream,
+        model=replace(MODEL, provider=provider),
+        system_prompt="Summarize",
+        messages=[UserMessage(content="Task")],
+        instruction="Short summary",
+        signal=None,
+        error_code="test",
+    )
+    assert summary == "summary"
+    assert seen[0].max_tokens == 1024
+    assert seen[0].reasoning == "off"

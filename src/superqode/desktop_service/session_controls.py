@@ -53,9 +53,16 @@ def accept(params: dict) -> None:
     if mode not in MODES:
         raise ValueError("Choose Code, Plan, or Chat")
     params["interaction_mode"] = mode
+    if "max_tokens" in params:
+        limit = params["max_tokens"]
+        if type(limit) is not int or not 128 <= limit <= 65536:
+            raise ValueError("Output limit must be between 128 and 65536 tokens")
     raw_effort = params.get("reasoning_effort")
     if raw_effort in (None, "", "auto", "default"):
-        params.pop("reasoning_effort", None)
+        if params.get("provider") == "ds4":
+            params["reasoning_effort"] = "off"
+        else:
+            params.pop("reasoning_effort", None)
     else:
         effort = str(raw_effort).strip().lower()
         if effort not in REASONING_EFFORTS:

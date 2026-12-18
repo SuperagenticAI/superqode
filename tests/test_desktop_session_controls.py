@@ -227,3 +227,69 @@ def test_no_network_sandbox_keeps_web_tools_denied_in_ask():
     manager = PermissionManager(permissions)
     assert manager.check_permission("web_search", {"query": "superqode"}) is Permission.DENY
     assert manager.check_permission("web_fetch", {"url": "https://example.com"}) is Permission.DENY
+
+
+@pytest.mark.parametrize("limit", [True, "2048", 0, 127, 65537])
+def test_output_limit_rejects_invalid_values(limit):
+    with pytest.raises(ValueError, match="Output limit"):
+        accept({"max_tokens": limit})
+
+
+def test_output_limit_is_kept_for_worker():
+    params = {"max_tokens": 2048}
+    accept(params)
+    assert params["max_tokens"] == 2048
+
+
+def test_ds4_desktop_defaults_to_no_thinking_and_preserves_explicit_choice():
+    params = {"provider": "ds4"}
+    accept(params)
+    assert params["reasoning_effort"] == "off"
+    params["reasoning_effort"] = "off"
+    accept(params)
+    assert params["reasoning_effort"] == "off"
+
+
+def test_local_output_preference_roundtrips(desktop):
+    service, _, _ = desktop
+    service.dispatch("settings.set", {"key": "local_output_tokens", "value": "4096"})
+    assert service.dispatch("settings.get", {})["local_output_tokens"] == "4096"
+    with pytest.raises(ValueError):
+        service.dispatch("settings.set", {"key": "local_output_tokens", "value": "unlimited"})
+
+
+@pytest.mark.asyncio
+async def test_local_direct_chat_sends_output_limit(monkeypatch):
+    from types import SimpleNamespace
+    from superqode.desktop_service import chat
+
+    seen = {}
+
+    async def stream(**kwargs):
+        seen.update(kwargs)
+        yield SimpleNamespace(
+            content="Hello", thinking_content="", usage=None, finish_reason="stop"
+        )
+
+    monkeypatch.setattr(chat, "LiteLLMGateway", lambda: SimpleNamespace(stream_completion=stream))
+    await chat.run_chat(
+        {
+            "provider": "ollama",
+            "model": "local",
+            "prompt": "Hello",
+            "job_id": "test",
+        },
+        lambda *args: None,
+    )
+    assert seen["max_tokens"] == 2048
+    await chat.run_chat(
+        {
+            "provider": "ollama",
+            "model": "local",
+            "prompt": "Hello",
+            "job_id": "test",
+            "max_tokens": 4096,
+        },
+        lambda *args: None,
+    )
+    assert seen["max_tokens"] == 4096

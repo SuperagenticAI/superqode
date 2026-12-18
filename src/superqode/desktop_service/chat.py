@@ -26,7 +26,14 @@ async def run_chat(request, emit):
         Message(role=item["role"], content=image_message(item["text"], list(load_snapshots(item))))
         for item in history
     ]
+    from superqode.local.context_contract import (
+        DEFAULT_LOCAL_OUTPUT_TOKENS,
+        LOCAL_CODING_PROVIDERS,
+    )
+
     stream_kwargs = {}
+    if request["provider"] in LOCAL_CODING_PROVIDERS:
+        stream_kwargs["max_tokens"] = request.get("max_tokens") or DEFAULT_LOCAL_OUTPUT_TOKENS
     if request.get("reasoning_effort"):
         stream_kwargs["reasoning_effort"] = request["reasoning_effort"]
     parts, terminal, usage = [], False, None

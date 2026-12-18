@@ -675,3 +675,32 @@ async def test_kernel_typed_output_validation_failure_marks_run_failed(monkeypat
     assert stored_run is not None
     assert stored_run.status == "failed"
     assert stored_run.metadata["error_type"] == "TypedOutputError"
+
+
+@pytest.mark.asyncio
+async def test_streamed_backend_error_cannot_end_as_success(tmp_path, monkeypatch):
+    from superqode.harness import kernel as kernel_module
+    from superqode.harness.events import HarnessEvent
+
+    class FailedBackend:
+        async def stream(self, request):
+            yield HarnessEvent(type="model_delta", data={"text": "Partial work"})
+            yield HarnessEvent(type="error", data={"error": "Server disconnected"})
+            yield HarnessEvent(type="run_end", data={"status": "failed"})
+
+    monkeypatch.setattr(kernel_module, "create_harness_backend", lambda _: FailedBackend())
+    events = []
+    kernel = await init_harness(
+        get_harness_template("coding"),
+        store=FileHarnessStore(tmp_path / "failed-store"),
+        event_callback=events.append,
+    )
+    session = await kernel.session("failed-stream")
+    with pytest.raises(RuntimeError, match="Server disconnected"):
+        async for _ in session.stream(
+            "Edit a file", provider="ollama", model="local", working_directory=tmp_path
+        ):
+            pass
+    endings = [event.data for event in events if event.type == "run_end"]
+    assert endings and endings[-1]["status"] == "failed"
+    assert all(event["status"] != "succeeded" for event in endings)

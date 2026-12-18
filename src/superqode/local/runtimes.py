@@ -54,6 +54,13 @@ TEMPLATES = (
         tools=False,
         docs_url="https://docs.gpt4all.io/gpt4all_api_server/home.html",
     ),
+    RuntimeSpec(
+        "litert",
+        "LiteRT-LM (experimental)",
+        "http://127.0.0.1:9379/v1",
+        context=4096,
+        docs_url="https://developers.google.com/edge/litert-lm/cli/openai_server",
+    ),
     RuntimeSpec("custom", "Other compatible server", "http://127.0.0.1:8000/v1"),
 )
 
@@ -566,6 +573,12 @@ async def stream(
     if response_format is not None:
         body["response_format"] = response_format
     if reasoning_effort is not None:
+        # LiteRT's OpenAI facade spells disabled thinking "none" and its
+        # highest advertised effort "xhigh". Do not send unsupported aliases.
+        if spec.template == "litert":
+            reasoning_effort = {"off": "none", "max": "xhigh"}.get(
+                reasoning_effort, reasoning_effort
+            )
         body["reasoning_effort"] = reasoning_effort
     if temperature is not None:
         body["temperature"] = temperature
@@ -628,6 +641,16 @@ async def stream(
                         if not displayed and message.get("content"):
                             yield StreamChunk(content=message["content"])
                         usage = data.get("usage") or {}
+                        if (
+                            spec.template == "litert"
+                            and reason == "stop"
+                            and type(usage.get("completion_tokens")) is int
+                            and usage["completion_tokens"] >= output
+                        ):
+                            # This facade can report stop even when its exact
+                            # output cap is reached. Conservatively flag the
+                            # saturated answer rather than call it complete.
+                            reason = "length"
                         yield StreamChunk(
                             finish_reason=reason,
                             tool_calls=calls or None,

@@ -112,12 +112,19 @@ async def compact_history(
         ),
         Message(role="user", content=transcript),
     ]
+    # Summaries are bounded maintenance work, not an open-ended reasoning turn.
+    from superqode.local.context_contract import LOCAL_CODING_PROVIDERS
+
+    options = {"max_tokens": 1024} if provider in LOCAL_CODING_PROVIDERS else {}
+    if provider in {"ds4", "ollama"}:
+        options["reasoning_effort"] = "off"
     try:
         response = await gateway.chat_completion(
             messages=request_messages,
             model=model,
             provider=provider,
             temperature=0.0,
+            **options,
         )
     except Exception:
         return None

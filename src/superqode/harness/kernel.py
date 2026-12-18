@@ -272,6 +272,7 @@ class HarnessSession:
         if self._runtime_observer is not None:
             backend._runtime_observer = self._runtime_observer
         self._active_backend = backend
+        stream_error = None
         cancelled = False
         try:
             if self._cancel_requested:
@@ -282,6 +283,17 @@ class HarnessSession:
                         cancelled = True
                         break
                     event_data = dict(event.data)
+                    if event.type == "error":
+                        stream_error = str(event_data.get("error") or "Harness stream failed")
+                    elif event.type == "turn_complete" and event_data.get("stop_reason") == "error":
+                        stream_error = stream_error or "Model turn failed"
+                    elif event.type == "run_end":
+                        if event_data.get("status") == "failed":
+                            stream_error = stream_error or str(
+                                event_data.get("error") or "Harness stream failed"
+                            )
+                        elif event_data.get("status") == "succeeded":
+                            stream_error = None
                     if event.type == "approval_required":
                         self._capture_pending_approval_state(event_data, run_id=run_id)
                         event_data.pop("pending_runtime", None)
@@ -316,6 +328,8 @@ class HarnessSession:
             status = "cancelled"
         elif self._pending_approvals:
             status = "needs_approval"
+        elif stream_error:
+            status = "failed"
         else:
             status = "succeeded"
         latency_ms = int((time.monotonic() - started_at) * 1000)
@@ -324,6 +338,7 @@ class HarnessSession:
             run_id,
             {
                 "status": status,
+                **({"error": stream_error} if status == "failed" else {}),
                 "stream": True,
                 "latency_ms": latency_ms,
                 **_unknown_usage_metadata(),
@@ -348,6 +363,9 @@ class HarnessSession:
                 ),
             },
         )
+
+        if status == "failed":
+            raise RuntimeError(stream_error)
 
     async def run(self, request: HarnessRunRequest) -> HarnessRunResult:
         """Run one fully specified harness request."""

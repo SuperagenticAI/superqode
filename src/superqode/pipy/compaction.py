@@ -337,8 +337,17 @@ async def _run_summary(
             compaction_reasoning = "low"
         elif model_slug.startswith("gemma-4-"):
             compaction_reasoning = "minimal"
+    from superqode.local.context_contract import LOCAL_CODING_PROVIDERS
+
+    local = model.provider in LOCAL_CODING_PROVIDERS
+    if local:
+        compaction_reasoning = "off"
     response = stream_fn(
-        model, context, StreamOptions(signal=signal, reasoning=compaction_reasoning)
+        model,
+        context,
+        StreamOptions(
+            signal=signal, reasoning=compaction_reasoning, max_tokens=1024 if local else None
+        ),
     )
     if hasattr(response, "__await__"):
         response = await response  # type: ignore[misc]

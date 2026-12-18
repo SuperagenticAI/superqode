@@ -2,6 +2,19 @@ import XCTest
 @testable import SuperQode
 
 final class LocalModelTests: XCTestCase {
+  @MainActor func testLocalOutputAndDS4ThinkingControls() {
+    let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil))
+    app.provider = "ds4"; app.model = "deepseek-v4-flash"; app.harness = "core"
+    XCTAssertTrue(app.usesLocalCodingModel)
+    XCTAssertEqual(app.localOutputTokens, 2048)
+    XCTAssertTrue(app.nativeReasoningOptions.contains { $0.value == "off" })
+    XCTAssertTrue(app.nativeReasoningOptions.contains { $0.value == "" && $0.label.contains("Off") })
+    app.provider = "ollama"
+    XCTAssertTrue(app.usesLocalCodingModel)
+    app.provider = "anthropic"
+    XCTAssertFalse(app.usesLocalCodingModel)
+  }
+
   @MainActor func testLocalAINoticeAndResponsibilityGuidance() {
     XCTAssertEqual(LocalAINotice.copy, "Local AI runs on your Mac. No subscription needed. Pick a model that fits your Mac and use it responsibly.")
     XCTAssertTrue(LocalAILearnMoreView.points.contains { $0.0 == "Your responsibility" })

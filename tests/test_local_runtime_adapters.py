@@ -274,3 +274,40 @@ async def test_terminal_delivery_releases_local_slot_before_consumer_resumes(mon
         assert second.content == "ok"
     finally:
         await first.aclose()
+
+
+@pytest.mark.asyncio
+async def test_litert_disabled_thinking_and_saturated_output_are_normalized():
+    bodies = []
+
+    def respond(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "1 2 3 4"}, "finish_reason": "stop"}],
+                "usage": {"completion_tokens": 8, "prompt_tokens": 4, "total_tokens": 12},
+            },
+        )
+
+    spec = runtimes.validate(
+        {
+            "id": "litert",
+            "template": "litert",
+            "endpoint": "http://127.0.0.1:9379/v1",
+            "context": 4096,
+        }
+    )
+    chunks = [
+        chunk
+        async for chunk in runtimes.stream(
+            spec,
+            [Message("user", "List numbers")],
+            "gemma4-e2b-ane",
+            max_tokens=8,
+            reasoning_effort="off",
+            transport=httpx.MockTransport(respond),
+        )
+    ]
+    assert bodies[0]["reasoning_effort"] == "none"
+    assert chunks[-1].finish_reason == "length"

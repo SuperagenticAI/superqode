@@ -1786,10 +1786,19 @@ class DesktopService:
                 "model",
                 "harness",
                 "reasoning_effort",
+                "local_output_tokens",
                 "drafts",
                 "credential_providers",
             }:
                 raise ValueError("Unknown preference")
+            if params["key"] == "local_output_tokens":
+                if not isinstance(params["value"], str) or params["value"] not in {
+                    "1024",
+                    "2048",
+                    "4096",
+                    "8192",
+                }:
+                    raise ValueError("Choose a supported local output limit")
             if params["key"] == "reasoning_effort":
                 from .session_controls import REASONING_EFFORTS
 

@@ -1432,6 +1432,19 @@ struct CodingComposer: View {
             }.pickerStyle(.menu).labelsHidden().fixedSize()
               .accessibilityLabel("Permission mode")
           }
+          if app.usesLocalCodingModel {
+            Picker("Output limit", selection: Binding(
+              get: { app.localOutputTokens },
+              set: { app.localOutputTokens = $0; app.savePreferences() }
+            )) {
+              Text("Output: 1K").tag(1024)
+              Text("Output: 2K").tag(2048)
+              Text("Output: 4K").tag(4096)
+              Text("Output: 8K").tag(8192)
+            }.pickerStyle(.menu).labelsHidden().fixedSize().disabled(app.active)
+              .accessibilityLabel("Local model output limit")
+              .help("Maximum generated tokens per model call, including reasoning. Start with 2K; use 4K or 8K for larger edits. Context is managed separately.")
+          }
           if !app.nativeReasoningOptions.isEmpty {
             Picker("Thinking", selection: Binding(
               get: { app.effectiveNativeReasoningEffort },
@@ -1445,7 +1458,7 @@ struct CodingComposer: View {
               }
             }.pickerStyle(.menu).labelsHidden().fixedSize().disabled(app.active)
               .accessibilityLabel("Thinking level")
-              .help("Lower thinking levels (Low/Medium) cut Gemini 4 Neon latency for everyday coding.")
+              .help("Lower thinking levels reduce generation for everyday coding. Thinking Off disables DS4 reasoning.")
           }
         }
         Menu {

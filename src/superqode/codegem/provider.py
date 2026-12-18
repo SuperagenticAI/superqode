@@ -480,14 +480,17 @@ def _gemma_sampling(config) -> dict:
     return chosen or dict(_GEMMA_SAMPLING)
 
 
-def _gemma_thinking(config, profile) -> bool | None:
+def _gemma_thinking(config, profile, reasoning=None) -> bool | None:
     """One thinking value for every local route.
 
-    An explicit runtime "thinking" wins. Otherwise Gemma 4 sends the
+    A per-call reasoning choice wins, including maintenance calls that disable
+    thinking. Otherwise explicit runtime "thinking" wins. Gemma 4 sends the
     documented default, off: the official chat template uses
     enable_thinking | default(false) and Ollama's gemma4 renderer defaults
     thinking to false. Models without thinking get nothing.
     """
+    if reasoning is not None and profile.thinking:
+        return reasoning != "off"
     if "thinking" in config:
         return bool(config["thinking"])
     return False if profile.thinking else None
@@ -1417,7 +1420,12 @@ class CodeGemStream:
                 )
                 self._capabilities[model.id] = response.json().get("capabilities", [])
             capabilities = self._capabilities[model.id]
-        native = mode == "native" or (mode == "auto" and "tools" in capabilities)
+        fallback_key = (model.provider, base, model.id)
+        native = mode == "native" or (
+            mode == "auto"
+            and "tools" in capabilities
+            and fallback_key not in self._json_tool_compat
+        )
         has_images = any(
             isinstance(block, ImageContent)
             for m in context.messages
@@ -1440,7 +1448,7 @@ class CodeGemStream:
                 **({"num_ctx": model.context_window} if model.context_window else {}),
             },
         }
-        think = _gemma_thinking(self.config, profile)
+        think = _gemma_thinking(self.config, profile, options.reasoning)
         if think is not None and (
             "thinking" in self.config or capabilities is None or "thinking" in capabilities
         ):
@@ -1459,14 +1467,38 @@ class CodeGemStream:
             ]
         elif context.tools:
             body["format"] = "json"
-        response = await self._request(
-            client,
-            "POST",
-            f"{base}/api/chat",
-            signal=options.signal,
-            json=body,
-            stream=body["stream"],
-        )
+        try:
+            response = await self._request(
+                client,
+                "POST",
+                f"{base}/api/chat",
+                signal=options.signal,
+                json=body,
+                stream=body["stream"],
+            )
+        except httpx.HTTPStatusError as exc:
+            # A native parser rejection before response headers produces no
+            # tool call to execute. Retry this generation once with JSON tools;
+            # never replay an ambiguous disconnect or a partial stream.
+            error = exc.response.text.lower()
+            if (
+                mode == "auto"
+                and native
+                and exc.response.status_code == 500
+                and any(
+                    text in error
+                    for text in (
+                        "error parsing tool call",
+                        "failed to parse tool call",
+                        "invalid tool call",
+                    )
+                )
+            ):
+                self._json_tool_compat.add(fallback_key)
+                async for event in self._ollama(client, model, context, options, profile, message):
+                    yield event
+                return
+            raise
         data, streamed = None, False
         if body["stream"]:
             from .local_stream import local_response
@@ -1583,7 +1615,7 @@ class CodeGemStream:
                     "schema": _TOOL_RESPONSE_SCHEMA,
                 },
             }
-        think = _gemma_thinking(self.config, profile)
+        think = _gemma_thinking(self.config, profile, options.reasoning)
         if think is not None:
             body["chat_template_kwargs"] = {"enable_thinking": think}
         try:

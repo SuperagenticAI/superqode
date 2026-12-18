@@ -175,11 +175,9 @@ def workbench_template(*, name: str = "workbench", backend: str = "builtin") -> 
             "model_policy": ModelPolicySpec(
                 profile="workbench",
                 config={
-                    "system_level": "full",
-                    "tool_profile": "coding",
+                    # General defaults already live in the base model policy.
+                    # Leave family-sensitive defaults to the selected model pack.
                     "max_iterations": 0,
-                    "session_history_limit": 20,
-                    "parallel_tools": True,
                 },
             ),
             "agents": (

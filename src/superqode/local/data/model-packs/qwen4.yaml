@@ -1,0 +1,13 @@
+name: qwen4
+description: "Qwen4 local coding: compact prompt, native tools, bounded thinking"
+match: [qwen4, qwen-4]
+policy:
+  temperature: 1.0
+  system_level: minimal
+  tool_profile: ds4
+  reasoning: "off"
+  parallel_tools: false
+  session_history_limit: 16
+notes:
+  - "Start with thinking off for interactive coding; choose Low or High explicitly when needed."
+  - "Validate tool use with your exact checkpoint and runtime."

@@ -36,6 +36,15 @@ def plan(profile):
                 ]
         elif not brew:
             guidance += " Install Homebrew first from https://brew.sh, or use the vendor installer."
+    if spec.template == "litert":
+        guidance = (
+            "Experimental: install LiteRT-LM separately and import a compatible .litertlm model. "
+            "Ollama and GGUF weights cannot be used directly. Configure the GPU or NPU backend "
+            "using the vendor guide, then start litert-lm serve --host 127.0.0.1 --port 9379. "
+            "Match the profile context cap to the model's actual allocation (4K by default). "
+            "Check server models and the read-only tool probe before coding. "
+            "SuperQode does not install packages or download weights for this template."
+        )
     value = {
         "runtime": spec.id,
         "name": spec.name,

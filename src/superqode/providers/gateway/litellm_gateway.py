@@ -1140,6 +1140,10 @@ class LiteLLMGateway(GatewayInterface):
         if not level:
             return {}
         level = level.strip().lower()
+        if provider == "ollama" and (model or "").lower().split("/")[-1].startswith("qwen4"):
+            if level not in {"off", "low", "high", "xhigh", "max"}:
+                raise ValueError("Qwen4 supports off, low, high, or max (xhigh) thinking")
+            return {"think": False if level == "off" else "xhigh" if level == "max" else level}
         if level not in self._REASONING_LEVELS:
             return {}
 
@@ -1433,7 +1437,8 @@ class LiteLLMGateway(GatewayInterface):
             # A greeting then sits on a blank screen for minutes. LiteLLM maps
             # reasoning_effort "off" to Ollama's think=false. An explicit effort
             # from the caller is left alone.
-            request_kwargs.setdefault("reasoning_effort", "off")
+            if "think" not in request_kwargs:
+                request_kwargs.setdefault("reasoning_effort", "off")
 
     # Patterns the in-band extractor recognizes. Order matters: try the
     # most specific (XML-style tag) first to avoid greedy code-fence matches

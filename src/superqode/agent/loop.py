@@ -2481,6 +2481,12 @@ class AgentLoop:
         """
         requested = self.config.max_tokens
         window = int(self.config.context_window or 0)
+        if self._provider_is_local():
+            from superqode.local.context_contract import DEFAULT_LOCAL_OUTPUT_TOKENS
+
+            if requested is None:
+                requested = DEFAULT_LOCAL_OUTPUT_TOKENS
+            window = self._effective_context_window()
         if window <= 0:
             return requested
         estimated = 0

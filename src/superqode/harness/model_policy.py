@@ -184,7 +184,7 @@ def _base_policy(spec: HarnessSpec, profile: str) -> EffectiveModelPolicy:
         family="general",
         temperature=temperature,
         system_level=SystemPromptLevel.FULL,
-        tool_profile=None,
+        tool_profile="coding" if profile == "workbench" else None,
         tool_call_format=tool_call_format,
         reasoning=spec.model_policy.reasoning,
         parallel_tools=True,

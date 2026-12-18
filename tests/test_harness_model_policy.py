@@ -314,3 +314,16 @@ async def test_workbench_builtin_honours_parallel_tools_policy(
 
     assert created["name"] == "builtin"
     assert created["kwargs"]["parallel_tools"] is True
+
+
+def test_workbench_default_allows_local_family_prompt_but_keeps_cloud_defaults():
+    from superqode.harness.templates import workbench_template
+    from superqode.agent.system_prompts import SystemPromptLevel
+
+    spec = workbench_template()
+    ds4 = resolve_harness_model_policy(spec, provider="ds4", model="deepseek-v4-flash")
+    cloud = resolve_harness_model_policy(spec, provider="openai", model="gpt-5.1")
+    assert ds4.system_level == SystemPromptLevel.MINIMAL
+    assert ds4.tool_profile == "ds4" and not ds4.parallel_tools
+    assert cloud.system_level == SystemPromptLevel.FULL
+    assert cloud.tool_profile == "coding" and cloud.parallel_tools

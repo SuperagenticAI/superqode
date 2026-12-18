@@ -1,5 +1,15 @@
 # SuperQode for macOS public beta
 
+## 0.8.38 (build 115)
+
+This version bundles Python engine 2.46.1. Publication is manual.
+
+- Local coding offers 1K, 2K, 4K and 8K output limits, with 2K selected by default.
+- Local summaries are bounded, loaded server context is respected, and DS4 desktop thinking defaults to Off.
+- Workbench respects compact model-family defaults. Streamed harness errors are reported as failures.
+- Qwen4 thinking uses native Ollama levels. CodeGem can fall back to JSON tools after an explicit native parser rejection.
+- LiteRT-LM is available as an experimental compatible-server template. It does not install packages or download models.
+
 ## 0.8.37 (build 114)
 
 This version bundles Python engine 2.46.0. Publication is manual.

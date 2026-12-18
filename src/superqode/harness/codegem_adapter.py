@@ -152,9 +152,10 @@ class CodeGemHarnessProtocolAdapter(PiPyHarnessProtocolAdapter):
         if token_limit is not None:
 
             def stream_fn(model, context, stream_options):
-                return provider_stream(
-                    model, context, replace(stream_options, max_tokens=token_limit)
-                )
+                limit = token_limit
+                if stream_options.max_tokens is not None:
+                    limit = min(limit, stream_options.max_tokens)
+                return provider_stream(model, context, replace(stream_options, max_tokens=limit))
 
         options = CodingSessionOptions(
             cwd=working_directory,

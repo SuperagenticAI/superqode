@@ -35,3 +35,23 @@ def test_usage_accepts_input_output_token_aliases():
     assert usage.prompt_tokens == 40
     assert usage.completion_tokens == 8
     assert usage.total_tokens == 48
+
+
+def test_local_coding_defaults_to_bounded_output_and_respects_loaded_window():
+    from types import SimpleNamespace
+    from superqode.agent.loop import AgentLoop
+
+    loop = object.__new__(AgentLoop)
+    loop.config = SimpleNamespace(
+        provider="ds4", model="deepseek-v4-flash", max_tokens=None, context_window=0
+    )
+    loop._cached_context_window = 100000
+    loop.context_manager = SimpleNamespace(count_tokens=lambda *args: 5000)
+    assert loop._bounded_max_tokens([], None) == 2048
+    loop.config.max_tokens = 8192
+    assert loop._bounded_max_tokens([], None) == 8192
+    loop._cached_context_window = 6000
+    assert 0 < loop._bounded_max_tokens([], None) < 1000
+    loop.config.provider = "anthropic"
+    loop.config.max_tokens = None
+    assert loop._bounded_max_tokens([], None) is None

@@ -10,6 +10,31 @@ import os
 from pathlib import Path
 import tempfile
 
+LOCAL_CODING_PROVIDERS = frozenset(
+    {
+        "ollama",
+        "lmstudio",
+        "lm-studio",
+        "lm_studio",
+        "mlx",
+        "swift-mlx",
+        "ds4",
+        "dwarfstar",
+        "llamacpp",
+        "llama.cpp",
+        "vllm",
+        "sglang",
+        "tgi",
+        "local",
+        "local-openai",
+        "openai_compatible",
+        "apple-foundation",
+        "apple-fm",
+    }
+)
+DEFAULT_LOCAL_OUTPUT_TOKENS = 2048
+
+
 # Verified Ollama artifacts, November 2026. Largest published size per tag.
 # MoE memory uses total weights, never the active parameter count.
 STARTERS = {
@@ -160,7 +185,7 @@ def _launch_contract_value(provider, model, field, low, high):
         row = json.loads(os.environ.get("SUPERQODE_LOCAL_CONTEXT_CONTRACT", "{}"))
         value = row.get(field)
         if (
-            provider in {"ollama", "lmstudio", "local-openai", "apple-foundation", "swift-mlx"}
+            provider in LOCAL_CODING_PROVIDERS
             and row.get("provider") == provider
             and row.get("model") == model
             and type(value) is int
@@ -199,6 +224,19 @@ def output_limit(provider, model):
 
 
 def effective_context(provider, model, actual=None):
+    # A loaded runtime's advertised window is more reliable than a generic
+    # memory suggestion. Explicit saved/worker contracts can still lower it.
+    if provider in LOCAL_CODING_PROVIDERS and actual:
+        launch = _launch_contract_value(provider, model, "context", 512, 262144)
+        if launch is not None:
+            return min(launch, actual)
+        try:
+            saved = json.loads(_contract_path(provider, model).read_text())["context"]
+            if type(saved) is int and 512 <= saved <= 262144:
+                return min(saved, actual)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return actual
     requested = requested_context(provider, model)
     return min(requested, actual) if actual else requested
 
