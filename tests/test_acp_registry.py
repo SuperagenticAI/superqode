@@ -1,12 +1,17 @@
 """Tests for the ACP agent registry compatibility API."""
 
+import json
+from datetime import UTC, datetime, timedelta
+
 from superqode.agents.acp_registry import (
     get_all_registry_agents,
     get_registry_agent,
     get_registry_agent_by_short_name,
 )
 from superqode.acp_discovery import KNOWN_AGENTS
+from superqode.agents.registry import get_agent
 from superqode.agents.official_acp import OFFICIAL_ACP_AGENTS
+from superqode.providers import acp_registry
 from superqode.providers.acp_registry import (
     convert_registry_agent,
     registry_catalog_tier,
@@ -94,7 +99,6 @@ def test_bundled_catalog_covers_current_official_registry_additions():
     names = {agent["short_name"] for agent in get_all_registry_agents().values()}
 
     assert {
-        "agoragentic",
         "antigravity",
         "corust",
         "dimcode",
@@ -102,6 +106,31 @@ def test_bundled_catalog_covers_current_official_registry_additions():
         "minimax",
         "nova",
     } <= names
+
+
+def test_withdrawn_agoragentic_agent_is_not_bundled():
+    assert get_registry_agent_by_short_name("agoragentic") is None
+    assert get_agent("agoragentic") is None
+    assert all(agent["short_name"] != "agoragentic" for agent in KNOWN_AGENTS)
+
+
+def test_withdrawn_agoragentic_agent_is_not_restored_from_stale_cache(tmp_path, monkeypatch):
+    cache_file = tmp_path / "acp_registry_cache.json"
+    current_agent = {"id": "test-agent", "name": "Current agent"}
+    cache_file.write_text(
+        json.dumps(
+            {
+                "cached_at": (datetime.now(UTC) - timedelta(hours=2)).isoformat(),
+                "agents": [{"id": "agoragentic-acp", "name": "Agoragentic"}, current_agent],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(acp_registry, "CACHE_FILE", cache_file)
+    monkeypatch.setattr(acp_registry, "_cached_agents", None)
+    monkeypatch.setattr(acp_registry, "_cache_time", None)
+
+    assert acp_registry.get_cached_acp_registry_agents() == [current_agent]
 
 
 def test_registry_removed_stale_moltbot_alias():

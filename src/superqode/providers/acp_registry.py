@@ -24,6 +24,9 @@ REGISTRY_CDN_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/regis
 CACHE_FILE = Path.home() / ".superqode" / "acp_registry_cache.json"
 CACHE_TTL = timedelta(hours=1)
 
+# Older registry snapshots still advertise this withdrawn npm distribution.
+WITHDRAWN_REGISTRY_IDS = frozenset({"agoragentic-acp"})
+
 # The default picker remains intentionally small. Installed agents are always
 # shown, even when they are not in one of these curated groups.
 FEATURED_AGENT_IDS = frozenset(
@@ -71,7 +74,6 @@ ENTERPRISE_AGENT_IDS = frozenset(
 # Registry ids do not always match the command users type. These aliases also
 # keep existing SuperQode commands stable as upstream manifests evolve.
 REGISTRY_SHORT_NAMES: dict[str, str] = {
-    "agoragentic-acp": "agoragentic",
     "amp-acp": "amp",
     "antigravity-acp": "antigravity",
     "claude-acp": "claude",
@@ -91,7 +93,6 @@ REGISTRY_SHORT_NAMES: dict[str, str] = {
 }
 
 REGISTRY_IDENTITIES: dict[str, str] = {
-    "agoragentic-acp": "agoragentic.com",
     "amp-acp": "ampcode.com",
     "antigravity-acp": "antigravity.google",
     "auggie": "augmentcode.com",
@@ -180,6 +181,14 @@ def _parse_time(value: str) -> datetime:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
+def _published_registry_agents(agents: list[Any]) -> list[dict[str, Any]]:
+    return [
+        agent
+        for agent in agents
+        if isinstance(agent, dict) and agent.get("id") and agent["id"] not in WITHDRAWN_REGISTRY_IDS
+    ]
+
+
 def _load_cache(*, allow_stale: bool) -> list[dict[str, Any]] | None:
     """Load the on-disk registry cache."""
     global _cached_agents, _cache_time
@@ -194,8 +203,10 @@ def _load_cache(*, allow_stale: bool) -> list[dict[str, Any]] | None:
             return None
         if not allow_stale and _now() - cached_at >= CACHE_TTL:
             return None
-        _cached_agents = agents
-        _cache_time = cached_at
+        agents = _published_registry_agents(agents)
+        if agents:
+            _cached_agents = agents
+            _cache_time = cached_at
         return agents
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
         logger.warning("Failed to load ACP registry cache: %s", exc)
@@ -237,7 +248,7 @@ async def fetch_registry_from_cdn() -> list[dict[str, Any]] | None:
         if not isinstance(agents, list) or not agents:
             logger.warning("ACP registry returned no agents")
             return None
-        return [agent for agent in agents if isinstance(agent, dict) and agent.get("id")]
+        return _published_registry_agents(agents)
     except Exception as exc:
         logger.warning("Failed to refresh ACP registry: %s", exc)
         return None

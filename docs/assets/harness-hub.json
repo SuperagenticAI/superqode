@@ -1,6 +1,6 @@
 {
   "schema_version": "1.7",
-  "generated_at": "2026-12-01T17:28:34.128609+00:00",
+  "generated_at": "2026-12-17T19:08:10.191564+00:00",
   "count": 100,
   "categories": [
     "SuperQode harnesses",
@@ -1170,9 +1170,71 @@
       "language_evidence": "Not yet researched; read from the npm install command."
     },
     {
+      "id": "grok-cli",
+      "name": "Grok CLI",
+      "description": "Use the installed Grok CLI with your X/SuperGrok login, the same way as Codex CLI and Antigravity CLI",
+      "category": "Coding agents",
+      "kind": "connection",
+      "runtime": "grok-cli",
+      "source": "connection:runtime",
+      "readiness": "setup-required",
+      "integration_level": "managed",
+      "continuity": "fresh-session",
+      "provider": "",
+      "model": "",
+      "setup": "install the Grok CLI, then run `grok login` (or `grok login --device-auth`)",
+      "warning": "",
+      "project_path": "",
+      "homepage": "",
+      "repository": "",
+      "interface": "",
+      "support_note": "",
+      "last_verified": "",
+      "aliases": [],
+      "docs_url": "https://docs.superqode.dev/concepts/modes/",
+      "install_command": "install the Grok CLI, then run `grok login` (or `grok login --device-auth`)",
+      "tui_commands": [
+        ":connect grok-cli",
+        ":runtime grok-cli",
+        ":grok cli"
+      ],
+      "cli_commands": [
+        "superqode harness run grok-cli \"Describe your task\""
+      ],
+      "eval_commands": [],
+      "optimize_commands": [],
+      "tools": [],
+      "policies": [
+        "The connected coding agent owns its tool loop",
+        "Authentication remains with the vendor CLI or account",
+        "SuperQode provides discovery, launch, and session continuity",
+        "Evaluation and optimization apply to SuperQode HarnessSpecs, not to this agent's internal loop"
+      ],
+      "capabilities": [
+        "open harness",
+        "Grok models",
+        "via CLI",
+        "Managed connection from SuperQode"
+      ],
+      "based_on": "Grok CLI",
+      "popularity_rank": 500,
+      "setup_steps": [
+        {
+          "title": "Complete the required setup",
+          "command": "",
+          "description": "install the Grok CLI, then run `grok login` (or `grok login --device-auth`)"
+        }
+      ],
+      "openness": "open",
+      "license": "",
+      "language": "Unknown",
+      "language_confidence": "inferred",
+      "language_evidence": "No public source or distribution signal yet."
+    },
+    {
       "id": "grok",
-      "name": "Grok",
-      "description": "Grok Build coding agent on your X/SuperGrok login (xAI's own harness, over ACP). Headless vendor loop: :runtime grok-cli. SuperQode harness on the same plan: :grok api",
+      "name": "Grok (ACP)",
+      "description": "Grok Build coding agent on your X/SuperGrok login over ACP (`grok agent stdio`). SuperQode harness on the same plan: :grok api",
       "category": "Coding agents",
       "kind": "connection",
       "runtime": "grok-cli",
@@ -1214,10 +1276,10 @@
       "capabilities": [
         "open harness",
         "Grok models",
-        "via ACP or CLI",
+        "via ACP",
         "Managed connection from SuperQode"
       ],
-      "based_on": "Grok",
+      "based_on": "Grok (ACP)",
       "popularity_rank": 80,
       "setup_steps": [
         {
@@ -2794,64 +2856,6 @@
       "language": "Python",
       "language_confidence": "confirmed",
       "language_evidence": "phil65/agentpool carries pyproject.toml."
-    },
-    {
-      "id": "acp:agoragentic",
-      "name": "Agoragentic",
-      "description": "Agent marketplace with ACP access to a broad catalog of specialized AI capabilities.",
-      "category": "ACP agents",
-      "kind": "acp",
-      "runtime": "ACP",
-      "source": "acp:all",
-      "readiness": "setup-required",
-      "integration_level": "protocol",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "",
-      "setup": "npm install -g agoragentic-mcp",
-      "warning": "",
-      "project_path": "",
-      "homepage": "https://agoragentic.com",
-      "repository": "",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "https://agoragentic.com",
-      "install_command": "npm install -g agoragentic-mcp",
-      "tui_commands": [
-        ":connect acp agoragentic",
-        ":harness switch acp:agoragentic",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run acp:agoragentic \"Describe your task\""
-      ],
-      "eval_commands": [],
-      "optimize_commands": [],
-      "tools": [],
-      "policies": [
-        "External agent owns its tool loop and tool inventory",
-        "SuperQode provides ACP connection, session handoff, and context replay"
-      ],
-      "capabilities": [
-        "Agent Client Protocol",
-        "Context replay"
-      ],
-      "based_on": "Agoragentic agent",
-      "popularity_rank": 500,
-      "setup_steps": [
-        {
-          "title": "Install Agoragentic",
-          "command": "npm install -g agoragentic-mcp",
-          "description": ""
-        }
-      ],
-      "openness": "",
-      "license": "",
-      "language": "JavaScript/TypeScript",
-      "language_confidence": "inferred",
-      "language_evidence": "Not yet researched; read from the npm install command."
     },
     {
       "id": "acp:auggie",
