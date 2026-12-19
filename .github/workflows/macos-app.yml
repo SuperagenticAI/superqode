@@ -8,6 +8,9 @@ on:
       - ".github/matchers/swift.json"
       - "src/**"
       - "tests/test_desktop*"
+      - "tests/test_harness_mcp_server.py"
+      - "tests/test_hosted_protocols.py"
+      - "examples/harnesses/mcp-docs.yaml"
       - "tests/test_acp*"
       - "tests/test_strands*"
       - "tests/test_harness_eval*"
@@ -44,11 +47,22 @@ jobs:
           version: "0.13.0"
           python-version: "3.13"
       - run: uv sync --locked --extra dev --extra a2a --python 3.13
+      - name: Verify Swift and Python MCP interoperability
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: apps/macos/SwiftMCP/check.sh > "$RUNNER_TEMP/mcp-compatibility.json"
+      - name: Upload MCP compatibility matrix
+        if: always() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcp-compatibility
+          path: ${{ runner.temp }}/mcp-compatibility.json
       - name: Desktop and packaging regressions without accounts
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
         run: >-
           uv run --locked --no-sync pytest -p pytest_asyncio.plugin
+          tests/test_harness_mcp_server.py tests/test_hosted_protocols.py
           tests/test_desktop_*.py tests/test_acp_v2*.py tests/test_acp_protocol_policy.py tests/test_macos_runtime_inventory.py
           tests/test_macos_runtime_dependencies.py tests/test_agent_subprocess_cleanup.py
           tests/test_harness_acceptance.py tests/test_harness_omni.py
@@ -132,6 +146,8 @@ jobs:
         run: |
           set -o pipefail
           bash -x apps/macos/scripts/build-app.sh 2>&1 | tee "$RUNNER_TEMP/superqode-app-build.log"
+          test -x apps/macos/release/SuperQode.app/Contents/MacOS/SuperQodeMCP
+          test -f apps/macos/release/SuperQode.app/Contents/Resources/SwiftMCP-Licenses/swift-sdk-LICENSE
           codesign --verify --deep --strict apps/macos/release/SuperQode.app 2>&1 | tee -a "$RUNNER_TEMP/superqode-app-build.log"
       - name: Report app packaging failures in check annotations
         if: failure()

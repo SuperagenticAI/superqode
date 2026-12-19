@@ -1,0 +1,26 @@
+{
+  "sdk": "1.0.0",
+  "extensions": {
+    "io.modelcontextprotocol/events": {
+      "sdk": "missing",
+      "inspector": "disabled",
+      "gate": "Verify revision negotiation, cursor replay, reconnect and scoped delivery before enabling.",
+      "tracking": "https://github.com/modelcontextprotocol/swift-sdk/issues/376"
+    },
+    "io.modelcontextprotocol/ui": {
+      "sdk": "partial",
+      "inspector": "serve and validate documents",
+      "gate": "Require an isolated host bridge, origin checks and tool visibility tests before rendering HTML.",
+      "tracking": "https://github.com/modelcontextprotocol/swift-sdk/issues/232"
+    },
+    "io.modelcontextprotocol/tasks": {
+      "sdk": "beta",
+      "inspector": "session-scoped inspection tasks and grant-scoped private harness jobs",
+      "gate": "Private harness tasks use desktop job IDs, helper reconnect and reviewed retry after restart."
+    },
+    "io.modelcontextprotocol/skills": {"sdk": "beta", "inspector": "serve and verify the inspection guide"},
+    "server-cards": {"sdk": "beta", "inspector": "fetch and compare with discovery"},
+    "oauth-client-credentials": {"sdk": "supported", "inspector": "disabled for the anonymous service"},
+    "enterprise-managed-authorization": {"sdk": "supported", "inspector": "disabled for the anonymous service"}
+  }
+}

@@ -25,14 +25,14 @@ def test_discover_unknown_dir_is_empty():
     assert discover_harness_specs("/no/such/harness/dir") == {}
 
 
-def test_server_registers_three_tools():
+def test_server_registers_harness_tools():
     server = build_harness_mcp_server(str(EXAMPLES))
     import asyncio
 
     assert type(server).__module__.startswith("mcp.server.mcpserver")
     tools = asyncio.run(server.list_tools())
     names = {t.name for t in tools}
-    assert {"list_harnesses", "describe_harness", "run_harness"} <= names
+    assert {"list_harnesses", "describe_harness", "run_harness", "code_mode"} <= names
 
 
 @pytest.mark.parametrize(
@@ -108,8 +108,13 @@ async def test_describe_harness_tool_returns_details():
 
 
 @pytest.mark.asyncio
-async def test_describe_unknown_harness_is_graceful():
-    server = build_harness_mcp_server(str(EXAMPLES))
-    result = await server.call_tool("describe_harness", {"harness": "does-not-exist"})
-    content = result[0] if isinstance(result, tuple) else result.content
-    assert "Unknown harness" in content[0].text
+@pytest.mark.parametrize(
+    "tool, extra", [("describe_harness", {}), ("run_harness", {"task": "test"})]
+)
+async def test_unknown_harness_is_tool_error(tool, extra):
+    from mcp import Client
+
+    async with Client(build_harness_mcp_server(str(EXAMPLES))) as client:
+        result = await client.call_tool(tool, {"harness": "does-not-exist", **extra})
+    assert result.is_error
+    assert "Unknown harness" in result.content[0].text

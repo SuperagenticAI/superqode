@@ -70,7 +70,7 @@ Sessions, Factories and Activity are the main tabs. The project browser includes
 | Local harnesses | Mac only | Configure, preflight and launch advanced local harness adapters on the Mac. Shared local connections can be used from mobile once configured. | Local harnesses |
 | A2A Agent Card & Marketplace | Mac only | Inspect SuperQode's live A2A Agent Card, open A2A Market and Microsoft Foundry, and test stateless A2A JSON-RPC calls from the Mac workspace. | A2A |
 | ACP connections | Mac only | Manage ACP connections in the Mac workspace. No dedicated phone configuration surface is provided. | ACP |
-| MCP connections | Mac only | Configure and inspect MCP servers in the Mac workspace. No dedicated phone configuration surface is provided. | MCP |
+| MCP connections | Mac only | Configure and inspect MCP servers in the Mac workspace. Shared-project iPhone and Watch job views can show private MCP harness task attempt and event progress. Setup, retry and revocation stay on the Mac. | MCP |
 | SuperTrace | Partial | View acceptance traces on a factory run. Full MCP and factory trace dashboards stay on Mac. | SuperTrace |
 | SuperClaw | Mac only | Review imported security reports and examples on Mac. | SuperClaw |
 | Features | Mac only | Browse and pin Mac tools. The phone has a separate mobile feature list. | Features |

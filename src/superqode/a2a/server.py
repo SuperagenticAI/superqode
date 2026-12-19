@@ -967,7 +967,9 @@ class A2AServer:
             ]
             hosted_mcp = create_hosted_mcp_server()
             mcp_http_app = create_hosted_mcp_http_app(
-                hosted_mcp, allowed_hosts=list(dict.fromkeys(allowed_hosts))
+                hosted_mcp,
+                public_url=mcp_public_url,
+                allowed_hosts=list(dict.fromkeys(allowed_hosts)),
             )
         except ImportError:
             pass
@@ -1130,7 +1132,7 @@ class A2AServer:
 
             # Hosted MCP (/mcp/) and ACP (/acp) handle their own content types
             # and are 100% stateless read-only endpoints; still apply rate limits.
-            if request.url.path in {"/mcp", "/mcp/", "/acp", "/acp/"}:
+            if request.url.path in {"/mcp", "/mcp/", "/mcp/server-card", "/acp", "/acp/"}:
                 decision = decide_access(
                     request.headers.get("authorization"),
                     static_token=config.bearer_token,

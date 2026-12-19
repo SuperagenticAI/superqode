@@ -27,6 +27,24 @@ SuperQode separates public hosted endpoints from local repository execution:
 
 ---
 
+## Inspect MCP on a Mac
+
+In the packaged Mac app on macOS 15 or later, open **MCP** and select **Run inspection**. The Mac starts a local MCP task and checks the public catalog, JSON overview, Apps document, prompt expansion and Server Card. On macOS 26 or later it also checks whether Foundation Models accepts the tool schemas. The check never invokes an AI model, runs the returned HTML or reads project files.
+
+Opening the panel and running one inspection can use all ten anonymous requests in a minute. If you see HTTP 429, wait a minute before refreshing or running a query.
+
+Use **Cancel** while the task is running. Expand **Catalog details** to see the returned names and URIs. **Copy report** copies the summary and any warnings. A missing Server Card means the inspector could not read the optional document at `/mcp/server-card`. The live discovery result remains authoritative.
+
+To run the same check from another MCP host, select **Copy stdio config** and add the entry to that host. The tool is `inspect_superqode`. It only contacts SuperQode's public endpoint. Set `confirm` to true to ask for confirmation on clients with form elicitation. Read `superqode://inspection/latest` for the latest completed report in that process. Closing the process discards the result. The task ID cannot resume a private project job.
+
+The hosted MCP server's protocol identity changes from `superqode` to `dev.superqode/hosted` to match the Server Card. Update any client checks that compare the exact server name when deploying this version. The endpoint and existing client configuration key stay the same.
+
+## Private harness tasks on a Mac
+
+Inspection tasks stay on the public endpoint. Private project work uses a separate local helper. On macOS 15 or later, enable the background engine, open a project, then open **MCP → Private harness tasks**. Enable copies a one-minute clipboard entry for `SuperQodeMCP --runs`. That client can submit Core prompts in Ask mode and poll the durable task. The desktop job is the receipt, so the helper can disconnect and reconnect with the same task ID.
+
+Approve each action on the Mac or an authorized iPhone. The iPhone job screen shows the MCP attempt and event count. With Watch sharing enabled, the Watch shows the same progress. After an engine restart, interrupted runs stay interrupted until you review files on the Mac and retry or cancel. Retry repeats the original prompt and can duplicate side effects.
+
 ## Security and Hardening Controls
 
 - **No remote command execution:** Cloud Run starts `superqode serve a2a` without `--expose-harness`. Harness execution is disabled on remote binds.

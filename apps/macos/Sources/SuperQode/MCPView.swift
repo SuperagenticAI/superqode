@@ -1,16 +1,27 @@
 import AppKit
 import SwiftUI
 
-struct MCPToolSummary: Identifiable, Equatable {
-  let id: String
+struct MCPToolSummary: Identifiable, Equatable, Decodable {
+  var id: String { name }
   let name: String
   let title: String
   let description: String
+
+  enum CodingKeys: CodingKey { case name, title, description }
+
+  init(from decoder: Decoder) throws {
+    let fields = try decoder.container(keyedBy: CodingKeys.self)
+    name = try fields.decode(String.self, forKey: .name)
+    title = try fields.decodeIfPresent(String.self, forKey: .title) ?? name
+    description = try fields.decodeIfPresent(String.self, forKey: .description) ?? ""
+  }
 }
 
 struct MCPView: View {
-  private static let baseURLString = "https://mcp.superqode.dev"
-  private static let endpointURLString = "https://mcp.superqode.dev/mcp"
+  @State private var refreshID = UUID()
+  @State private var query: Task<Void, Never>?
+  @State private var extensions: [String] = []
+  private static let endpointURLString = HostedMCP.endpoint.absoluteString
   private static let discoveryURLString = "https://a2a.superqode.dev/.well-known/mcp.json"
   private static let docsURLString = "https://docs.superqode.dev/integrations/hosted-protocols/"
 
@@ -32,6 +43,8 @@ struct MCPView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
         heroBanner
+        if let helper = HostedMCP.bundledHelper { HarnessTaskPanel(helper: helper) }
+        if let helper = HostedMCP.bundledHelper { MCPInspectionView(helper: helper) }
         flowDiagram
         montyPlayground
         toolsGrid
@@ -41,7 +54,8 @@ struct MCPView: View {
       .frame(maxWidth: 1120, alignment: .leading)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .task {
+    .onDisappear { query?.cancel() }
+    .task(id: refreshID) {
       await fetchDiscoveryAndTools()
     }
   }
@@ -86,7 +100,7 @@ struct MCPView: View {
         }
 
         Button {
-          Task { await fetchDiscoveryAndTools() }
+          refreshID = UUID()
         } label: {
           Image(systemName: "arrow.clockwise")
         }
@@ -162,7 +176,7 @@ struct MCPView: View {
 
       HStack(spacing: 12) {
         Button {
-          Task { await runLiveCodeMode() }
+          query = Task { await runLiveCodeMode() }
         } label: {
           Label(runningCode ? "Running in Monty…" : "Run Live Query", systemImage: "play.fill")
         }
@@ -209,6 +223,12 @@ struct MCPView: View {
         Text("LIVE TOOLS (\(tools.count))")
           .font(.system(size: 11, weight: .bold, design: .monospaced))
           .foregroundStyle(.secondary)
+        if discoverLive {
+          Text(HostedMCP.bundledHelper == nil ? "Hosted JSON" : "Swift MCP SDK")
+            .font(.caption).foregroundStyle(.secondary)
+            .help(extensions.isEmpty ? "No advertised extensions" :
+              "Advertised by the server: " + extensions.joined(separator: ", "))
+        }
         if !discoverError.isEmpty {
           Text(discoverError)
             .font(.caption)
@@ -257,7 +277,7 @@ struct MCPView: View {
     let mcpJSON = """
     {
       "mcpServers": {
-        "superqode": { "transport": "http", "url": "https://mcp.superqode.dev/mcp" }
+        "superqode": { "transport": "http", "url": "\(Self.endpointURLString)" }
       }
     }
     """
@@ -360,68 +380,28 @@ struct MCPView: View {
     copiedID = id
   }
 
-  private func postMCP(method: String, params: [String: Any], headers: [String: String] = [:]) async throws -> [String: Any] {
-    guard let url = URL(string: Self.baseURLString + "/") else { throw URLError(.badURL) }
-    var req = URLRequest(url: url)
-    req.httpMethod = "POST"
-    req.timeoutInterval = 20
-    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
-    for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-    req.httpBody = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": method, "params": params])
-    let (data, _) = try await URLSession.shared.data(for: req)
-    guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      throw URLError(.cannotParseResponse)
-    }
-    return obj
-  }
-
-  private func fetchDiscoveryAndTools() async {
+  @MainActor private func fetchDiscoveryAndTools() async {
     loadingDiscover = true
+    discoverLive = false
     discoverError = ""
+    tools = []
+    extensions = []
     defer { loadingDiscover = false }
     do {
-      let discover = try await postMCP(
-        method: "server/discover",
-        params: [
-          "_meta": [
-            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            "io.modelcontextprotocol/clientCapabilities": [String: Any](),
-          ]
-        ],
-        headers: ["Mcp-Method": "server/discover", "Mcp-Protocol-Version": "2026-07-28"]
-      )
-      if let result = discover["result"] as? [String: Any] {
-        if let versions = result["supportedVersions"] as? [String], let first = versions.first {
-          protocolVersion = first
-        }
-        if let meta = result["_meta"] as? [String: Any],
-           let info = meta["io.modelcontextprotocol/serverInfo"] as? [String: Any],
-           let ver = info["version"] as? String {
-          serverVersion = ver
-        }
-        discoverLive = true
-      }
-
-      let toolsResp = try await postMCP(method: "tools/list", params: [:])
-      if let result = toolsResp["result"] as? [String: Any],
-         let rawTools = result["tools"] as? [[String: Any]] {
-        tools = rawTools.compactMap { item in
-          guard let name = item["name"] as? String else { return nil }
-          return MCPToolSummary(
-            id: name,
-            name: name,
-            title: (item["title"] as? String) ?? name,
-            description: (item["description"] as? String) ?? ""
-          )
-        }
-      }
+      let catalog = try await HostedMCP().catalog()
+      try Task.checkCancellation()
+      protocolVersion = catalog.protocolVersion
+      serverVersion = catalog.serverVersion
+      tools = catalog.tools
+      extensions = catalog.advertisedExtensions ?? []
+      discoverLive = true
     } catch {
-      discoverError = error.localizedDescription
+      if !Task.isCancelled { discoverError = error.localizedDescription }
     }
   }
 
-  private func runLiveCodeMode() async {
+  @MainActor private func runLiveCodeMode() async {
+    guard !runningCode else { return }
     runningCode = true
     codeOutput = ""
     codeMeta = ""
@@ -429,19 +409,14 @@ struct MCPView: View {
     defer { runningCode = false }
     let start = Date()
     do {
-      let resp = try await postMCP(
-        method: "tools/call",
-        params: ["name": "code_mode", "arguments": ["code": codeSnippet]]
-      )
+      let result = try await HostedMCP().codeMode(codeSnippet)
+      try Task.checkCancellation()
       let ms = Int(Date().timeIntervalSince(start) * 1000)
-      if let result = resp["result"] as? [String: Any] {
-        let isErr = (result["isError"] as? Bool) ?? false
-        codeIsError = isErr
-        codeMeta = isErr ? "Blocked in Monty (\(ms) ms)" : "OK (\(ms) ms)"
-        let pretty = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
-        codeOutput = String(data: pretty, encoding: .utf8) ?? ""
-      }
+      codeIsError = result.isError
+      codeMeta = result.isError ? "Tool error (\(ms) ms)" : "OK (\(ms) ms)"
+      codeOutput = result.output
     } catch {
+      guard !Task.isCancelled else { return }
       codeIsError = true
       codeMeta = "Request failed"
       codeOutput = error.localizedDescription

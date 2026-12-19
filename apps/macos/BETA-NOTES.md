@@ -1,5 +1,14 @@
 # SuperQode for macOS public beta
 
+## 0.8.40 (build 117)
+
+This version bundles Python engine 2.48.0. Publication is manual.
+
+- The Mac MCP page uses the official Swift SDK 1.0.0 on macOS 15 or later for hosted discovery, inspection tasks and private harness tasks. macOS 14 keeps the JSON client.
+- **Run inspection** checks SuperQode's public endpoint as a local MCP task. Progress, cancellation and a copyable report stay on the Mac.
+- **Private harness tasks** copies a one-minute stdio configuration for `SuperQodeMCP --runs`. Approvals stay on the Mac or an authorized iPhone. After an engine restart, interrupted runs need a reviewed retry.
+- Events and interactive Apps HTML remain disabled.
+
 ## 0.8.39 (build 116)
 
 This version bundles Python engine 2.47.0. Publication is manual.

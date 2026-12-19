@@ -83,7 +83,15 @@ def test_hosted_mcp_streamable_http_and_monty_code_mode(tmp_path):
         assert "2026-07-28" in discover_result["supportedVersions"]
         assert discover_result["cacheScope"] == "public"
         assert discover_result["ttlMs"] == 300_000
-        assert discover_result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "superqode"
+        info = discover_result["_meta"]["io.modelcontextprotocol/serverInfo"]
+        card = client.get("/mcp/server-card")
+        assert card.status_code == 200
+        assert card.headers["content-type"] == "application/mcp-server-card+json"
+        assert card.json()["name"] == info["name"] == "dev.superqode/hosted"
+        assert card.json()["version"] == info["version"]
+        assert card.json()["remotes"][0]["supportedProtocolVersions"] == ["2026-07-28"]
+        assert client.head("/mcp/server-card").content == b""
+        assert client.options("/mcp/server-card").status_code == 204
 
         # Legacy initialize handshake still negotiates cleanly
         init = client.post(
@@ -360,3 +368,49 @@ async def test_mcp_host_code_mode_composes_and_isolates():
 
     blocked = await tool.execute({"code": "open('/etc/passwd').read()"}, ctx)
     assert not blocked.success
+
+
+def test_mac_catalog_and_inspection_share_one_anonymous_window(tmp_path):
+    # Opening the Mac panel and running its inspection use two separate SDK clients.
+    calls = [
+        ("server/discover", {}),
+        ("tools/list", {}),
+        ("server/discover", {}),
+        ("tools/list", {}),
+        ("resources/list", {}),
+        ("resources/read", {"uri": "superqode://overview"}),
+        ("resources/read", {"uri": "ui://superqode/overview-card"}),
+        ("prompts/list", {}),
+        ("prompts/get", {"name": "compare_harnesses", "arguments": {"constraints": "inspection"}}),
+    ]
+    with _build_client(tmp_path) as client:
+        for request_id, (method, args) in enumerate(calls, 1):
+            headers = {
+                "Accept": "application/json, text/event-stream",
+                "Mcp-Method": method,
+                "Mcp-Protocol-Version": "2026-07-28",
+            }
+            if args:
+                headers["Mcp-Name"] = args.get("name") or args["uri"]
+            response = client.post(
+                "/mcp",
+                headers=headers,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": method,
+                    "params": {
+                        **args,
+                        "_meta": {
+                            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                            "io.modelcontextprotocol/clientCapabilities": {},
+                        },
+                    },
+                },
+            )
+            assert response.status_code == 200, response.text
+            assert "result" in response.json(), response.text
+        assert client.get("/mcp/server-card").status_code == 200
+        limited = client.get("/mcp/server-card")
+        assert limited.status_code == 429
+        assert int(limited.headers["retry-after"]) > 0

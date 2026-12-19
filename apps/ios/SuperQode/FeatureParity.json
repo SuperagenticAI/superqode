@@ -523,7 +523,7 @@
     "title": "MCP connections",
     "group": "Connections and setup",
     "status": "On Mac",
-    "detail": "Configure and inspect MCP servers in the Mac workspace. No dedicated phone configuration surface is provided.",
+    "detail": "Configure and inspect MCP servers in the Mac workspace. Shared-project iPhone and Watch job views can show private MCP harness task attempt and event progress. Setup, retry and revocation stay on the Mac.",
     "mac_sections": [
       "MCP"
     ],

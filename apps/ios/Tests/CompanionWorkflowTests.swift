@@ -50,6 +50,15 @@ private actor WorkflowTransport: CompanionTransport {
       return .object(["run": .string("test"), "source": .string(params.text("source"))])
     }
     if revoked { throw CompanionError("Device authorization expired or was revoked", status: 403) }
+    if method == "jobs.list" {
+      return .array(ExploreWorkspace.jobs.map { job in
+        var fields = job.raw
+        fields["mcp_task_id"] = .string("private-id")
+        fields["mcp_attempt"] = .number(2)
+        fields["mcp_events"] = .number(17)
+        return .object(fields)
+      })
+    }
     if method == "projects.list", blockProjects {
       projectEntered = true
       entryWaiters.forEach { $0.resume() }; entryWaiters = []
@@ -287,6 +296,8 @@ final class CompanionWorkflowTests: XCTestCase {
     defer { store.watchEnabled = false }
     let row = try XCTUnwrap(store.watchRows.first)
     XCTAssertEqual(row["send"], "no")
+    XCTAssertEqual(row["progress"], "MCP · Attempt 2 · 17 events")
+    XCTAssertNil(row["mcp_task_id"])
     XCTAssertNil(row["prompt"])
     XCTAssertNil(row["token"])
     var input = ["action": "draft", "id": row["id"]!, "project": row["project"]!, "text": "  Check tests  "]

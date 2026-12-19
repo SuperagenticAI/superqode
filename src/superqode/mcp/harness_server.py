@@ -186,6 +186,7 @@ async def run_harness_workflow(
 def build_harness_mcp_server(harness_dir: Optional[str] = None):
     """Construct an MCPServer (SDK v2) exposing the harness tools."""
     from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
 
     server = MCPServer("superqode-harness")
 
@@ -207,11 +208,11 @@ def build_harness_mcp_server(harness_dir: Optional[str] = None):
 
         path = _resolve_spec_path(harness, harness_dir)
         if path is None:
-            return f"Unknown harness: {harness!r}. Use list_harnesses to see options."
+            raise ToolError(f"Unknown harness: {harness!r}. Use list_harnesses to see options.")
         try:
             spec = apply_workflow_preset(load_harness_spec(path))
         except Exception as exc:
-            return f"Failed to load {path}: {exc}"
+            raise ToolError(f"Failed to load {path}: {exc}") from exc
         lines = [
             f"Harness: {harness}",
             f"Path: {path}",
@@ -232,11 +233,11 @@ def build_harness_mcp_server(harness_dir: Optional[str] = None):
         """Run a harness workflow against `task`. `harness` is a name or spec path."""
         path = _resolve_spec_path(harness, harness_dir)
         if path is None:
-            return f"Unknown harness: {harness!r}. Use list_harnesses to see options."
+            raise ToolError(f"Unknown harness: {harness!r}. Use list_harnesses to see options.")
         try:
             return await run_harness_workflow(path, task, provider, model)
         except Exception as exc:
-            return f"Harness run failed: {exc}"
+            raise ToolError(f"Harness run failed: {exc}") from exc
 
     @server.tool()
     async def code_mode(code: str) -> dict:

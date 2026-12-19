@@ -84,6 +84,7 @@ import WatchConnectivity
           let filesCount = job.object("changes").records("files").count
           replyHandler([
             "reply": cleaned,
+            "progress": RemoteRecord(raw: job).mcpProgress,
             "status": status,
             "files": filesCount > 0 ? "\(filesCount) file\(filesCount == 1 ? "" : "s") changed" : "",
           ])
@@ -530,7 +531,7 @@ extension CompanionStore {
     return sessions.prefix(6).map { row in
       ["id": row.id, "harness": String(row.text("harness").prefix(40)), "project": row.sessionKey.project, "name": String(projectLabel(row.sessionKey.project).prefix(90)),
        "title": String(row.text("conversation_title", row.text("title", "Session")).prefix(100)),
-       "status": row.text("status"), "send": canSendFromWatch(row.id) ? "yes" : "no"]
+       "progress": row.mcpProgress, "status": row.text("status"), "send": canSendFromWatch(row.id) ? "yes" : "no"]
     }
   }
 

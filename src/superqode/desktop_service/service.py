@@ -126,6 +126,10 @@ class DesktopService:
               id TEXT PRIMARY KEY, project TEXT, kind TEXT, title TEXT, status TEXT,
               request TEXT, result TEXT, created REAL, updated REAL);
             CREATE INDEX IF NOT EXISTS jobs_project_kind ON jobs(project,kind,updated);
+            CREATE TABLE IF NOT EXISTS mcp_grants(
+              project TEXT PRIMARY KEY, id TEXT UNIQUE, token_hash TEXT UNIQUE, path TEXT, config TEXT);
+            CREATE INDEX IF NOT EXISTS jobs_mcp ON jobs(project,json_extract(request,'$._mcp.id'))
+              WHERE json_extract(request,'$._mcp.id') IS NOT NULL;
             CREATE TABLE IF NOT EXISTS events(
               seq INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT, payload TEXT);
             CREATE INDEX IF NOT EXISTS events_job_sequence ON events(job,seq);
@@ -220,6 +224,10 @@ class DesktopService:
         """Keep individual run records, with a stable conversation identity for recent rows."""
         columns = (
             "id,project,kind,title,status,created,updated,"
+            "json_extract(request,'$._mcp.id') AS mcp_task_id,"
+            "json_extract(request,'$._mcp.attempt') AS mcp_attempt,"
+            "CASE WHEN json_extract(request,'$._mcp.id') IS NOT NULL THEN "
+            "(SELECT count(*) FROM events WHERE job=jobs.id) END AS mcp_events,"
             "json_extract(request,'$.harness') AS harness,"
             "json_extract(request,'$.remote_origin.device') AS phone_origin,"
             "json_extract(request,'$._fork_origin') AS fork_origin"
@@ -471,8 +479,11 @@ class DesktopService:
                 usage.observe(event)
                 if event.get("type") == "approval":
                     with self.lock:
-                        self.pending[job_id] = event["data"]["request_id"]
-                    self._status(job_id, "needs_approval")
+                        if self._all(
+                            "SELECT id FROM jobs WHERE id=? AND status='running'", (job_id,)
+                        ):
+                            self.pending[job_id] = event["data"]["request_id"]
+                            self._status(job_id, "needs_approval")
                 elif event.get("type") == "approval_cancelled":
                     with self.lock:
                         if self.pending.get(job_id) == event.get("data", {}).get("request_id"):
@@ -525,6 +536,8 @@ class DesktopService:
             if isinstance(result, dict) and summary:
                 result = {**result, "usage_summary": summary}
             with self.lock:
+                if self._all("SELECT id FROM jobs WHERE id=? AND status='cancelled'", (job_id,)):
+                    return
                 self.processes.pop(job_id, None)
                 self._write(
                     "UPDATE jobs SET status=?,result=?,updated=? WHERE id=?",
@@ -565,7 +578,7 @@ class DesktopService:
                 lease.close()
             self.task_queues.finished(job_id)
 
-    def start(self, project_id: str, kind: str, params: dict):
+    def start(self, project_id: str, kind: str, params: dict, *, mcp=None):
         if kind not in {
             "task",
             "evaluation",
@@ -652,7 +665,11 @@ class DesktopService:
             params.pop("_handoff_context", None)
             params.pop("_continuity", None)
             params.pop("_acp_resume_protocol_version", None)
-            params.pop("expected_digest", None)
+            params.pop("_mcp", None)
+            if mcp is None:
+                params.pop("expected_digest", None)
+            else:
+                params["_mcp"] = mcp
             params.pop("_thread_harness", None)
             params.pop("_fork_origin", None)
             fork = self._all(
@@ -805,6 +822,8 @@ class DesktopService:
                 external = bool(params.get("_desktop_route") or params.get("_desktop_connection"))
                 runtime = (params.get("_thread_harness") or {}).get("runtime")
                 enforced = (not external) and enforces_session_controls(runtime)
+                if mcp and (external or runtime != "builtin" or not enforced):
+                    raise ValueError("MCP runs require a built-in harness with Ask permissions")
                 if params.get("interaction_mode") == "plan" and not enforced:
                     raise ValueError(
                         "Plan mode applies to a SuperQode harness that can enforce it. "
@@ -1327,7 +1346,19 @@ class DesktopService:
                 return self._dispatch(method, params)
         return self._dispatch(method, params)
 
+    def _is_mcp_run(self, identity):
+        return bool(
+            self._all(
+                "SELECT id FROM jobs WHERE id=? AND json_extract(request,'$._mcp.id') IS NOT NULL",
+                (identity,),
+            )
+        )
+
     def _dispatch(self, method: str, params: dict):
+        if method.startswith("mcp.runs."):
+            from .mcp_runs import handle
+
+            return handle(self, method.removeprefix("mcp.runs."), params)
         if method.startswith("a2a.supergauge."):
             from .supergauge_a2a import handle as handle_supergauge_a2a
 
@@ -2071,6 +2102,9 @@ class DesktopService:
                 raise ValueError("Run not found")
             row = rows[0]
             summary = self.job_summaries(params["id"])[0]
+            for field in ("mcp_task_id", "mcp_attempt", "mcp_events"):
+                if summary.get(field) is not None:
+                    row[field] = summary[field]
             row["conversation_id"] = summary["conversation_id"]
             row["conversation_title"] = summary["conversation_title"]
             row["pinned"] = summary["pinned"]
@@ -2161,6 +2195,7 @@ class DesktopService:
 
                     self._background(remote_timeout)
                     return {"ok": True, "state": "cancelling"}
+                self.pending.pop(params["id"], None)
                 self._status(params["id"], "cancelled")
                 try:
                     os.killpg(process.pid, signal.SIGTERM)
@@ -2246,6 +2281,8 @@ class DesktopService:
                 if not process or not process.stdin:
                     raise ValueError("Run is no longer active")
                 scope = str(params.get("scope") or "once")
+                if scope != "once" and self._is_mcp_run(job_id):
+                    raise ValueError("MCP runs require a decision for each action")
                 if scope not in {"once", "always", "conversation"}:
                     scope = "once"
                 process.stdin.write(
@@ -2264,6 +2301,8 @@ class DesktopService:
                 return {"ok": True}
         if method == "jobs.session_permission":
             with self.lock:
+                if self._is_mcp_run(params.get("id")):
+                    raise ValueError("MCP runs stay in Ask mode")
                 mode = str(params.get("mode") or "")
                 if mode not in {"ask", "auto-edit", "full"}:
                     raise ValueError("Choose Ask, Auto-edit, or Full")

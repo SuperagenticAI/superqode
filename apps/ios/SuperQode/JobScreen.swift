@@ -211,6 +211,13 @@ struct JobScreen: View {
             Text(job.text("status").replacingOccurrences(of: "_", with: " ").capitalized)
               .font(.caption).foregroundStyle(job.text("status") == "needs_approval" ? CompanionTheme.warning : Color.secondary)
           }
+          if !job.mcpProgress.isEmpty {
+            Label(job.mcpProgress, systemImage: "link").font(.subheadline.weight(.semibold))
+            Text("Task " + job.text("mcp_task_id")).font(.caption.monospaced()).textSelection(.enabled)
+            if job.text("status") == "interrupted" {
+              Text("Review this attempt in MCP on your Mac before retrying.").font(.caption)
+            }
+          }
           Text(displayedModel).font(.caption).foregroundStyle(.secondary)
           if !harnessChangeNotice.isEmpty {
             Label(harnessChangeNotice, systemImage: "arrow.triangle.2.circlepath")

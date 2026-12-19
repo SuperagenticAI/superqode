@@ -48,6 +48,12 @@ struct RemoteRecord: Identifiable, Equatable, Sendable {
   var id: String { raw.text("id", String(Int(raw.number("sequence")))) }
   func text(_ key: String, _ fallback: String = "") -> String { raw.text(key, fallback) }
   func flag(_ key: String) -> Bool { raw.flag(key) }
+  var mcpProgress: String {
+    guard !text("mcp_task_id").isEmpty else { return "" }
+    let attempt = Int(raw.number("mcp_attempt"))
+    let events = Int(raw.number("mcp_events"))
+    return "MCP · Attempt \(attempt) · \(events) events"
+  }
   var active: Bool { ["queued", "running", "needs_approval", "cancelling"].contains(text("status")) }
 }
 

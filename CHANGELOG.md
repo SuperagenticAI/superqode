@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.48.0] - 2026-12-19
+
+- **Swift MCP inspector**. The packaged Mac app uses the official Swift SDK 1.0.0 for hosted discovery, tool listing, explicit Monty queries, inspection tasks and private harness tasks on macOS 15+. The app stays at macOS 14 and keeps the JSON client for older systems. Events and interactive Apps HTML remain disabled.
+- **MCP inspection tasks**. **MCP → Run inspection** starts a local task against SuperQode's public endpoint, follows progress, and can cancel or copy a report. The same check is available from `SuperQodeMCP --serve` and `--audit`.
+- **Private harness tasks**. On a packaged Mac with the background engine, **MCP → Private harness tasks** copies a one-minute stdio configuration for `SuperQodeMCP --runs`. Durable task IDs reuse the desktop job record, survive helper reconnects, and keep approvals on the Mac or an authorized iPhone. Interrupted runs need a reviewed retry after an engine restart.
+- **Companion progress**. The iPhone job screen, and the paired Watch when sharing is enabled, show the MCP attempt number and recorded event count. The iOS companion stays at 0.2.2 (build 13).
+- **Hosted Server Card**. The local hosted MCP server publishes `/mcp/server-card`. The public Cloud Run service still needs a separate backend deploy before the live card matches discovery.
+- **Compatibility harness**. Mac CI runs the Swift and Python MCP interoperability checks and packages `SuperQodeMCP` with the Swift SDK license notices.
+- **macOS public beta 0.8.40 (build 117)** is prepared for manual release with Python engine 2.48.0.
 - **macOS public beta 0.8.37 (build 114)** bundling Python engine 2.46.0. DwarfStar · DS4 is a first-class Local AI engine beside MLX, Ollama, and LM Studio. Existing `ds4-server` builds and configured `ds4flash.gguf` weights are detected without a new setup, stopped configurations stay selectable, and Start coding can launch and bind them. No automatic DwarfStar build or weight download.
 - **macOS public beta 0.8.35 (build 112)** bundling Python engine 2.43.1. A long Grok CLI reply keeps its opening. Token fragments are folded before the 1,200-event window. The Mac says the reply was cut only when the reply text itself does not fit.
 - **macOS public beta 0.8.34 (build 111)** bundling Python engine 2.43.1. Installed CLIs includes Grok CLI beside Grok (ACP). Grok CLI runs the installed `grok` CLI on the X/SuperGrok login, the same way as Codex CLI and Antigravity CLI. The iPhone lists both on the CLIs tab.

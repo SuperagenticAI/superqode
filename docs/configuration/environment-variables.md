@@ -252,6 +252,8 @@ terminal use; it is not a model-performance setting.
 | `SUPERQODE_MCP_PROVIDER` | provider id | HarnessSpec route | Override the provider used by the harness MCP server. |
 | `SUPERQODE_MCP_MODEL` | model id | HarnessSpec route | Override the model used by the harness MCP server. |
 | `SUPERQODE_MCP_PUBLIC_URL` | URL | `https://mcp.superqode.dev` | Public base URL advertised in `/.well-known/mcp.json` discovery documents. |
+| `SUPERQODE_MCP_GRANT` | secret token | unset | Private grant for the packaged Mac helper `SuperQodeMCP --runs`. Copy it from **MCP → Private harness tasks**. Do not commit it or paste it into an untrusted client. |
+| `SUPERQODE_MCP_STATE` | path | unset | Desktop engine state directory used by `SuperQodeMCP --runs`. Copy it with the grant from the Mac MCP page. |
 
 ## Jev Tool Routing
 

@@ -13,6 +13,11 @@ CONFIGURATION="${CONFIGURATION:-release}"
 SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
 "$SWIFT" build --build-system native --sdk "$SDK_PATH" --package-path "$APP_DIR" --scratch-path "$APP_DIR/.build" --disable-sandbox -c "$CONFIGURATION"
 BINARY_DIR="$("$SWIFT" build --build-system native --sdk "$SDK_PATH" --package-path "$APP_DIR" --scratch-path "$APP_DIR/.build" --disable-sandbox -c "$CONFIGURATION" --show-bin-path)"
+# The SDK requires macOS 15. Keep it out of the macOS 14 executable's link graph.
+MCP_BUILD=("$SWIFT" build --build-system native --sdk "$SDK_PATH" --package-path "$APP_DIR/SwiftMCP"
+    --disable-automatic-resolution -c "$CONFIGURATION" --product SuperQodeMCP)
+"${MCP_BUILD[@]}"
+MCP_BIN="$("${MCP_BUILD[@]}" --show-bin-path)"
 DEST="${SUPERQODE_APP_DESTINATION:-$APP_DIR/release/SuperQode.app}"
 if [ ! -x "$APP_DIR/runtime/python/bin/python3" ]; then
     echo 'Missing engine payload. See apps/macos/README.md for runtime setup.' >&2
@@ -24,9 +29,19 @@ cp "$BINARY_DIR/SuperQode" "$DEST/Contents/MacOS/SuperQode.next"
 mv -f "$DEST/Contents/MacOS/SuperQode.next" "$DEST/Contents/MacOS/SuperQode"
 cp "$BINARY_DIR/SuperQodeAppleModel" "$DEST/Contents/MacOS/SuperQodeAppleModel.next"
 mv -f "$DEST/Contents/MacOS/SuperQodeAppleModel.next" "$DEST/Contents/MacOS/SuperQodeAppleModel"
+cp "$MCP_BIN/SuperQodeMCP" "$DEST/Contents/MacOS/SuperQodeMCP.next"
+mv -f "$DEST/Contents/MacOS/SuperQodeMCP.next" "$DEST/Contents/MacOS/SuperQodeMCP"
+MCP_NOTICES="$DEST/Contents/Resources/SwiftMCP-Licenses"
+mkdir -p "$MCP_NOTICES"
+for checkout in "$APP_DIR/SwiftMCP/.build/checkouts/"*; do
+    for notice in "$checkout"/LICENSE* "$checkout"/NOTICE*; do
+        [ -f "$notice" ] || continue
+        install -m 0644 "$notice" "$MCP_NOTICES/$(basename "$checkout")-$(basename "$notice")"
+    done
+done
 cp "$APP_DIR/resources/Info.plist" "$DEST/Contents/Info.plist"
 # SwiftPM dependency resources (including the native terminal renderer).
-for RESOURCE_BUNDLE in "$BINARY_DIR"/*.bundle; do
+for RESOURCE_BUNDLE in "$BINARY_DIR"/*.bundle "$MCP_BIN"/*.bundle; do
     [ -d "$RESOURCE_BUNDLE" ] || continue
     ditto "$RESOURCE_BUNDLE" "$DEST/Contents/Resources/$(basename "$RESOURCE_BUNDLE")"
 done

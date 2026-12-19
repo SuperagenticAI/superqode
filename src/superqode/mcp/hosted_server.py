@@ -27,6 +27,7 @@ from mcp.types import ToolAnnotations
 
 from superqode import __version__
 
+MCP_SERVER_NAME = "dev.superqode/hosted"
 MCP_PROTOCOL_VERSION = "2026-07-28"
 MCP_APP_MIME = "text/html;profile=mcp-app"
 UI_OVERVIEW_CARD = "ui://superqode/overview-card"
@@ -169,7 +170,7 @@ def create_hosted_mcp_server() -> MCPServer:
     """Build the stateless, read-only hosted MCP 2026-07-28 server."""
     bus = InMemorySubscriptionBus()
     mcp = MCPServer(
-        name="superqode",
+        name=MCP_SERVER_NAME,
         title="SuperQode",
         version=__version__,
         website_url="https://superqode.dev",
@@ -336,6 +337,7 @@ def create_hosted_mcp_server() -> MCPServer:
 def create_hosted_mcp_http_app(
     mcp: MCPServer,
     *,
+    public_url: str = "https://mcp.superqode.dev",
     allowed_hosts: list[str] | None = None,
     allowed_origins: list[str] | None = None,
 ):
@@ -345,20 +347,36 @@ def create_hosted_mcp_http_app(
         if local not in hosts:
             hosts.append(local)
 
-    @mcp.prompt(
-        name="try_supertrace",
-        title="Try SuperTrace MCP Observability",
-        description="Preview sample MCP traces, inspect silent HTTP 200 isError failures, and generate a local setup config.",
-    )
-    def prompt_try_supertrace(client: str = "claude-desktop") -> str:
-        return (
-            f"Call `supertrace_demo` with mode='errors' to inspect how SuperTrace catches "
-            f"silent HTTP 200 MCP tool failures, then call `supertrace_demo` with "
-            f"mode='setup' and client={client!r} to show the exact local-first install "
-            "and config snippet."
-        )
+    from starlette.responses import Response
+    from starlette.routing import Route
 
-    return mcp.streamable_http_app(
+    endpoint = mcp_discovery_document(public_url)["transports"][0]["url"]
+    card = {
+        "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+        "name": MCP_SERVER_NAME,
+        "version": __version__,
+        "title": "SuperQode",
+        "description": "Read-only harness discovery, software factory design and evidence checks.",
+        "remotes": [
+            {
+                "type": "streamable-http",
+                "url": endpoint,
+                "supportedProtocolVersions": [MCP_PROTOCOL_VERSION],
+            }
+        ],
+    }
+    payload = json.dumps(card, separators=(",", ":")).encode()
+
+    async def server_card(request):
+        headers = {"Cache-Control": "public, max-age=3600", "Access-Control-Allow-Origin": "*"}
+        if request.method == "OPTIONS":
+            return Response(
+                status_code=204,
+                headers={**headers, "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS"},
+            )
+        return Response(payload, media_type="application/mcp-server-card+json", headers=headers)
+
+    app = mcp.streamable_http_app(
         streamable_http_path="/",
         stateless_http=True,
         json_response=True,
@@ -368,6 +386,8 @@ def create_hosted_mcp_http_app(
             allowed_origins=list(allowed_origins or []),
         ),
     )
+    app.routes.insert(0, Route("/server-card", server_card, methods=["GET", "HEAD", "OPTIONS"]))
+    return app
 
 
 def mcp_discovery_document(mcp_url: str) -> dict[str, Any]:

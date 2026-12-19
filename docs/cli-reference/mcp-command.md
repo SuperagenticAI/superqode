@@ -76,7 +76,7 @@ superqode harness run \
 | Codex, Claude, and Copilot MCP configuration | Runtime or local agent configuration | Runtime owner |
 | Google ADK MCP configuration | Not yet bridged | SuperQode follow-up |
 
-SuperQode uses the official MCP Python SDK v2 (`mcp==2.3.0`, supporting the `2026-07-28` stateless revision alongside `2025-11-25` legacy handshake compatibility) and no longer depends on legacy `fastmcp` in core dependencies. MCP Tasks (SEP-2663) client/server task runners are planned for a follow-up release.
+SuperQode uses the official MCP Python SDK v2 (`mcp==2.3.0`, supporting the `2026-07-28` stateless revision alongside `2025-11-25` legacy handshake compatibility) and no longer depends on legacy `fastmcp` in core dependencies. The Python `superqode mcp` client still leaves Tasks to that SDK. The packaged Mac helper serves inspection tasks and durable private harness tasks through the Swift SDK. See [Hosted Protocols](../integrations/hosted-protocols.md).
 
 SSE is retained only for legacy MCP servers. Prefer stdio for local servers and
 Streamable HTTP for remote servers. For the public read-only hosted endpoint,

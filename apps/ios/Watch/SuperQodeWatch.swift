@@ -55,6 +55,9 @@ import WatchKit
                 } label: {
                   VStack(alignment: .leading, spacing: 2) {
                     Text(row["name"] ?? "").font(.caption2.weight(.semibold)).foregroundStyle(.purple)
+                    if let progress = row["progress"], !progress.isEmpty {
+                      Text(progress).font(.caption2).foregroundStyle(.secondary)
+                    }
                     Text(row["title"] ?? "").font(.footnote).lineLimit(2)
                     HStack(spacing: 4) {
                       Circle()
@@ -226,6 +229,7 @@ private struct ReplyScreen: View {
       }
     }
   }
+  @State private var liveProgress = ""
   private func loadLatestReply() {
     guard !trial, !isNewSession, let id = row["id"], !id.isEmpty else { return }
     loadingReply = true
@@ -240,6 +244,7 @@ private struct ReplyScreen: View {
         }
         liveStatus = st
       }
+      if let value = reply["progress"] as? String { liveProgress = value }
       filesNote = reply["files"] as? String ?? ""
     }
   }
@@ -264,7 +269,16 @@ private struct ReplyScreen: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 8) {
         Text(row["title"] ?? "").font(.headline)
-        if !trial && !isNewSession { statusRow }
+        if !trial && !isNewSession {
+          statusRow
+          let progress = liveProgress.isEmpty ? row["progress"] ?? "" : liveProgress
+          if !progress.isEmpty {
+            Text(progress).font(.caption2)
+            if (liveStatus.isEmpty ? row["status"] : liveStatus) == "interrupted" {
+              Text("Review on Mac.").font(.caption)
+            }
+          }
+        }
         if !result.isEmpty { Text(result).font(.footnote) }
         if (liveStatus.isEmpty ? row["status"] : liveStatus) == "needs_approval" {
           Label("Review this action on iPhone or Mac.", systemImage: "hand.raised").font(.footnote)
