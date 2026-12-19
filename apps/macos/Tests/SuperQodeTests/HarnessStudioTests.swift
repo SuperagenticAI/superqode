@@ -69,6 +69,25 @@ final class HarnessStudioTests: XCTestCase {
     XCTAssertTrue(studio.review.isEmpty)
   }
 
+  func testSiliconDraftDetectionMatchesLoadedPresetYAML() {
+    let silicon = """
+      version: 1
+      name: silicon
+      model_policy:
+        primary: apple-foundation/system-on-device
+        profile: silicon
+      """
+    let core = """
+      version: 1
+      name: core
+      model_policy:
+        profile: core
+      """
+    XCTAssertTrue(isSiliconDraft(silicon))
+    XCTAssertFalse(isSiliconDraft(core))
+    XCTAssertFalse(isSiliconDraft(""))
+  }
+
   @MainActor func testStudioIsDiscoverableAndRequiresAProject() {
     let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil))
     app.connected = true

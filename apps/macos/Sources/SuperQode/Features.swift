@@ -8,6 +8,8 @@ struct HubView: View {
   @State private var filter = "Native"
   @State private var selected: [String: Any]?
   @State private var spec: [String: Any] = [:]
+  @State private var inspecting = false
+  @State private var inspectFailure = ""
   @State private var pendingACPSetup: String?
   private func harnessIndex() -> (byID: [String: [String: Any]], byPath: [String: [String: Any]]) {
     var byID: [String: [String: Any]] = [:]
@@ -126,13 +128,28 @@ struct HubView: View {
             Button {
               selected = row
               spec = [:]
+              inspectFailure = ""
+              inspecting = false
               if let def, string(def, "desktop_kind") != "acp" {
-                app.perform {
-                  spec =
-                    try await app.engine.call(
-                      "harnesses.inspect",
-                      ["project": app.projectID, "reference": string(def, "id")]) as? [String: Any]
-                    ?? [:]
+                inspecting = true
+                let reference = string(def, "id")
+                let project = app.projectID
+                let rowID = row.projectRowID
+                Task {
+                  do {
+                    let result =
+                      try await app.engine.call(
+                        "harnesses.inspect",
+                        ["project": project, "reference": reference]) as? [String: Any]
+                      ?? [:]
+                    guard selected?.projectRowID == rowID else { return }
+                    spec = result
+                    inspecting = false
+                  } catch {
+                    guard selected?.projectRowID == rowID else { return }
+                    inspectFailure = error.localizedDescription
+                    inspecting = false
+                  }
                 }
               }
             } label: {
@@ -164,6 +181,9 @@ struct HubView: View {
     }.padding(30).centeredDialog(
       isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
       onDismiss: {
+        inspecting = false
+        inspectFailure = ""
+        spec = [:]
         if let reference = pendingACPSetup {
           pendingACPSetup = nil
           app.openConnections("acp-detail:" + reference)
@@ -200,7 +220,15 @@ struct HubView: View {
             if string(row, "id").lowercased() == "codegem" || string(row, "runtime").lowercased() == "codegem" {
               CodeGemAPIView().environmentObject(app)
             }
-            CodeBlock(text: pretty(spec))
+            if inspecting {
+              Text("Loading harness definition…").foregroundStyle(.secondary)
+            } else if !inspectFailure.isEmpty {
+              Text(inspectFailure).foregroundStyle(.orange).textSelection(.enabled)
+            } else if spec.isEmpty {
+              Text("This harness definition is unavailable.").foregroundStyle(.secondary)
+            } else {
+              CodeBlock(text: pretty(spec))
+            }
             HStack {
               Button(string(def, "desktop_kind").isEmpty ? "Use harness" : "Use connection") {
                 use(def, "Workspace")

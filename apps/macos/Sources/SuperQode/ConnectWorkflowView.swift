@@ -1210,6 +1210,7 @@ struct HarnessBuilderView: View {
   @State private var yaml = ""
   @State private var message = ""
   @State private var busy = false
+  @State private var siliconSheet = false
   let initialBackend: String
   init(initialPreset: String = "core", initialBackend: String = "", select: @escaping (String) -> Void) {
     self.select = select
@@ -1236,6 +1237,11 @@ struct HarnessBuilderView: View {
           }
           Button("Load preset") { loadPreset() }.disabled(busy)
           Button("Import YAML…") { importYAML() }.disabled(busy)
+          if isSiliconDraft(yaml) {
+            Button("Silicon options…") { siliconSheet = true }
+              .disabled(busy || yaml.isEmpty)
+              .help("Turn on MCP servers, Monty Code Mode or Apple Container checks in this draft.")
+          }
         }
         TextEditor(text: $yaml).font(.system(size: 12, design: .monospaced))
           .scrollContentBackground(.hidden).padding(12).frame(height: 320).brandSurface()
@@ -1247,6 +1253,12 @@ struct HarnessBuilderView: View {
           busy || yaml.isEmpty || name.isEmpty)
       }.padding(28).frame(maxWidth: .infinity, alignment: .topLeading)
     }.defaultScrollAnchor(.top).task { if yaml.isEmpty { loadPreset() } }
+      .centeredDialog(isPresented: $siliconSheet, title: "Silicon options") {
+        SiliconOptionsView(project: app.projectID, name: name, yaml: yaml, onApply: { edited in
+          yaml = edited
+          message = ""
+        }).environmentObject(app)
+      }
   }
   private func loadPreset() {
     busy = true

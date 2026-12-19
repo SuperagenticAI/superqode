@@ -154,6 +154,11 @@ struct HarnessStudioView: View {
             .frame(width: 210)
           Button("Load") { Task { await library.load(engine: app.engine, reference: preset) } }.disabled(library.busy)
           Button("Import…", action: importYAML).disabled(library.busy)
+          if isSiliconDraft(library.text) {
+            Button("Silicon options…") { siliconSheet = true }
+              .disabled(library.busy || library.text.isEmpty)
+              .help("Turn on MCP servers, Monty Code Mode or Apple Container checks in this draft.")
+          }
         }
         SourceEditor(text: $library.text, path: library.name + ".yaml", editable: true,
           documentID: "harness-studio:" + app.projectID, active: active)

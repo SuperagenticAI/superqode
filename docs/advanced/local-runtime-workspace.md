@@ -268,8 +268,9 @@ names the active harness, for example **Apple on-device · project-silicon**.
 ### Silicon options in Harness Studio
 
 You can set the options below without editing YAML. Open **Harness Studio**,
-choose **Silicon Harness** in **Start from**, then choose **Load**. In the
-right column, choose **Silicon options…**:
+choose the **My harnesses** tab, choose **Silicon Harness** in **Start from**,
+then choose **Load**. Choose **Silicon options…** beside **Load**, or in the
+right column:
 
 - **Use MCP servers** adds `execute` to the tool list, writes the
   `runtime.config.silicon_mcp` allowlist for the servers and tool names you
