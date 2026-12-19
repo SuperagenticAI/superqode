@@ -618,6 +618,7 @@ def test_pipy_adapter_usage_reports_thinking_and_cached_tokens():
         "input_tokens": 5000,
         "output_tokens": 300,
         "thinking_tokens": 900,
+        "reasoning_tokens": 900,
         "cached_tokens": 4200,
         "total_tokens": 6200,
         "cost_usd": 0.015,
