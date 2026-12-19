@@ -12,7 +12,7 @@ import click
 from superqode.main import cli_main
 
 
-EXPECTED_COMMAND_COUNT = 492
+EXPECTED_COMMAND_COUNT = 493
 # Rebaselined for `superqode update` (261 -> 262: exactly one command added),
 # and again for the `copilot-cli` / `grok-cli` subscription runtimes, which
 # widen the --runtime choice list without adding a Click command. The same work
@@ -231,11 +231,13 @@ EXPECTED_COMMAND_COUNT = 492
 # The SuperGauge extension adds `serve a2a --supergauge-extension`.
 # Both Click renderers still expose 491 commands.
 # Rebaselined for signed SuperGauge records: factory release-record (491 -> 492), gauge gate --verify-signature, and factory verify --repeats (opt-in default 1).
-EXPECTED_HELP_TREE_SHA256 = "d970048e2538e7d0641d52b276532902bf4ec7532acaa16667d3666bb0217014"
+# ATIF v2 adds harness atif-recover and the run flags --atif-v2 and --atif-messages.
+# Rendered with Click 8.3.1 and verified against both 8.4.2 and 8.5.1.
+EXPECTED_HELP_TREE_SHA256 = "9ec282cfdf8174e0b1c06616c62f9857234fce5b18fe6923d9e0beeac7530f5b"
 # Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "61ddf5c3bbafd9f60cebf6b1fa601281fb735ade75ae47674181f603c1957ebd"
+    "22378d709978d5fc4a61a029d2e0c2e4a547050b430de1a86d8cd2d9014db22b"
 )
 
 
