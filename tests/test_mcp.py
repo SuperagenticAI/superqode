@@ -340,6 +340,41 @@ class TestMCPClientManager:
         assert len(states_received) == 1
         assert states_received[0] == ("test", MCPConnectionState.CONNECTING)
 
+    @pytest.mark.asyncio
+    async def test_http_connect_passes_httpx2_timeout(self, monkeypatch):
+        """Streamable HTTP MCP must pass httpx2.Timeout into create_mcp_http_client."""
+        import httpx2
+        import mcp.shared._httpx_utils as httpx_utils
+
+        captured: dict[str, object] = {}
+
+        def fake_create_mcp_http_client(*args, **kwargs):
+            captured["timeout"] = kwargs.get("timeout")
+            raise RuntimeError("stop after capturing timeout")
+
+        monkeypatch.setattr(httpx_utils, "create_mcp_http_client", fake_create_mcp_http_client)
+
+        manager = MCPClientManager()
+        manager.add_server(
+            MCPServerConfig(
+                id="http-server",
+                name="HTTP Server",
+                config=MCPHttpConfig(
+                    url="https://example.com/mcp",
+                    timeout=12.5,
+                    sse_read_timeout=90.0,
+                ),
+            )
+        )
+
+        success = await manager.connect("http-server")
+
+        assert success is False
+        timeout = captured["timeout"]
+        assert isinstance(timeout, httpx2.Timeout)
+        assert timeout.connect == 12.5
+        assert timeout.read == 90.0
+
 
 class TestMCPConnection:
     """Tests for MCP connection dataclass."""

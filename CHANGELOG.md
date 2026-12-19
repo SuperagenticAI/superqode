@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.48.1] - 2026-12-19
+
+- **HTTP MCP timeouts**. Streamable HTTP MCP connections pass `httpx2.Timeout` to the MCP SDK client. Silicon search and execute, other harness HTTP MCP servers, PiPy and CodeGem MCP, CLI, and TUI connections can reach those servers again. Stdio, SSE, and the Swift SuperQodeMCP helper were already unaffected.
+- **macOS public beta 0.8.41 (build 118)** is prepared for manual release with Python engine 2.48.1.
+
 ## [2.48.0] - 2026-12-19
 
 - **Swift MCP inspector**. The packaged Mac app uses the official Swift SDK 1.0.0 for hosted discovery, tool listing, explicit Monty queries, inspection tasks and private harness tasks on macOS 15+. The app stays at macOS 14 and keeps the JSON client for older systems. Events and interactive Apps HTML remain disabled.

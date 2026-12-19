@@ -458,12 +458,12 @@ class MCPClientManager:
                     transport
                 )
             else:  # MCPHttpConfig
-                import httpx
+                import httpx2
                 from mcp.shared._httpx_utils import create_mcp_http_client
 
                 http_client = create_mcp_http_client(
                     headers={**await self.get_auth_headers(server_id), **(config.headers or {})},
-                    timeout=httpx.Timeout(config.timeout, read=config.sse_read_timeout),
+                    timeout=httpx2.Timeout(config.timeout, read=config.sse_read_timeout),
                 )
                 await connection._exit_stack.enter_async_context(http_client)
 

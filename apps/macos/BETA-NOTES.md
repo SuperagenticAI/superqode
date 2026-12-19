@@ -1,5 +1,11 @@
 # SuperQode for macOS public beta
 
+## 0.8.41 (build 118)
+
+This version bundles Python engine 2.48.1. Publication is manual.
+
+- Streamable HTTP MCP connections use `httpx2.Timeout`, so Silicon and other HTTP MCP servers can connect from the bundled engine.
+
 ## 0.8.40 (build 117)
 
 This version bundles Python engine 2.48.0. Publication is manual.
