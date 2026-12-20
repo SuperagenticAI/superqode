@@ -1,5 +1,12 @@
 # SuperQode for macOS public beta
 
+## 0.8.46 (build 123)
+
+This version bundles Python engine 2.50.1. Publication is manual.
+
+- **Reorganized Sidebar Groups & Standalone Protocol Pages**. Organized navigation into **BUILD** (`Threads`, `Superagents`, `Quorum`), **Studios** (`Harness Studio`, `Factory Studio`, `Local AI`, `Recursive Agents`), **Quality** (`SuperTrace`, `Evaluate`, `Optimize`, `SuperClaw`), **Protocols** (`ACP`, `MCP`, `A2A` as separate standalone pages), and **All Features**.
+- **Prominent Start Quorum Review Action**. Placed a direct **Start Quorum Review** button right below the detected CLIs on the Quorum page so starting a review is immediately obvious.
+
 ## 0.8.45 (build 122)
 
 This version bundles Python engine 2.50.1. Publication is manual.

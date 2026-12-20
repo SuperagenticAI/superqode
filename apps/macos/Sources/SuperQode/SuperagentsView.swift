@@ -258,7 +258,26 @@ struct SuperagentsHubView: View {
               .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
             }
             }
-          }.padding(14).outlinedSurface(radius: 12)
+
+            Divider().padding(.top, 4)
+
+            HStack(spacing: 10) {
+              Button {
+                app.showQuorumReview = true
+              } label: {
+                Label("Start Quorum Review", systemImage: "checkmark.shield")
+                  .font(.system(size: 13, weight: .semibold))
+              }
+              .buttonStyle(.borderedProminent)
+              .controlSize(.large)
+              .disabled(!app.connected || app.projectID.isEmpty)
+
+              Text("Choose Pair (1 reviewer) or Panel (2+ reviewers), pick a phase, and preview the exact file scope before sending.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }.padding(16).outlinedSurface(radius: 12)
           if !historyError.isEmpty {
             Text(historyError).foregroundStyle(.orange)
           } else if recentReceipts.isEmpty && !loadingQuorum && !app.projectID.isEmpty {

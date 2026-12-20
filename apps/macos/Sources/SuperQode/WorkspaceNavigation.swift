@@ -99,13 +99,18 @@ struct WorkspaceNavigationGroup: Identifiable {
 struct WorkspaceNavigationRail: View {
   static let starterSections = ["Workspace", "Superagents", "Quorum", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"]
   static let buildSections = ["Workspace", "Superagents", "Quorum"]
-  static let studioSections = ["Harness Hub", "Factory Studio", "Models"]
-  static let inspectQualitySections = ["SuperTrace", "SuperClaw", "Evaluations", "MCP"]
+  static let studioSections = ["Harness Hub", "Factory Studio", "Models", "Recursive agents"]
+  static let qualitySections = ["SuperTrace", "Evaluations", "Optimization", "SuperClaw"]
+  static let protocolSections = ["ACP", "MCP", "A2A"]
   static let titles = [
     "Workspace": "Threads",
     "Harness Hub": "Harness Studio",
-    "Evaluations": "Quality",
-    "MCP": "Protocols",
+    "Recursive agents": "Recursive Agents",
+    "Evaluations": "Evaluate",
+    "Optimization": "Optimize",
+    "MCP": "MCP",
+    "ACP": "ACP",
+    "A2A": "A2A",
     "Features": "All Features",
   ]
   static let families = [
@@ -116,10 +121,21 @@ struct WorkspaceNavigationRail: View {
   @EnvironmentObject private var app: Workspace
   @AppStorage("sidebarPins") private var pins = ""
   @AppStorage("sidebarStudiosExpanded") private var studiosExpanded = false
-  @AppStorage("sidebarInspectExpanded") private var inspectExpanded = false
+  @AppStorage("sidebarQualityExpanded") private var qualityExpanded = false
+  @AppStorage("sidebarProtocolsExpanded") private var protocolsExpanded = false
+
+  private static let directRowSections: Set<String> = Set(
+    studioSections + qualitySections + protocolSections + ["Features"]
+  )
 
   private func isSelected(_ section: String) -> Bool {
-    (Self.families[section] ?? [section]).contains(app.section)
+    if Self.directRowSections.contains(section) && section != "Harness Hub" {
+      return app.section == section
+    }
+    if section == "Harness Hub" && app.section == "Recursive agents" {
+      return false
+    }
+    return (Self.families[section] ?? [section]).contains(app.section)
       && (section == app.section || !pins.split(separator: "|").contains(Substring(app.section)))
   }
 
@@ -143,7 +159,7 @@ struct WorkspaceNavigationRail: View {
         }
         Text(Self.titles[section] ?? Sections.title(for: section))
           .font(.system(size: 13, weight: selected || Self.buildSections.contains(section) || isFeatures ? .semibold : .regular))
-          .foregroundStyle(isFeatures && !selected ? Color.primary : Color.primary)
+          .foregroundStyle(Color.primary)
         Spacer()
       }
       .padding(.leading, indented ? 18 : 9)
@@ -235,18 +251,26 @@ struct WorkspaceNavigationRail: View {
       )
 
       collapsibleGroup(
-        title: "Inspect & Quality",
+        title: "Quality",
         icon: "checkmark.seal",
-        sections: Self.inspectQualitySections,
-        expanded: $inspectExpanded
+        sections: Self.qualitySections,
+        expanded: $qualityExpanded
+      )
+
+      collapsibleGroup(
+        title: "Protocols",
+        icon: "puzzlepiece.extension",
+        sections: Self.protocolSections,
+        expanded: $protocolsExpanded
       )
 
       Divider().padding(.vertical, 5)
 
       navRow("Features")
 
+      let covered = Set(Self.buildSections + Self.studioSections + Self.qualitySections + Self.protocolSections + ["Features"])
       let extraPins = pins.split(separator: "|").map(String.init).filter {
-        Sections.names.contains($0) && !Self.starterSections.contains($0) && $0 != "Models"
+        Sections.names.contains($0) && !covered.contains($0)
       }
       if !extraPins.isEmpty {
         ForEach(extraPins, id: \.self) { section in
@@ -262,44 +286,8 @@ struct DestinationTabs: View {
   private let titles = ["Harness Hub": "Discover", "Harness Studio": "My harnesses", "Super Agent": "Super Agent", "Models": "Local AI"]
   var body: some View {
     let family = WorkspaceNavigationRail.families.first { $0.value.contains(app.section) }?.key
-    if family == "MCP" {
-      let protocolIcons = [
-        "MCP": "puzzlepiece.extension",
-        "ACP": "terminal",
-        "A2A": "point.3.connected.trianglepath.dotted",
-      ]
-      HStack(spacing: 10) {
-        Spacer(minLength: 0)
-        HStack(spacing: 6) {
-          ForEach(WorkspaceNavigationRail.families["MCP"] ?? [], id: \.self) { item in
-            let active = app.section == item
-            Button { app.section = item } label: {
-              Label(item, systemImage: protocolIcons[item] ?? "network")
-                .font(.callout.weight(active ? .semibold : .medium))
-                .foregroundStyle(active ? Color.white : Color.primary)
-                .padding(.horizontal, 14).padding(.vertical, 7)
-                .background(
-                  active
-                    ? AnyShapeStyle(LinearGradient(colors: [Brand.purple, Color(red: 0.69, green: 0.08, blue: 0.53)], startPoint: .leading, endPoint: .trailing))
-                    : AnyShapeStyle(Color.clear),
-                  in: Capsule()
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(!WorkspaceNavigationGroup.available(item, hasProject: !app.projectID.isEmpty))
-          }
-        }
-        .padding(4)
-        .background(Color.primary.opacity(0.06), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
-        Spacer(minLength: 0)
-        Button { app.openConnections("menu:protocols") } label: {
-          Label("Connect…", systemImage: "plus")
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-      }
-      .padding(.horizontal, 20).padding(.vertical, 8)
+    if family == "MCP" || family == "Evaluations" || app.section == "Recursive agents" {
+      EmptyView()
     } else if let family, family != "Workspace" {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack {
