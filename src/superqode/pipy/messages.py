@@ -45,6 +45,8 @@ class Usage:
     reasoning: int | None = None
     total_tokens: int = 0
     cost: UsageCost = field(default_factory=UsageCost)
+    # A zero reported on the wire differs from missing pricing.
+    cost_reported: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {

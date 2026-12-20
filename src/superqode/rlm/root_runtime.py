@@ -125,6 +125,26 @@ class RootRuntimeClient:
         with _launch_lock(self.lock_path):
             current = self.status()
             if current.alive:
+                previous = _read_json(self.manifest_path) or {}
+                from superqode.providers.intellect import FREE_MODEL
+                from superqode.rlm.sandbox import RLMSandboxConfig
+
+                requested = self.manifest.get("metadata") or {}
+                running = previous.get("metadata") or {}
+                policy = requested.get("rlm_sandbox") or requested.get("rlm_config") or {}
+                if "sandbox" in policy:
+                    active = running.get("rlm_sandbox") or running.get("rlm_config") or {}
+                    if RLMSandboxConfig.from_config(policy) != RLMSandboxConfig.from_config(active):
+                        raise RootRuntimeError(
+                            "Changing RLM execution permissions requires a new session"
+                        )
+
+                if FREE_MODEL in {
+                    self.manifest.get("model"),
+                    previous.get("model"),
+                } and self.manifest.get("model"):
+                    if any(self.manifest.get(k) != previous.get(k) for k in ("provider", "model")):
+                        raise RootRuntimeError("Changing the free RLM route requires a new session")
                 return
             if current.active_command:
                 complete_runtime_command(

@@ -24,7 +24,7 @@ DEFAULT_TOOLS: tuple[str, ...] = ("python",)
 
 
 class RLMHarnessProtocolAdapter:
-    """Run the one-tool RLM coding session behind Harness Protocol v1."""
+    """Run the native RLM coding session behind Harness Protocol v1."""
 
     def __init__(
         self,
@@ -35,7 +35,7 @@ class RLMHarnessProtocolAdapter:
         self.descriptor = HarnessDescriptor(
             id="rlm",
             name="RLM",
-            description="Native recursive coding harness with one persistent Python tool.",
+            description="Native recursive coding with model-aware persistent Python.",
             adapter_version="1.0",
             capabilities=HarnessCapabilities(
                 streaming=True,
@@ -91,7 +91,11 @@ class RLMHarnessProtocolAdapter:
                 "model": request.model,
                 "working_directory": str(working_directory),
                 "session_path": str(coding_session.session_path),
-                "model_tools": list(_model_tools(request.metadata)),
+                "model_tools": list(
+                    _model_tools(
+                        {**request.metadata, "model": request.model, "provider": request.provider}
+                    )
+                ),
                 "persistent_python": True,
                 "pure_permissions": pure_permissions,
             },
@@ -170,7 +174,11 @@ class RLMHarnessProtocolAdapter:
             "provider": request.provider,
             "model": request.model,
             "working_directory": str(working_directory),
-            "model_tools": list(_model_tools(request.metadata)),
+            "model_tools": list(
+                _model_tools(
+                    {**request.metadata, "model": request.model, "provider": request.provider}
+                )
+            ),
             "persistent_python": True,
             "pure_permissions": _pure_permissions(request.metadata),
             "resident_root": True,
@@ -570,7 +578,15 @@ def _read_index(index: Path) -> dict[str, str]:
 def _model_tools(metadata):
     from superqode.rlm.profile import RLMProfile
 
-    return RLMProfile.from_config(metadata.get("rlm_config")).tools
+    from superqode.rlm.interaction import adapt
+    from superqode.rlm.sandbox import RLMSandboxConfig
+    from superqode.pipy.stream import Model
+
+    config = metadata.get("rlm_config") or {}
+    profile = RLMProfile.from_config(config)
+    sandbox = RLMSandboxConfig.from_config(metadata.get("rlm_sandbox") or config)
+    model = Model(id=metadata.get("model") or "", provider=metadata.get("provider") or "")
+    return ("ipython", "wait") if adapt(model, profile, sandbox) else profile.tools
 
 
 __all__ = ["DEFAULT_TOOLS", "RLMHarnessProtocolAdapter"]

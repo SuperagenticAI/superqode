@@ -44,7 +44,10 @@ class RLMHistory:
         return sqlite3.connect(self.path, timeout=30)
 
     def bind_profile(self, profile):
-        encoded = json.dumps(profile.to_dict(), sort_keys=True)
+        config = profile.to_dict()
+        if getattr(self, "adaptive", False):
+            config["interaction"] = "async-python-v1"
+        encoded = json.dumps(config, sort_keys=True)
         with self._db() as db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT)"
@@ -57,11 +60,15 @@ class RLMHistory:
         if not self.allow_read:
             raise PermissionError("History reading is disabled by the RLM sandbox policy")
 
-    def store(self, message):
+    @staticmethod
+    def _handle(message, body):
         # Include the tool occurrence so identical outputs retain causal identity.
-        body = message_text(message)
         identity = str(getattr(message, "tool_call_id", "")) + "\0" + body
-        handle = "obs-" + hashlib.sha256(identity.encode()).hexdigest()[:24]
+        return "obs-" + hashlib.sha256(identity.encode()).hexdigest()[:24]
+
+    def store(self, message):
+        body = message_text(message)
+        handle = self._handle(message, body)
         with self._db() as db:
             db.execute("INSERT OR IGNORE INTO observations VALUES (?, ?)", (handle, body))
         return handle
@@ -111,8 +118,10 @@ class RLMHistory:
             start = max(0, int(payload.get("start", 0)))
             size = max(1, min(20000, int(payload.get("size", 4000))))
             for entry_id, message in records:
-                if identity in {entry_id, self.store(message)}:
-                    body = message_text(message)
+                # Validate branch membership without rewriting every earlier
+                # observation to SQLite on each page of a large history read.
+                body = message_text(message)
+                if identity == entry_id or identity == self._handle(message, body):
                     return {
                         "id": identity,
                         "entry_id": entry_id,
@@ -131,9 +140,46 @@ class RLMHistory:
             }
         raise ValueError(f"Unsupported history operation: {name}")
 
+    def bound(self, messages, profile):
+        """Keep large inputs and results addressable in the branch, outside the model window."""
+        if not self.allow_read:
+            return messages
+        result = []
+        for message in messages:
+            if isinstance(message, UserMessage) and len(message.text) > 32000:
+                text = message.text
+                handle = self.store(message)
+                message = replace(
+                    message,
+                    content=(
+                        f"Large user input ({len(text)} characters). Load the complete string in Python "
+                        f"with prompt = history.text({handle!r}). Inspect it before acting.\n"
+                        + text[:1024]
+                        + "\n…\n"
+                        + text[-1024:]
+                    ),
+                )
+            elif isinstance(message, ToolResultMessage) and len(message.text.encode()) > 20000:
+                raw = message.text.encode()
+                handle = self.store(message)
+                message = replace(
+                    message,
+                    content=[
+                        TextContent(
+                            raw[:10000].decode(errors="ignore")
+                            + f"\n… {len(raw)} bytes. Retrieve with history.read({handle!r}, start=…) …\n"
+                            + raw[-10000:].decode(errors="ignore")
+                        )
+                    ],
+                )
+            result.append(message)
+        return result
+
     def project(self, messages, profile):
         self.live_messages = list(messages)
         self.live_leaf = getattr(self.session, "_leaf_id", None)
+        if getattr(self, "adaptive", False):
+            messages = self.bound(messages, profile)
         if profile.observations != "selective":
             return messages
         recent = max(0, len(messages) - profile.recent_messages)
@@ -142,6 +188,9 @@ class RLMHistory:
             body = message_text(message)
             # Preserve all user instructions and assistant/tool-call identities.
             if isinstance(message, ToolResultMessage) and len(body) > profile.observation_chars:
+                # Receipts always point to the original, never a bounded copy.
+                message = self.live_messages[index]
+                body = message_text(message)
                 handle = self.store(message)
                 receipt = json.dumps(
                     {

@@ -230,6 +230,7 @@ def _usage(raw_usage: Any, raw_cost: Any) -> Usage:
             usage.input + usage.output
         )
     if raw_cost is not None:
+        usage.cost_reported = getattr(raw_cost, "reported", False) is True
         usage.cost = UsageCost(
             input=float(getattr(raw_cost, "input_cost", 0.0) or 0.0),
             output=float(getattr(raw_cost, "output_cost", 0.0) or 0.0),
@@ -448,6 +449,27 @@ class GatewayStream:
                 # PiPy's default thinking level is off. Ergo reasons unless the
                 # request says none, and LiteLLM would drop a bare top-level field.
                 stream_kwargs["reasoning_effort"] = "off"
+            from superqode.providers.intellect import FREE_MODEL, is_intellect4
+
+            if options.extra.get("top_p") is not None:
+                stream_kwargs["top_p"] = options.extra["top_p"]
+            if options.extra.get("tool_choice") == "none":
+                stream_kwargs["tool_choice"] = "none"
+            if options.extra.get("single_action") and context.tools:
+                stream_kwargs["parallel_tool_calls"] = False
+            if is_intellect4(model.provider, model.id):
+                effort = stream_kwargs.pop("reasoning_effort", None)
+                extra = {}
+                if effort and effort != "off":
+                    level = {"minimal": "low", "medium": "high", "xhigh": "max"}.get(effort, effort)
+                    extra["reasoning"] = {"effort": level}
+                if model.id == FREE_MODEL:
+                    extra["provider"] = {
+                        "allow_fallbacks": False,
+                        "max_price": {"prompt": 0, "completion": 0},
+                    }
+                if extra:
+                    stream_kwargs["extra_body"] = extra
             stream = self._resolve_gateway().stream_completion(**stream_kwargs)
             async for chunk in _iter_until_abort(stream, options.signal):
                 if is_aborted(options.signal):

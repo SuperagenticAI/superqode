@@ -558,6 +558,7 @@ def prepare_continuation(service, params, project, root):
                 result.get(key)
                 for key in (
                     "native_continuity",
+                    "rlm_continuity",
                     "acp_continuity",
                     "remote_continuity",
                     "vendor_continuity",

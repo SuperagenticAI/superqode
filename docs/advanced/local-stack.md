@@ -157,7 +157,7 @@ Your tiers replace shipped tiers with the same `id`; everything else is kept.
 
 A **pack** is one YAML file of starter defaults for an open-model family:
 temperature, system prompt level, tool-call format, and session history budget.
-SuperQode ships packs for `gemma4`, `qwen3`, `qwen-coder`, `ds4`, `laguna`,
+SuperQode ships packs for `gemma4`, `qwen3`, `qwen4`, `qwen-coder`, `ds4`, `laguna`,
 `devstral`, `gpt-oss`, `glm`, and `minimax`.
 
 Shipped packs are researched defaults, not live certification for every

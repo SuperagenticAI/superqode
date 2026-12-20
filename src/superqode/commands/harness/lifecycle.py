@@ -339,12 +339,21 @@ def harness_wizard(output, force):
     click.echo(f"  Re-explain:       superqode harness explain --spec {output}")
 
 
+class _TemplateChoice(click.Choice):
+    def convert(self, value, param, ctx):
+        from superqode.harness.templates import LEGACY_RLM_TEMPLATES
+
+        if value in LEGACY_RLM_TEMPLATES:
+            return value
+        return super().convert(value, param, ctx)
+
+
 @harness.command("init")
 @click.argument("name", required=False, default="superqode-coding")
 @click.option(
     "--template",
     "-t",
-    type=click.Choice(HARNESS_TEMPLATE_CHOICES),
+    type=_TemplateChoice(HARNESS_TEMPLATE_CHOICES),
     default="coding",
     show_default=True,
     help="Built-in template name",

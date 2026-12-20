@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from difflib import get_close_matches
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterable
 
@@ -19,6 +19,7 @@ from .registry import list_registry_specs
 from .spec import HarnessSpec
 from .templates import (
     BUILTIN_TEMPLATES,
+    LEGACY_RLM_TEMPLATES,
     core_template,
     apple_local_template,
     deepagents_template,
@@ -109,6 +110,18 @@ class HarnessDefinition:
     @property
     def catalog_tier(self) -> str:
         """Visibility tier used by curated pickers without affecting resolution."""
+        if (
+            self.runtime == "rlm"
+            and self.id != "rlm"
+            and (
+                self.source == "built-in-template"
+                or (
+                    self.spec.metadata.get("customized_from")
+                    and self.id.startswith(("rlm-profile-", "rlm-routing-"))
+                )
+            )
+        ):
+            return "compatibility"
         if self.category == "model-preset":
             return "compatibility"
         if self.category == "specialized":
@@ -158,7 +171,7 @@ class HarnessDefinition:
         }
 
 
-def builtin_harnesses() -> tuple[HarnessDefinition, ...]:
+def builtin_harnesses(*, include_legacy_rlm: bool = False) -> tuple[HarnessDefinition, ...]:
     """Return selectable harnesses shipped with SuperQode."""
     core = core_template()
     apple_local = apple_local_template()
@@ -279,7 +292,10 @@ def builtin_harnesses() -> tuple[HarnessDefinition, ...]:
     reserved.add("strands")
     presets: list[HarnessDefinition] = []
     seen_factories: set[object] = set()
-    for template_id, factory in BUILTIN_TEMPLATES.items():
+    templates = BUILTIN_TEMPLATES
+    if include_legacy_rlm:
+        templates = {**templates, **LEGACY_RLM_TEMPLATES}
+    for template_id, factory in templates.items():
         if "_" in template_id or template_id in reserved or factory in seen_factories:
             continue
         seen_factories.add(factory)
@@ -409,8 +425,34 @@ def _candidate_paths(root: Path) -> Iterable[Path]:
 
 def list_harnesses(root: str | Path = ".") -> list[HarnessDefinition]:
     """List built-in and discoverable HarnessSpec entries."""
-    entries = list(builtin_harnesses())
-    known = {entry.id for entry in entries}
+    return _catalog(root, include_legacy_rlm=False)
+
+
+def _catalog(root, *, include_legacy_rlm):
+    entries = list(builtin_harnesses(include_legacy_rlm=include_legacy_rlm))
+    defaults = Path(root).expanduser().resolve() / ".superqode" / "rlm.yaml"
+    if defaults.exists() or defaults.is_symlink():
+        from superqode.rlm.settings import configured
+
+        for index, entry in enumerate(entries):
+            if entry.id == "rlm":
+                try:
+                    if defaults.is_symlink() or not defaults.resolve().is_relative_to(
+                        Path(root).expanduser().resolve()
+                    ):
+                        raise ValueError("Refusing linked RLM settings outside project defaults")
+                    saved = load_harness_spec(defaults)
+                    if saved.name != "rlm" or saved.runtime.backend != "rlm":
+                        raise ValueError("Invalid native RLM defaults")
+                    spec = configured(saved, saved.runtime.config)
+                    entries[index] = replace(
+                        entry, spec=spec, description=spec.description, path=defaults
+                    )
+                except Exception as exc:
+                    entries[index] = replace(
+                        entry, available=False, issue=f"Invalid RLM settings: {exc}"
+                    )
+    known = {entry.id for entry in entries} | set(LEGACY_RLM_TEMPLATES)
     for path in _candidate_paths(Path(root).expanduser().resolve()):
         try:
             spec = load_harness_spec(path)
@@ -433,7 +475,13 @@ def list_harnesses(root: str | Path = ".") -> list[HarnessDefinition]:
         except Exception:
             # Listing should remain useful when one unrelated spec is broken.
             continue
-    return entries
+    if include_legacy_rlm:
+        return entries
+    return [
+        entry
+        for entry in entries
+        if not (entry.runtime == "rlm" and entry.catalog_tier == "compatibility")
+    ]
 
 
 def recommended_harnesses(root: str | Path = ".") -> list[HarnessDefinition]:
@@ -466,8 +514,10 @@ def resolve_harness(
         )
 
     normalized = raw.lower()
-    for entry in list_harnesses(root):
+    for entry in _catalog(root, include_legacy_rlm=True):
         if normalized == entry.id or normalized in entry.aliases:
+            if entry.id == "rlm" and not entry.available:
+                raise ValueError(entry.issue)
             return entry
     entries = list_harnesses(root)
     available = ", ".join(entry.id for entry in entries)

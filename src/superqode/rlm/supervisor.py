@@ -178,6 +178,7 @@ class AgentSupervisor:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._events: list[dict[str, Any]] = []
         self._lock = threading.RLock()
+        self.limit_streams = False
         self._capacity = asyncio.Semaphore(self.max_parallel)
         self._recoverable_ids: list[str] = []
         self.mailbox = None
@@ -442,8 +443,11 @@ class AgentSupervisor:
         try:
             if self._runner is None:
                 raise RuntimeError("RLM child runner is not configured")
-            async with self._capacity:
+            if self.limit_streams:
                 result = await self._runner(record)
+            else:
+                async with self._capacity:
+                    result = await self._runner(record)
         except asyncio.CancelledError:
             with self._lock:
                 detached = execution_alive(record.worker, record.sandbox)

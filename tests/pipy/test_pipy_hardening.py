@@ -193,7 +193,11 @@ async def test_harnesses_with_a_policy_stack_are_unaffected(monkeypatch):
         entry.id for entry in list_harnesses(".") if entry.spec.metadata.get("pure_permissions")
     }
 
-    assert guarded == {"pipy", "codegem", "rlm", "rlm-hybrid", "rlm-selective"}
+    assert guarded == {"pipy", "codegem", "rlm"}
+    from superqode.harness.catalog import resolve_harness
+
+    for legacy in ("rlm-hybrid", "rlm-selective"):
+        assert resolve_harness(legacy).spec.metadata.get("pure_permissions")
 
 
 # -- model catalog ----------------------------------------------------------- #

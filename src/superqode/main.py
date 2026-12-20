@@ -607,7 +607,19 @@ class ConnectionChoice(click.Choice):
     def choices(self):
         from superqode.providers.connection_profiles import connection_profile_ids
 
-        return tuple(connection_profile_ids(include_legacy=True))
+        return tuple(
+            key
+            for key in connection_profile_ids(include_legacy=True)
+            if not key.startswith("rlm-")
+            or key in {"rlm-start", "rlm-settings", "rlm-a2a", "rlm-code"}
+        )
+
+    def convert(self, value, param, ctx):
+        from superqode.providers.connection_profiles import get_connection_profile
+
+        if isinstance(value, str) and value.startswith("rlm-") and get_connection_profile(value):
+            return value
+        return super().convert(value, param, ctx)
 
 
 class SuperQodeGroup(click.Group):

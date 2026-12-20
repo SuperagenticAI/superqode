@@ -125,7 +125,15 @@ class Workspace:
             target.write_text(content, encoding="utf-8")
         return str(target.relative_to(self.root))
 
-    def edit(self, path: str | Path, old: str, new: str, *, replace_all: bool = False) -> str:
+    def edit(
+        self,
+        path: str | Path,
+        old: str,
+        new: str,
+        *,
+        replace_all: bool = False,
+        unique: bool = False,
+    ) -> str:
         # An edit both reads and rewrites, so it needs each permission.
         ensure_read(self.sandbox)
         ensure_write(self.sandbox)
@@ -133,6 +141,8 @@ class Workspace:
         with self._mutation():
             content = target.read_text(encoding="utf-8", errors="replace")
             count = content.count(old)
+            if unique and (not old or count != 1 or content.find(old, content.find(old) + 1) >= 0):
+                raise ValueError("old_str must be nonempty and match exactly once")
             if count == 0:
                 raise ValueError(f"Text not found in {path}")
             updated = content.replace(old, new) if replace_all else content.replace(old, new, 1)
@@ -225,6 +235,12 @@ class RLMNamespace:
     def agents(self, *, all_agents: bool = False) -> list[dict[str, Any]]:
         parent_id = None if all_agents else self._agent_id
         return self._require_supervisor().snapshots(parent_id=parent_id)
+
+    def child_handle(self, identity):
+        for handle in self._require_supervisor().handles(parent_id=self._agent_id):
+            if handle.id == identity:
+                return handle
+        raise KeyError(identity)
 
     def wait_all(self, handles: Sequence[Any]) -> list[str]:
         supervisor = self._require_supervisor()
@@ -405,6 +421,7 @@ class PersistentPythonKernel:
             agent=agent_id,
         )
         self.workspace.commands = self.commands
+        self.async_runner = None
         self.globals: dict[str, Any] = {
             "__name__": "__rlm__",
             "__builtins__": __builtins__,
@@ -483,22 +500,31 @@ class PersistentPythonKernel:
             stderr = _BoundedTextBuffer(stream_limit)
             value: Any = None
             try:
-                module = ast.parse(code, mode="exec")
-                body = list(module.body)
-                final = (
-                    cast(ast.Expr, body.pop()) if body and isinstance(body[-1], ast.Expr) else None
-                )
                 with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                    if body:
-                        prefix = ast.Module(body=body, type_ignores=[])
-                        exec(compile(prefix, "<rlm-python>", "exec"), self.globals, self.globals)
-                    if final is not None:
-                        expression = ast.Expression(final.value)
-                        value = eval(
-                            compile(expression, "<rlm-python>", "eval"),
-                            self.globals,
-                            self.globals,
+                    if self.async_runner is not None:
+                        value = self.async_runner.execute(
+                            code, self.globals, self.sandbox.python_timeout
                         )
+                    else:
+                        module = ast.parse(code, mode="exec")
+                        body = list(module.body)
+                        final = (
+                            cast(ast.Expr, body.pop())
+                            if body and isinstance(body[-1], ast.Expr)
+                            else None
+                        )
+                        if body:
+                            prefix = ast.Module(body=body, type_ignores=[])
+                            exec(
+                                compile(prefix, "<rlm-python>", "exec"), self.globals, self.globals
+                            )
+                        if final is not None:
+                            expression = ast.Expression(final.value)
+                            value = eval(
+                                compile(expression, "<rlm-python>", "eval"),
+                                self.globals,
+                                self.globals,
+                            )
             except BaseException:  # noqa: BLE001 - traceback is returned to the model
                 combined = stdout.getvalue() + stderr.getvalue()
                 self.checkpoint()
@@ -581,7 +607,7 @@ def kernel_for(
         return kernel
 
 
-def create_python_tool(kernel: PersistentPythonKernel) -> AgentTool:
+def create_python_tool(kernel: PersistentPythonKernel, *, retain_output=False) -> AgentTool:
     observation = PythonExecutionResult.observation
 
     async def execute(tool_call_id, args, signal=None, on_update=None) -> AgentToolResult:
@@ -594,7 +620,7 @@ def create_python_tool(kernel: PersistentPythonKernel) -> AgentTool:
         executor = getattr(kernel.subcalls, "_executor", None)
         if hasattr(executor, "drain_observations"):
             agent_events.extend(executor.drain_observations())
-        observed, truncated = observation(result)
+        observed, truncated = (result.text, False) if retain_output else observation(result)
         if result.error:
             raise RuntimeError(observed)
         return AgentToolResult(

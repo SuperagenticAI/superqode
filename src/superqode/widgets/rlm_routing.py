@@ -97,13 +97,13 @@ class RLMRoutingScreen(Screen[RLMRoutingResult | None]):
                 yield Button("Remove peer", id="routing-remove")
                 yield Button("New peer", id="routing-new")
             yield Static(
-                "Save creates a project harness profile. Start new session saves and branches "
+                "Save updates project defaults. Start new session saves and branches "
                 "the current session with these settings. Existing workers keep their policy. "
                 "Only environment variable names are saved; set keys before launching SuperQode."
             )
         yield Static("", id="routing-error")
         with Horizontal(id="routing-actions"):
-            yield Button("Save profile", id="routing-save")
+            yield Button("Save defaults", id="routing-save")
             yield Button("Start new session", id="routing-start", variant="primary")
             yield Button("Tasks", id="routing-tasks", disabled=not self.inspect_enabled)
             yield Button("Usage", id="routing-usage", disabled=not self.inspect_enabled)

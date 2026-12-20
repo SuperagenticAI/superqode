@@ -70,11 +70,6 @@ def test_harnesses_with_execution_caveats_carry_warnings():
         "codegem",
         "prime-agent-python",
         "rlm",
-        "rlm-docker",
-        "rlm-monty",
-        "rlm-hybrid",
-        "rlm-hybrid-docker",
-        "rlm-selective",
         "rlm-code",
         # Delegates tool execution to DeepSeek's own runtime and permission mode.
         "deepseek-harness",
@@ -96,8 +91,12 @@ def test_confined_rlm_kernels_name_their_boundary():
     """The sandboxed RLM kernels advertise the boundary, not host permissions."""
     items = {item.id: item for item in harness_picker_items(include_all=True)}
 
-    assert "container" in items["rlm-docker"].warning.lower()
-    assert "network" in items["rlm-monty"].warning.lower()
+    from superqode.harness.catalog import resolve_harness
+
+    assert "rlm" in items
+    for name, warning in (("rlm-docker", "container"), ("rlm-monty", "network")):
+        assert name not in items
+        assert warning in resolve_harness(name).spec.metadata["selection_warning"].lower()
 
 
 def test_pipy_appears_with_the_native_harnesses():

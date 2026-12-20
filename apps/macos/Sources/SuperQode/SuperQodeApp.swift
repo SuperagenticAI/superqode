@@ -547,7 +547,7 @@ struct RouteControls: View {
         Text("HARNESS").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
         CatalogPopup(label: "Harness", options:
           (!allowACP && app.isManaged ? [CatalogPopupOption(id: app.harness, title: "Choose a HarnessSpec")] : [])
-          + app.harnesses.filter { allowACP || string($0, "desktop_kind").isEmpty }.map {
+          + app.pickerHarnesses.filter { allowACP || string($0, "desktop_kind").isEmpty }.map {
             CatalogPopupOption(id: string($0, "id"), title: app.harnessPickerTitle($0))
           }, selection: Binding(get: { app.harness }, set: { app.chooseHarness($0) }),
           placeholder: "Choose a harness")
@@ -717,6 +717,7 @@ struct CodingView: View {
   }
   private var showsRecursiveAgents: Bool {
     ["rlm", "rlm-docker", "rlm-monty", "deepseek-harness", "dsh", "deepseek"].contains(app.harness)
+      || app.harnesses.contains { string($0, "id") == app.harness && string($0, "runtime") == "rlm" }
   }
   private var conversation: some View {
     Group {

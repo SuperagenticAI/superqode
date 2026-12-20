@@ -142,8 +142,21 @@ class CommandBroker:
         self.status(identity)
         return CommandHandle(self, identity)
 
-    def start(self, command, *, timeout=120, request_id=None, read_only=False, env=None, bash=True):
+    def start(
+        self,
+        command,
+        *,
+        timeout=120,
+        request_id=None,
+        read_only=False,
+        env=None,
+        bash=True,
+        cwd=None,
+    ):
         self._check(command)
+        directory = (self.cwd / cwd).resolve() if cwd else self.cwd
+        if not directory.is_relative_to(self.cwd) or not directory.is_dir():
+            raise ValueError("Command cwd must be a directory in the workspace")
         timeout = float(timeout)
         if not math.isfinite(timeout) or not 0 < timeout <= 3600:
             raise ValueError("Command timeout must be 0..3600 seconds")
@@ -160,6 +173,7 @@ class CommandBroker:
             json.dumps(
                 {
                     "command": display,
+                    **({"cwd": str(directory)} if directory != self.cwd else {}),
                     "timeout": timeout,
                     "read_only": bool(read_only),
                     "bash": bool(bash),
@@ -208,7 +222,7 @@ class CommandBroker:
         try:
             process = subprocess.Popen(
                 argv,
-                cwd=self.cwd,
+                cwd=directory,
                 env=environment,
                 shell=isinstance(argv, str),
                 stdin=subprocess.DEVNULL,

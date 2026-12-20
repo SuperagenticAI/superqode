@@ -2945,6 +2945,11 @@ class DesktopService:
                         "path": str(h.path) if h.path else None,
                         "enforces_session_controls": enforces_session_controls(h.runtime),
                         "recommended_start": bool(h.spec.metadata.get("recommended_start")),
+                        **(
+                            {"rlm_compatibility": True}
+                            if h.runtime == "rlm" and h.catalog_tier == "compatibility"
+                            else {}
+                        ),
                         **picker_fields(h, root, names),
                     }
                     for h in definitions

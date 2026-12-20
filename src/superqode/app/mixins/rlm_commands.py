@@ -9,7 +9,7 @@ from superqode.app.constants import THEME
 
 _COMMANDS = (
     ("settings", "Configure tools, sandbox, observations and shared budgets for a new session"),
-    ("profile", "Show the active tool and observation profile"),
+    ("tools", "Show active tools and model behavior"),
     ("budget", "Show the shared inference allowance and unsettled usage"),
     ("history", "Search branch history or read a handle: history read <id> [start] [size]"),
     ("jobs", "List durable command jobs"),
@@ -53,6 +53,8 @@ class RLMCommandMixin:
         if sub in {"help", "?"}:
             self._show_rlm_help(log)
             return
+        if sub == "profile":  # legacy command
+            sub = "tools"
         if sub not in {name for name, _ in _COMMANDS}:
             log.add_error(f"Unknown RLM command: {sub}")
             log.add_info("Use :rlm help to see the native RLM command catalog.")
@@ -91,8 +93,10 @@ class RLMCommandMixin:
                     )
                 mode = getattr(self, "_pure_mode", None) or self._ensure_pure_mode()
                 root = Path(getattr(mode.session, "working_directory", None) or Path.cwd())
-                path = save_runtime_profile(spec, result.config, root)
-                log.add_success(f"RLM profile saved: {path}")
+                path = save_runtime_profile(
+                    spec, result.config, root, snapshot=result.action == "start"
+                )
+                log.add_success(f"RLM settings: {path}")
                 if result.action == "start":
                     fork = " --fork" if mode.get_current_session_id() else ""
                     self._harness_cmd(f"switch {shlex.quote(str(path))}{fork}", log)
@@ -114,7 +118,7 @@ class RLMCommandMixin:
             }
             self.push_screen(RLMSettingsScreen(config), callback=selected)
         except ValueError as error:
-            log.add_error(f"Invalid RLM profile: {error}")
+            log.add_error(f"Invalid RLM settings: {error}")
 
     def _open_rlm_routing(self, log, *, spec=None, on_back=None) -> None:
         from superqode.widgets.rlm_routing import RLMRoutingScreen
@@ -125,11 +129,11 @@ class RLMCommandMixin:
         try:
             screen = RLMRoutingScreen(
                 config.get("a2a"),
-                status="Editing a profile for a new session. Inspecting the current worker separately.",
+                status="Editing settings for a new session. Inspecting the current worker separately.",
                 inspect_enabled=self._rlm_is_active(),
             )
         except ValueError as error:
-            log.add_error(f"Invalid A2A profile: {error}")
+            log.add_error(f"Invalid A2A settings: {error}")
             log.add_info("Correct runtime.config.a2a in the harness spec, then reopen setup.")
             return
 
@@ -200,8 +204,10 @@ class RLMCommandMixin:
 
             pure = getattr(self, "_pure_mode", None) or self._ensure_pure_mode()
             root = Path(getattr(pure.session, "working_directory", None) or Path.cwd())
-            path = save_routing_profile(spec, result.config, root)
-            log.add_success(f"A2A profile saved: {path}")
+            path = save_routing_profile(
+                spec, result.config, root, snapshot=result.action == "start"
+            )
+            log.add_success(f"RLM routing: {path}")
             if result.action == "start":
                 # A new durable session ID is essential: resuming an existing
                 # worker would retain the old policy even with the new spec.
@@ -232,7 +238,7 @@ class RLMCommandMixin:
             text.append(f"    :rlm {name:<{width}}  ", style=THEME["cyan"])
             text.append(f"{summary}\n", style=THEME["muted"])
         text.append(
-            "\n  The Python kernel uses the sandbox profile selected by the active harness spec.\n",
+            "\n  The Python kernel uses the environment selected in :rlm settings.\n",
             style=THEME["dim"],
         )
         log.write(text)
@@ -542,18 +548,11 @@ class RLMCommandMixin:
                 log.add_success(f"docker      {detail}")
             else:
                 log.add_info(f"docker      unavailable: {detail}")
-            log.add_info("profiles    host, docker, monty")
+            log.add_info("environments    host, docker, monty")
             log.add_info("Docker networking is disabled unless allow_network is enabled.")
             return
-        log.add_error(f"The sandbox profile is not set from :rlm sandbox ({argument!r} ignored).")
-        # The profile is fixed when the session connects, so point at the
-        # switch that reconnects rather than leaving the user to write YAML.
-        switch = {"docker": "rlm-docker", "monty": "rlm-monty", "host": "rlm"}.get(argument)
-        if switch:
-            log.add_info(f"Switch to the built-in profile with :harness switch {switch}")
-        else:
-            log.add_info("Built-in profiles: :harness switch rlm | rlm-docker | rlm-monty")
-        log.add_info("Or set runtime.config.sandbox in your own harness spec, then reconnect.")
+        log.add_error(f"The environment is not set from :rlm sandbox ({argument!r} ignored).")
+        log.add_info("Use :rlm settings to choose the environment for a new session.")
 
 
 __all__ = ["RLMCommandMixin"]

@@ -148,7 +148,7 @@ struct HarnessStudioView: View {
       VStack(alignment: .leading, spacing: 12) {
         HStack {
           TextField("Harness name", text: $library.name).textFieldStyle(.roundedBorder)
-          CatalogPopup(label: "Start from", options: app.harnesses.filter {
+          CatalogPopup(label: "Start from", options: app.pickerHarnesses.filter {
             string($0, "desktop_kind").isEmpty
           }.map { CatalogPopupOption(id: string($0, "id"), title: app.harnessPickerTitle($0)) }, selection: $preset)
             .frame(width: 210)

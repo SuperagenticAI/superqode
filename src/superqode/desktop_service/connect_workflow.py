@@ -563,7 +563,12 @@ def save_harness(root: Path, name: str, text: str):
         raise ValueError("Use a resolved definition; load a preset before editing")
     data["name"] = name
     validate_harness_data(data)
-    harness_spec_from_dict(data)
+    spec = harness_spec_from_dict(data)
+    if name == "rlm" and spec.runtime.backend == "rlm":
+        from superqode.rlm.settings import configured, save_settings
+
+        target = save_settings(configured(spec, spec.runtime.config), root)
+        return {"id": "rlm", "path": str(target)}
     if any(h.id == name for h in list_harnesses(root)):
         raise ValueError("That harness already exists. Choose a new name")
     folder = (root / ".superqode" / "harnesses").resolve()

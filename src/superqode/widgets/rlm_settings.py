@@ -44,11 +44,21 @@ class RLMSettingsScreen(Screen[RLMSettingsResult | None]):
 
     def compose(self) -> ComposeResult:
         with VerticalScroll():
-            yield Static("RLM profile and budgets")
+            yield Static("RLM settings and budgets")
             yield Static(
-                "Settings apply to a new session. Existing workers retain their profile and allowance."
+                "Settings apply to a new session. Existing workers keep their settings and allowance."
             )
-            yield Label("Tool profile")
+            yield Label("Model behavior")
+            yield Select(
+                [
+                    ("Automatic · INTELLECT-4 uses async Python and wait", "auto"),
+                    ("Generic Python", "generic"),
+                ],
+                value=self.profile.adaptation,
+                allow_blank=False,
+                id="rlm-adaptation",
+            )
+            yield Label("Tool surface")
             yield Select(
                 [("Persistent Python", "python"), ("Python + Bash · experimental", "python-bash")],
                 value=self.profile.tool_surface,
@@ -86,14 +96,14 @@ class RLMSettingsScreen(Screen[RLMSettingsResult | None]):
                 "Call admission is shared across root, coding children and semantic queries. Token/USD thresholds stop new requests after reported spend; a request can cross the threshold. Missing usage blocks further capped requests. A2A credits are configured separately."
             )
             yield Static(
-                "Python+Bash needs Bash in host or Docker. Monty keeps no shell or repository writes. New Docker profiles are offline by default. Optional A2A settings are preserved."
+                "Python+Bash needs Bash in host or Docker. Monty keeps no shell or repository writes. New Docker sessions are offline by default. Optional A2A settings are preserved."
             )
             yield Static(
                 "Inspect usage with :rlm usage; jobs with :rlm jobs; stop a command with :rlm job cancel <id>."
             )
         yield Static("", id="rlm-settings-error")
         with Horizontal(id="rlm-settings-actions"):
-            yield Button("Save profile", id="rlm-settings-save")
+            yield Button("Save defaults", id="rlm-settings-save")
             yield Button("Start new session", variant="primary", id="rlm-settings-start")
             yield Button("Back", id="rlm-settings-close")
         yield Footer()
@@ -101,6 +111,7 @@ class RLMSettingsScreen(Screen[RLMSettingsResult | None]):
     def _config(self):
         config = {
             **self.config,
+            "adaptation": self.query_one("#rlm-adaptation", Select).value,
             "tool_surface": self.query_one("#rlm-tool-surface", Select).value,
             "observations": self.query_one("#rlm-observations", Select).value,
             "sandbox": self.query_one("#rlm-execution", Select).value,

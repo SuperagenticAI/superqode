@@ -39,6 +39,7 @@ struct HubView: View {
   ) -> [[String: Any]] {
     if search.isEmpty && filter == "All" { return app.hub }
     return app.hub.filter { row in
+      if filter != "All", definition(row, index: index)?["rlm_compatibility"] as? Bool == true { return false }
       if !search.isEmpty {
         let matched =
           string(row, "name").localizedCaseInsensitiveContains(search)

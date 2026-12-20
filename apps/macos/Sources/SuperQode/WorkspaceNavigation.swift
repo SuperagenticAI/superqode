@@ -240,7 +240,7 @@ struct FeatureBrowserView: View {
     "Harness Studio": "Create and customize a harness", "Factory Studio": "Design factories and run trials",
     "SuperTrace": "Inspect MCP and factory traces", "SuperClaw": "Review agent security reports",
     "Tools": "Skills, memory, WorkOrders, plugins and SuperGauge",
-    "Recursive agents": "Delegate work across agents", "Local harnesses": "Run agents with local models",
+    "Recursive agents": "Run RLM and manage child agents", "Local harnesses": "Run agents with local models",
     "Models": "Manage local AI runtimes", "Evaluations": "Test your harness on a suite",
     "Optimization": "Improve a harness with evidence", "MCP": "Connect tools and servers",
     "ACP": "Connect agent clients", "A2A": "Agent-to-agent communication"

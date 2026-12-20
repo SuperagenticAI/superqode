@@ -667,9 +667,9 @@ _HARNESS_PROFILES: List[ConnectionProfile] = [
 # RLM remains a native harness; remote routing is a separate explicit choice.
 _RLM_PROFILES: List[ConnectionProfile] = [
     ConnectionProfile(
-        id="rlm-host",
-        label="Use RLM on host",
-        description="Persistent Python and local recursion. Runs on your host; A2A off",
+        id="rlm-start",
+        label="Start RLM with project defaults",
+        description="Uses host permissions unless you configure a different execution environment",
         connector="harness-use",
         runtime="rlm",
         menu=CONNECT_MENU_RLM,
@@ -731,7 +731,7 @@ _RLM_PROFILES: List[ConnectionProfile] = [
     ),
     ConnectionProfile(
         id="rlm-settings",
-        label="Configure RLM profile and budgets",
+        label="RLM settings and budgets",
         description="Choose tools, sandbox, observation mode and shared model-call/spend limits",
         connector="rlm-settings",
         runtime="rlm",
@@ -1677,13 +1677,15 @@ _ACP_MENU_PROFILES: List[ConnectionProfile] = [
     ),
 ]
 
+_RLM_MENU = [p for p in _RLM_PROFILES if p.id in {"rlm-start", "rlm-a2a", "rlm-settings"}]
+
 _PROFILES: List[ConnectionProfile] = [
     *_ROOT_PROFILES,
     *_AGENT_CATEGORY_PROFILES,
     *_AGENT_PROFILES,
     *_ACP_MENU_PROFILES,
     *_HARNESS_PROFILES,
-    *_RLM_PROFILES,
+    *_RLM_MENU,
     *_MODEL_PROFILES,
     *_PLAN_PROFILES,
     *_BUILD_PROFILES,
@@ -1696,6 +1698,8 @@ _SUBSCRIPTION_PROFILES = _AGENT_PROFILES
 # Compatibility-only profiles remain directly resolvable without appearing in
 # the Connect picker or its completion list.
 _LEGACY_PROFILES: List[ConnectionProfile] = [
+    replace(_RLM_MENU[0], id="rlm-host"),
+    *(p for p in _RLM_PROFILES if p not in _RLM_MENU),
     *[replace(profile, menu="") for profile in _NATIVE_PLAN_SHORTCUTS],
     *[replace(profile, menu="") for profile in _LEGACY_PLAN_PROFILES],
     ConnectionProfile(
@@ -1779,7 +1783,7 @@ _BY_MENU = {
     CONNECT_MENU_OPEN: (),
     CONNECT_MENU_CLOSED: (),
     CONNECT_MENU_HARNESS: _HARNESS_PROFILES,
-    CONNECT_MENU_RLM: _RLM_PROFILES,
+    CONNECT_MENU_RLM: _RLM_MENU,
     CONNECT_MENU_MODELS: _MODEL_PROFILES,
     CONNECT_MENU_KEY_MODELS: (),
     CONNECT_MENU_PLAN: _PLAN_PROFILES,
@@ -2019,6 +2023,9 @@ def list_connection_profiles(menu: Optional[str] = None) -> List[ConnectionProfi
     """
     if menu is None:
         return _flat_profiles()
+    if menu == CONNECT_MENU_RLM:
+        # Keep every legacy shortcut resolvable without advertising permutations.
+        return list(_RLM_MENU)
     if menu == CONNECT_MENU_AGENTS:
         return _agent_category_profiles()
     if menu == CONNECT_MENU_OPEN:

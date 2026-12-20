@@ -1,5 +1,13 @@
 # SuperQode for macOS public beta
 
+## 0.8.42 (build 119)
+
+This version bundles Python engine 2.49.0. Publication is manual.
+
+- **One native RLM harness**. Connect, Harness Switcher, Harness Studio, Harness Hub, and Recursive agents now show a single **RLM** harness instead of separate preset rows. Choose **This Mac**, **Docker**, or **Monty** inside project settings (`.superqode/rlm.yaml`).
+- **Automatic INTELLECT-4 optimization**. Selecting `prime-intellect/intellect-4` or `prime-intellect/intellect-4:free` on OpenRouter enables persistent async Python (`ipython` + `wait`), exact-match edits, durable background shell jobs, recoverable child agents, kernel-preserving compaction, and `:free` no-fallback protection.
+- **Improved Recursive agents & Agents Inspector**. View active tools, shared call usage across the session family, live child results, and conversation-scoped controls. External agents (A2A) remain optional and off by default.
+
 ## 0.8.41 (build 118)
 
 This version bundles Python engine 2.48.1. Publication is manual.

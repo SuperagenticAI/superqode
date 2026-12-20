@@ -8,15 +8,21 @@ async def retained_admin(session, sub, rest, log):
 
     supervisor = supervisor_for_session(session.session_path)
     manager = getattr(session, "delegation_manager", None)
-    if sub in {"profile", "budget", "history", "jobs", "job"} or (
+    if sub in {"tools", "profile", "budget", "history", "jobs", "job"} or (
         sub == "usage" and hasattr(session, "budget")
     ):
         import json
         import shlex
 
-        if sub == "profile":
+        if sub in {"tools", "profile"}:
             profile = session.profile
-            log.add_info(f"tools      {', '.join(profile.tools)}")
+            tools = (
+                [tool.name for tool in session.tools]
+                if getattr(session, "adaptive", False)
+                else profile.tools
+            )
+            log.add_info(f"tools      {', '.join(tools)}")
+            log.add_info(f"model behavior {profile.adaptation}")
             log.add_info(f"observations {profile.observations}")
             log.add_info(
                 f"sandbox    {session.options.sandbox.backend if session.options.sandbox else 'host'}"

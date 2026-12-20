@@ -355,7 +355,7 @@ def rlm_template(*, name: str = "rlm") -> HarnessSpec:
     return HarnessSpec(
         name=name,
         description=(
-            "Built-in recursive coding harness: one persistent Python tool, "
+            "Recursive coding with model-aware persistent Python, "
             "child agents, and a kernel that runs on the host, in Docker, or "
             "under Pydantic Monty."
         ),
@@ -909,6 +909,17 @@ def strands_template() -> HarnessSpec:
     )
 
 
+# Explicit names and saved specs still resolve, but these are no longer picker entries.
+LEGACY_RLM_TEMPLATES = {
+    "rlm-docker": rlm_docker_template,
+    "rlm-hybrid": rlm_hybrid_template,
+    "rlm-hybrid-docker": rlm_hybrid_docker_template,
+    "rlm-selective": rlm_selective_template,
+    "rlm_docker": rlm_docker_template,
+    "rlm-monty": rlm_monty_template,
+    "rlm_monty": rlm_monty_template,
+}
+
 BUILTIN_TEMPLATES = {
     "silicon": silicon_template,
     "strands": strands_template,
@@ -923,13 +934,6 @@ BUILTIN_TEMPLATES = {
     "pipy": pipy_template,
     "codegem": codegem_template,
     "rlm": rlm_template,
-    "rlm-docker": rlm_docker_template,
-    "rlm-hybrid": rlm_hybrid_template,
-    "rlm-hybrid-docker": rlm_hybrid_docker_template,
-    "rlm-selective": rlm_selective_template,
-    "rlm_docker": rlm_docker_template,
-    "rlm-monty": rlm_monty_template,
-    "rlm_monty": rlm_monty_template,
     "prime-agent-python": prime_agent_python_template,
     "tau": tau_template,
     "uhp": uhp_template,
@@ -943,7 +947,7 @@ BUILTIN_TEMPLATES = {
 def get_harness_template(name: str) -> HarnessSpec:
     """Return a built-in harness template by name."""
     normalized = (name or "coding").strip().lower()
-    factory = BUILTIN_TEMPLATES.get(normalized)
+    factory = BUILTIN_TEMPLATES.get(normalized) or LEGACY_RLM_TEMPLATES.get(normalized)
     if factory is None:
         valid = ", ".join(sorted(BUILTIN_TEMPLATES))
         raise ValueError(f"Unknown harness template {name!r}. Valid templates: {valid}")

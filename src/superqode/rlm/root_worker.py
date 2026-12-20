@@ -215,7 +215,7 @@ class ResidentRootWorker:
             emit(f"path     {session.session_path}")
             emit(f"messages {info.message_count}")
             emit(
-                f"tools    {', '.join(getattr(getattr(session, 'profile', None), 'tools', ('python',)))} (serializable state checkpointed)"
+                f"tools    {', '.join(tool.name for tool in session.tools)} (serializable state checkpointed)"
             )
             emit("tree     one resident root worker owns every descendant")
             emit(f"sandbox  {getattr(sandbox, 'backend', 'host')}")
@@ -348,13 +348,10 @@ class ResidentRootWorker:
                     f"docker      {detail}" if available else f"docker      unavailable: {detail}",
                     "success" if available else "info",
                 )
-                emit("profiles    host, docker, monty")
+                emit("environments    host, docker, monty")
                 emit("Docker networking is disabled unless allow_network is enabled.")
             else:
-                raise ValueError(
-                    "The sandbox profile is selected by the active HarnessSpec; reconnect "
-                    "after changing runtime.config.sandbox."
-                )
+                raise ValueError("Use :rlm settings to choose the environment for a new session.")
         else:
             raise ValueError(f"Unknown resident RLM command: {command!r}")
         return {"command": command, "lines": lines}

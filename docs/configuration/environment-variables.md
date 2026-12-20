@@ -16,6 +16,8 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 
 | Variable | Values | Default | Effect |
 |---|---|---|---|
+| `SUPERQODE_BACKGROUND_COMPACTION` | `0`/`1` | off | Enable background compaction where supported. |
+| `SUPERQODE_COMPACT_CATALOGS` | `0`/`1` | off | Shorten large skill and Workbench MCP catalogs. |
 | `SUPERQODE_AUTO_COMPACT` | `0`/`1` | on | Adaptive context compaction (prune stale tool output first, summarize only if still needed). |
 | `SUPERQODE_ENABLE_SUMMARIZATION` | `1`, `true`, `yes`, or `on` | unset | Legacy flag copied onto a harness run. Auto-compaction stays controlled by `SUPERQODE_AUTO_COMPACT`. |
 | `SUPERQODE_CONTEXT_WINDOW` | positive integer | unset | Context window for a harness run when the run metadata does not set one. `HLB_CONTEXT_WINDOW` is read when this is empty. |

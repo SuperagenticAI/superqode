@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Advanced only. Local AI and the new-thread grid do not offer these choices.
@@ -8,110 +9,81 @@ struct RecursiveAgentsView: View {
   @State private var busy = false
   @State private var progress = ""
 
-  private var cards: [[String: Any]] { overview["cards"] as? [[String: Any]] ?? [] }
-  private var montyInstalled: Bool { overview["monty_installed"] as? Bool == true }
-  private var dockerAvailable: Bool { overview["docker_available"] as? Bool == true }
+  @State private var settings: [String: Any] = [:]
+  @State private var expanded = false
+  private var environment: String { string(settings, "sandbox") }
+  private var needsMonty: Bool { environment == "monty" && overview["monty_installed"] as? Bool != true }
+  private var needsDocker: Bool { environment == "docker" && overview["docker_available"] as? Bool != true }
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
-        PageTitle(
-          eyebrow: "RLM, Monty, and A2A",
-          title: "Recursive agents",
-          subtitle: "A recursive language model can ask child agents to look at part of the work. This page explains the three boundaries. It is not the way to start coding."
-        )
-        Text("Getting started? Stay on Local AI. Nothing on this page downloads a model, starts a server, or sends a prompt.")
-          .font(.callout).foregroundStyle(.secondary)
+        PageTitle(eyebrow: "Recursive agents", title: "RLM",
+          subtitle: "Give one model a task. It can inspect large inputs in Python, ask child agents focused questions and combine their answers.")
         if app.projectID.isEmpty {
-          Text("Open a project before choosing a boundary.").foregroundStyle(.secondary)
-        }
-        if cards.isEmpty && !failure.isEmpty {
-          Text(failure).foregroundStyle(.orange).textSelection(.enabled)
-        }
-        ForEach(cards, id: \.projectRowID) { card in
-          boundary(card)
-        }
-        VStack(alignment: .leading, spacing: 10) {
-          Text("Talk to another agent (A2A)").font(.headline)
-          Text("A2A is the agent-to-agent protocol. It stays off until you add a peer and save. Hosted agents and credit limits stay off until you turn them on. You can also reach one remote agent from Connect, Protocols, without using RLM. If this thread is not already on one of the three boundaries, this selects On this Mac first. That selection does not turn A2A on.")
-            .font(.callout).foregroundStyle(.secondary)
-          Button("Set up A2A…") { openRouting() }
-            .disabled(app.projectID.isEmpty || busy)
-        }.padding(16).brandSurface()
-        VStack(alignment: .leading, spacing: 10) {
-          Text("DeepSeek and Super Agent").font(.headline)
-          Text("Super Agent drafts a reviewed harness. Its check prints a template in Monty and is never installed. It does not call a model or load a plugin. DeepSeek Harness is a separate coding backend: DeepSeek owns the loop, and SuperQode hosts it. Install it from Local AI when you want that backend. It is not the DeepSeek plugin market.")
-            .font(.callout).foregroundStyle(.secondary)
-          HStack {
-            Button("Open Super Agent") { app.section = "Super Agent" }
-            Button("Open Local AI") { app.section = "Models" }
-            Button("Learn the difference") {
-              app.learningTopic = LearningTopics.superAgent
-              app.showLearningGuide = true
+          Text("Open a project to choose a model and set limits.")
+        } else if !settings.isEmpty {
+          VStack(alignment: .leading, spacing: 12) {
+            HStack {
+              Label("Project settings", systemImage: "slider.horizontal.3").font(.headline)
+              Spacer()
+              Button("Edit settings…") { app.openConnections("configure:rlm") }
             }
-          }
-        }.padding(16).brandSurface()
-        if !failure.isEmpty, !cards.isEmpty {
+            LabeledContent("Run Python", value: environment == "docker" ? "Docker" : environment == "monty" ? "Monty · read-only" : "On this Mac")
+            Text(string(settings, "warning")).font(.callout).foregroundStyle(.secondary)
+            if environment != "monty" {
+              LabeledContent("Child agents", value: shown(settings, "max_depth") == "0" ? "Off" : "Up to \(shown(settings, "max_children")) · depth \(shown(settings, "max_depth"))")
+            }
+            LabeledContent("Shared model calls", value: shown(settings, "max_calls") == "0" ? "Unlimited" : shown(settings, "max_calls"))
+            if needsDocker {
+              Text(string(overview, "docker_detail", "Start Docker Desktop, then refresh.")).foregroundStyle(.orange)
+              Button("Refresh") { Task { await load() } }
+            } else if needsMonty {
+              Button("Install Monty") { Task { await installMonty() } }.disabled(busy || !app.connected)
+              if !progress.isEmpty { Text(progress).font(.caption) }
+            } else {
+              Button("Choose a model and start") { start("rlm") }.buttonStyle(BrandButtonStyle())
+              Text("Cloud models receive the inputs you send. The execution setting applies to Python, not the model.").font(.caption).foregroundStyle(.secondary)
+            }
+          }.padding(18).brandSurface()
+          VStack(alignment: .leading, spacing: 10) {
+            Label("Try a first task", systemImage: "text.bubble").font(.headline)
+            let example = environment == "monty" || shown(settings, "max_depth") == "0"
+              ? "Trace how this project handles a failed request. Cite files and functions. Leave the files unchanged."
+              : "Trace how requests flow through this project. Ask a child agent to check the tests independently. Summarize the gaps with file references. Leave the files unchanged."
+            Text(example).textSelection(.enabled)
+            Button("Copy task") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(example, forType: .string) }
+            Text("After sending, open Agents in the workspace to see child tasks and results.").font(.caption).foregroundStyle(.secondary)
+          }.padding(18).brandSurface()
+          DisclosureGroup("External agents (A2A) · \(settings["a2a"] as? Bool == true ? "On" : "Off")", isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 10) {
+              Text("Child agents already work within RLM. Enable Agent2Agent only to share tasks with a separate agent server. Hosted peers can incur charges.")
+              Button("Configure external agents…") { app.openConnections("configure:rlm-routing") }
+            }.padding(.top, 8)
+          }.padding(16).brandSurface()
+        } else if failure.isEmpty { ProgressView("Reading project settings…") }
+        if !failure.isEmpty {
           Text(failure).foregroundStyle(.orange).textSelection(.enabled)
+          Button("Retry") { Task { await load() } }
         }
-      }.padding(28)
-    }
-    .task { await load() }
-  }
-
-  @ViewBuilder private func boundary(_ card: [String: Any]) -> some View {
-    let id = string(card, "id")
-    VStack(alignment: .leading, spacing: 8) {
-      Text(title(for: id)).font(.headline)
-      Text(detail(for: id)).font(.callout).foregroundStyle(.secondary)
-      Text(string(card, "warning")).font(.caption).foregroundStyle(.secondary)
-      Text("Depth \(shown(card, "max_depth")) · children \(shown(card, "max_children")) · parallel \(shown(card, "max_parallel")). A2A starts off.")
-        .font(.caption.monospaced()).foregroundStyle(.secondary)
-      if id == "rlm-monty" {
-        Text("Strands keeps Monty 0.0.23 in its own runtime. This card is SuperQode's Monty 1.x for the read-only kernel. Installing it here does not change Strands, and Strands is not another boundary on this page.")
-          .font(.caption).foregroundStyle(.secondary)
-      }
-      if id == "rlm-docker", !dockerAvailable {
-        Text(string(overview, "docker_detail", "Docker is not running.")).font(.caption).foregroundStyle(.orange)
-      }
-      if id == "rlm-monty", !montyInstalled {
-        Button(busy ? "Installing Monty…" : "Install Monty") { Task { await installMonty() } }
-          .disabled(busy || !app.connected)
-        if !progress.isEmpty { Text(progress).font(.caption).foregroundStyle(.secondary) }
-      } else {
-        Button("Choose \(title(for: id)) and a model") { start(id) }
-          .buttonStyle(BrandButtonStyle())
-          .disabled(app.projectID.isEmpty || busy || (id == "rlm-docker" && !dockerAvailable))
-      }
-    }.padding(16).brandSurface()
-  }
-
-  private func title(for id: String) -> String {
-    switch id {
-    case "rlm-docker": "In Docker"
-    case "rlm-monty": "With Monty"
-    default: "On this Mac"
-    }
-  }
-
-  private func detail(for id: String) -> String {
-    switch id {
-    case "rlm-docker":
-      "The Python kernel runs in a container. Writes stay there. Networking is off. Docker has to be running."
-    case "rlm-monty":
-      "Read-only Python. No files, no shell, and no network. For looking through a repository, not for changing it."
-    default:
-      "Persistent Python on this Mac. It runs as you, with no approval prompt. It can edit the project and start child agents."
-    }
+      }.padding(28).frame(maxWidth: 760, alignment: .leading)
+    }.task(id: app.harnessRow("rlm").map { string($0, "digest") } ?? "") { await load() }
   }
 
   private func load() async {
+    guard !app.projectID.isEmpty else { return }
+    settings = [:]
     do {
-      overview = try await app.engine.call("rlm.overview") as? [String: Any] ?? [:]
+      let data = try await app.engine.call("rlm.inspect", [
+        "project": app.projectID, "harness": "rlm", "defaults_only": true
+      ]) as? [String: Any] ?? [:]
+      if string(data, "sandbox") != "host" {
+        overview = try await app.engine.call("rlm.overview") as? [String: Any] ?? [:]
+      }
+      try Task.checkCancellation()
+      settings = data
       failure = ""
-    } catch {
-      failure = error.localizedDescription
-    }
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
   }
 
   private func installMonty() async {
@@ -153,16 +125,11 @@ struct RecursiveAgentsView: View {
 
   private func start(_ id: String) {
     app.chooseHarness(id, restoreRemembered: false)
+    app.interactionMode = "code"
     app.section = "Workspace"
     app.openConnections("menu:models")
   }
 
-  private func openRouting() {
-    if !["rlm", "rlm-docker", "rlm-monty"].contains(app.harness) {
-      app.chooseHarness("rlm", restoreRemembered: false)
-    }
-    app.openConnections("configure:rlm-routing")
-  }
 }
 
 /// Child agents for an RLM or DeepSeek thread. Hidden for every other harness.
@@ -177,6 +144,9 @@ struct AgentsInspector: View {
   private var deepSeek: Bool {
     ["deepseek-harness", "dsh", "deepseek"].contains(app.harness)
   }
+  private var sessionID: String {
+    RecursiveAgentTranscript.session(app.detail, events: app.events)
+  }
   private var readOnly: Bool { snapshot["read_only"] as? Bool == true }
   private var running: Bool { snapshot["worker_running"] as? Bool == true }
   private var children: [[String: Any]] {
@@ -190,20 +160,47 @@ struct AgentsInspector: View {
           Text("DeepSeek runs its own child agents. This list shows when one starts and when it finishes.")
             .font(.callout).foregroundStyle(.secondary)
         } else {
-          Text(boundaryLine).font(.headline)
+          HStack {
+            Text(boundaryLine).font(.headline)
+            Spacer()
+            Text(running ? "Connected" : sessionID.isEmpty ? "No session" : "Offline")
+              .foregroundStyle(running ? Color.green : Color.secondary)
+          }
+          if !string(snapshot, "model").isEmpty {
+            Text(string(snapshot, "model")).font(.callout).textSelection(.enabled)
+          }
+          if let tools = snapshot["tools"] as? [String], !tools.isEmpty {
+            Text(tools.contains("ipython") ? "Adaptive Python · ipython + wait" : tools.joined(separator: " + "))
+              .font(.caption.monospaced())
+          }
           if !string(snapshot, "warning").isEmpty {
             Text(string(snapshot, "warning")).font(.caption).foregroundStyle(.secondary)
           }
-          Text("Depth \(shown(snapshot, "max_depth")) · children \(shown(snapshot, "max_children")) · parallel \(shown(snapshot, "max_parallel")). A2A is \(snapshot["a2a"] as? Bool == true ? "on" : "off").")
-            .font(.caption.monospaced()).foregroundStyle(.secondary)
+          if string(snapshot, "sandbox") != "monty" && !snapshot.isEmpty {
+            Text("Depth \(shown(snapshot, "max_depth")) · children \(shown(snapshot, "max_children")) · parallel \(shown(snapshot, "max_parallel")). A2A is \(snapshot["a2a"] as? Bool == true ? "on" : "off").")
+              .font(.caption.monospaced()).foregroundStyle(.secondary)
+          }
+          if let family = snapshot["family"] as? [String: Any], !family.isEmpty {
+            let limit = shown(snapshot, "max_calls")
+            let count = shown(family, "calls")
+            LabeledContent("Shared calls", value: limit == "0" ? count : "\(count) of \(limit)")
+            if let cap = Double(limit), cap > 0 {
+              ProgressView(value: min(Double(count) ?? 0, cap), total: cap)
+              if count == limit {
+                Text("Call limit reached. Start a new session for more work.").font(.caption).foregroundStyle(.orange)
+              }
+            }
+            Text("\(shown(family, "tokens")) reported tokens across the session" + (shown(family, "unknown_tokens") == "0" ? "" : " · partial usage"))
+              .font(.caption).foregroundStyle(.secondary)
+          }
           let usage = snapshot["usage"] as? [String: Any] ?? [:]
-          Text("\(shown(usage, "children")) child agents · \(shown(usage, "total_tokens")) tokens")
+          Text("\(shown(usage, "children")) child agents · \(shown(usage, "total_tokens")) child tokens")
             .font(.caption).foregroundStyle(.secondary)
           if readOnly {
-            Text("Monty cannot change files, run a shell command, or start a child agent. Those controls stay off.")
+            Text("Controls are disabled for read-only sessions.")
               .font(.callout).foregroundStyle(.secondary)
           } else if !running {
-            Text("Follow-up, steer, and cancel reach the worker only while this thread is running. Opening this panel does not start one.")
+            Text("Controls become available when this conversation has a running worker.")
               .font(.caption).foregroundStyle(.secondary)
           } else {
             Text("A follow-up waits until the current turn finishes.")
@@ -219,6 +216,11 @@ struct AgentsInspector: View {
             Text(string(child, "id")).font(.system(.body, design: .monospaced))
             Text(string(child, "status")).font(.caption).foregroundStyle(.secondary)
             if !string(child, "prompt").isEmpty { Text(string(child, "prompt")).font(.callout) }
+            if !string(child, "result").isEmpty {
+              DisclosureGroup("Result preview") {
+                Text(string(child, "result")).font(.callout).textSelection(.enabled)
+              }
+            }
             if !string(child, "error").isEmpty {
               Text(string(child, "error")).font(.caption).foregroundStyle(.orange)
             }
@@ -261,25 +263,42 @@ struct AgentsInspector: View {
         if !failure.isEmpty { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
       }.padding(16)
     }
-    .task(id: app.projectID + "\n" + app.harness + "\n" + app.selectedJob) { await reload() }
+    .task(id: app.projectID + "\n" + app.harness + "\n" + app.selectedJob + "\n" + sessionID) {
+      snapshot = [:]
+      failure = ""
+      goal = ""
+      followUp = ""
+      guard !deepSeek else { return }
+      repeat {
+        await reload()
+        if sessionID.isEmpty || (!running && !app.busy) || !failure.isEmpty { return }
+        do { try await Task.sleep(for: .seconds(3)) } catch { return }
+      } while !Task.isCancelled
+    }
   }
 
   private var boundaryLine: String {
-    switch string(snapshot, "sandbox", app.harness) {
+    switch string(snapshot, "sandbox") {
     case "docker", "rlm-docker": "In Docker"
     case "monty", "rlm-monty": "With Monty"
-    default: "On this Mac"
+    case "host": "On this Mac"
+    default: "RLM"
     }
   }
 
   private func reload() async {
     guard !deepSeek, !app.projectID.isEmpty else { return }
     do {
-      snapshot = try await app.engine.call("rlm.inspect", [
-        "project": app.projectID, "harness": app.harness,
+      let id = sessionID
+      let fresh = try await app.engine.call("rlm.inspect", [
+        "project": app.projectID, "harness": app.harness, "session_id": id,
       ]) as? [String: Any] ?? [:]
+      guard !Task.isCancelled, id == sessionID else { return }
+      snapshot = fresh
       failure = ""
     } catch {
+      guard !Task.isCancelled else { return }
+      snapshot = [:]
       failure = error.localizedDescription
     }
   }
@@ -300,7 +319,9 @@ struct AgentsInspector: View {
   private func run(_ command: String, argument: String = "", agent: String = "", message: String = "") async {
     busy = true
     defer { busy = false }
+    guard !sessionID.isEmpty, sessionID == string(snapshot, "session_id") else { return }
     var params: [String: Any] = [
+      "session_id": sessionID,
       "project": app.projectID, "harness": app.harness, "command": command,
     ]
     if !argument.isEmpty { params["argument"] = argument }
@@ -318,6 +339,18 @@ struct AgentsInspector: View {
 }
 
 enum RecursiveAgentTranscript {
+  static func session(_ detail: [String: Any], events: [[String: Any]]) -> String {
+    if let result = detail["result"] as? [String: Any], result["rlm_continuity"] as? Bool == true {
+      return string(result, "session_id")
+    }
+    for event in events.reversed() where string(event, "type") == "harness_event" {
+      guard let data = event["data"] as? [String: Any], string(data, "event") == "rlm.session",
+        let payload = data["payload"] as? [String: Any] else { continue }
+      return string(payload, "session_id")
+    }
+    return ""
+  }
+
   static func children(_ events: [[String: Any]]) -> [[String: Any]] {
     var rows: [String: [String: Any]] = [:]
     for event in events where string(event, "type") == "harness_event" {

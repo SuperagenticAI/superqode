@@ -180,7 +180,9 @@ class AgentHarness:
         stream_options: StreamOptions | None = None,
         compaction_settings: CompactionSettings | None = None,
         max_turns: int = 0,
+        summary_instructions: str | None = None,
     ) -> None:
+        self._summary_instructions = summary_instructions
         self._session = session
         self._model = model
         self._stream_fn = stream_fn
@@ -436,7 +438,7 @@ class AgentHarness:
                 preparation,
                 stream_fn=self._stream_fn,
                 model=self._model,
-                custom_instructions=custom_instructions,
+                custom_instructions=custom_instructions or self._summary_instructions,
                 signal=signal,
             )
             await self._session.append_compaction(
@@ -789,6 +791,7 @@ class AgentHarness:
                 preparation,
                 stream_fn=self._stream_fn,
                 model=self._model,
+                custom_instructions=self._summary_instructions,
                 signal=self._active_controller.signal if self._active_controller else None,
             )
         except Exception:  # noqa: BLE001 - a failed summary must not end the run

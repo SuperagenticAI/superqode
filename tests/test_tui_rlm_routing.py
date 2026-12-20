@@ -66,7 +66,7 @@ async def test_actual_connect_flow_reaches_optional_a2a_and_back(size, tmp_path,
         await pilot.press("down", "down", "enter")
         await pilot.pause()
         assert app._connect_menu == CONNECT_MENU_RLM
-        await pilot.press("down", "down", "down", "enter")
+        await pilot.press("down", "enter")
         await pilot.pause()
         assert isinstance(app.screen, RLMRoutingScreen)
         assert not app.screen.query_one("#routing-enabled", Checkbox).value
@@ -169,7 +169,7 @@ def test_profile_preserves_rlm_sandbox_limits_and_does_not_mutate_original(tmp_p
     config = {"enabled": True, "hosted_enabled": True, "max_hosted_credits": 10, "peers": [PEER]}
     first = save_routing_profile(spec, config, tmp_path)
     second = save_routing_profile(spec, config, tmp_path)
-    assert first != second
+    assert first == second == tmp_path / ".superqode" / "rlm.yaml"
     loaded = load_harness_spec(first)
     assert loaded.runtime.backend == "rlm"
     assert loaded.runtime.config["sandbox"] == "monty"

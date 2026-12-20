@@ -74,7 +74,7 @@ def test_rlm_commands_are_offered_for_completion():
         ":rlm sandbox",
         ":rlm usage",
         ":rlm settings",
-        ":rlm profile",
+        ":rlm tools",
         ":rlm budget",
         ":rlm history",
         ":rlm jobs",
@@ -238,7 +238,7 @@ async def test_sandbox_doctor_reports_implemented_profiles(tmp_path):
     reported = log.infos + log.successes
     assert any("active      host" in message for message in reported)
     assert any(message.startswith("docker") for message in reported)
-    assert any("profiles    host, docker, monty" in message for message in reported)
+    assert any("environments    host, docker, monty" in message for message in reported)
 
 
 async def test_sandbox_cannot_be_switched_from_the_command(tmp_path):
@@ -250,7 +250,7 @@ async def test_sandbox_cannot_be_switched_from_the_command(tmp_path):
     await app._rlm_dispatch(session, "sandbox", "docker", log)
 
     assert any("not set from :rlm sandbox" in message for message in log.errors)
-    assert any("runtime.config.sandbox" in message for message in log.infos)
+    assert any(":rlm settings" in message for message in log.infos)
 
 
 async def test_usage_reports_recursive_spend_and_says_what_it_omits(tmp_path):

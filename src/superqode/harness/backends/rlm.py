@@ -163,9 +163,9 @@ def _pure_permissions(request: HarnessBackendRequest) -> bool:
 
 
 def _model_tools(request):
-    from superqode.rlm.profile import RLMProfile
+    from ..rlm_adapter import _model_tools as resolved_tools
 
-    return list(RLMProfile.from_config(request.spec.runtime.config).tools)
+    return list(resolved_tools(_session_ref(request).metadata))
 
 
 def _accumulate(totals: dict[str, Any], raw: dict[str, Any]) -> dict[str, Any]:

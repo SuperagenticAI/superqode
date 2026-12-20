@@ -245,6 +245,7 @@ def create_backend_python_tool(
     kernel_id: str = ROOT_KERNEL,
     *,
     drain_events: Any | None = None,
+    retain_output: bool = False,
     cwd: str | Path = "",
 ) -> AgentTool:
     """The one model-facing tool, executed by a backend rather than in process.
@@ -267,7 +268,7 @@ def create_backend_python_tool(
             state["started"] = True
         result = await backend.execute(kernel_id, code)
         agent_events = list(drain_events() if drain_events is not None else [])
-        observed, truncated = observation(result)
+        observed, truncated = (result.text, False) if retain_output else observation(result)
         if result.error:
             raise RuntimeError(observed)
         return AgentToolResult(

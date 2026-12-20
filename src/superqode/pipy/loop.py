@@ -362,6 +362,12 @@ async def _run_loop(
                 # arguments. Fail them all instead of executing borked calls.
                 if message.stop_reason == "length":
                     batch = await _fail_tool_calls_from_truncated_message(tool_calls, emit)
+                elif len(tool_calls) > 1 and config.stream_options.extra.get("single_action"):
+                    batch = await _reject_tool_calls(
+                        tool_calls,
+                        emit,
+                        "Only one action is permitted per turn. No calls executed.",
+                    )
                 else:
                     batch = await _execute_tool_calls(
                         current_context, message, tool_calls, config, signal, emit
@@ -523,13 +529,18 @@ async def _fail_tool_calls_from_truncated_message(
     parser, so a truncated message can yield calls whose arguments parse and
     validate but are silently incomplete. None are safe to execute.
     """
+    return await _reject_tool_calls(tool_calls, emit)
+
+
+async def _reject_tool_calls(tool_calls, emit, reason=None) -> _ExecutedBatch:
     messages: list[ToolResultMessage] = []
     for tool_call in tool_calls:
         await _emit(emit, _start_event(tool_call))
         finalized = _Finalized(
             tool_call=tool_call,
             result=_error_result(
-                f'Tool call "{tool_call.name}" was not executed: the response hit the '
+                reason
+                or f'Tool call "{tool_call.name}" was not executed: the response hit the '
                 "output token limit, so its arguments may be truncated. Re-issue the "
                 "tool call with complete arguments."
             ),

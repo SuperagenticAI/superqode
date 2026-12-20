@@ -52,6 +52,7 @@ class Cost:
     output_cost: float = 0.0
     total_cost: float = 0.0
     currency: str = "USD"
+    reported: bool = False
 
 
 @dataclass

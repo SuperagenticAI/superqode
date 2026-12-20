@@ -35,14 +35,18 @@ def configured_spec(root: Path, params):
     else:
         spec = resolve_harness(params.get("harness") or "rlm", root=root).spec
         if mode in {"rlm", "rlm-routing"}:
-            from superqode.rlm.profile import RLMProfile
-            from superqode.rlm.sandbox import RLMSandboxConfig
-            from superqode.rlm.budget import BudgetPolicy
+            from superqode.rlm.settings import configured
             from superqode.rlm.delegation_policy import DelegationPolicy
 
             if spec.runtime.backend != "rlm":
                 raise ValueError("Choose an RLM harness before configuring this profile")
             config = {**spec.runtime.config, **params.get("config", {})}
+            if mode == "rlm":
+                for key, minimum in (("max_depth", 0), ("max_children", 1), ("max_parallel", 1)):
+                    if key in config and (type(config[key]) is not int or config[key] < minimum):
+                        raise ValueError(
+                            f"{key.replace('_', ' ')} must be an integer of at least {minimum}"
+                        )
             if mode == "rlm-routing":
                 config = {
                     **spec.runtime.config,
@@ -53,23 +57,7 @@ def configured_spec(root: Path, params):
                 raise ValueError("Add an allowed peer before enabling A2A routing")
             if policy.hosted_enabled and not policy.max_hosted_credits:
                 raise ValueError("Set a positive hosted credit allowance")
-            selected = RLMProfile.from_config(config)
-            sandbox = RLMSandboxConfig.from_config(config, execution_policy=spec.execution_policy)
-            selected.validate_sandbox(sandbox)
-            BudgetPolicy.from_config(config.get("budget"))
-            spec = replace(
-                spec,
-                runtime=replace(spec.runtime, config=config),
-                execution_policy=replace(
-                    spec.execution_policy,
-                    sandbox=sandbox.backend,
-                    allow_read=sandbox.policy.allow_read,
-                    allow_write=sandbox.policy.allow_write,
-                    allow_shell=sandbox.policy.allow_shell,
-                    allow_network=sandbox.allow_network,
-                ),
-                agents=tuple(replace(agent, tools=selected.tools) for agent in spec.agents),
-            )
+            spec = configured(spec, config)
         else:
             raise ValueError("Unknown native configuration form")
     return {"yaml": yaml.safe_dump(harness_spec_to_dict(spec), sort_keys=False)}

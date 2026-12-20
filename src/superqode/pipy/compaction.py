@@ -365,6 +365,8 @@ async def _run_summary(
         raise CompactionError(error_code, "Summarization produced no assistant message")
     if final.stop_reason in ("error", "aborted"):
         raise CompactionError(error_code, final.error_message or "Summarization failed")
+    if final.stop_reason == "length" or final.tool_calls:
+        raise CompactionError(error_code, "Summary must be complete plain text")
     text = final.text.strip()
     if not text:
         raise CompactionError(error_code, "Summarization produced an empty summary")

@@ -223,7 +223,7 @@ def _compute_cost(
     # Providers like OpenRouter return exact USD cost directly in usage.cost.
     reported = usage_dict.get("cost")
     if isinstance(reported, (int, float)) and not isinstance(reported, bool) and reported >= 0:
-        return Cost(total_cost=float(reported))
+        return Cost(total_cost=float(reported), reported=True)
     if provider == "amazon":
         from superqode.providers.amazon import price_usage
 

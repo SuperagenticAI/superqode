@@ -2277,26 +2277,34 @@ class ConnectMixin:
 
             self._show_connect_type_picker(log, menu=CONNECT_MENU_RLM)
         elif conn == "rlm-routing":
-            from superqode.harness.templates import get_harness_template
+            from superqode.harness.catalog import resolve_harness
             from superqode.providers.connection_profiles import CONNECT_MENU_RLM
 
             pure = getattr(self, "_pure_mode", None)
             spec = getattr(pure, "_harness_spec", None)
             if getattr(getattr(spec, "runtime", None), "backend", "") != "rlm":
-                spec = get_harness_template("rlm")
+                spec = resolve_harness(
+                    "rlm",
+                    root=getattr(getattr(pure, "session", None), "working_directory", None)
+                    or Path.cwd(),
+                ).spec
             self._open_rlm_routing(
                 log,
                 spec=spec,
                 on_back=lambda: self._show_connect_type_picker(log, menu=CONNECT_MENU_RLM),
             )
         elif conn == "rlm-settings":
-            from superqode.harness.templates import get_harness_template
+            from superqode.harness.catalog import resolve_harness
             from superqode.providers.connection_profiles import CONNECT_MENU_RLM
 
             pure = getattr(self, "_pure_mode", None)
             spec = getattr(pure, "_harness_spec", None)
             if getattr(getattr(spec, "runtime", None), "backend", "") != "rlm":
-                spec = get_harness_template("rlm")
+                spec = resolve_harness(
+                    "rlm",
+                    root=getattr(getattr(pure, "session", None), "working_directory", None)
+                    or Path.cwd(),
+                ).spec
             self._open_rlm_settings(
                 log,
                 spec=spec,

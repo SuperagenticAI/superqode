@@ -155,6 +155,10 @@ async def task(request, directory):
         spec, store=FileHarnessStore(directory / "harness-store"), event_callback=event_callback
     )
     session = await kernel.session(request.get("session_id"))
+    if spec.runtime.backend == "rlm":
+        emit(
+            "harness_event", {"event": "rlm.session", "payload": {"session_id": session.session_id}}
+        )
     from .controls import inbox
 
     controls = inbox(emit)
@@ -221,6 +225,7 @@ async def task(request, directory):
             "session_id": session.session_id,
             "harness": spec.name,
             "harness_digest": digest,
+            **({"rlm_continuity": True} if spec.runtime.backend == "rlm" else {}),
             "native_continuity": spec.runtime.backend == "builtin"
             or (spec.runtime.backend == "strands" and spec.runtime.config.get("session", True)),
             "artifact_dir": str(directory),

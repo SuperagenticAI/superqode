@@ -394,6 +394,7 @@ class DockerKernelBackend:
             result = await channel.request(
                 {
                     "op": "execute",
+                    "async_python": getattr(self, "async_python", False),
                     "code": code,
                     "checkpoint_path": f"{STATE_MOUNT}/{kernel_id}.pkl",
                 },
@@ -558,6 +559,7 @@ class DockerKernelBackend:
         server_dir.mkdir(parents=True, exist_ok=True)
         source = Path(__file__).with_name("kernel_server.py")
         shutil.copyfile(source, server_dir / "kernel_server.py")
+        shutil.copyfile(source.with_name("async_kernel.py"), server_dir / "async_kernel.py")
         shutil.copyfile(Path(__file__).with_name("commands.py"), server_dir / "commands.py")
         return server_dir.resolve()
 

@@ -1,6 +1,8 @@
 # RLM Workbench & RLM Architect
 
-SuperQode's **Native RLM (Recursive Language Model)** harness (`rlm`) implements a context-as-data recursive coding architecture with a single persistent Python kernel (`python` tool), recursive child agents (`rlm.run`), batched semantic subcalls (`llm_query` / `llm_query_batched`), and tree-wide SQLite budget accounting (`src/superqode/harness/rlm_adapter.py`, `src/superqode/rlm/`).
+SuperQode's **Native RLM (Recursive Language Model)** harness (`rlm`) implements a context-as-data recursive coding architecture with one persistent Python kernel per agent, recursive child agents (`rlm.run`), batched semantic subcalls (`llm_query` / `llm_query_batched`), and tree-wide SQLite budget accounting (`src/superqode/harness/rlm_adapter.py`, `src/superqode/rlm/`).
+
+See [RLM settings and INTELLECT-4](../advanced/rlm-profiles.md) for the CLI, TUI and macOS setup, free-route safeguards and async tools.
 
 SuperQode also ships **RLM Architect** (`src/superqode/factory/rlm_architect.py`), an on-demand read-only recursive inspector that analyzes repositories under `MontyKernelBackend` to synthesize schema-validated 7-layer `FactorySpec` blueprints.
 
@@ -42,19 +44,15 @@ flowchart TD
   - Transcripts under `~/.superqode/rlm/sessions/<workspace>/<session>.jsonl`.
   - Sidecar ledgers: `.agents.jsonl` (child journal), `.policy.json` (goal/gates), `.budget.sqlite3` (family inference ledger), `.commands.sqlite3` (durable Bash jobs), `.history.sqlite3` (branch-scoped history), `.delegations.sqlite3` (optional A2A).
   - Serializable variables checkpoint to `.kernel.pkl` (max `64 MiB`; in Docker, pickling/unpickling happens strictly inside the container). Under Monty, state uses `session.dump()` / `load_session` (no pickle).
-- **Selective Observations (`rlm-selective`):** Projects provider-facing messages via `history.project()`, replacing large tool outputs and older turns with compact receipts while keeping full branch history queryable via `history.search()`, `history.read()`, and `history.stats()` (`recent_messages: 12`, `observation_chars: 2000`).
+- **Selective Observations:** Projects provider-facing messages via `history.project()`, replacing large tool outputs and older turns with compact receipts while keeping full branch history queryable via `history.search()`, `history.read()`, and `history.stats()` (`recent_messages: 12`, `observation_chars: 2000`).
 - **Continuity:** `context-replay` with `kernel_continuity: serializable-checkpoint`.
 
-### Built-in RLM Profiles & Tool Surface (`src/superqode/harness/templates.py`)
+### Model behavior
 
-| Profile | Model-Facing Tools | Sandbox | Observations | Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| `rlm` | `("python",)` | `host` | `transcript` | Default host kernel with full Python namespace (`workspace`, `context`, `shell`, `commands`, `llm_query`, `rlm`, `history`). |
-| `rlm-docker` | `("python",)` | `docker` (`python:3.12-slim`) | `transcript` | Isolated container, network off, writes allowed to `/workspace`. |
-| `rlm-monty` | `("python",)` | `monty` (`pydantic-monty`) | `transcript` | Strictly read-only analysis; no filesystem, subprocess, network, or third-party imports. |
-| `rlm-hybrid` | `("python", "bash")` | `host` | `transcript` | Experimental Python + explicit durable Bash tool surface. |
-| `rlm-hybrid-docker` | `("python", "bash")` | `docker` | `transcript` | Experimental Python + Bash inside Docker with networking off. |
-| `rlm-selective` | `("python",)` | `host` | `selective` | Experimental selective observation projection + branch-scoped `history`. |
+Select `rlm` and choose an execution environment in RLM settings.
+Automatic mode adapts to OpenRouter INTELLECT-4 on host and Docker with
+`ipython` and `wait`. Advanced settings include a separate Bash tool
+and selective observations. See [RLM settings](../advanced/rlm-profiles.md).
 
 ### Recovery & Error Handling
 - **Subcall Fault Isolation:** Oversized prompts, timeouts, or provider failures return `RLMResponse(error=...)` without crashing the batch; quota is atomically persisted.
@@ -65,8 +63,8 @@ flowchart TD
 ### Permission & Sandbox Model (`src/superqode/rlm/sandbox.py`)
 - **Approvals:** `supports_approvals: false` (`approval_profile: none`).
 - **Host (`rlm`):** Runs with host process permissions (`pure_permissions: true`).
-- **Docker (`rlm-docker`):** One container per root session (or per child with `sandbox_granularity: child`), `/workspace` bind-mounted, read-only root FS, dropped Linux capabilities, `no-new-privileges`, memory/CPU/PID limits, no Docker socket, network disabled by default. `rlm.run` and `llm_query` proxy back to the host so API keys and quotas never enter the container.
-- **Monty (`rlm-monty`):** Requires `superqode[monty]`. `shell.run`, `workspace.write`, `workspace.edit`, `rlm.run`, and completion gates all refuse. Defaults: `monty_max_workers: 4`, `monty_memory_bytes: 64 MiB`, `monty_recursion_depth: 256`, `monty_suspensions: 512`.
+- **Docker:** One container per root session (or per child with `sandbox_granularity: child`), `/workspace` bind-mounted, read-only root FS, dropped Linux capabilities, `no-new-privileges`, memory/CPU/PID limits, no Docker socket, network disabled by default. `rlm.run` and `llm_query` proxy back to the host so API keys and quotas never enter the container.
+- **Monty:** Requires `superqode[monty]`. `shell.run`, `workspace.write`, `workspace.edit`, `rlm.run`, and completion gates all refuse. Defaults: `monty_max_workers: 4`, `monty_memory_bytes: 64 MiB`, `monty_recursion_depth: 256`, `monty_suspensions: 512`.
 
 ---
 
@@ -80,7 +78,7 @@ For local recursive dynamic coding on the `builtin` engine (`context_handle`, `s
 
 ## Apple Silicon & Local Hardware Support
 
-Native RLM routes model calls through `superqode.pipy.ai.models.resolve_model()`, supporting local OpenAI-compatible servers (`ollama`, `lmstudio`, `local-openai`) on Apple Silicon and Linux. On macOS and Linux, POSIX process groups are supported natively for host `python-bash`; on Windows, `rlm-hybrid-docker` is required.
+Native RLM routes model calls through `superqode.pipy.ai.models.resolve_model()`, supporting local OpenAI-compatible servers (`ollama`, `lmstudio`, `local-openai`) on Apple Silicon and Linux. On macOS and Linux, POSIX process groups are supported natively for host `python-bash`; on Windows, choose Docker for Python + Bash.
 
 ---
 
@@ -103,17 +101,17 @@ SUPERQODE_PURE_PERMISSIONS_HEADLESS=1 sq -p --harness rlm \
   "Use context.search() to map all CLI entry points and summarize them."
 
 # 2. Isolated Docker or read-only Monty runs
-sq -p --harness rlm-docker --provider openai --model gpt-4o-mini "Run pytest and fix failures"
-sq -p --harness rlm-monty --provider openai --model gpt-4o-mini "Audit authentication flows (read-only)"
+sq harness run rlm --rlm-boundary docker --provider openai --model gpt-4o-mini "Run pytest and fix failures"
+sq harness run rlm --rlm-boundary monty --provider openai --model gpt-4o-mini "Audit authentication flows (read-only)"
 
 # 3. HarnessBench comparison (RLM vs Core)
-sq harness init rlm --template rlm-docker -o rlm-docker.yaml
+# Save Docker settings for RLM before benchmarking.
 sq harness init core --template core -o core.yaml
 sq harness bench --manifest harnessbench.yaml --output results/rlm-vs-core --live
 sq harness bench-verify results/rlm-vs-core
 
 # 4. SuperGauge L2 AgentQualityRecord + Real-App Verification
-sq gauge run --spec rlm-docker.yaml --tasks eval-tasks.yaml \
+sq gauge run --spec .superqode/rlm.yaml --tasks eval-tasks.yaml \
   --repeat 3 --live --sealed --canary tsk_c1 --evaluator-independent --out rlm-record.yaml
 sq gauge gate rlm-record.yaml --level L2 --require-ship
 sq verify --config .superqode/verify.yaml
@@ -125,8 +123,8 @@ sq verify --config .superqode/verify.yaml
 
 ```yaml
 version: 1
-name: rlm-docker-custom
-inherits: rlm-docker
+name: isolated-review
+inherits: rlm
 description: Isolated recursive coding harness with Docker Python kernel and strict budget caps.
 flavor: coding
 

@@ -391,7 +391,7 @@ struct ConnectionView: View {
   }
 
   private var connectionCatalog: some View {
-    let allRows = (page == "harnesses" ? app.harnesses.filter { string($0, "desktop_kind").isEmpty } : connectionRows)
+    let allRows = (page == "harnesses" ? app.pickerHarnesses.filter { string($0, "desktop_kind").isEmpty } : connectionRows)
       .filter(matchesSearch)
     let harnessMenu = page == "menu:harness"
     let rows = harnessMenu ? allRows.filter { !Self.moreHarnessRows.contains(string($0, "id")) } : allRows
@@ -589,7 +589,7 @@ struct ConnectionView: View {
 
   private var title: String {
     if page == "configure:wizard" { return "Harness wizard" }
-    if page == "configure:rlm" { return "RLM profile" }
+    if page == "configure:rlm" { return "RLM settings" }
     if page == "configure:rlm-routing" { return "A2A routing" }
     if page == "systemone" || page.hasPrefix("systemone:") { return "SystemOne" }
     if page.hasPrefix("vendor-key:") { return "Vendor API key" }
@@ -612,7 +612,7 @@ struct ConnectionView: View {
       return "Applies from your next message. A harness that fits your current model keeps it."
     }
     if page == "configure:wizard" { return "Harness wizard" }
-    if page == "configure:rlm" { return "RLM profile" }
+    if page == "configure:rlm" { return "RLM settings" }
     if page == "configure:rlm-routing" { return "A2A routing" }
     if page == "systemone" || page.hasPrefix("systemone:") { return "SystemOne" }
     if page.hasPrefix("vendor-key:") { return "Vendor API key" }
@@ -718,6 +718,7 @@ struct ConnectionView: View {
   private func selectHarness(_ id: String) {
     pendingHarness = id
     app.chooseHarness(id)
+    if id == "rlm" { app.interactionMode = "code" }
     push("menu:models")
   }
   private var agentRows: some View {
@@ -849,7 +850,7 @@ struct ConnectionView: View {
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading).brandSurface()
       }
       Text("Harness definitions").font(.headline)
-      ForEach(app.harnesses.filter { row in
+      ForEach(app.pickerHarnesses.filter { row in
         string(row, "desktop_kind").isEmpty && (search.isEmpty ||
           ["name", "runtime", "description"].map { string(row, $0) }.joined(separator: " ").localizedCaseInsensitiveContains(search))
       }, id: \.projectRowID) { row in
@@ -1231,7 +1232,7 @@ struct HarnessBuilderView: View {
         }
         HStack {
           Picker("Start from", selection: $preset) {
-            ForEach(app.harnesses.filter { string($0, "desktop_kind").isEmpty }, id: \.projectRowID)
+            ForEach(app.pickerHarnesses.filter { string($0, "desktop_kind").isEmpty }, id: \.projectRowID)
             { row in Text(string(row, "name")).tag(string(row, "id")) }
           }
           Button("Load preset") { loadPreset() }.disabled(busy)

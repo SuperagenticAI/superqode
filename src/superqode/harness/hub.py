@@ -1510,7 +1510,7 @@ def _native_details(item: HarnessPickerItem) -> dict[str, Any]:
     if item.runtime == "rlm":
         details["tui_commands"] += (
             ":rlm settings",
-            ":rlm profile",
+            ":rlm tools",
             ":rlm budget",
             ":rlm history",
             ":rlm jobs",

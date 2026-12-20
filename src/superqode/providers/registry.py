@@ -642,6 +642,8 @@ PROVIDERS: Dict[str, ProviderDef] = {
         docs_url="https://openrouter.ai/",
         example_models=[
             "amazon/ergo-1.0",
+            "prime-intellect/intellect-4:free",
+            "prime-intellect/intellect-4",
             "moonshotai/kimi-k3",
             "anthropic/claude-sonnet-4",
             "openai/gpt-4o",

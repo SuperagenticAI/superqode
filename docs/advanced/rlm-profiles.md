@@ -1,46 +1,104 @@
-# RLM profiles, history and budgets
+# One native RLM harness
 
-The native Python RLM remains the default. It keeps repository context as data,
-uses a persistent Python namespace and supports semantic queries and recursive
-coding children. Version 2.6 adds experimental profiles without replacing that
-workflow. No model quality or cost improvement has been established yet.
+Choose **RLM** in Connect, then select a model. **RLM settings and budgets**
+controls the execution environment, tool surface, model adaptation, observations
+and shared allowance. The TUI also opens this screen with `:rlm settings`.
+The macOS app offers the same controls through Connect or Recursive agents.
+Save defaults to update `.superqode/rlm.yaml` for future sessions. The TUI's
+**Start new session** uses a content-addressed launch snapshot outside harness
+discovery. It leaves project defaults unchanged. Existing workers keep their
+configuration. Start a fresh session after changing a boundary or model.
 
-## Choose a profile
+## Start on macOS
 
-In the TUI, open `:connect`, choose **Connect a harness with your model**, then
-**RLM**. Existing host, Docker, Monty and optional A2A choices remain available.
-New choices include Python+Bash, Python+Bash in Docker, selective observations
-and **RLM settings**. You can also open `:rlm settings` directly.
+Open a project and choose **Recursive agents**. Check where Python will run,
+then select **Choose a model and start**. You can copy the example task
+before choosing a model. Send it from the workspace when ready.
 
-Settings select the tool surface, execution boundary, observation strategy and
-inference limits. **Save profile** writes a project HarnessSpec. **Start new session**
-branches into a new session with that spec and continues model connection.
-Changing these settings requires a new session; an active worker retains its
-original policy. Existing A2A settings are preserved when saving a profile.
+| Where Python runs | When to choose it |
+| --- | --- |
+| This Mac | Trusted projects that need your existing development tools. Python runs with your account permissions. |
+| Docker | Code changes and tests inside a container. Edits affect mounted files. Container networking starts off. |
+| Monty | Read-only code exploration and semantic questions without shell commands or edits. |
 
-Direct connection shortcuts:
+**Edit settings** controls the shared call budget and child limits. Set depth
+to zero for direct work without child agents. A zero call limit means unlimited.
+A cloud model receives the data supplied to it in all three environments.
 
-```text
-:connect rlm-host
-:connect rlm-docker
-:connect rlm-monty
-:connect rlm-hybrid
-:connect rlm-hybrid-docker
-:connect rlm-selective
-:connect rlm-settings
-:connect rlm-a2a
+Open **Agents** in the workspace to see the active tools, call usage, child
+tasks and result previews. Follow-ups on a completed turn with the same model
+and unchanged harness reuse the RLM session. A different model or changed
+settings can start a fresh session with a transcript handoff. Live Python
+objects depend on the worker remaining available.
+
+Keep **External agents (A2A)** off for normal recursion. Enable it only to
+delegate to a separate agent server. Check the data you share and the
+server's charges. Hosted peer credits are separate from model usage.
+
+## INTELLECT-4 on OpenRouter
+
+Configure OpenRouter in the model picker or supply `OPENROUTER_API_KEY` in
+your environment. For a disposable project with Docker running, try
+
+```bash
+sq harness run rlm "Inspect target.py, fix clamp and verify the bounds." \
+  --provider openrouter --model prime-intellect/intellect-4:free \
+  --rlm-boundary docker --rlm-adaptation auto --rlm-max-calls 12
 ```
 
-Built-in presets:
+The free route requests zero input/output prices and disables fallback. A 429
+can interrupt a run. Review any changes before retrying. The unsuffixed model
+is a separate, paid choice. Both send context to a cloud provider. Docker
+isolates the Python process and disables its network by default. Its writable
+workspace is the real project. Host Python has your account's permissions.
 
-| Preset | Model tools | Boundary | Observations |
-| --- | --- | --- | --- |
-| `rlm` | Python | Host | Transcript |
-| `rlm-docker` | Python | Docker | Transcript |
-| `rlm-monty` | Python | Monty | Transcript |
-| `rlm-hybrid` | Python, Bash | Host | Transcript |
-| `rlm-hybrid-docker` | Python, Bash | Docker | Transcript |
-| `rlm-selective` | Python | Host | Selective |
+Automatic mode selects persistent async Python for the exact paid and free
+INTELLECT-4 IDs on OpenRouter when using Python on Host or Docker. Monty
+stays read-only. Explicit Python+Bash keeps its existing tools. Use
+`--rlm-adaptation generic` or **Generic Python** to compare the original loop.
+Use `:rlm tools` to check the active tools and `:rlm usage` to inspect usage.
+
+## How the loop works
+
+The [RLM paper](https://arxiv.org/abs/2512.24601) motivates keeping long
+inputs in the environment, slicing them in Python, and making semantic
+subcalls over selected data. In the adaptive loop with history access, user
+inputs over 32,000 characters become bounded previews with an ID. Load the
+full string via `history.text(id)`. Tool results above 20,000 UTF-8 bytes
+expose both ends and a retrieval handle, subject to kernel capture limits.
+The original transcript stays on disk. Use `context` for repository data,
+`llm_query` for interpretation and `llm_query_batched` for independent
+questions.
+
+The [training harness](https://github.com/PrimeIntellect-ai/nano-rlm)
+uses ipython and wait. [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent)
+uses python_repl and a different set of Python helpers. SuperQode follows
+the training interface for selected operations, reusing its existing
+supervisor, command broker and branch-scoped history. One native action is
+allowed per turn. An ipython cell can combine several operations.
+
+```python
+source = workspace.read("target.py")
+print(source[:2000])
+job = await rlm.shell.run("python -m unittest", yield_after=1)
+if job.running:
+    job = await job.result(yield_after=20)
+print(job.exit_code, job.text)
+```
+
+Use `await edit(path, old_str, new_str)` for a unique replacement. An
+ambiguous match leaves the file intact. `await rlm.agent.spawn(task, name)`
+returns a child handle. Collect its answer with `await child.result()`.
+The separate wait tool wakes on new completions, messages or timeout.
+Child and job IDs allow lookup during the session. Requests share up to four
+inference slots and respect stricter budget settings. Model handoffs retain
+the kernel and request a text summary without executable actions.
+
+## Terminal shortcuts
+
+Use `:connect rlm-start` to choose a model, `:connect rlm-settings` to
+change project defaults and `:connect rlm-a2a` for external agents.
+Earlier shortcuts and saved files still resolve when requested directly.
 
 Python+Bash needs POSIX process groups on the host. On Windows, select Docker.
 Bash must be installed in the selected environment. Monty remains a read-only
@@ -56,6 +114,7 @@ These fields belong under a native RLM HarnessSpec's `runtime.config`:
 runtime:
   backend: rlm
   config:
+    adaptation: auto
     sandbox: docker
     allow_network: false
     tool_surface: python-bash
@@ -138,7 +197,7 @@ lease; SuperQode never automatically retries its side effects.
 ## Inspect and recover from the TUI
 
 ```text
-:rlm profile
+:rlm tools
 :rlm budget
 :rlm budget unresolved [offset]
 :rlm usage
@@ -168,7 +227,8 @@ values. Reconciliation is an audit record, not a retry or a billing refund.
 The [coding pilot example](https://github.com/SuperagenticAI/superqode/tree/main/examples/rlm-profile-eval)
 compares profiles using fresh workspaces, fixed model selection, alternating
 profile order, independent graders inside the selected execution boundary and per-attempt family usage. Offline mode
-uses scripted edits and only checks execution plumbing. The bundled tasks are
+uses scripted edits and only checks execution plumbing. To compare adaptive
+and generic Python on INTELLECT-4, pass `--profiles python generic`. The bundled tasks are
 small bug fixes; broader repository tasks and repeated live measurements are
 needed before claiming a quality or cost advantage.
 

@@ -13,7 +13,7 @@ on:
         description: Existing tag to release, for example v2.1.0
         required: true
       run_tests:
-        description: Run release verification tests before publishing
+        description: Run post-publish release verification tests after publishing
         type: boolean
         required: false
         default: false
@@ -30,14 +30,63 @@ jobs:
       - id: pick
         run: echo "tag=${{ inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
 
-  # ci.yml runs the same checks, but it is a separate workflow: the two run in
-  # parallel on a tag push, so it cannot gate this one. This job can, and it
-  # covers everything that makes a release wrong in a way PyPI cannot undo.
-  #
-  # Focused runtime, TUI and release contracts gate publication. The broader
-  # suite also runs on pull requests in ci.yml.
-  verify:
+  # Publish to PyPI and create the GitHub Release first so releases are never
+  # blocked waiting on long test suites. Post-publish verification jobs can run
+  # afterward when opted in via workflow_dispatch (run_tests=true) or CI=1.
+  publish:
     needs: [resolve]
+    if: ${{ needs.resolve.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+      - name: Build package
+        run: uv build
+      # --check-url lets uv query the index and skip a distribution that is
+      # already published, which keeps a rerun of the same tag idempotent.
+      - name: Publish to PyPI
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: uv publish --check-url https://pypi.org/simple/
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.SUPERAGENTIC_RELEASE_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::SUPERAGENTIC_RELEASE_TOKEN secret is missing or empty."
+            exit 1
+          fi
+          tag="${{ needs.resolve.outputs.tag }}"
+          version="${tag#v}"
+          python scripts/changelog_notes.py "$tag" > "${RUNNER_TEMP}/notes.md"
+          for attempt in 1 2 3; do
+            if gh release view "$tag" >/dev/null 2>&1; then
+              if gh release upload "$tag" dist/* --clobber &&
+                 gh release edit "$tag" --draft=false --notes-file "${RUNNER_TEMP}/notes.md"; then
+                exit 0
+              fi
+            elif gh release create "$tag" dist/* --verify-tag --title "$version" --notes-file "${RUNNER_TEMP}/notes.md"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::GitHub release publication failed after three attempts."
+          exit 1
+
+  # Post-publish verification jobs. They run only after publish succeeds and only
+  # when explicitly requested via workflow_dispatch (run_tests=true) or CI=1.
+  verify:
+    needs: [resolve, publish]
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_tests) || contains(github.event.head_commit.message, 'CI=1') }}
     runs-on: ubuntu-latest
     steps:
@@ -183,7 +232,7 @@ jobs:
         run: uv run python scripts/check_published_agent_card.py
 
   rlm-contracts:
-    needs: [resolve]
+    needs: [resolve, publish]
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_tests) || contains(github.event.head_commit.message, 'CI=1') }}
     runs-on: ubuntu-latest
     steps:
@@ -212,55 +261,3 @@ jobs:
           tests/test_tui_rlm_routing.py tests/test_tui_rlm_settings.py tests/test_harness_hub_screen.py
           tests/test_connect_harness_screen.py tests/test_connection_profiles.py
           tests/test_harness_drift.py tests/test_workorder_evidence.py -q
-
-  # CI=1 still starts verify and rlm-contracts. Those jobs report on the
-  # release, and a failure does not wait or skip the PyPI upload.
-  publish:
-    needs: [resolve]
-    if: ${{ needs.resolve.result == 'success' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout tag
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.resolve.outputs.tag }}
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
-      - name: Build package
-        run: uv build
-      # --check-url lets uv query the index and skip a distribution that is
-      # already published, which keeps a rerun of the same tag idempotent.
-      - name: Publish to PyPI
-        env:
-          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-        run: uv publish --check-url https://pypi.org/simple/
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ secrets.SUPERAGENTIC_RELEASE_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::error::SUPERAGENTIC_RELEASE_TOKEN secret is missing or empty."
-            exit 1
-          fi
-          tag="${{ needs.resolve.outputs.tag }}"
-          version="${tag#v}"
-          python scripts/changelog_notes.py "$tag" > "${RUNNER_TEMP}/notes.md"
-          for attempt in 1 2 3; do
-            if gh release view "$tag" >/dev/null 2>&1; then
-              if gh release upload "$tag" dist/* --clobber &&
-                 gh release edit "$tag" --draft=false --notes-file "${RUNNER_TEMP}/notes.md"; then
-                exit 0
-              fi
-            elif gh release create "$tag" dist/* --verify-tag --title "$version" --notes-file "${RUNNER_TEMP}/notes.md"; then
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "::error::GitHub release publication failed after three attempts."
-          exit 1

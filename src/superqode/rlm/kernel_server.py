@@ -182,7 +182,15 @@ class Workspace:
             target.write_text(content, encoding="utf-8")
         return str(target.relative_to(self.root))
 
-    def edit(self, path: str | Path, old: str, new: str, *, replace_all: bool = False) -> str:
+    def edit(
+        self,
+        path: str | Path,
+        old: str,
+        new: str,
+        *,
+        replace_all: bool = False,
+        unique: bool = False,
+    ) -> str:
         if not _policy_flag(self.policy, "allow_read"):
             raise SandboxPolicyError("Reading is disabled by the RLM sandbox policy")
         if not _policy_flag(self.policy, "allow_write"):
@@ -191,6 +199,8 @@ class Workspace:
         with self.commands.mutation() if hasattr(self, "commands") else nullcontext():
             content = target.read_text(encoding="utf-8", errors="replace")
             count = content.count(old)
+            if unique and (not old or count != 1 or content.find(old, content.find(old) + 1) >= 0):
+                raise ValueError("old_str must be nonempty and match exactly once")
             if count == 0:
                 raise ValueError(f"Text not found in {path}")
             target.write_text(
@@ -295,6 +305,11 @@ class RLMProxy:
 
     def agents(self, *, all_agents: bool = False) -> Any:
         return self._call("rlm.agents", {"all_agents": all_agents})
+
+    def child_handle(self, identity):
+        if not any(row["id"] == identity for row in self.agents()):
+            raise KeyError(identity)
+        return AgentProxy(self._call, identity)
 
     def wait_all(self, handles: Sequence[Any]) -> Any:
         return self._call("rlm.wait_all", {"agents": [_agent_id(item) for item in handles]})
@@ -665,6 +680,7 @@ class SandboxKernel:
             max_output_chars=self.max_output_chars,
             agent=kernel_id,
         )
+        self.async_runner = None
         self.globals: dict[str, Any] = {
             "__name__": "__rlm__",
             "__builtins__": __builtins__,
@@ -724,22 +740,29 @@ class SandboxKernel:
         stderr = BoundedTextBuffer(stream_limit)
         value: Any = None
         try:
-            module = ast.parse(code, mode="exec")
-            body = list(module.body)
-            final = cast(ast.Expr, body.pop()) if body and isinstance(body[-1], ast.Expr) else None
             with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                if body:
-                    exec(  # noqa: S102 - executing model code is this program's purpose
-                        compile(ast.Module(body=body, type_ignores=[]), "<rlm-python>", "exec"),
-                        self.globals,
-                        self.globals,
+                if self.async_runner is not None:
+                    value = self.async_runner.execute(code, self.globals)
+                else:
+                    module = ast.parse(code, mode="exec")
+                    body = list(module.body)
+                    final = (
+                        cast(ast.Expr, body.pop())
+                        if body and isinstance(body[-1], ast.Expr)
+                        else None
                     )
-                if final is not None:
-                    value = eval(  # noqa: S307 - last expression mirrors a REPL
-                        compile(ast.Expression(final.value), "<rlm-python>", "eval"),
-                        self.globals,
-                        self.globals,
-                    )
+                    if body:
+                        exec(  # noqa: S102 - executing model code is this program's purpose
+                            compile(ast.Module(body=body, type_ignores=[]), "<rlm-python>", "exec"),
+                            self.globals,
+                            self.globals,
+                        )
+                    if final is not None:
+                        value = eval(  # noqa: S307 - last expression mirrors a REPL
+                            compile(ast.Expression(final.value), "<rlm-python>", "eval"),
+                            self.globals,
+                            self.globals,
+                        )
         except BaseException:  # noqa: BLE001 - the traceback is returned to the model
             return {
                 "output": stdout.getvalue() + stderr.getvalue(),
@@ -872,6 +895,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             channel.send({"type": "result", "id": request_id, "alive": True})
             continue
         if operation == "execute":
+            if message.get("async_python") and kernel.async_runner is None:
+                from async_kernel import CellRunner, install
+
+                kernel.async_runner = CellRunner()
+                install(kernel.globals)
             result = kernel.execute(str(message.get("code") or ""))
             checkpoint_path = message.get("checkpoint_path")
             if checkpoint_path:

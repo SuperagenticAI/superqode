@@ -1,9 +1,11 @@
 # Native RLM Harness
 
-SuperQode's default `rlm` harness gives the coding model one executable tool: a
-persistent Python environment. The model writes Python to inspect the
-repository, select context, edit files and run commands. It does not receive
-separate `read`, `grep`, `edit` or `bash` tools.
+SuperQode keeps a Python environment alive across model turns. The model can
+inspect repository data, delegate focused questions and verify changes.
+On OpenRouter INTELLECT-4 the default Python interface adapts to use
+`ipython` and `wait` on the host or in Docker. See
+[RLM settings and budgets](rlm-profiles.md) for the model-specific API.
+The examples below use the generic Python interface.
 
 Start it directly:
 
@@ -17,10 +19,8 @@ Or switch from the TUI:
 :connect harness-rlm
 ```
 
-This opens RLM options for host, Docker, Monty, experimental Python+Bash,
-selective observations, profile settings and optional A2A setup. See
-[RLM profiles and budgets](rlm-profiles.md) for the new choices. Select
-an execution profile to activate RLM and continue to the model picker. You can
+Choose **Start RLM with project defaults** or open **RLM settings and budgets**
+to change the execution environment. External A2A routing is optional. You can
 also switch the active harness directly:
 
 ```text
@@ -385,8 +385,7 @@ RLM when the agent must edit a repository and run tests. Sandbox backends such
 as E2B or Modal are for vendor ACP agents and are out of scope for this
 profile.
 
-Hub preset: `rlm-monty` (for example `:harness switch rlm-monty` or
-`superqode harness run rlm-monty "..."`).
+Choose Monty in `:rlm settings` or run `sq harness run rlm "Inspect the code" --rlm-boundary monty`.
 
 It needs the optional dependency:
 

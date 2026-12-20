@@ -83,6 +83,21 @@ def _protocol_stopped_reason(events) -> str | None:
     show_default=False,
 )
 @click.option("--sandbox", "sandbox_backend", default="local", show_default=True)
+@click.option(
+    "--rlm-adaptation",
+    type=click.Choice(["auto", "generic"]),
+    help="Use model-aware RLM tools or the generic Python interface.",
+)
+@click.option(
+    "--rlm-boundary",
+    type=click.Choice(["host", "docker", "monty"]),
+    help="Native RLM execution environment for this run.",
+)
+@click.option(
+    "--rlm-max-calls",
+    type=click.IntRange(min=1),
+    help="Shared RLM model-call ceiling for this run.",
+)
 @click.option("--stream", is_flag=True, help="Print normalized stream events")
 @click.option(
     "--single-step",
@@ -139,6 +154,9 @@ def harness_run(
     store_kind,
     working_dir,
     sandbox_backend,
+    rlm_adaptation,
+    rlm_boundary,
+    rlm_max_calls,
     stream,
     single_step,
     json_output,
@@ -191,6 +209,23 @@ def harness_run(
             if spec_path is not None
             else resolve_harness(reference, root=working_dir).spec
         )
+        if rlm_boundary or rlm_adaptation or rlm_max_calls:
+            from superqode.rlm.settings import configured
+
+            if spec.runtime.backend != "rlm" or (runtime_name and runtime_name != "rlm"):
+                raise click.UsageError("--rlm-* options require the native RLM harness")
+            config = dict(spec.runtime.config)
+            if rlm_adaptation:
+                config["adaptation"] = rlm_adaptation
+            if rlm_boundary:
+                config.update(sandbox=rlm_boundary, allow_network=False)
+            if rlm_max_calls:
+                budget = dict(config.get("budget") or {})
+                budget["max_calls"] = min(
+                    int(budget.get("max_calls") or rlm_max_calls), rlm_max_calls
+                )
+                config["budget"] = budget
+            spec = configured(spec, config)
         if decision_provider:
             from dataclasses import replace
             from superqode.systemone.providers import get_provider

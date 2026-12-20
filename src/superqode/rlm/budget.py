@@ -67,7 +67,8 @@ class BudgetPolicy:
 
 
 class RLMBudget:
-    def __init__(self, path: Path, policy: BudgetPolicy):
+    def __init__(self, path: Path, policy: BudgetPolicy, *, max_active=0):
+        self.max_active = max_active
         self.path, self.policy = Path(path), policy
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._db() as db:
@@ -114,6 +115,17 @@ class RLMBudget:
             # With spend thresholds, admit one unsettled request at a time to
             # avoid unbounded concurrent overshoot; wrapped live calls wait. A crashed request remains
             # active and requires explicit accounting reconciliation.
+            if self.max_active:
+                rows = db.execute(
+                    "SELECT owner_pid,owner_identity FROM calls WHERE state='active'"
+                ).fetchall()
+                if len(rows) >= self.max_active:
+                    if any(
+                        pid != os.getpid() and (not stamp or fingerprint(pid) != stamp)
+                        for pid, stamp in rows
+                    ):
+                        raise RuntimeError("Interrupted RLM inference needs reconciliation")
+                    raise BudgetBusyError("All family inference slots are occupied")
             if policy.max_tokens or policy.max_cost_usd:
                 active = db.execute(
                     "SELECT owner_pid,owner_identity FROM calls WHERE state='active' LIMIT 1"
@@ -148,8 +160,12 @@ class RLMBudget:
         cost = max(0, float(getattr(getattr(usage, "cost", None), "total", 0) or 0))
         if not math.isfinite(cost):
             cost = 0
-        # PiPy currently represents missing price and free usage with the same
-        # zero. Do not turn that ambiguity into a claim of free inference.
+        # Only an explicit provider cost distinguishes free usage from missing data.
+        known = cost > 0 or (
+            not failed
+            and getattr(usage, "cost_reported", False)
+            and getattr(usage.cost, "total", None) == 0
+        )
         with self._db() as db:
             db.execute(
                 """UPDATE calls SET state=?,input=?,output=?,cache_read=?,cache_write=?,
@@ -163,7 +179,7 @@ class RLMBudget:
                     tokens,
                     cost,
                     int(tokens > 0),
-                    int(cost > 0),
+                    int(known),
                     identity,
                 ),
             )
@@ -215,6 +231,8 @@ class RLMBudget:
                         identity = self.admit(lane, owner, f"{model.provider}/{model.id}")
                         break
                     except BudgetBusyError:
+                        if getattr(options, "signal", None) is not None:
+                            options.signal.throw_if_aborted()
                         # Cancellation before admission spends no allowance.
                         await asyncio.sleep(0.05)
             except RuntimeError as error:

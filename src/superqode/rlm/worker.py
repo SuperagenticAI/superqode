@@ -66,6 +66,10 @@ async def run_worker(request_path: str | Path) -> int:
         )
         try:
             message = await prompt_task
+            if getattr(message, "stop_reason", None) in {"error", "aborted"}:
+                raise RuntimeError(
+                    getattr(message, "error_message", None) or "Child inference failed"
+                )
             manager = getattr(session, "delegation_manager", None)
             errors = (
                 manager.completion_errors(

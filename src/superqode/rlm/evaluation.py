@@ -25,6 +25,7 @@ from .sandbox import RLMSandboxConfig
 
 PROFILES = {
     "python": RLMProfile(),
+    "generic": RLMProfile(adaptation="generic"),
     "hybrid": RLMProfile(tool_surface="python-bash"),
     "selective": RLMProfile(observations="selective"),
     "hybrid-selective": RLMProfile(tool_surface="python-bash", observations="selective"),

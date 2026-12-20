@@ -3,6 +3,17 @@ import XCTest
 @testable import SuperQode
 
 final class RecursiveAgentsTests: XCTestCase {
+  func testSessionComesFromSelectedRLMRunOnly() {
+    let live: [String: Any] = [
+      "type": "harness_event",
+      "data": ["event": "rlm.session", "payload": ["session_id": "live"]]
+    ]
+    XCTAssertEqual(RecursiveAgentTranscript.session([:], events: [live]), "live")
+    XCTAssertEqual(RecursiveAgentTranscript.session(["result": ["session_id": "other"]], events: []), "")
+    let result: [String: Any] = ["session_id": "done", "rlm_continuity": true]
+    XCTAssertEqual(RecursiveAgentTranscript.session(["result": result], events: [live]), "done")
+  }
+
   func testDeepSeekChildEventsKeepTheLatestPhase() {
     let started: [String: Any] = [
       "type": "harness_event",

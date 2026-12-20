@@ -553,3 +553,18 @@ async def test_profile_pilot_grades_modified_code_inside_docker(tmp_path):
     )
     assert report["profiles"]["python"]["passed"] == 1
     assert report["profiles"]["hybrid"]["passed"] == 1
+
+
+@pytest.mark.asyncio
+async def test_async_python_job_and_unique_edit_inside_container(containers, tmp_path):
+    backend = containers("adaptive-python", workspace=tmp_path)
+    backend.async_python = True
+    (tmp_path / "note.txt").write_text("alpha")
+    await backend.start()
+    await backend.create_kernel("root")
+    result = await backend.execute(
+        "root",
+        "await edit('note.txt','alpha','beta')\njob=await rlm.shell.run('cat note.txt')\n(job.text,job.exit_code)",
+    )
+    assert result.value_repr == "('beta', 0)", result.error
+    assert (tmp_path / "note.txt").read_text() == "beta"

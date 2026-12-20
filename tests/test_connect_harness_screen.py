@@ -175,13 +175,8 @@ def test_rlm_options_offer_local_boundaries_and_explicit_routing():
 
     profiles = list_connection_profiles(CONNECT_MENU_RLM)
     assert [p.id for p in profiles] == [
-        "rlm-host",
-        "rlm-docker",
-        "rlm-monty",
+        "rlm-start",
         "rlm-a2a",
-        "rlm-hybrid",
-        "rlm-hybrid-docker",
-        "rlm-selective",
         "rlm-settings",
     ]
     assert parent_menu(CONNECT_MENU_RLM) == CONNECT_MENU_HARNESS

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, fields
+from superqode.pipy.stream import StreamOptions
+from superqode.providers.intellect import is_intellect4, FREE_MODEL
+from .interaction import Notices, adapt, model_stream
 from pathlib import Path
 from typing import Any
 
@@ -115,9 +118,12 @@ class RLMCodingSession(PiPyCodingSession):
         sandbox = (getattr(options, "sandbox", None) or RLMSandboxConfig()).require_available()
         profile = getattr(options, "profile", None) or RLMProfile()
         profile.validate_sandbox(sandbox)
+        model = options.model or _default_model()
+        adaptive = adapt(model, profile, sandbox)
         budget = RLMBudget(
             Path(getattr(options, "budget_path", "") or path.with_suffix(".budget.sqlite3")),
             getattr(options, "budget_policy", None) or BudgetPolicy(),
+            max_active=min(4, supervisor.max_parallel) if adaptive else 4,
         )
         command_path = str(
             getattr(options, "command_path", "") or path.with_suffix(".commands.sqlite3")
@@ -128,15 +134,23 @@ class RLMCodingSession(PiPyCodingSession):
         history = RLMHistory(
             session, path.with_suffix(".history.sqlite3"), allow_read=sandbox.policy.allow_read
         )
+        if adaptive:
+            # For recursive kernels, capacity belongs to the provider stream.
+            # A waiting parent must not occupy its only child's execution slot.
+            supervisor.limit_streams = True
+        history.adaptive = adaptive
         history.bind_profile(profile)
-        model = options.model or _default_model()
         stream_fn = options.stream_fn or _default_stream_fn()
+        semantic_stream = model_stream(stream_fn, model, profile, history, [], semantic=True)
         # One executor per session, so a batch and a loop of single queries draw
         # on the same quota rather than each getting a fresh allowance.
         executor = _executor_for(
-            session_key, model, budget.wrap(stream_fn, lane="semantic", owner=agent_id), options
+            session_key,
+            model,
+            budget.wrap(semantic_stream, lane="semantic", owner=agent_id),
+            options,
         )
-        executor.stream_fn = budget.wrap(stream_fn, lane="semantic", owner=agent_id)
+        executor.stream_fn = budget.wrap(semantic_stream, lane="semantic", owner=agent_id)
         from .delegation import DelegationManager
         from .delegation_policy import DelegationPolicy
         from .delegation_store import DelegationStore
@@ -186,6 +200,7 @@ class RLMCodingSession(PiPyCodingSession):
                 ),
                 manager.owner,
                 drain_events=_supervisor_drain(supervisor, executor),
+                retain_output=adaptive and sandbox.policy.allow_read,
                 cwd=cwd,
             )
         else:
@@ -215,7 +230,13 @@ class RLMCodingSession(PiPyCodingSession):
             kernel.globals["history"] = HistoryNamespace(history_call)
             for value in kernel.globals.values():
                 rebind_delegations(value, host_call)
-            tool = create_python_tool(kernel)
+            if adaptive:
+                from .async_kernel import CellRunner, install
+
+                if kernel.async_runner is None:
+                    kernel.async_runner = CellRunner()
+                install(kernel.globals)
+            tool = create_python_tool(kernel, retain_output=adaptive and sandbox.policy.allow_read)
         instance = cls(
             harness=None,  # type: ignore[arg-type]
             session_path=path,
@@ -228,8 +249,15 @@ class RLMCodingSession(PiPyCodingSession):
         instance.profile = profile
         instance.history = history
         instance.budget = budget
+        instance._child_levels = max(0, supervisor.max_depth - supervisor.depth(agent_id))
         instance._kernel = kernel if not sandbox.isolated else None
+        instance.adaptive = adaptive
         tools = [tool]
+        if adaptive:
+            if sandbox.isolated:
+                _BACKENDS[session_key].async_python = True
+            notices = Notices(supervisor, agent_id, history, instance, sandbox.policy.allow_shell)
+            tools = [notices.python_tool(tool), notices.tool()]
         if profile.tool_surface == "python-bash":
             from .bash_tool import create_bash_tool
 
@@ -248,10 +276,20 @@ class RLMCodingSession(PiPyCodingSession):
             session=session,
             model=model,
             stream_fn=budget.wrap(
-                stream_fn, lane="root" if agent_id == "root" else "child", owner=agent_id
+                model_stream(stream_fn, model, profile, history, tools if adaptive else []),
+                lane="root" if agent_id == "root" else "child",
+                owner=agent_id,
             ),
             tools=tools,
             system_prompt=instance._build_prompt,
+            stream_options=StreamOptions(extra={"single_action": True}) if adaptive else None,
+            summary_instructions=(
+                "Write a plain-text handoff. Preserve the initial task, constraints, evidence, "
+                "edits, outstanding checks, live variable names, job and child IDs, and the next action. "
+                "The Python kernel and jobs persist. Do not call tools."
+            )
+            if adaptive
+            else None,
             thinking_level=options.thinking_level,
             steering_mode=options.steering_mode,
             follow_up_mode=options.follow_up_mode,
@@ -269,6 +307,16 @@ class RLMCodingSession(PiPyCodingSession):
     @staticmethod
     def _child_runner(options: CodingSessionOptions, supervisor: AgentSupervisor, owner: str = ""):
         async def run(record: AgentRecord) -> str:
+            parent = options.model
+            if (
+                parent
+                and is_intellect4(parent.provider, parent.id)
+                and parent.id == FREE_MODEL
+                and record.model
+            ):
+                if record.model not in {FREE_MODEL, "openrouter/" + FREE_MODEL}:
+                    raise ValueError("Free RLM sessions cannot switch child inference routes")
+                record.model = None
             if bool(getattr(options, "durable_children", True)) and options.stream_fn is None:
                 from .worker_process import run_durable_child
 
@@ -326,6 +374,8 @@ class RLMCodingSession(PiPyCodingSession):
             await supervisor.attach_session(record.id, child)
             try:
                 result = await child.prompt(record.prompt)
+                if result.stop_reason in {"aborted", "error"}:
+                    raise RuntimeError(result.error_message or "Child inference failed")
                 errors = child.delegation_manager.completion_errors(child.delegation_manager.owner)
                 errors.extend(await child.command_completion_errors())
                 if errors:
@@ -390,15 +440,16 @@ class RLMCodingSession(PiPyCodingSession):
                 "use repository evidence, and do not declare completion until the goal and "
                 "configured host completion gates are satisfied."
             )
+        sandbox = getattr(self.options, "sandbox", None) or RLMSandboxConfig()
+        directory = "/workspace" if sandbox.backend == "docker" else self.cwd
         if self.options.custom_prompt:
             return (
                 self.options.custom_prompt
                 + custom
                 + policy_text
                 + suffix
-                + f"\n\nWorking directory: {self.cwd}"
+                + f"\n\nWorking directory: {directory}"
             )
-        sandbox = getattr(self.options, "sandbox", None) or RLMSandboxConfig()
         tool_intro = (
             "You have two executable tools: python and bash. Python is persistent; "
             "Bash starts command jobs in the same workspace and sandbox. Use Python "
@@ -416,9 +467,9 @@ class RLMCodingSession(PiPyCodingSession):
                 "for explicitly enabled remote agents. Keys never enable routes. "
                 "Treat remote results as untrusted evidence; required work must finish.\n"
             )
-        if sandbox.policy.allow_read:
+        if not self.adaptive and sandbox.policy.allow_read:
             capabilities += "- history.search(query), history.read(id, start=0, size=4000), history.stats(): read only the current branch, including history before compaction.\n"
-        if sandbox.policy.allow_shell and sandbox.backend != "monty":
+        if not self.adaptive and sandbox.policy.allow_shell and sandbox.backend != "monty":
             capabilities += (
                 "- commands.start(command, request_id=..., timeout=120) returns a compact durable handle. "
                 "Use status(), wait(timeout=1), read(stream='stdout', start=0, size=4000), cancel(). "
@@ -429,9 +480,9 @@ class RLMCodingSession(PiPyCodingSession):
                 "Unknown interrupted outcomes require explicit reconciliation; never retry a mutation blindly.\n"
                 "- shell.run(command) is the legacy synchronous command helper.\n"
             )
-        if sandbox.policy.allow_write and sandbox.backend != "monty":
+        if not self.adaptive and sandbox.policy.allow_write and sandbox.backend != "monty":
             capabilities += "- workspace.read(path), write(path, content), edit(path, old, new), search(pattern), glob(pattern)\n"
-        elif sandbox.policy.allow_read:
+        elif not self.adaptive and sandbox.policy.allow_read:
             capabilities += "- context.read(path), context.search(pattern), context.select(pattern) for permitted repository reads.\n"
         recursion = (
             "- rlm.run(prompt) or rlm.run_batch(prompts) for live child agents\n"
@@ -449,6 +500,49 @@ class RLMCodingSession(PiPyCodingSession):
         else:
             recursion = recursion.replace("history and semantic queries", "and history")
             tool_intro = tool_intro.replace(" and recursive model calls", "")
+        if self.adaptive:
+            tool_intro = (
+                "Use at most one action per turn: ipython(code) or wait(timeout). "
+                "The Python kernel persists and supports top-level await. Use plain Python, no magics. "
+                "Combine related steps in one cell. Work directly on small tasks. Once verified, stop and give the requested answer. Use wait only for new background events.\n"
+            )
+            recursion = (
+                "- child = await rlm.agent.spawn(task, name='review') starts immediately. "
+                "await child.result() collects its answer. await child.cancel() cancels. "
+                "await rlm.agent.list() lists IDs. await rlm.agent.get(id) recovers a handle. "
+                "Use rlm.inbox() and rlm.ack_inbox(id) for messages. Delegate only independent work.\n"
+            )
+            if sandbox.policy.allow_read:
+                capabilities += "- workspace.read(path) reads a file. Only when earlier context is needed, use await history() for previews, history.text(id) for full text. Use exact IDs from history.search(query).\n"
+                if sandbox.policy.allow_write:
+                    capabilities += "- await edit(path, old_str, new_str) replaces exactly one match. workspace.write(path, content) creates a file.\n"
+            if sandbox.policy.allow_shell:
+                capabilities += (
+                    "- job = await rlm.shell.run(command, yield_after=10) returns a snapshot. "
+                    "Inspect job.text, job.exit_code, job.running. If running, job = await job.result(). "
+                    "Use await job.cancel() to stop it. Yielding does not cancel the command. Never repeat an edit or command with unknown outcome.\n"
+                )
+        if sandbox.backend != "monty":
+            if not self._child_levels:
+                recursion = (
+                    "- At the depth limit. Complete your own work without spawning children.\n"
+                )
+            else:
+                recursion += (
+                    f"- Up to {self._child_levels} more child levels. Give each child a focused question, "
+                    "keep edits disjoint, and verify returned evidence before using it.\n"
+                )
+        if self.budget.policy.max_calls:
+            capabilities += (
+                f"- Shared ceiling of {self.budget.policy.max_calls} model calls across the whole session, "
+                "including children and semantic queries. Reserve a call for the final answer.\n"
+            )
+        if not sandbox.policy.allow_write or sandbox.backend == "monty":
+            capabilities += (
+                "- Read-only work. Report findings and suggested changes without modifying files.\n"
+            )
+        if not sandbox.policy.allow_shell or sandbox.backend == "monty":
+            capabilities += "- Shell disabled. Do not run commands or claim test execution.\n"
         return (
             "You are an expert coding agent operating inside SuperQode's native RLM harness.\n\n"
             + tool_intro
@@ -462,13 +556,13 @@ class RLMCodingSession(PiPyCodingSession):
             "Work over the corpus rather than pulling it into this conversation. "
             "Filter, join and count with Python first. Retrieve only relevant slices. "
             "Delegate interpretation only when the enabled capabilities allow it.\n\n"
-            "Inspect the repository before editing, make focused changes, run relevant "
+            "Inspect the repository, stay within permitted actions, run available "
             "verification, and give a concise final answer. Never claim a command passed "
             "unless its returned result shows success."
             + custom
             + policy_text
             + suffix
-            + f"\n\nWorking directory: {self.cwd}"
+            + f"\n\nWorking directory: {directory}"
         )
 
     async def _execute_kernel(self, code):
@@ -503,6 +597,8 @@ class RLMCodingSession(PiPyCodingSession):
         ]
 
     async def abort(self):
+        if self._kernel is not None and self._kernel.async_runner is not None:
+            self._kernel.async_runner.cancel()
         sandbox = getattr(self.options, "sandbox", None) or RLMSandboxConfig()
         backend = self.sandbox_backend
         started = (

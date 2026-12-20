@@ -1681,6 +1681,50 @@ MODELS: Dict[str, Dict[str, ModelInfo]] = {
             description="Amazon Ergo 1.0 (1.1T MoE, 1M context) via OpenRouter.",
             recommended_for=["coding", "agents", "reasoning"],
         ),
+        "prime-intellect/intellect-4": ModelInfo(
+            id="prime-intellect/intellect-4",
+            name="INTELLECT-4 (via OpenRouter)",
+            cached_input_price=0.01,
+            provider="openrouter",
+            input_price=0.10,
+            output_price=0.40,
+            context_window=1048576,
+            max_output=131072,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            released="2026-12-19",
+            description=(
+                "Prime Intellect INTELLECT-4 (284B/13B MoE, 1M context). "
+                "Select RLM for adaptive Python tools."
+            ),
+            recommended_for=["coding", "agents", "reasoning", "rlm"],
+        ),
+        "prime-intellect/intellect-4:free": ModelInfo(
+            id="prime-intellect/intellect-4:free",
+            name="INTELLECT-4 free (via OpenRouter)",
+            provider="openrouter",
+            input_price=0.0,
+            output_price=0.0,
+            context_window=1048576,
+            max_output=131072,
+            capabilities=[
+                ModelCapability.TOOLS,
+                ModelCapability.REASONING,
+                ModelCapability.STREAMING,
+                ModelCapability.CODE,
+                ModelCapability.LONG_CONTEXT,
+            ],
+            released="2026-12-19",
+            description=(
+                "Free INTELLECT-4 endpoint. Check data retention before sending private inputs."
+            ),
+            recommended_for=["coding", "agents", "reasoning", "rlm"],
+        ),
         "anthropic/claude-sonnet-4": ModelInfo(
             id="anthropic/claude-sonnet-4",
             name="Claude Sonnet 4 (via OpenRouter)",
@@ -2703,6 +2747,11 @@ def catalog_examples(provider_id: str) -> list[tuple[str, str]]:
             continue
         seen.add(model.id)
         examples.append((model.id, _catalog_label(model.id, model.released)))
+    if provider_id == "openrouter":
+        from .intellect import FREE_MODEL, PAID_MODEL
+
+        # A cached catalog can predate the launch or omit the free route.
+        examples.extend((key, key) for key in (FREE_MODEL, PAID_MODEL) if key not in seen)
     return _with_published_qwen4(provider_id, examples or fallback)
 
 

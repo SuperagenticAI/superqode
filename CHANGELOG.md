@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.49.0] - 2026-12-20
+
+- **One unified, model-aware RLM harness**. Consolidated the native RLM variants (`rlm-host`, `rlm-docker`, `rlm-monty`, `rlm-hybrid`, `rlm-hybrid-docker`, `rlm-selective`) into a single `rlm` harness across CLI, TUI, Harness Hub, macOS, and iOS. Legacy names and saved sessions remain resolvable for compatibility while no longer cluttering pickers or minting random profile YAML files. Project defaults now persist in `.superqode/rlm.yaml` with content-addressed launch snapshots outside harness discovery.
+- **INTELLECT-4 RLM optimization**. Automatic adaptation on OpenRouter's `prime-intellect/intellect-4` and `prime-intellect/intellect-4:free` routes activates a persistent top-level `await` Python kernel (Host and Docker), `ipython` + event-driven `wait(timeout)`, unique-match `await edit(...)`, durable `await rlm.shell.run(...)`, recoverable `await rlm.agent.spawn(...)`, single-action-per-turn enforcement, evaluation sampling defaults (`temperature=1.0`, `top_p=0.95`), `tool_choice="none"` compaction that retains live kernel state, a family-wide 4-stream admission cap, and `:free` protection against silent paid fallback.
+- **RLM paper alignment**. Large user inputs (>32,000 characters) and tool outputs (>20,000 UTF-8 bytes) stay outside the model window behind branch-scoped SQLite `obs-*` handles (`history.text(id)`, `history.read(...)`) alongside persistent Python `context`, `llm_query`, and `llm_query_batched`.
+- **CLI and macOS RLM experience**. Added `--rlm-adaptation`, `--rlm-boundary`, and `--rlm-max-calls` to `sq harness run rlm`. Redesigned macOS Recursive Agents, RLM settings & budgets, and the workspace Agents Inspector with live child results, shared call meters, conversation-scoped controls, and optional A2A collapsed off by default.
+- **Release workflow**. Flipped `.github/workflows/publish.yml` so PyPI and GitHub Release publication runs immediately without waiting on verification suites; opt-in post-publish tests run afterward when requested.
+- **macOS public beta 0.8.42 (build 119)** is prepared for manual release with Python engine 2.49.0.
+
 ## [2.48.1] - 2026-12-19
 
 - **HTTP MCP timeouts**. Streamable HTTP MCP connections pass `httpx2.Timeout` to the MCP SDK client. Silicon search and execute, other harness HTTP MCP servers, PiPy and CodeGem MCP, CLI, and TUI connections can reach those servers again. Stdio, SSE, and the Swift SuperQodeMCP helper were already unaffected.

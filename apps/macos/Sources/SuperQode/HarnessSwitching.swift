@@ -20,9 +20,14 @@ import Foundation
     return row["apple_compatible"] as? Bool == true
   }
 
+  /// Keep legacy routes resolvable for existing threads without advertising presets.
+  var pickerHarnesses: [[String: Any]] {
+    harnesses.filter { $0["rlm_compatibility"] as? Bool != true || string($0, "id") == harness }
+  }
+
   /// Harness files in this repository: harness.yaml at the root and .superqode/harnesses/.
   var projectHarnesses: [[String: Any]] {
-    harnesses.filter { string($0, "source") == "project" && string($0, "desktop_kind").isEmpty }
+    pickerHarnesses.filter { string($0, "source") == "project" && string($0, "desktop_kind").isEmpty }
   }
 
   /// Project harnesses that can run with Apple's on-device model.

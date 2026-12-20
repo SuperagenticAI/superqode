@@ -54,7 +54,7 @@ import AppKit
         symbol: "cpu.fill", keywords: "advanced local harness opencode goose codex",
         disabledReason: projectReason ?? idleReason),
       .init(action: .section("Recursive agents"), title: "Recursive agents",
-        detail: "Explore RLM, Monty, and agent-to-agent.",
+        detail: "Run RLM and manage child agents.",
         symbol: "arrow.triangle.branch", keywords: "advanced rlm monty docker a2a recursive subagent deepseek super agent",
         disabledReason: projectReason ?? idleReason),
       .init(action: .connectionPage("builder"), title: "Build Your Own Harness…",

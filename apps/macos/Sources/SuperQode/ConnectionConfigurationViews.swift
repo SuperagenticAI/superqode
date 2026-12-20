@@ -32,6 +32,7 @@ struct HarnessConfigurationView: View {
   @State private var allowWrite = true
   @State private var allowShell = true
   @State private var allowNetwork = false
+  @State private var adaptation = "auto"
   @State private var surface = "python"
   @State private var sandbox = "host"
   @State private var observations = "transcript"
@@ -48,10 +49,11 @@ struct HarnessConfigurationView: View {
   @State private var failure = ""
   @State private var busy = false
   private var signature: String { pretty(parameters) }
-  private var harness: String {
-    let row = app.harnesses.first { string($0, "id") == app.harness } ?? [:]
-    return string(row, "runtime") == "rlm" ? app.harness : "rlm"
-  }
+  @State private var loaded = false
+  @State private var depth = "3"
+  @State private var children = "8"
+  @State private var concurrency = "4"
+  private var harness: String { "rlm" }
   private var parameters: [String: Any] {
     if mode == "wizard" {
       return [
@@ -64,7 +66,7 @@ struct HarnessConfigurationView: View {
       ]
     }
     let policy: [String: Any] = [
-      "enabled": routing, "hosted_enabled": paid, "max_hosted_credits": Int(credits) ?? -1,
+      "enabled": routing, "hosted_enabled": routing && paid, "max_hosted_credits": Int(credits) ?? -1,
       "max_tasks": Int(tasks) ?? -1, "max_parallel": Int(parallel) ?? -1,
       "peers": peers.map(\.data),
     ]
@@ -73,8 +75,10 @@ struct HarnessConfigurationView: View {
       "max_cost_usd": Double(cost) ?? -1,
     ]
     let profile: [String: Any] = [
-      "tool_surface": surface, "sandbox": sandbox, "observations": observations,
-      "allow_network": allowNetwork, "allow_write": allowWrite, "allow_shell": allowShell,
+      "max_depth": Int(depth) ?? -1, "max_children": Int(children) ?? -1,
+      "max_parallel": Int(concurrency) ?? -1,
+      "adaptation": adaptation, "tool_surface": sandbox == "monty" || !allowShell ? "python" : surface, "sandbox": sandbox, "observations": observations,
+      "allow_network": sandbox == "docker" && allowNetwork, "allow_write": allowWrite, "allow_shell": allowShell,
       "budget": budget,
     ]
     return ["mode": mode, "harness": harness, "config": mode == "rlm-routing" ? policy : profile]
@@ -85,12 +89,12 @@ struct HarnessConfigurationView: View {
         PageTitle(
           eyebrow: "Your coding loop",
           title: mode == "wizard"
-            ? "Build a harness" : mode == "rlm" ? "RLM profile and budgets" : "RLM agent routing",
+            ? "Build a harness" : mode == "rlm" ? "RLM settings and budgets" : "RLM agent routing",
           subtitle:
-            "Review and save a new project harness. Existing sessions keep their current profile; saving starts no model calls."
+            mode == "wizard" ? "Review and save a new project harness." : "Save defaults for new RLM sessions in this project. Active sessions keep their settings."
         )
-        TextField("New harness name", text: $name).textFieldStyle(.roundedBorder)
         if mode == "wizard" {
+          TextField("New harness name", text: $name).textFieldStyle(.roundedBorder)
           catalogPicker("Model family starter", field: "starters", selection: $starter)
           catalogPicker("Approval policy", field: "approvals", selection: $approval)
           catalogPicker("Tool call format", field: "formats", selection: $format)
@@ -99,66 +103,55 @@ struct HarnessConfigurationView: View {
           Toggle("Allow shell commands", isOn: $allowShell)
           Toggle("Allow network access", isOn: $allowNetwork)
         } else if mode == "rlm" {
-          Picker("Tool profile", selection: $surface) {
-            Text("Persistent Python").tag("python")
-            Text("Python + Bash · experimental").tag("python-bash")
-          }
-          Picker("Execution environment", selection: $sandbox) {
-            Text("Host").tag("host")
-            Text("Docker").tag("docker")
-            Text("Monty").tag("monty")
-          }
-          Picker("Observations", selection: $observations) {
-            Text("Transcript").tag("transcript")
-            Text("Selective · experimental").tag("selective")
-          }
-          field("Shared model calls (0 = unlimited)", $calls)
-          field("Reported token threshold (0 = unlimited)", $tokens)
-          field("Reported USD threshold (0 = unlimited)", $cost)
-          Toggle("Allow network access", isOn: $allowNetwork)
-          Toggle("Allow repository writes", isOn: $allowWrite)
-          Toggle("Allow shell commands", isOn: $allowShell)
-          Text(
-            "Token and cost thresholds stop subsequent requests after reported usage. A request can cross a threshold. Host execution uses process permissions; Monty does not permit shell or repository writes."
-          ).font(.caption).foregroundStyle(.secondary)
+          executionSettings
+          budgetSettings
+          advancedSettings
         } else {
+          Text("RLM can create child agents without a server. Enable Agent2Agent only to send work to the external peers listed here. Their charges are separate from the model budget.")
+            .font(.callout).foregroundStyle(.secondary)
           Toggle("Enable outbound A2A routing", isOn: $routing)
-          Toggle("Allow hosted peers", isOn: $paid)
-          field("Hosted credit allowance", $credits)
-          field("Maximum delegated tasks", $tasks)
-          field("Maximum parallel tasks", $parallel)
-          ForEach($peers) { $peer in
-            VStack(alignment: .leading, spacing: 10) {
-              TextField("Peer name", text: $peer.name)
-              TextField("https://agent-server", text: $peer.url)
-              TextField("Description", text: $peer.description)
-              TextField("Credential environment variable (not the secret)", text: $peer.credential)
-              TextField("Skill ID", text: $peer.skill)
-              Toggle("Hosted peer", isOn: $peer.hosted)
-              field("Credits per task", $peer.credits)
-              Picker("Subscription transport", selection: $peer.subscription) {
-                Text("GET").tag("GET")
-                Text("POST").tag("POST")
-              }
-              Button("Remove peer", role: .destructive) { peers.removeAll { $0.id == peer.id } }
-            }.textFieldStyle(.roundedBorder).padding(16).brandSurface()
+          if routing {
+            Toggle("Allow hosted peers", isOn: $paid)
+            if paid { field("Hosted credit allowance", $credits) }
+            field("Maximum delegated tasks", $tasks)
+            field("Maximum parallel tasks", $parallel)
+            ForEach($peers) { $peer in
+              VStack(alignment: .leading, spacing: 10) {
+                TextField("Peer name", text: $peer.name)
+                TextField("https://agent-server", text: $peer.url)
+                TextField("Description", text: $peer.description)
+                TextField("Credential environment variable (not the secret)", text: $peer.credential)
+                TextField("Skill ID", text: $peer.skill)
+                Toggle("Hosted peer", isOn: $peer.hosted)
+                field("Credits per task", $peer.credits)
+                Picker("Subscription transport", selection: $peer.subscription) {
+                  Text("GET").tag("GET")
+                  Text("POST").tag("POST")
+                }
+                Button("Remove peer", role: .destructive) { peers.removeAll { $0.id == peer.id } }
+              }.textFieldStyle(.roundedBorder).padding(16).brandSurface()
+            }
+            Button("Add peer") { peers.append(RoutingPeer()) }
           }
-          Button("Add peer") { peers.append(RoutingPeer()) }
         }
         if !failure.isEmpty { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
-        Button("Review definition") { review() }.disabled(busy)
+        Button(mode == "wizard" ? "Review definition" : "Review settings") { review() }.disabled(busy || !loaded)
         if !yaml.isEmpty {
-          CodeBlock(text: yaml).frame(height: 220)
-          Button("Save harness and choose model") { save() }.buttonStyle(BrandButtonStyle())
+          if mode == "wizard" {
+            CodeBlock(text: yaml).frame(height: 220)
+          } else {
+            Text(mode == "rlm" ? "Save these settings for new sessions in this project?" : routing ? "Allow this project to delegate work to the listed peers?" : "Disable external agent routing for new sessions?")
+              .font(.headline)
+            DisclosureGroup("View YAML") { CodeBlock(text: yaml).frame(height: 220) }
+          }
+          Button(mode == "wizard" ? "Save harness and choose model" : "Save defaults and choose model") { save() }.buttonStyle(BrandButtonStyle())
             .disabled(busy)
         }
       }.padding(28).frame(maxWidth: .infinity, alignment: .topLeading)
     }.defaultScrollAnchor(.top)
       .onChange(of: signature) { _, _ in yaml = "" }
       .task {
-        name =
-          (mode == "wizard" ? "my-harness-" : "rlm-profile-")
-          + UUID().uuidString.prefix(6).lowercased()
+        name = mode == "wizard" ? "my-harness-" + UUID().uuidString.prefix(6).lowercased() : "rlm"
         do {
           options = try await app.engine.call("connect.options") as? [String: Any] ?? [:]
           if mode != "wizard" {
@@ -170,11 +163,15 @@ struct HarnessConfigurationView: View {
             let runtime = spec["runtime"] as? [String: Any] ?? [:]
             let config = runtime["config"] as? [String: Any] ?? [:]
             let execution = spec["execution_policy"] as? [String: Any] ?? [:]
+            depth = String(describing: config["max_depth"] ?? 3)
+            children = String(describing: config["max_children"] ?? 8)
+            concurrency = String(describing: config["max_parallel"] ?? 4)
+            adaptation = string(config, "adaptation", "auto")
             surface = string(config, "tool_surface", "python")
             sandbox = string(config, "sandbox", "host")
             observations = string(config, "observations", "transcript")
             allowNetwork =
-              config["allow_network"] as? Bool ?? execution["allow_network"] as? Bool ?? false
+              sandbox == "docker" && (config["allow_network"] as? Bool ?? execution["allow_network"] as? Bool ?? false)
             allowWrite = config["allow_write"] as? Bool ?? execution["allow_write"] as? Bool ?? true
             allowShell = config["allow_shell"] as? Bool ?? execution["allow_shell"] as? Bool ?? true
             let budget = config["budget"] as? [String: Any] ?? [:]
@@ -200,9 +197,83 @@ struct HarnessConfigurationView: View {
               return peer
             }
           }
+          loaded = true
         } catch { failure = error.localizedDescription }
       }
   }
+
+  private var executionSettings: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Where Python runs").font(.headline)
+      Picker("Execution environment", selection: $sandbox) {
+        Text("This Mac").tag("host")
+        Text("Docker").tag("docker")
+        Text("Monty · read-only").tag("monty")
+      }.pickerStyle(.segmented).labelsHidden()
+      Text(sandbox == "host"
+        ? "Use for trusted projects. Python has your account permissions, including network access."
+        : sandbox == "docker"
+        ? "Requires Docker Desktop. Edits to the mounted project affect your files. Container networking starts off."
+        : "Inspect code with read-only Python. No edits, shell or direct network access. Install Monty from Recursive agents.")
+        .font(.callout).foregroundStyle(.secondary)
+      if sandbox == "docker" { Toggle("Allow container network access", isOn: $allowNetwork) }
+      Text("Cloud models still receive the context you supply.").font(.caption).foregroundStyle(.secondary)
+    }.padding(16).brandSurface()
+  }
+
+  private var budgetSettings: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Shared budget").font(.headline)
+      field("Model calls", $calls)
+      Text("The main model and its subcalls share this limit. Zero means unlimited.").font(.caption).foregroundStyle(.secondary)
+      DisclosureGroup("Token and cost thresholds") {
+        field("Reported tokens", $tokens)
+        field("Reported cost (USD)", $cost)
+        Text("Zero disables a threshold. The last request can cross it before the next call stops.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+    }.padding(16).brandSurface()
+  }
+
+  private var advancedSettings: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if adaptation == "auto", surface == "python" || !allowShell, sandbox != "monty" {
+        Text("Automatic · OpenRouter INTELLECT-4 uses async Python and wait. Choose the :free model for the free route.").font(.callout)
+      }
+      if sandbox != "monty" {
+        DisclosureGroup("Child agents") {
+          field("Maximum depth (0 disables children)", $depth)
+          field("Total children", $children)
+          field("Parallel tasks", $concurrency)
+        }
+      }
+      DisclosureGroup("Advanced Python settings") {
+        if sandbox != "monty" {
+          Toggle("Allow workspace edits", isOn: $allowWrite)
+          Toggle("Allow shell helper", isOn: $allowShell)
+          Text("These controls guide helpers. Python on this Mac can still write files and execute commands. Docker enforces a read-only mount when edits are off.")
+            .font(.caption).foregroundStyle(.secondary)
+          if allowShell {
+            Picker("Tools", selection: $surface) {
+              Text("Persistent Python").tag("python")
+              Text("Python + Bash · experimental").tag("python-bash")
+            }
+          }
+          if surface == "python" || !allowShell {
+            Picker("Model behavior", selection: $adaptation) {
+              Text("Automatic").tag("auto")
+              Text("Generic Python").tag("generic")
+            }
+          }
+        }
+        Picker("Tool history", selection: $observations) {
+          Text("Transcript").tag("transcript")
+          Text("Selective · experimental").tag("selective")
+        }
+      }
+    }.padding(16).brandSurface()
+  }
+
   private func catalogPicker(_ title: String, field: String, selection: Binding<String>)
     -> some View
   {
@@ -220,6 +291,7 @@ struct HarnessConfigurationView: View {
     }
   }
   private func review() {
+    let reviewed = signature
     busy = true
     failure = ""
     Task {
@@ -230,6 +302,7 @@ struct HarnessConfigurationView: View {
             "connect.harness.configure",
             parameters.merging(["project": app.projectID]) { _, new in new }) as? [String: Any]
           ?? [:]
+        guard reviewed == signature else { return }
         yaml = string(result, "yaml")
       } catch { failure = error.localizedDescription }
     }
