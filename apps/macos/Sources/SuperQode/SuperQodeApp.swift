@@ -182,12 +182,12 @@ enum Sections {
     section == "Workspace" ? "Agent Space" : section == "Agent activity" ? "All work" : section == "Models" ? "Local AI" : section
   }
   static let names = [
-    "Workspace", "Harness Hub", "Models", "Evaluations", "Optimization", "Files", "Tools",
+    "Workspace", "Superagents", "Harness Hub", "Models", "Evaluations", "Optimization", "Files", "Tools",
     "Terminal", "Checkpoints", "Review", "Threads", "Agent activity", "Harness Studio", "Super Agent", "Local harnesses",
     "Recursive agents", "Factory Studio", "A2A", "MCP", "ACP", "SuperTrace", "SuperClaw", "Features",
   ]
   static let icons = [
-    "chevron.left.forwardslash.chevron.right", "square.stack.3d.up", "cpu", "checkmark.seal",
+    "chevron.left.forwardslash.chevron.right", "sparkles", "square.stack.3d.up", "cpu", "checkmark.seal",
     "slider.horizontal.3", "folder", "wrench.and.screwdriver", "terminal", "clock.arrow.circlepath", "text.magnifyingglass", "bubble.left.and.bubble.right", "square.stack.3d.up", "hammer",
     "arrow.triangle.2.circlepath", "cpu.fill", "arrow.triangle.branch", "building.2", "point.3.connected.trianglepath.dotted", "puzzlepiece.extension", "terminal.fill", "eye", "shield.lefthalf.filled", "square.grid.2x2",
   ]
@@ -302,6 +302,7 @@ struct RootView: View {
   }
   @ViewBuilder private var featureContent: some View {
     switch app.section {
+    case "Superagents": SuperagentsHubView().id(app.projectID)
     case "Threads": ThreadsView(library: app.threadLibrary(for: app.projectID)).id(app.projectID)
     case "Agent activity": AgentFleetView()
     case "Harness Hub": HubView()
@@ -321,6 +322,7 @@ struct RootView: View {
   }
   private static let topLevelDestinations: [(section: String, title: String, icon: String, needsProject: Bool)] = [
     ("Workspace", "Threads", "bubble.left.and.bubble.right", false),
+    ("Superagents", "Superagents", "sparkles", false),
     ("Harness Studio", "Harness Studio", "slider.horizontal.3", true),
     ("Factory Studio", "Factory Studio", "building.2", true),
     ("Models", "Local AI", "cpu", false),

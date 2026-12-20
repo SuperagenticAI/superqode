@@ -12,7 +12,7 @@ final class FactoryNavigationTests: XCTestCase {
     XCTAssertTrue(FactoryNavigation.buildPages.contains("Configuration"))
     XCTAssertTrue(FactoryNavigation.buildPages.contains("Acceptance"))
     XCTAssertTrue(destinations.contains("ImproveEvidence")); XCTAssertTrue(destinations.contains("Export"))
-    XCTAssertEqual(WorkspaceNavigationRail.starterSections, ["Workspace", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"])
+    XCTAssertEqual(WorkspaceNavigationRail.starterSections, ["Workspace", "Superagents", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"])
     XCTAssertEqual(WorkspaceNavigationRail.families["MCP"], ["MCP", "ACP", "A2A"])
     XCTAssertEqual(WorkspaceNavigationRail.families["Evaluations"], ["Evaluations", "Optimization"])
     XCTAssertTrue(WorkspaceNavigationGroup.all.contains { $0.sections.contains("Tools") })

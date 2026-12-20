@@ -60,6 +60,8 @@ struct WorkspaceNavigationGroup: Identifiable {
     .init(id: "features", title: "Explore", symbol: "square.grid.2x2", sections: ["Features"]),
     .init(id: "build", title: "Build", symbol: "chevron.left.forwardslash.chevron.right",
       sections: ["Workspace", "Review", "Files", "Terminal", "Checkpoints"]),
+    .init(id: "superagents", title: "Superagents", symbol: "sparkles",
+      sections: ["Superagents"]),
     .init(id: "harness", title: "Harnesses", symbol: "square.stack.3d.up",
       sections: ["Harness Hub", "Harness Studio", "Factory Studio", "Super Agent"]),
     .init(id: "quality", title: "Quality", symbol: "checkmark.seal",
@@ -89,12 +91,12 @@ struct WorkspaceNavigationGroup: Identifiable {
     Sections.icons[Sections.names.firstIndex(of: section) ?? 0]
   }
   static func available(_ section: String, hasProject: Bool) -> Bool {
-    hasProject || ["Features", "SuperClaw", "Models", "A2A", "MCP", "ACP", "SuperTrace", "Agent activity", "Workspace"].contains(section)
+    hasProject || ["Features", "SuperClaw", "Models", "A2A", "MCP", "ACP", "SuperTrace", "Agent activity", "Workspace", "Superagents"].contains(section)
   }
 }
 
 struct WorkspaceNavigationRail: View {
-  static let starterSections = ["Workspace", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"]
+  static let starterSections = ["Workspace", "Superagents", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"]
   static let titles = ["Workspace": "Threads", "Harness Hub": "Harness Studio", "Evaluations": "Quality", "MCP": "Protocols"]
   static let families = [
     "Workspace": ["Workspace", "Threads", "Agent activity", "Files", "Review", "Terminal", "Checkpoints"],

@@ -1,5 +1,12 @@
 # SuperQode for macOS public beta
 
+## 0.8.44 (build 121)
+
+This version bundles Python engine 2.50.0. Publication is manual.
+
+- **Flagship Superagents Hub**. Promoted **Superagents** to a first-class top-level destination in both the main left sidebar (**BUILD → Superagents**) and the top toolbar (**Threads · Superagents · Harness Studio · Factory Studio · Local AI**), featuring a dedicated full-page board for your Git-backed Superagents, local-first SpecMem memory, live preauthenticated Quorum CLI status (`Codex`, `Antigravity`, `Grok`), and recent Quorum reviews.
+- **Always-Visible Superagents & Quorum Controls**. The **Threads** sidebar and composer strip now always surface **+ New Superagent** and **Quorum Review** whenever a project is open.
+
 ## 0.8.43 (build 120)
 
 This version bundles Python engine 2.50.0. Publication is manual.

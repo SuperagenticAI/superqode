@@ -50,13 +50,326 @@ import SwiftUI
   }
 }
 
-/// Collapsible Superagents section in the Mac sidebar (appears once created).
+/// Full-page flagship Superagents, SpecMem & Quorum workspace (accessible from the main sidebar & top bar).
+struct SuperagentsHubView: View {
+  @EnvironmentObject var app: Workspace
+  @State private var quorumSeats: [[String: Any]] = []
+  @State private var recentReceipts: [[String: Any]] = []
+  @State private var loadingQuorum = false
+
+  private let columns = [
+    GridItem(.adaptive(minimum: 320, maximum: 520), spacing: 14)
+  ]
+
+  private func loadHubData() async {
+    guard app.connected else { return }
+    loadingQuorum = true
+    defer { loadingQuorum = false }
+    await app.refreshSuperagents()
+    if let routeRes = try? await app.engine.call("quorum.routes", [:]) as? [String: Any] {
+      quorumSeats = routeRes["seats"] as? [[String: Any]] ?? []
+    }
+    if !app.projectID.isEmpty,
+      let listRes = try? await app.engine.call("quorum.list", [
+        "project": app.projectID,
+        "limit": 6,
+      ]) as? [String: Any] {
+      recentReceipts = listRes["items"] as? [[String: Any]] ?? []
+    } else {
+      recentReceipts = []
+    }
+  }
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 22) {
+        // Hero Header
+        HStack(alignment: .top, spacing: 16) {
+          PageTitle(
+            eyebrow: "Superagents · SpecMem · Quorum",
+            title: "Superagents",
+            subtitle: "Git-backed coding agents with local-first SpecMem memory and multi-model Quorum review across your preauthenticated CLIs."
+          )
+          Spacer(minLength: 12)
+          HStack(spacing: 10) {
+            Button {
+              app.showQuorumReview = true
+            } label: {
+              Label("Quorum Review", systemImage: "checkmark.shield")
+                .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(!app.connected || app.projectID.isEmpty)
+
+            Button {
+              app.openCreateSuperagent()
+            } label: {
+              Label("New Superagent", systemImage: "plus")
+                .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(BrandButtonStyle())
+            .disabled(!app.connected || app.projectID.isEmpty)
+          }
+          .padding(.top, 6)
+        }
+
+        // Quorum Preauthenticated CLI Status Bar
+        VStack(alignment: .leading, spacing: 10) {
+          HStack {
+            Label("Quorum Reviewers (Preauthenticated Official CLIs)", systemImage: "checkmark.shield.fill")
+              .font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(Color.qAccent)
+            Spacer()
+            if loadingQuorum {
+              ProgressView().controlSize(.small)
+            } else {
+              Button("Refresh") { Task { await loadHubData() } }
+                .buttonStyle(.borderless)
+                .font(.caption)
+            }
+          }
+          HStack(spacing: 10) {
+            ForEach(Array(quorumSeats.enumerated()), id: \.offset) { _, seat in
+              let id = string(seat, "id")
+              let available = (seat["available"] as? Bool ?? seat["verified"] as? Bool) == true
+              let status = string(seat, "status", "unavailable")
+              HStack(spacing: 8) {
+                Circle()
+                  .fill(available ? Color.green : Color.orange)
+                  .frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 1) {
+                  Text(id.capitalized).font(.system(size: 12.5, weight: .semibold))
+                  Text(available ? "Available · Subscription CLI" : status.replacingOccurrences(of: "_", with: " ").capitalized)
+                    .font(.caption2).foregroundStyle(.secondary)
+                }
+              }
+              .padding(.horizontal, 12)
+              .padding(.vertical, 8)
+              .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+              .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+            }
+            Spacer()
+            Button {
+              app.showQuorumReview = true
+            } label: {
+              Text("Review latest change →")
+                .font(.system(size: 12.5, weight: .semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!app.connected || app.projectID.isEmpty)
+          }
+        }
+        .padding(14)
+        .outlinedSurface(radius: 12)
+
+        // Superagents Board
+        if app.projectID.isEmpty {
+          VStack(spacing: 12) {
+            Image(systemName: "folder.badge.plus")
+              .font(.system(size: 32))
+              .foregroundStyle(.secondary)
+            Text("Open a Git repository to create Superagents")
+              .font(.headline)
+            Text("Superagents bind persistent SpecMem memory and multi-model Quorum reviews to a repository.")
+              .font(.callout).foregroundStyle(.secondary)
+          }
+          .frame(maxWidth: .infinity)
+          .padding(36)
+          .outlinedSurface(radius: 14)
+        } else if app.superagents.isEmpty {
+          VStack(spacing: 16) {
+            Image(systemName: "sparkles")
+              .font(.system(size: 36))
+              .foregroundStyle(Color.qAccent)
+            Text("Create your first Superagent")
+              .font(.title2.bold())
+            Text("Give this repository a persistent agent identity with local-first SpecMem memory (zero cloud lock-in, full provenance, Correct & Forget) and independent Quorum reviews across Codex, Antigravity, and Grok.")
+              .font(.callout)
+              .foregroundStyle(.secondary)
+              .multilineTextAlignment(.center)
+              .frame(maxWidth: 560)
+            HStack(spacing: 12) {
+              Button {
+                app.openCreateSuperagent()
+              } label: {
+                Label("Create Superagent", systemImage: "plus")
+                  .font(.system(size: 13.5, weight: .semibold))
+              }
+              .buttonStyle(BrandButtonStyle())
+
+              Button {
+                app.showQuorumReview = true
+              } label: {
+                Label("Run Quorum Review", systemImage: "checkmark.shield")
+                  .font(.system(size: 13.5, weight: .semibold))
+              }
+              .buttonStyle(.bordered)
+              .controlSize(.large)
+            }
+          }
+          .frame(maxWidth: .infinity)
+          .padding(36)
+          .outlinedSurface(radius: 14)
+        } else {
+          VStack(alignment: .leading, spacing: 10) {
+            Text("YOUR SUPERAGENTS (\(app.superagents.count))")
+              .font(.system(size: 11, weight: .bold))
+              .tracking(1.3)
+              .foregroundStyle(.secondary)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+              ForEach(Array(app.superagents.enumerated()), id: \.offset) { _, agent in
+                let id = string(agent, "id")
+                let name = string(agent, "name", "Superagent")
+                let role = string(agent, "role", "Coding Superagent")
+                let repoName = URL(fileURLWithPath: string(agent, "repo_path")).lastPathComponent
+                let harness = string(agent, "preferred_harness", "auto")
+                let memEnabled = agent["memory_enabled"] as? Bool == true
+                let memCount = agent["memory_count"] as? Int ?? 0
+                let isActive = app.activeSuperagentID == id
+
+                VStack(alignment: .leading, spacing: 12) {
+                  HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 3) {
+                      HStack(spacing: 7) {
+                        Circle()
+                          .fill(isActive ? Color.qAccent : (memEnabled ? Color.green : Color.secondary))
+                          .frame(width: 8, height: 8)
+                        Text(name).font(.headline)
+                        if isActive {
+                          Text("Active")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Color.qAccent.opacity(0.16), in: Capsule())
+                            .foregroundStyle(Color.qAccent)
+                        }
+                      }
+                      Text(role).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Pill(title: harness.uppercased())
+                  }
+
+                  HStack(spacing: 12) {
+                    Label(repoName, systemImage: "folder")
+                      .font(.caption).foregroundStyle(.secondary)
+                    Label(memEnabled ? "SpecMem · \(memCount) memories" : "Memory off", systemImage: "brain")
+                      .font(.caption).foregroundStyle(memEnabled ? Color.primary : Color.secondary)
+                  }
+
+                  Divider()
+
+                  HStack(spacing: 8) {
+                    Button {
+                      app.selectSuperagent(agent)
+                      app.section = "Workspace"
+                    } label: {
+                      Label("Open in Threads", systemImage: "bubble.left.and.bubble.right")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    Button {
+                      app.openSuperagentInspector(id)
+                    } label: {
+                      Label("Memory", systemImage: "brain")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                      app.selectSuperagent(agent)
+                      app.showQuorumReview = true
+                    } label: {
+                      Label("Quorum", systemImage: "checkmark.shield")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                  }
+                }
+                .padding(16)
+                .background(
+                  isActive ? Color.qAccent.opacity(0.06) : Color.primary.opacity(0.025),
+                  in: RoundedRectangle(cornerRadius: 12)
+                )
+                .overlay(
+                  RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(isActive ? Color.qAccent.opacity(0.45) : Color.primary.opacity(0.09), lineWidth: 1)
+                )
+              }
+            }
+          }
+        }
+
+        // Recent Quorum Reviews
+        if !recentReceipts.isEmpty {
+          VStack(alignment: .leading, spacing: 10) {
+            Text("RECENT QUORUM REVIEWS")
+              .font(.system(size: 11, weight: .bold))
+              .tracking(1.3)
+              .foregroundStyle(.secondary)
+            VStack(spacing: 8) {
+              ForEach(Array(recentReceipts.enumerated()), id: \.offset) { _, rec in
+                let dec = rec["decision"] as? [String: Any] ?? [:]
+                let verdict = string(dec, "verdict", "PAUSED")
+                let reason = string(dec, "reason")
+                let members = (rec["members"] as? [String] ?? []).map(\.capitalized).joined(separator: ", ")
+                let phase = string(rec, "phase", "build").uppercased()
+                let isStale = rec["stale"] as? Bool == true
+                let findingsCount = (rec["findings"] as? [[String: Any]] ?? []).count
+
+                HStack(spacing: 12) {
+                  Text(verdict == "APPROVE" ? "Approved" : verdict == "REJECT" ? "Rejected" : verdict == "PAUSED" ? "Paused" : "Changes")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(verdict == "APPROVE" ? .green : verdict == "PAUSED" ? .orange : .red)
+                    .frame(width: 72, alignment: .leading)
+                  VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                      Text(members.isEmpty ? "Quorum" : members).font(.callout.weight(.semibold))
+                      Text("· \(phase)").font(.caption).foregroundStyle(.secondary)
+                      if isStale {
+                        Text("Stale")
+                          .font(.caption2.weight(.semibold))
+                          .padding(.horizontal, 6).padding(.vertical, 1)
+                          .background(Color.orange.opacity(0.16), in: Capsule())
+                          .foregroundStyle(.orange)
+                      }
+                    }
+                    if !reason.isEmpty {
+                      Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                  }
+                  Spacer()
+                  Text("\(findingsCount) \(findingsCount == 1 ? "finding" : "findings")")
+                    .font(.caption).foregroundStyle(.secondary)
+                  Button("Inspect") {
+                    app.showQuorumReview = true
+                  }
+                  .buttonStyle(.bordered)
+                  .controlSize(.mini)
+                }
+                .padding(12)
+                .outlinedSurface(radius: 10)
+              }
+            }
+          }
+        }
+      }
+      .padding(28)
+    }
+    .task(id: app.projectID) {
+      await loadHubData()
+    }
+  }
+}
+
+/// Collapsible Superagents section in the Mac sidebar (always discoverable when a project is open).
 struct SuperagentsSidebarSection: View {
   @EnvironmentObject var app: Workspace
   @State private var expanded = true
 
   var body: some View {
-    if !app.superagents.isEmpty {
+    if !app.projectID.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
         HStack {
           Button { expanded.toggle() } label: {
@@ -68,9 +381,11 @@ struct SuperagentsSidebarSection: View {
                 .font(.system(size: 10, weight: .bold))
                 .tracking(1.4)
                 .foregroundStyle(.secondary)
-              Text("\(app.superagents.count)")
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.tertiary)
+              if !app.superagents.isEmpty {
+                Text("\(app.superagents.count)")
+                  .font(.system(size: 10, design: .monospaced))
+                  .foregroundStyle(.tertiary)
+              }
             }
           }
           .buttonStyle(.plain)
@@ -85,43 +400,65 @@ struct SuperagentsSidebarSection: View {
           .accessibilityLabel("Create Superagent")
         }
         if expanded {
-          ForEach(Array(app.superagents.enumerated()), id: \.offset) { _, agent in
-            let id = string(agent, "id")
-            let name = string(agent, "name", "Superagent")
-            let repoName = URL(fileURLWithPath: string(agent, "repo_path")).lastPathComponent
-            let selected = app.activeSuperagentID == id
-            let memEnabled = agent["memory_enabled"] as? Bool == true
-            let memCount = agent["memory_count"] as? Int ?? 0
-            HStack(spacing: 6) {
-              Button { app.selectSuperagent(agent) } label: {
-                HStack(spacing: 7) {
-                  Circle()
-                    .fill(selected ? Color.qAccent : (memEnabled ? Color.green.opacity(0.75) : Color.secondary.opacity(0.4)))
-                    .frame(width: 7, height: 7)
-                  VStack(alignment: .leading, spacing: 1) {
-                    Text(name).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1)
-                    Text(memEnabled ? "\(repoName) · \(memCount) memories" : "\(repoName) · Memory off")
-                      .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
-                  }
-                  Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              Button { app.openSuperagentInspector(id) } label: {
-                Image(systemName: "brain")
-                  .font(.system(size: 11))
+          if app.superagents.isEmpty {
+            Button { app.openCreateSuperagent() } label: {
+              HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                  .font(.system(size: 11, weight: .semibold))
+                  .foregroundStyle(Color.qAccent)
+                Text("New Superagent")
+                  .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Text("SpecMem")
+                  .font(.system(size: 10))
                   .foregroundStyle(.secondary)
-                  .frame(width: 24, height: 24)
               }
-              .buttonStyle(.plain)
-              .help("Inspect \(name)'s SpecMem memories")
-              .accessibilityLabel("Inspect \(name) memory")
+              .padding(.horizontal, 8)
+              .padding(.vertical, 6)
+              .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+              .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(selected ? Color.qAccent.opacity(0.12) : Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.qAccent.opacity(0.45) : Color.clear, lineWidth: 1))
+            .buttonStyle(.plain)
+            .disabled(!app.connected)
+          } else {
+            ForEach(Array(app.superagents.enumerated()), id: \.offset) { _, agent in
+              let id = string(agent, "id")
+              let name = string(agent, "name", "Superagent")
+              let repoName = URL(fileURLWithPath: string(agent, "repo_path")).lastPathComponent
+              let selected = app.activeSuperagentID == id
+              let memEnabled = agent["memory_enabled"] as? Bool == true
+              let memCount = agent["memory_count"] as? Int ?? 0
+              HStack(spacing: 6) {
+                Button { app.selectSuperagent(agent) } label: {
+                  HStack(spacing: 7) {
+                    Circle()
+                      .fill(selected ? Color.qAccent : (memEnabled ? Color.green.opacity(0.75) : Color.secondary.opacity(0.4)))
+                      .frame(width: 7, height: 7)
+                    VStack(alignment: .leading, spacing: 1) {
+                      Text(name).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1)
+                      Text(memEnabled ? "\(repoName) · \(memCount) memories" : "\(repoName) · Memory off")
+                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                  }
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Button { app.openSuperagentInspector(id) } label: {
+                  Image(systemName: "brain")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help("Inspect \(name)'s SpecMem memories")
+                .accessibilityLabel("Inspect \(name) memory")
+              }
+              .padding(.horizontal, 8)
+              .padding(.vertical, 5)
+              .background(selected ? Color.qAccent.opacity(0.12) : Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+              .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.qAccent.opacity(0.45) : Color.clear, lineWidth: 1))
+            }
           }
         }
       }
@@ -168,6 +505,33 @@ struct SuperagentActiveBanner: View {
       .padding(.vertical, 6)
       .background(Color.qAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
       .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.qAccent.opacity(0.22), lineWidth: 1))
+    } else if !app.projectID.isEmpty {
+      HStack(spacing: 8) {
+        Image(systemName: "sparkles")
+          .font(.system(size: 11, weight: .semibold))
+          .foregroundStyle(Color.qAccent)
+        Text("Superagents & Quorum")
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(.secondary)
+        Spacer(minLength: 4)
+        Button { app.openCreateSuperagent() } label: {
+          Label("New Superagent", systemImage: "plus")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+        .disabled(!app.connected)
+        Button { app.showQuorumReview = true } label: {
+          Label("Quorum Review", systemImage: "checkmark.shield")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+        .disabled(!app.connected)
+        .help("Review latest change with an independent subscription CLI (Pair or Panel)")
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 6)
+      .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+      .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
     }
   }
 }
