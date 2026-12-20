@@ -72,10 +72,37 @@ struct FactoryStudioView: View {
   }
   var body: some View {
     HStack(alignment: .top, spacing: 20) {
-      FactoryNavigationHeader(navigation: library.navigation, badges: sidebarBadges).frame(width: 178)
+      FactoryNavigationHeader(navigation: library.navigation, badges: sidebarBadges).frame(width: 214)
       Divider()
       VStack(alignment: .leading, spacing: 14) {
       headerBar
+      if library.navigation.destinations.count > 1 {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 6) {
+            ForEach(library.navigation.destinations, id: \.id) { dest in
+              let selected = tab == dest.id
+              Button {
+                library.navigation.select(dest.id)
+              } label: {
+                Text(dest.title)
+                  .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                  .foregroundStyle(selected ? Color.qAccent : Color.secondary)
+                  .padding(.horizontal, 11)
+                  .padding(.vertical, 5)
+                  .background(
+                    selected ? Color.qAccent.opacity(0.14) : Color.primary.opacity(0.04),
+                    in: RoundedRectangle(cornerRadius: 7)
+                  )
+                  .overlay(
+                    RoundedRectangle(cornerRadius: 7)
+                      .strokeBorder(selected ? Color.qAccent.opacity(0.35) : Color.clear, lineWidth: 1)
+                  )
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+      }
       if showNextStepGuide && tab != "Stack" && tab != "OFS" && library.navigation.group.id != "observe" {
         FactoryNextStepStrip(
           setup: setup,

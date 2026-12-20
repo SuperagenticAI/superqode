@@ -1344,3 +1344,98 @@ def test_auto_share_respects_20_profile_cap(desktop, tmp_path):
     assert len(access.config["profiles"]) == 20
     assert "20" in access.status()["pending_shares"][opened["id"]]
     assert access.rpc(device, "projects.list", {}) == []
+
+
+def test_session_access_is_separate_from_project_tools(desktop, tmp_path, monkeypatch):
+    service, project, _ = desktop
+    access = enable_remote(service)
+    add_run(service, project, "prior")
+    invitation = access.handle(
+        "remote.pairing.create", {"profiles": [], "choose_on_approval": True}
+    )
+    pending = access.request_pairing(invitation["code"], "Personal phone", PRINCIPAL)
+    access.handle("remote.pairing.approve", {"id": pending["id"], "all_sessions": True})
+    claimed = access.claim_pairing(pending["id"], pending["claim"], PRINCIPAL)
+    device = access.authenticate(claimed["token"], PRINCIPAL)
+    for index in range(25):
+        folder = (service.root / "worktrees" if index == 0 else tmp_path) / f"folder-{index}"
+        folder.mkdir(parents=True)
+        opened = service.dispatch("projects.open", {"path": str(folder)})
+        add_run(service, opened, f"run-{index}")
+    assert not access.profiles(device)
+    assert access.rpc(device, "companion.catalog", {})["features"]["all_sessions"]
+    assert len(access.rpc(device, "projects.list", {})) == 26
+    assert len(access.rpc(device, "jobs.list", {})) == 26
+    assert access.rpc(device, "jobs.get", {"id": "prior"})["id"] == "prior"
+    assert access.rpc(pair_opt_in(access), "jobs.list", {}) == []
+    add_run(service, project, "non-session")
+    service._write("UPDATE jobs SET kind='evaluation' WHERE id='non-session'")
+    assert len(access.rpc(device, "jobs.list", {})) == 26
+    with pytest.raises(PermissionError):
+        access.rpc(device, "jobs.get", {"id": "non-session"})
+    service._write(
+        "INSERT INTO companion_commands VALUES(?,?,?,?,?)",
+        (device["id"], "old-eval", "digest", json.dumps({"id": "non-session"}), 1),
+    )
+    with pytest.raises(PermissionError):
+        access.rpc(device, "companion.request_status", {"key": "old-eval"})
+    with pytest.raises(PermissionError):
+        access.rpc(device, "files.list", {"project": project["id"]})
+    with pytest.raises(PermissionError):
+        access.rpc(
+            device,
+            "tasks.start",
+            {"parent_id": "prior", "prompt": "x", "context_files": ["foo"]},
+            "no-files",
+        )
+    route = {"harness": "connection:codex", "provider": "agent", "model": ""}
+    service._write("UPDATE jobs SET request=? WHERE id='prior'", (json.dumps(route),))
+    original = service.dispatch
+
+    def dispatch(method, params):
+        if method == "routes.list":
+            return [
+                {"id": "connection:codex", "available": True},
+                {"id": "connection:grok-cli", "available": True},
+            ]
+        return original(method, params)
+
+    monkeypatch.setattr(service, "dispatch", dispatch)
+    starts = []
+
+    def start(pid, kind, params):
+        assert pid == project["id"]
+        starts.append(params)
+        return {"id": "reply"}
+
+    monkeypatch.setattr(service, "start", start)
+    params = {"parent_id": "prior", "prompt": "continue"}
+    for _ in range(2):
+        assert access.rpc(device, "tasks.start", params, "session-key") == {"id": "reply"}
+    assert len(starts) == 1
+    assert starts[0]["harness"] == "connection:codex"
+    access.rpc(
+        device,
+        "tasks.start",
+        {**params, "reply_connection": {"harness": "connection:grok-cli"}},
+        "other-key",
+    )
+    assert starts[1]["harness"] == "connection:grok-cli"
+    assert not access.profiles(device)
+    access.rpc(device, "tasks.start", {**params, "watch_reply": True}, "watch-key")
+    assert starts[-1]["remote_origin"]["source"] == "watch"
+    with pytest.raises(ValueError):
+        access.rpc(
+            device,
+            "tasks.start",
+            {**params, "watch_reply": True, "reply_connection": {"harness": "connection:grok-cli"}},
+            "watch-switch",
+        )
+    control = {"id": device["id"], "project": project["id"]}
+    access.handle("remote.devices.sessions", {**control, "enabled": False})
+    with pytest.raises(PermissionError):
+        access.rpc(device, "jobs.get", {"id": "prior"})
+    access.handle("remote.devices.sessions", {**control, "enabled": True})
+    assert access.rpc(device, "jobs.get", {"id": "prior"})["id"] == "prior"
+    access.handle("remote.devices.sessions", {"id": device["id"], "enabled": False})
+    assert access.rpc(device, "jobs.list", {}) == []

@@ -8,6 +8,7 @@ from contextlib import nullcontext
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -33,6 +34,64 @@ from .probes import (
     run_python_probe,
 )
 from .telemetry import workflow_telemetry
+
+
+def _extract_property_evidence(
+    stdout: str, stderr: str
+) -> tuple[int | None, str | int | None, str]:
+    """Parse actual executed property-test examples, seed, and minimized counterexample.
+
+    Never fabricates a count when the runner omits execution telemetry.
+    """
+    combined = f"{stdout}\n{stderr}".strip()
+    if not combined:
+        return None, None, ""
+
+    actual_examples: int | None = None
+    seed: str | int | None = None
+    counterexample = ""
+
+    # 1. Try JSON lines emitted by structured property-test runners.
+    for line in combined.splitlines():
+        line_s = line.strip()
+        if not (line_s.startswith("{") and line_s.endswith("}")):
+            continue
+        try:
+            payload = json.loads(line_s)
+        except ValueError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        for key in ("actual_examples", "examples_run", "executed_examples", "executed"):
+            if isinstance(payload.get(key), int) and not isinstance(payload.get(key), bool):
+                actual_examples = max(payload[key], 0)
+                break
+        if payload.get("seed") is not None:
+            seed = payload["seed"]
+        if payload.get("counterexample"):
+            counterexample = str(payload["counterexample"])
+
+    # 2. Fallback to text telemetry patterns (e.g. Hypothesis / custom runners).
+    if actual_examples is None:
+        m = re.search(
+            r"(?:examples_run|actual_examples|executed_examples|executed)\s*[=:]\s*(\d+)"
+            r"|\b(\d+)\s+(?:examples?|passing examples?)\b",
+            combined,
+            re.IGNORECASE,
+        )
+        if m:
+            raw_num = m.group(1) or m.group(2)
+            actual_examples = int(raw_num)
+    if seed is None:
+        sm = re.search(r"\bseed\s*[=:]\s*([A-Za-z0-9_-]+)", combined, re.IGNORECASE)
+        if sm:
+            seed = sm.group(1)
+    if not counterexample:
+        cm = re.search(r"Falsifying example:\s*(.+)", combined)
+        if cm:
+            counterexample = cm.group(1).strip()
+
+    return actual_examples, seed, counterexample
 
 
 def evaluator_contract(plan):
@@ -351,16 +410,47 @@ def verify_factory(
                                 **result,
                             }
                             if case_kind == "property":
-                                entry["seeds"] = int(row.get("seeds", 100))
+                                configured_seeds = int(row.get("seeds", 100))
+                                entry["configured_seeds"] = configured_seeds
+                                actual_examples, actual_seed, counterexample = (
+                                    _extract_property_evidence(
+                                        result.get("stdout") or "",
+                                        result.get("stderr") or "",
+                                    )
+                                )
+                                entry["actual_examples"] = actual_examples
+                                if actual_seed is not None:
+                                    entry["seed"] = actual_seed
+                                # B6: Never report configured seed count as proof when the runner
+                                # stopped early or omitted actual execution telemetry.
+                                if actual_examples is not None:
+                                    entry["seeds"] = actual_examples
+                                    entry["evidence_complete"] = bool(
+                                        actual_examples >= configured_seeds if passed else True
+                                    )
+                                else:
+                                    entry["seeds"] = 0
+                                    entry["evidence_complete"] = False
                                 if not passed:
                                     entry["counterexample_digest"] = counterexample_digest(
                                         result.get("stdout") or "", result.get("stderr") or ""
                                     )
+                                    if counterexample:
+                                        entry["counterexample"] = counterexample[:500]
                             elif case_kind == "invariant":
                                 if row.get("checker"):
                                     entry["checker"] = row["checker"]
+                                if row.get("checker_version"):
+                                    entry["checker_version"] = row["checker_version"]
                                 if row.get("spec_digest"):
                                     entry["spec_digest"] = row["spec_digest"]
+                                entry["bounded"] = bool(row.get("bounded", True))
+                                entry["completed"] = result.get("kind") == "completed"
+                                entry["evidence_complete"] = bool(
+                                    entry["completed"]
+                                    and row.get("checker")
+                                    and row.get("spec_digest")
+                                )
                             if attempt == 0:
                                 report["results"].append(entry)
                             else:
@@ -559,9 +649,18 @@ def verification_record(order, artifact, *, judges=(), ledger_events: int | None
             source="native",
         )
     prop_results = [r for r in results if r.get("probe_kind") == "property"]
+    prop_incomplete: list[str] = []
     if prop_results:
         prop_rate = sum(r["status"] == "passed" for r in prop_results) / len(prop_results)
-        total_seeds = sum(int(r.get("seeds") or 100) for r in prop_results)
+        # B6: Never fall back to configured 100 when actual executed seeds is 0 or missing.
+        total_seeds = sum(
+            int(r["seeds"]) if r.get("seeds") is not None else 0 for r in prop_results
+        )
+        prop_incomplete = [
+            str(r.get("id") or "property")
+            for r in prop_results
+            if r.get("evidence_complete") is False
+        ]
         first_ce = next(
             (
                 r.get("counterexample_digest")
@@ -579,26 +678,32 @@ def verification_record(order, artifact, *, judges=(), ledger_events: int | None
         )
         record.add_gate(
             "verification.property_checks",
-            "pass" if prop_rate == 1.0 else "fail",
+            "pass" if (prop_rate == 1.0 and not prop_incomplete) else "fail",
             floor=1.0,
             source="native",
         )
     inv_results = [r for r in results if r.get("probe_kind") == "invariant"]
+    inv_incomplete: list[str] = []
     if inv_results:
         inv_passed = all(r["status"] == "passed" for r in inv_results)
+        inv_incomplete = [
+            str(r.get("id") or "invariant")
+            for r in inv_results
+            if r.get("evidence_complete") is False
+        ]
         checker_name = next(
             (r.get("checker") for r in inv_results if r.get("checker")), "static-invariants"
         )
         spec_dig = next((r.get("spec_digest") for r in inv_results if r.get("spec_digest")), None)
         record.add_measure(
             "verification.formal_invariants",
-            inv_passed,
+            inv_passed and not inv_incomplete,
             checker=checker_name,
             spec_digest=spec_dig,
         )
         record.add_gate(
             "verification.formal_invariants",
-            "pass" if inv_passed else "fail",
+            "pass" if (inv_passed and not inv_incomplete) else "fail",
             source="native",
         )
     telemetry = report.get("workflow_telemetry") or {}
@@ -649,6 +754,16 @@ def verification_record(order, artifact, *, judges=(), ledger_events: int | None
         )
     if incomplete:
         hold.append("not every repeated acceptance attempt produced a result")
+    if prop_incomplete:
+        hold.append(
+            "incomplete property check evidence (missing or truncated example counts): "
+            + ", ".join(prop_incomplete[:10])
+        )
+    if inv_incomplete:
+        hold.append(
+            "incomplete formal invariant evidence (missing checker/spec_digest or incomplete run): "
+            + ", ".join(inv_incomplete[:10])
+        )
     decision = decide(gates=record.gates, reject_reasons=reject, hold_reasons=hold, judges=judges)
     integrity: dict[str, object] = {
         "metric_custody": "external" if protection["evaluators_hidden"] else "agent-writable",

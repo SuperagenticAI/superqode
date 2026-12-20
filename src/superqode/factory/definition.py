@@ -281,6 +281,20 @@ SCHEMA = obj(
                             "inputs": contracts.named(contracts.INPUT),
                             "outputs": contracts.named(contracts.OUTPUT),
                             "when": contracts.WHEN,
+                            "quorum": obj(
+                                {
+                                    "builder": TEXT,
+                                    "members": strings(TEXT, 1),
+                                    "policy": {"enum": ["severity-gated", "unanimous", "majority"]},
+                                    "phase": {"enum": ["plan", "build", "qa", "release"]},
+                                    "max_review_rounds": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 2,
+                                    },
+                                },
+                                ("members",),
+                            ),
                         },
                         ("id", "goal", "harness", "role"),
                     ),

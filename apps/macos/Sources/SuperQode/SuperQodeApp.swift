@@ -165,6 +165,10 @@ import UserNotifications
       }
     }
     Settings { SettingsView().environmentObject(workspace).frame(width: 640, height: 560) }
+    MenuBarExtra("SuperQode", systemImage: "sparkles.rectangle.stack") {
+      SuperQodeMenuBarView().environmentObject(workspace)
+    }
+    .menuBarExtraStyle(.window)
   }
   private func applyAppearance() {
     NSApp.appearance =
@@ -190,9 +194,7 @@ enum Sections {
 }
 extension Color {
   static var qAccent: Color { NativeAccent.accent() }
-  static let qPanel = Color(nsColor: NSColor(name: nil) { appearance in
-    appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .black : .white
-  })
+  static var qPanel: Color { NativeWorkspaceTheme.panelColor() }
 }
 struct BrandMark: View {
   var body: some View {
@@ -288,6 +290,15 @@ struct RootView: View {
     .sheet(isPresented: $app.showCommandPalette, onDismiss: app.finishCommandPalette) {
       CommandPaletteView().environmentObject(app)
     }
+    .sheet(isPresented: $app.showCreateSuperagent) {
+      CreateSuperagentSheet().environmentObject(app)
+    }
+    .sheet(isPresented: $app.showSuperagentInspector) {
+      SuperagentMemoryInspectorSheet().environmentObject(app)
+    }
+    .sheet(isPresented: $app.showQuorumReview) {
+      QuorumPairReviewSheet().environmentObject(app)
+    }
   }
   @ViewBuilder private var featureContent: some View {
     switch app.section {
@@ -308,8 +319,16 @@ struct RootView: View {
     default: EmptyView()
     }
   }
+  private static let topLevelDestinations: [(section: String, title: String, icon: String, needsProject: Bool)] = [
+    ("Workspace", "Threads", "bubble.left.and.bubble.right", false),
+    ("Harness Studio", "Harness Studio", "slider.horizontal.3", true),
+    ("Factory Studio", "Factory Studio", "building.2", true),
+    ("Models", "Local AI", "cpu", false),
+  ]
+
   @ViewBuilder private func topToolbar(factoryMode: Bool) -> some View {
-    HStack(spacing: 12) {
+    let activeSection = factoryMode ? "Factory Studio" : (WorkspaceNavigationGroup.usesCodingWorkspace(app.section) ? "Workspace" : app.section)
+    HStack(spacing: 10) {
       if !factoryMode && app.threadsSidebarCollapsed { ThreadsSidebarToggle() }
       Button {
         if factoryMode {
@@ -322,15 +341,51 @@ struct RootView: View {
         Label(factoryMode ? "Threads" : "Home", systemImage: factoryMode ? "bubble.left.and.bubble.right" : "house")
       }
       .help(factoryMode ? "Return to Threads workspace" : "Return to Welcome").accessibilityIdentifier("workspace.home")
-      Button(action: app.goBack) { Image(systemName: "chevron.left") }
-        .disabled(app.navigationHistory.isEmpty || app.openingProject || app.restoringNavigation)
-        .help("Back (⌘[)").accessibilityLabel("Back")
-      Button(action: app.goForward) { Image(systemName: "chevron.right") }
-        .disabled(app.forwardHistory.isEmpty || app.openingProject || app.restoringNavigation)
-        .help("Forward (⌘])").accessibilityLabel("Forward")
-      Text(Sections.title(for: factoryMode ? "Factory Studio" : app.section))
-        .font(.system(size: 12, weight: .medium)).lineLimit(1)
-      Text("/").foregroundStyle(.tertiary)
+      HStack(spacing: 2) {
+        Button(action: app.goBack) { Image(systemName: "chevron.left") }
+          .disabled(app.navigationHistory.isEmpty || app.openingProject || app.restoringNavigation)
+          .help("Back (⌘[)").accessibilityLabel("Back")
+        Button(action: app.goForward) { Image(systemName: "chevron.right") }
+          .disabled(app.forwardHistory.isEmpty || app.openingProject || app.restoringNavigation)
+          .help("Forward (⌘])").accessibilityLabel("Forward")
+      }
+
+      // Prominent top-level workspace switcher visible across Threads, Harness Studio, Factory Studio, and Local AI.
+      HStack(spacing: 4) {
+        ForEach(Self.topLevelDestinations, id: \.section) { dest in
+          let isCurrent = activeSection == dest.section
+          let disabled = app.openingProject || app.restoringNavigation || (dest.needsProject && app.projectID.isEmpty)
+          Button {
+            app.showWelcome = false
+            app.section = dest.section
+          } label: {
+            HStack(spacing: 5) {
+              Image(systemName: dest.icon)
+                .font(.system(size: 12, weight: .semibold))
+              Text(dest.title)
+                .font(.system(size: 12.5, weight: isCurrent ? .semibold : .medium))
+                .lineLimit(1)
+            }
+            .foregroundStyle(isCurrent ? Color.qAccent : (disabled ? Color.secondary.opacity(0.5) : Color.primary))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+              isCurrent ? Color.qAccent.opacity(0.15) : Color.clear,
+              in: RoundedRectangle(cornerRadius: 7)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(isCurrent ? Color.qAccent.opacity(0.38) : Color.clear, lineWidth: 1)
+            )
+          }
+          .buttonStyle(.plain)
+          .disabled(disabled)
+          .accessibilityIdentifier("topbar.studio." + dest.section)
+        }
+      }
+      .padding(3)
+      .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+
       if factoryMode {
         Menu {
           Button("Open project…") { app.chooseProject(openFolder: app.openProjectInFactory) }
@@ -338,11 +393,16 @@ struct RootView: View {
           ForEach(app.projects, id: \.projectRowID) { row in
             Button(string(row, "name", "Project")) { app.openProjectInFactory(string(row, "path")) }
           }
-        } label: { Text(string(app.project, "name", "Project")).font(.system(size: 12)).lineLimit(1) }
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "folder").font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(string(app.project, "name", "Project")).font(.system(size: 12, weight: .medium)).lineLimit(1)
+          }
+        }
           .menuStyle(.borderlessButton).fixedSize().disabled(app.openingProject || app.restoringNavigation)
           .accessibilityLabel("Factory project")
-      } else {
-        Text(string(app.project, "name", "No project")).font(.system(size: 12)).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+      } else if !app.project.isEmpty {
+        Text(string(app.project, "name", "")).font(.system(size: 12)).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
       }
       Spacer()
       Button(action: app.presentCommandPalette) {
@@ -1189,6 +1249,7 @@ struct CodingComposer: View {
   }
   private var composer: some View {
     VStack(alignment: .leading, spacing: composerCollapsed ? 0 : 8) {
+      SuperagentActiveBanner()
       if !composerCollapsed { resizeHandle.padding(.top, -8).padding(.bottom, -4) }
       if editorHiddenWhileWorking {
         if app.canSteer {
@@ -1228,6 +1289,7 @@ struct CodingComposer: View {
           .onHover { replyFieldHovered = $0 }
           .disabled(app.detail["archived"] as? Bool == true)
           .accessibilityIdentifier("composer.reply")
+          InlineCLISwitcher()
           dictationButton
           AntigravityQuotaBadge()
         }
@@ -1269,6 +1331,7 @@ struct CodingComposer: View {
         }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
           .help(app.connectionDisconnected ? "No agent connected. Choose a connection for this new thread." : "Connection for your next message. Compatible sessions resume; other routes receive bounded thread context.")
           .popover(isPresented: $showOptions, arrowEdge: .top) { connectionOptions }
+        InlineCLISwitcher()
         AntigravityQuotaBadge()
         WebSearchInUse()
         if app.connected && !app.projectID.isEmpty {
@@ -2306,6 +2369,10 @@ struct EventRow: View {
           Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
       } else if type == "acp_activity" {
         ACPActivityView()
+      } else if type == "artifact_image" {
+        InlineArtifactImageView(data: data)
+      } else if type == "memory_recalled" {
+        SuperagentMemoryDisclosureView(data: data)
       } else if type == "harness_event" {
         let name = string(data, "event")
         let payload = data["payload"] as? [String: Any] ?? [:]

@@ -24,7 +24,6 @@ struct RemoteAccessSettingsView: View {
   @State private var optimizerModel = ""
   @State private var selectedProfiles: Set<String> = []
   @State private var profileChoices: [String: [[String: Any]]] = [:]
-  @State private var autoShareNewProjects = true
   @State private var rootsInfo: [String: Any] = [:]
   private var allowHomeBrowse: Bool { rootsInfo["allow_home"] as? Bool == true }
   private var customRoots: [String] { rootsInfo["custom_roots"] as? [String] ?? [] }
@@ -73,7 +72,7 @@ struct RemoteAccessSettingsView: View {
               VStack(alignment: .leading, spacing: 6) {
                 Label("1. Sign in to the same Tailscale account on your Mac and iPhone.", systemImage: "1.circle.fill")
                 Label("2. Open SuperQode on iPhone, tap Scan QR code, then approve here.", systemImage: "2.circle.fill")
-                Label("3. Optional: enable Apple Watch in iPhone Settings → Mac name.", systemImage: "3.circle.fill")
+                Label("3. Recent sessions appear on your paired Watch. Sending from Watch is optional.", systemImage: "3.circle.fill")
               }
               .font(.callout)
               .padding(12)
@@ -215,37 +214,26 @@ struct RemoteAccessSettingsView: View {
       Text("Connect \(string(pending, "name"))?").font(.title2.bold())
       Text(string(pending, "principal")).textSelection(.enabled)
       if quick {
-        Text("All sessions in shared projects sync automatically. This device can run tasks and evaluations, approve actions and stop work.")
+        Text("This device can read existing and future coding sessions from any folder, reply, approve actions and stop work. Your paired Watch can show recent sessions. Files and project tools require separate access.")
           .multilineTextAlignment(.center).frame(maxWidth: 400)
+        Button("Pair & Sync All Sessions") { action {
+          _ = try await call("remote.pairing.approve", ["id": id, "all_sessions": true])
+          invitation = [:]
+        } }.buttonStyle(.borderedProminent).controlSize(.large)
         if canShare {
-          Button("Approve and share \(currentProject)") { action {
-            if autoShareNewProjects {
-              _ = try await call("remote.pairing.approve", [
-                "id": id, "auto_share": true, "project": app.projectID,
-              ])
-            } else {
-              let profile = try await currentProfile()
-              _ = try await call("remote.pairing.approve", ["id": id, "profile": profile])
-            }
+          Button("Pair with only \(currentProject)") { action {
+            let profile = try await currentProfile()
+            _ = try await call("remote.pairing.approve", ["id": id, "profile": profile])
             invitation = [:]
-          } }.buttonStyle(.borderedProminent).controlSize(.large)
-          Text(autoShareNewProjects
-            ? "Starts on Workbench. An installed CLI with a subscription stays available on the phone."
-            : "Uses the Mac connection. Cloud providers may receive prompts.")
-            .font(.caption).foregroundStyle(.secondary)
+          } }
         }
-        Toggle("Add new projects automatically", isOn: $autoShareNewProjects)
-          .accessibilityIdentifier("remote.autoShare")
-        Text("Projects you open on this Mac show up on this phone and start on Workbench. An installed CLI with a subscription stays available on the phone.")
-          .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
       } else {
         Text(profiles.filter { selected.contains(string($0, "id")) }.map { string($0, "name") }.joined(separator: ", "))
         Text(permissions.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary)
       }
       HStack {
         Button(quick ? "Pair without sharing" : "Approve") { action {
-          var params: [String: Any] = ["id": id]
-          if quick { params["auto_share"] = autoShareNewProjects }
+          let params: [String: Any] = ["id": id]
           _ = try await call("remote.pairing.approve", params)
           invitation = [:]
         } }
@@ -301,33 +289,53 @@ struct RemoteAccessSettingsView: View {
       .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
       .onAppear { keepAwake.sync(remoteRunning: running) }
       .onChange(of: running) { _, isRunning in keepAwake.sync(remoteRunning: isRunning) }
-      Text("Add new projects automatically sends each project you open to that phone. It starts on Workbench. Installed CLIs with a subscription stay available on the phone.")
-        .font(.caption).foregroundStyle(.secondary)
+      if let pending = status["pending_shares"] as? [String: String], !pending.isEmpty {
+        DisclosureGroup("Project access needs attention (\(pending.count))") {
+          ForEach(pending.keys.sorted(), id: \.self) { id in
+            Text("\(id == app.projectID ? currentProject : id) · \(pending[id] ?? "")")
+              .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+          }
+        }
+      }
       ForEach(activeDevices, id: \.remoteID) { device in
         let shared = device["profiles"] as? [String] ?? []
         let current = profiles.first { string($0, "project") == app.projectID }
         let hasAccess = current.map { shared.contains(string($0, "id")) } ?? false
-        HStack(spacing: 10) {
-          Label(string(device, "name"), systemImage: "iphone").font(.headline)
-          Spacer()
-          if hasAccess {
-            Label(currentProject, systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
-          } else if canShare {
-            Button("Share \(currentProject)") { action {
-              let profile = try await currentProfile()
-              _ = try await call("remote.devices.grant", ["id": string(device, "id"), "profile": profile, "allow": true])
-            } }.controlSize(.small)
-          } else if shared.isEmpty {
-            Text("Open a project on this Mac and it is added when the switch below is on.").foregroundStyle(.secondary).font(.caption)
-          }
-          Button("Disconnect", role: .destructive) { action {
-            _ = try await call("remote.devices.revoke", ["id": string(device, "id")])
+        Divider()
+        Label(string(device, "name"), systemImage: "iphone").font(.headline)
+          .fixedSize(horizontal: false, vertical: true)
+        Toggle("Sync existing and future sessions from all folders", isOn: Binding(
+          get: { device["all_sessions"] as? Bool == true },
+          set: { enabled in action {
+            _ = try await call("remote.devices.sessions", ["id": string(device, "id"), "enabled": enabled])
           } }
-          .buttonStyle(.bordered)
-          .controlSize(.small)
-          .help("Disconnect and revoke access for " + string(device, "name"))
+        )).fixedSize(horizontal: false, vertical: true)
+        Text("Includes replies and actions allowed at pairing. Separate project grants stay in effect.")
+          .font(.caption).foregroundStyle(.secondary)
+        if device["all_sessions"] as? Bool == true, !hasAccess, !app.projectID.isEmpty {
+          let excluded = device["excluded_projects"] as? [String] ?? []
+          Toggle("Exclude " + currentProject + " from automatic sharing", isOn: Binding(
+            get: { excluded.contains(app.projectID) },
+            set: { exclude in action {
+              _ = try await call("remote.devices.sessions", [
+                "id": string(device, "id"), "project": app.projectID, "enabled": !exclude
+              ])
+            } }
+          )).font(.callout)
         }
-        Toggle("Add new projects automatically", isOn: Binding(
+        if hasAccess {
+          Label("Project tools · \(currentProject)", systemImage: "checkmark.circle.fill")
+            .foregroundStyle(.green).font(.callout)
+        } else if canShare {
+          Button("Share project tools for \(currentProject)") { action {
+            let profile = try await currentProfile()
+            _ = try await call("remote.devices.grant", ["id": string(device, "id"), "profile": profile, "allow": true])
+          } }.controlSize(.small)
+        }
+        Button("Disconnect", role: .destructive) { action {
+          _ = try await call("remote.devices.revoke", ["id": string(device, "id")])
+        } }.controlSize(.small)
+        Toggle("Also grant project tools for newly opened projects", isOn: Binding(
           get: { device["auto_share"] as? Bool == true },
           set: { enabled in
             action {
@@ -343,10 +351,8 @@ struct RemoteAccessSettingsView: View {
           factoryGrant(device: string(device, "id"), project: app.projectID)
         }
         if !shared.isEmpty {
-          HStack(spacing: 8) {
-            Image(systemName: "building.2").foregroundStyle(Color.qAccent)
-            Text("Software Factory trials on iPhone & Watch").font(.caption).foregroundStyle(.secondary)
-            Spacer()
+          VStack(alignment: .leading, spacing: 5) {
+            Label("Software Factory trials on iPhone & Watch", systemImage: "building.2").font(.caption)
             Button("Enable for all shared factories") { action {
               _ = try await call("remote.factory.grant_all", ["id": string(device, "id"), "mode": "watch"])
             } }.buttonStyle(.bordered).controlSize(.mini)

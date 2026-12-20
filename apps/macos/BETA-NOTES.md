@@ -1,5 +1,14 @@
 # SuperQode for macOS public beta
 
+## 0.8.43 (build 120)
+
+This version bundles Python engine 2.50.0. Publication is manual.
+
+- **SuperQode Quorum × Superagents (Q0–Q5)**. Run independent Pair or Panel code reviews using your preauthenticated official CLIs (`agy`, `codex`, `grok`) with paid API-key stripping, read-only isolated snapshots, 5-criterion phase rubrics (`plan`, `build`, `qa`, `release`), opt-in bounded single-repair Factory loops, verified SpecMem lessons, and **Save as Factory…** preset generation.
+- **Local-First SpecMem & Git-Backed Superagents**. Zero-LanceDB SQLite + FTS5 + SHA-256 freshness memory engine with repository/agent scoping, provenance, transactional correction/consolidation, Forget tombstones, and optional Memory Off / native CLI memory preservation.
+- **Harness Studio & Factory Studio Navigation**. Added an always-visible top-level Studio switcher (**Threads**, **Harness Studio**, **Factory Studio**, **Local AI**), a redesigned Harness Studio bar with a **My Harnesses** quick-switcher, and a wider Factory Studio sidebar with sibling sub-navigation pills.
+- **Themes, Inline Artifacts & Companion Continuity**. Added native themes, safe inline image artifact previews, CLI-only Mac project sharing, Git worktree support, iPhone Superagent memory & Quorum views (iOS `0.2.3` build `14`), and Apple Watch `"Quorum · Needs You"` alerts.
+
 ## 0.8.42 (build 119)
 
 This version bundles Python engine 2.49.0. Publication is manual.

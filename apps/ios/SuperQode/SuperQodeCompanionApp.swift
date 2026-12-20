@@ -12,13 +12,14 @@ private func scheduleBackgroundRefresh() {
 @main struct SuperQodeCompanionApp: App {
   @StateObject private var store: CompanionStore
   @AppStorage("companionAppearance") private var appearance = CompanionAppearance.system.rawValue
+  @AppStorage(CompanionPalette.preferenceKey) private var palette = CompanionPalette.defaultID
   init() {
     #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("--design-preview") {
       _store = StateObject(wrappedValue: CompanionPreview.makeStore())
-    } else { _store = StateObject(wrappedValue: CompanionStore()) }
+    } else { _store = StateObject(wrappedValue: CompanionStore.live) }
     #else
-    _store = StateObject(wrappedValue: CompanionStore())
+    _store = StateObject(wrappedValue: CompanionStore.live)
     #endif
   }
   var body: some Scene {
@@ -297,6 +298,7 @@ struct JobRow: View {
 struct CompanionSettingsScreen: View {
   @EnvironmentObject private var store: CompanionStore
   @AppStorage("companionAppearance") private var appearance = CompanionAppearance.system.rawValue
+  @AppStorage(CompanionPalette.preferenceKey) private var palette = CompanionPalette.defaultID
   @State private var disconnect = false
   @State private var clearDrafts = false
   @State private var issue = ""
@@ -341,6 +343,17 @@ struct CompanionSettingsScreen: View {
       }.listRowBackground(CompanionTheme.panel)
       Section("Appearance") {
         Picker("Theme", selection: $appearance) { ForEach(CompanionAppearance.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) } }
+        Picker("Workspace palette", selection: $palette) {
+          ForEach(CompanionPalette.curated) { item in
+            Text(item.name).tag(item.id)
+          }
+        }
+        .onChange(of: palette) { _, next in
+          if let picked = CompanionPalette.curated.first(where: { $0.id == next }) {
+            if picked.appearance == "light" { appearance = CompanionAppearance.light.rawValue }
+            else if picked.appearance == "dark" { appearance = CompanionAppearance.dark.rawValue }
+          }
+        }
         Text("Follow your device appearance, or choose a light or dark workspace.").font(.caption).foregroundStyle(.secondary)
       }.listRowBackground(CompanionTheme.panel)
       Section("Your data") {

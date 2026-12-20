@@ -93,14 +93,32 @@ struct SidebarView: View {
   @FocusState private var searchFocused: Bool
   @State private var remoteRunning = false
   @State private var remoteDeviceCount = 0
+  @State private var remoteStatusIssue = ""
   @State private var remoteBusy = false
   private var rows: [[String: Any]] {
     app.recentConversations.filter { filter.matches($0) && ThreadListFilter.search(search, in: $0) }
   }
   private func refreshRemoteStatus() async {
-    guard app.connected else { remoteRunning = false; remoteDeviceCount = 0; return }
-    guard let status = try? await app.engine.call("remote.status", [:]) as? [String: Any] else { return }
+    guard app.connected else {
+      remoteRunning = false
+      remoteDeviceCount = 0
+      remoteStatusIssue = "Mac service unavailable"
+      return
+    }
+    let status: [String: Any]
+    do {
+      guard let result = try await app.engine.call("remote.status", [:]) as? [String: Any] else {
+        remoteStatusIssue = "Remote status unavailable"
+        return
+      }
+      status = result
+      remoteStatusIssue = ""
+    } catch {
+      remoteStatusIssue = error.localizedDescription
+      return
+    }
     remoteRunning = status["running"] as? Bool == true
+    KeepMacAwake.shared.sync(remoteRunning: remoteRunning)
     let devices = status["devices"] as? [[String: Any]] ?? []
     let now = Date().timeIntervalSince1970
     remoteDeviceCount = devices.filter { !($0["revoked"] is Double) && ($0["expires"] as? Double ?? 0) > now }.count
@@ -109,11 +127,16 @@ struct SidebarView: View {
     guard !remoteBusy else { return }
     remoteBusy = true
     defer { remoteBusy = false }
-    if on {
-      _ = try? await app.engine.call("remote.network.connect", [:])
-      _ = try? await app.engine.call("remote.start", [:])
-    } else {
-      _ = try? await app.engine.call("remote.stop", [:])
+    do {
+      if on {
+        _ = try await app.engine.call("remote.network.connect", [:])
+        _ = try await app.engine.call("remote.start", [:])
+      } else {
+        _ = try await app.engine.call("remote.stop", [:])
+      }
+      KeepMacAwake.shared.sync(remoteRunning: on)
+    } catch {
+      app.notice = "Remote access · " + error.localizedDescription
     }
     await refreshRemoteStatus()
   }
@@ -160,6 +183,8 @@ struct SidebarView: View {
             HStack(spacing: 8) {
               Menu {
                 Button("Open project…", action: app.chooseProject)
+                Button("Create Superagent…") { app.openCreateSuperagent() }
+                  .disabled(!app.connected || app.projectID.isEmpty)
                 Divider()
                 ForEach(app.projects, id: \.projectRowID) { row in
                   Button(string(row, "name", URL(fileURLWithPath: string(row, "path")).lastPathComponent)) {
@@ -175,6 +200,7 @@ struct SidebarView: View {
                 .buttonStyle(.plain).help("Open another project").accessibilityLabel("Open another project")
             }
           }
+          SuperagentsSidebarSection()
           HStack {
             Text("THREADS").font(.system(size: 10, weight: .bold)).tracking(1.4).foregroundStyle(.secondary)
             Text("\(app.recentConversations.count)").font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
@@ -256,12 +282,12 @@ struct SidebarView: View {
               }
               VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
-                  Text("📱 iPhone & ⌚️ Watch").font(.system(size: 11.5, weight: .semibold)).lineLimit(1)
+                  Label("iPhone & Watch", systemImage: "iphone").font(.system(size: 11.5, weight: .semibold)).lineLimit(1)
                 }
                 Text(
-                  remoteRunning
-                    ? (remoteDeviceCount > 0 ? "Connected · \(remoteDeviceCount) paired" : "On · Ready to pair")
-                    : (remoteDeviceCount > 0 ? "Disconnected · \(remoteDeviceCount) paired" : "Off · Pair over Tailscale")
+                  !remoteStatusIssue.isEmpty ? "Status unavailable" : remoteRunning
+                    ? (remoteDeviceCount > 0 ? "On · \(remoteDeviceCount) paired" : "On · Ready to pair")
+                    : (remoteDeviceCount > 0 ? "Off · \(remoteDeviceCount) paired" : "Off · Pair over Tailscale")
                 )
                 .font(.system(size: 10))
                 .foregroundStyle(remoteRunning ? Color.green : .secondary)
@@ -272,8 +298,8 @@ struct SidebarView: View {
             .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
-          .help("Open iPhone & Apple Watch pairing and disconnect controls")
-          if remoteRunning || remoteDeviceCount > 0 {
+          .help(remoteStatusIssue.isEmpty ? "Open iPhone & Apple Watch pairing and disconnect controls" : remoteStatusIssue)
+          if remoteStatusIssue.isEmpty && (remoteRunning || remoteDeviceCount > 0) {
             Toggle("", isOn: Binding(
               get: { remoteRunning },
               set: { value in Task { await toggleRemote(value) } }
@@ -318,8 +344,8 @@ struct SidebarView: View {
         FactorySoundToggleButton()
       }.padding(.horizontal, 18).padding(.bottom, 12)
     }.frame(maxHeight: .infinity).background(Color.qPanel)
-      .onChange(of: app.projectID) { _, _ in search = ""; filter = .all; Task { await refreshRemoteStatus() } }
-      .task(id: app.connected) { await refreshRemoteStatus() }
+      .onChange(of: app.projectID) { _, _ in search = ""; filter = .all; Task { await refreshRemoteStatus(); await app.refreshSuperagents() } }
+      .task(id: app.connected) { await refreshRemoteStatus(); await app.refreshSuperagents() }
   }
 }
 
@@ -375,6 +401,8 @@ struct ThreadSidebarRow: View {
     .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Color.primary.opacity(0.18) : Color.clear))
     .onHover { value in hovered = value }
     .contextMenu {
+      Button("Create Superagent from Session…") { app.openCreateSuperagent(fromSession: string(row, "id")) }
+        .disabled(string(row, "kind") != "task" || !app.connected)
       Button("Send to thread…") { app.openSendToThread(source: string(row, "id")) }
         .disabled(string(row, "kind") != "task" || !["completed", "failed", "cancelled", "interrupted"].contains(status) || app.busy)
       Button("Delete Thread", role: .destructive) { app.deleteThread(row) }
@@ -466,13 +494,16 @@ struct SessionDevicePresencePill: View {
   @Environment(\.openSettings) private var openSettings
   @State private var remoteRunning = false
   @State private var phoneSynced = false
-  @State private var watchEnabled = false
   @State private var sharing = false
   @ObservedObject private var keepAwake = KeepMacAwake.shared
 
   private func refresh() async {
-    guard app.connected else { remoteRunning = false; phoneSynced = false; watchEnabled = false; return }
-    guard let status = try? await app.engine.call("remote.status", [:]) as? [String: Any] else { return }
+    guard app.connected else { remoteRunning = false; phoneSynced = false; return }
+    guard let status = try? await app.engine.call("remote.status", [:]) as? [String: Any] else {
+      remoteRunning = false
+      phoneSynced = false
+      return
+    }
     let running = status["running"] as? Bool == true
     let now = Date().timeIntervalSince1970
     let devices = (status["devices"] as? [[String: Any]] ?? []).filter {
@@ -484,8 +515,10 @@ struct SessionDevicePresencePill: View {
       devices.contains { ($0["profiles"] as? [String] ?? []).contains(pid) }
     } ?? false
     remoteRunning = running
-    phoneSynced = running && (sharedToDevice || (app.projectID.isEmpty && !devices.isEmpty))
-    watchEnabled = phoneSynced
+    phoneSynced = running && (sharedToDevice || devices.contains {
+      $0["all_sessions"] as? Bool == true && !(($0["excluded_projects"] as? [String] ?? []).contains(app.projectID))
+    }
+      || (app.projectID.isEmpty && !devices.isEmpty))
   }
 
   private var canShareFromHere: Bool {
@@ -495,10 +528,10 @@ struct SessionDevicePresencePill: View {
   private var tooltip: String {
     let awakeNote = keepAwake.assertionActive ? " Mac stays awake." : ""
     if phoneSynced {
-      return "On iPhone and Apple Watch over your Tailscale account.\(awakeNote) Click to manage."
+      return "Remote access enabled for a paired device.\(awakeNote) Click to manage."
     }
     if canShareFromHere {
-      return "Share this project to paired iPhones. New projects start on Workbench. Installed CLIs with a subscription stay available.\(awakeNote)"
+      return "Share this project to paired iPhones. Manage session and project access separately.\(awakeNote)"
     }
     if remoteRunning {
       return "Private Tailscale connection is on.\(awakeNote) Click to manage phones."
@@ -518,7 +551,7 @@ struct SessionDevicePresencePill: View {
     do {
       let result = try await app.engine.call("remote.projects.share", ["project": app.projectID]) as? [String: Any] ?? [:]
       if result["ok"] as? Bool == true {
-        app.notice = "On iPhone. New projects start on Workbench, and installed CLIs with a subscription stay available."
+        app.notice = "Project access updated. Manage paired devices in Remote Access."
         await refresh()
         return
       }
@@ -548,8 +581,6 @@ struct SessionDevicePresencePill: View {
         Text("·").foregroundStyle(.tertiary)
         Image(systemName: "iphone")
           .foregroundStyle(phoneSynced ? Color.green : Color.secondary.opacity(0.4))
-        Image(systemName: "applewatch")
-          .foregroundStyle(watchEnabled ? Color.green : Color.secondary.opacity(0.4))
         if canShareFromHere {
           Text(sharing ? "Sharing" : "Share")
         }

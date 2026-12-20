@@ -25,11 +25,12 @@ enum CompanionTheme {
         ],
       startPoint: .leading, endPoint: .trailing)
   }
-  static let background = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .black : .white })
-  static let panel = Color(uiColor: UIColor {
-    $0.userInterfaceStyle == .dark
-      ? UIColor(white: 0.045, alpha: 1) : UIColor(white: 0.97, alpha: 1)
-  })
+  static var background: Color {
+    CompanionPalette.current().backgroundColor
+  }
+  static var panel: Color {
+    CompanionPalette.current().panelColor
+  }
   static let accent = Color(uiColor: UIColor {
     $0.userInterfaceStyle == .dark
       ? UIColor(red: 0.74, green: 0.53, blue: 1, alpha: 1)
@@ -69,6 +70,57 @@ enum CompanionTheme {
       if lower.contains(key), let asset = BundledAgentIcons.assets[key == "glm" ? "glm-acp-agent" : key] { return asset }
     }
     return nil
+  }
+}
+
+/// Curated iOS workspace palette matching Mac themes with local override.
+struct CompanionPalette: Identifiable, Equatable {
+  let id: String
+  let name: String
+  let appearance: String
+  let bgHex: String
+  let panelHex: String
+
+  static let preferenceKey = "companionWorkspacePalette"
+  static let defaultID = "superqode"
+
+  static let curated: [CompanionPalette] = [
+    CompanionPalette(id: "superqode", name: "SuperQode · System", appearance: "system", bgHex: "", panelHex: ""),
+    CompanionPalette(id: "paper-light", name: "Paper Light", appearance: "light", bgHex: "#faf8f5", panelHex: "#f2eee8"),
+    CompanionPalette(id: "nordic-snow", name: "Nordic Snow", appearance: "light", bgHex: "#eceff4", panelHex: "#e5e9f0"),
+    CompanionPalette(id: "ayu-mirage", name: "Ayu Mirage", appearance: "dark", bgHex: "#1f2430", panelHex: "#262c3a"),
+    CompanionPalette(id: "saffron-cavern", name: "Saffron Cavern", appearance: "dark", bgHex: "#1a1714", panelHex: "#24201b"),
+    CompanionPalette(id: "tokyonight", name: "Tokyo Night", appearance: "dark", bgHex: "#1a1b26", panelHex: "#24283b"),
+    CompanionPalette(id: "nord", name: "Nord", appearance: "dark", bgHex: "#2e3440", panelHex: "#3b4252"),
+  ]
+
+  static func current(defaults: UserDefaults = .standard) -> CompanionPalette {
+    let saved = defaults.string(forKey: preferenceKey) ?? defaultID
+    return curated.first(where: { $0.id == saved }) ?? curated[0]
+  }
+
+  private static func parse(_ hex: String) -> UIColor? {
+    let raw = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+    guard raw.count == 6, let value = UInt32(raw, radix: 16) else { return nil }
+    return UIColor(
+      red: CGFloat((value >> 16) & 255) / 255,
+      green: CGFloat((value >> 8) & 255) / 255,
+      blue: CGFloat(value & 255) / 255,
+      alpha: 1
+    )
+  }
+
+  var backgroundColor: Color {
+    if let parsed = Self.parse(bgHex) { return Color(uiColor: parsed) }
+    return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .black : .white })
+  }
+
+  var panelColor: Color {
+    if let parsed = Self.parse(panelHex) { return Color(uiColor: parsed) }
+    return Color(uiColor: UIColor {
+      $0.userInterfaceStyle == .dark
+        ? UIColor(white: 0.045, alpha: 1) : UIColor(white: 0.97, alpha: 1)
+    })
   }
 }
 

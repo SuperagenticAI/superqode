@@ -1,45 +1,129 @@
-"""SuperQode Quorum: zero-harness native-CLI peer review + SuperGauge verification loop."""
+"""SuperQode Quorum: zero-harness native-CLI cross-model review & SuperGauge verification."""
 
 from .adapters import (
     BLOCKED_API_KEY_ENV_VARS,
     DetectedCLI,
+    IsolationViolationError,
+    MODEL_FAMILY,
+    NATIVE_CLI_COMMANDS,
+    RouteVerification,
+    UnverifiedRouteError,
     detect_exposed_api_keys,
     detect_native_clis,
     has_model_diversity,
     invoke_native_cli,
     subscription_only_env,
+    verify_subscription_route,
 )
-from .author import ProposedFile, TestProposal, approve_proposal, author_blind_tests
-from .ballot import Ballot, BlockingIssue, QuorumDecision, evaluate_quorum, parse_ballot_from_text
-from .engine import QuorumRunResult, capture_git_diff, run_quorum_review, run_quorum_verify
+from .author import approve_proposal, author_blind_tests
+from .ballot import (
+    Ballot,
+    BlockingIssue,
+    QuorumDecision,
+    canonical_member_id,
+    evaluate_quorum,
+    parse_ballot_from_text,
+    validate_panel,
+)
+from .benchmark import (
+    BenchmarkCase,
+    ModeBenchmarkSummary,
+    build_calibrated_judge_record,
+    compute_cohen_kappa,
+    propose_reviewer_instruction_update,
+    run_quorum_benchmark,
+)
+from .engine import (
+    CandidateSnapshot,
+    QuorumRunResult,
+    capture_candidate_snapshot,
+    capture_git_diff,
+    default_quorum_state_root,
+    run_quorum_review,
+    run_quorum_verify,
+)
+from .factory_adapter import (
+    QuorumPausedError,
+    QuorumRejectedError,
+    quorum_result_to_factory_review,
+    quorum_result_to_gauge_dispositions,
+)
+from .factory_loop import QuorumRepairOutcome, run_quorum_repair_cycle
+from .factory_preset import (
+    build_quorum_factory_definition,
+    preview_factory_preset,
+    save_factory_preset,
+)
+from .lessons import record_verified_quorum_lesson
+from .rubric import (
+    CriterionSpec,
+    PHASE_RUBRICS,
+    PanelScore,
+    evaluate_panel_criteria,
+    get_phase_rubric,
+    normalize_phase,
+    rubric_digest,
+)
 from .scaffold import DoctorCheck, run_doctor, scaffold_qa_stack
 from .spec import QuorumSpec, load_quorum_spec, render_starter_quorum_yaml
 
 __all__ = [
     "BLOCKED_API_KEY_ENV_VARS",
     "Ballot",
+    "BenchmarkCase",
     "BlockingIssue",
+    "CandidateSnapshot",
+    "CriterionSpec",
     "DetectedCLI",
     "DoctorCheck",
-    "ProposedFile",
+    "IsolationViolationError",
+    "MODEL_FAMILY",
+    "ModeBenchmarkSummary",
+    "NATIVE_CLI_COMMANDS",
+    "PHASE_RUBRICS",
+    "PanelScore",
     "QuorumDecision",
+    "QuorumPausedError",
+    "QuorumRejectedError",
+    "QuorumRepairOutcome",
     "QuorumRunResult",
     "QuorumSpec",
-    "TestProposal",
+    "RouteVerification",
+    "UnverifiedRouteError",
     "approve_proposal",
     "author_blind_tests",
+    "build_calibrated_judge_record",
+    "build_quorum_factory_definition",
+    "canonical_member_id",
+    "capture_candidate_snapshot",
     "capture_git_diff",
+    "compute_cohen_kappa",
+    "default_quorum_state_root",
     "detect_exposed_api_keys",
     "detect_native_clis",
+    "evaluate_panel_criteria",
     "evaluate_quorum",
+    "get_phase_rubric",
     "has_model_diversity",
     "invoke_native_cli",
     "load_quorum_spec",
+    "normalize_phase",
     "parse_ballot_from_text",
+    "preview_factory_preset",
+    "propose_reviewer_instruction_update",
+    "quorum_result_to_factory_review",
+    "quorum_result_to_gauge_dispositions",
+    "record_verified_quorum_lesson",
     "render_starter_quorum_yaml",
+    "rubric_digest",
     "run_doctor",
+    "run_quorum_benchmark",
+    "run_quorum_repair_cycle",
     "run_quorum_review",
     "run_quorum_verify",
+    "save_factory_preset",
     "scaffold_qa_stack",
     "subscription_only_env",
+    "validate_panel",
+    "verify_subscription_route",
 ]

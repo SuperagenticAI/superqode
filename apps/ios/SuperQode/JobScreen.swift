@@ -4,6 +4,34 @@ import UIKit
 private struct PendingSend: Identifiable, Equatable {
   let id: String
   let text: String
+  let connection: [String: JSONValue]?
+}
+
+extension RemoteRecord {
+  static func assembledAnswer(_ events: [RemoteRecord]) -> String {
+    var parts: [String] = []
+    for event in events {
+      let data = event.raw.object("data")
+      if event.text("type") == "answer" {
+        parts.append(data.text("text"))
+        continue
+      }
+      guard event.text("type") == "harness_event" else { continue }
+      let payload = data.object("payload")
+      let text = payload.text("text", payload.text("content"))
+      let name = data.text("event")
+      if ["delta", "model_delta", "message.delta"].contains(name) {
+        parts.append(text)
+      } else if name == "message", !text.isEmpty {
+        let joined = parts.joined()
+        if joined.isEmpty { parts.append(text) }
+        else if text.hasPrefix(joined) { parts = [text] }
+        else if !joined.hasPrefix(text) { parts.append(text) }
+      }
+    }
+    return parts.joined()
+  }
+
 }
 
 struct JobScreen: View {
@@ -44,6 +72,10 @@ struct JobScreen: View {
   @State private var showComparison = false
   @State private var comparisonData: [String: JSONValue] = [:]
   @State private var scrolledInitial = false
+  @State private var followingBottom = true
+  @State private var loadedTurn = ""
+  @State private var historyTurn = ""
+  @State private var replyConnection: [String: JSONValue]?
   @State private var scrollToAnchor = ""
   private var job: RemoteRecord { RemoteRecord(raw: detail) }
   private var approvalRequest: [String: JSONValue] { detail.object("pending_approval") }
@@ -93,10 +125,19 @@ struct JobScreen: View {
   private var currentStats: CompanionRunStats {
     CompanionRunStats(detail: detail, response: assistantText)
   }
+  private var imageArtifacts: [RemoteRecord] {
+    events.filter { $0.text("type") == "artifact_image" }
+  }
+  private var memoryRecalls: [RemoteRecord] {
+    events.filter { $0.text("type") == "memory_recalled" }
+  }
   /// Tool calls, reasoning, and other events kept out of the reply.
   private var activityEvents: [RemoteRecord] {
     events.filter { event in
-      event.text("type") != "answer" && !(event.text("type") == "harness_event" && ["delta", "model_delta", "message.delta"].contains(event.raw.object("data").text("event")))
+      event.text("type") != "answer"
+        && event.text("type") != "artifact_image"
+        && event.text("type") != "memory_recalled"
+        && !(event.text("type") == "harness_event" && ["delta", "model_delta", "message.delta"].contains(event.raw.object("data").text("event")))
     }
   }
   /// One current action under the working bar, matching the macOS activity parser.
@@ -170,29 +211,7 @@ struct JobScreen: View {
     if !query.isEmpty { return title.isEmpty ? query : title + " · " + query }
     return title
   }
-  private var assistantText: String {
-    var parts: [String] = []
-    for event in events {
-      let data = event.raw.object("data")
-      if event.text("type") == "answer" {
-        parts.append(data.text("text"))
-        continue
-      }
-      guard event.text("type") == "harness_event" else { continue }
-      let payload = data.object("payload")
-      let text = payload.text("text", payload.text("content"))
-      let name = data.text("event")
-      if ["delta", "model_delta", "message.delta"].contains(name) {
-        parts.append(text)
-      } else if name == "message", !text.isEmpty {
-        let joined = parts.joined()
-        if joined.isEmpty { parts.append(text) }
-        else if text.hasPrefix(joined) { parts = [text] }
-        else if !joined.hasPrefix(text) { parts.append(text) }
-      }
-    }
-    return parts.joined()
-  }
+  private var assistantText: String { RemoteRecord.assembledAnswer(events) }
 
   var body: some View {
     ScrollViewReader { proxy in
@@ -204,8 +223,8 @@ struct JobScreen: View {
         CompanionCard {
           HStack {
             HarnessBadge(
-              name: displayedConnection?.text("name") ?? detail.object("request").text("harness", "Run"),
-              iconKey: displayedConnection?.text("icon_key") ?? ""
+              name: selectedRequestConnection?.text("name") ?? detail.object("request").text("harness", "Run"),
+              iconKey: selectedRequestConnection?.text("icon_key") ?? ""
             )
             Spacer()
             Text(job.text("status").replacingOccurrences(of: "_", with: " ").capitalized)
@@ -218,7 +237,7 @@ struct JobScreen: View {
               Text("Review this attempt in MCP on your Mac before retrying.").font(.caption)
             }
           }
-          Text(displayedModel).font(.caption).foregroundStyle(.secondary)
+          Text(detail.object("request").text("model", "Agent-managed model")).font(.caption).foregroundStyle(.secondary)
           if !harnessChangeNotice.isEmpty {
             Label(harnessChangeNotice, systemImage: "arrow.triangle.2.circlepath")
               .font(.subheadline.weight(.semibold))
@@ -256,7 +275,7 @@ struct JobScreen: View {
             }
             CompanionRunStatsFooter(stats: turnStats)
           }
-          if !detail.text("project").isEmpty && !turn.id.isEmpty {
+          if projectProfile != nil && !turn.id.isEmpty {
             CompanionTurnChangesCard(project: detail.text("project"), job: turn.id, status: turn.text("status"))
           }
         }
@@ -308,7 +327,13 @@ struct JobScreen: View {
           }
           .id("response")
         }
-        if !detail.text("project").isEmpty && job.text("kind") == "task" {
+        ForEach(memoryRecalls) { recall in
+          CompanionMemoryDisclosureCard(payload: recall.raw.object("data"))
+        }
+        ForEach(imageArtifacts) { artifact in
+          CompanionArtifactImageCard(artifact: artifact.raw.object("data"))
+        }
+        if projectProfile != nil && job.text("kind") == "task" {
           CompanionTurnChangesCard(
             project: detail.text("project"),
             job: shownID,
@@ -318,7 +343,7 @@ struct JobScreen: View {
             Task { await load() }
           }
         }
-        if !detail.text("project").isEmpty {
+        if projectProfile != nil {
           CompanionCard {
             NavigationLink("Export recorded evidence") { RecordedEvidenceExportScreen(project: detail.text("project"), job: shownID) }
             if job.text("kind") == "task", !job.active { NavigationLink("Handoff to a new thread") { ThreadHandoffScreen(project: detail.text("project"), job: shownID) } }
@@ -361,7 +386,7 @@ struct JobScreen: View {
             }.disabled(acting || !store.canMutate || steering.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           }
         }
-        if !job.active, job.text("kind") == "task" {
+        if projectProfile != nil, !job.active, job.text("kind") == "task" {
           NavigationLink { ProjectReviewScreen(project: job.text("project"), job: shownID) } label: { Label("Review this turn", systemImage: "text.magnifyingglass") }
         }
         if job.active, store.permissions.contains("cancel") {
@@ -370,14 +395,22 @@ struct JobScreen: View {
         Color.clear.frame(height: 1).id("bottom")
         }.padding(20)
       }
-      .onChange(of: scrollToAnchor) { _, anchor in
-        guard !anchor.isEmpty else { return }
-        withAnimation(.easeOut(duration: 0.22)) { proxy.scrollTo(anchor, anchor: .bottom) }
-        scrollToAnchor = ""
+      .disabled(!detail.isEmpty && loadedTurn != shownID)
+      .modifier(ConversationScrolling(followingBottom: $followingBottom))
+      .onChange(of: events.count) { _, _ in
+        if scrolledInitial && followingBottom && approvalRequest.isEmpty && scrollToAnchor.isEmpty {
+          proxy.scrollTo("bottom", anchor: .bottom)
+        }
       }
-      .onChange(of: approvalRequest.text("request_id")) { _, requestID in
-        guard !requestID.isEmpty else { return }
-        withAnimation(.easeOut(duration: 0.22)) { proxy.scrollTo("approval", anchor: .center) }
+      // Issue one scroll after SwiftUI has inserted the current turn and its controls.
+      .task(id: scrollToAnchor) {
+        let anchor = scrollToAnchor
+        guard !anchor.isEmpty else { return }
+        await Task.yield()
+        guard !Task.isCancelled, anchor == scrollToAnchor else { return }
+        if anchor == "bottom" { followingBottom = true }
+        proxy.scrollTo(anchor, anchor: anchor == "approval" ? .center : .bottom)
+        scrollToAnchor = ""
       }
     }
     .scrollDismissesKeyboard(.interactively)
@@ -418,17 +451,17 @@ struct JobScreen: View {
             Button { scrollToAnchor = "bottom" } label: { Image(systemName: "arrow.down.circle") }
               .accessibilityLabel("Jump to latest")
           }
-          Button("New thread") { showNewThread = true }
-            .disabled(job.text("project").isEmpty || !store.permissions.contains("tasks"))
+          if projectProfile != nil && store.permissions.contains("tasks") {
+            Button("New thread") { showNewThread = true }
+          }
         }
       }
       .refreshable { await load() }
       .task(id: "\(shownID)-\(scenePhase)") {
         guard scenePhase == .active else { return }
-        events = []; eventCursor = 0; earlier = []; historyCursor = ""; detail = [:]
         if await followLatest() { return }
         await load()
-        if job.text("kind") == "task" || detail.isEmpty, earlier.isEmpty { await loadHistory() }
+        guard !Task.isCancelled else { return }
         await loadConnections()
         if store.isPreview && !approvalRequest.isEmpty { return }
         while !Task.isCancelled {
@@ -479,7 +512,7 @@ struct JobScreen: View {
       !Task.isCancelled, shownID == current, !acting else { return false }
     let tip = RemoteRecord(raw: value.object)
     guard tip.sessionKey == following, !tip.flag("archived"), !tip.text("id").isEmpty, tip.id != current else { return false }
-    if !pending.isEmpty || !reply.isEmpty || composing || confirmApproval || confirmStop || !steering.isEmpty {
+    if !followingBottom || replyConnection != nil || !pending.isEmpty || !reply.isEmpty || composing || confirmApproval || confirmStop || !steering.isEmpty {
       newerTurn = tip.id
       return false
     }
@@ -489,9 +522,11 @@ struct JobScreen: View {
 
   private func showTurn(_ id: String) {
     newerTurn = ""
+    loadGeneration += 1
     scrolledInitial = false
+    followingBottom = true
     nextConnection = nil
-    detail = [:]
+    replyConnection = nil
     shownID = id
   }
 
@@ -532,22 +567,24 @@ struct JobScreen: View {
       .accessibilityLabel("Harness")
       .accessibilityValue(selectedConnectionLabel)
       .accessibilityHint("Choose the harness and model for the next message")
-      .disabled(acting || !store.canMutate)
-      TextField("Message", text: $reply, axis: .vertical)
-        .lineLimit(1...5)
-        .font(.body)
-        .focused($composing)
-        .padding(10)
-        .background(CompanionTheme.panel, in: RoundedRectangle(cornerRadius: 12))
-        .accessibilityIdentifier("thread.message")
-      Button { Task { await sendReply() } } label: {
-        Label("Send", systemImage: "arrow.up")
+      .disabled(loadedTurn != shownID || acting || !store.canMutate)
+      HStack(alignment: .bottom, spacing: 8) {
+        TextField("Message", text: $reply, axis: .vertical)
+          .lineLimit(1...5)
+          .font(.body)
+          .focused($composing)
+          .padding(10)
+          .background(CompanionTheme.panel, in: RoundedRectangle(cornerRadius: 12))
+          .accessibilityIdentifier("thread.message")
+        Button { Task { await sendReply() } } label: {
+          Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain).foregroundStyle(CompanionTheme.accent)
+        .keyboardShortcut(.return, modifiers: .command)
+        .accessibilityLabel("Send")
+        .accessibilityIdentifier("thread.send")
+        .disabled(!canSendReply)
       }
-      .buttonStyle(CompanionPrimaryButton())
-      .keyboardShortcut(.return, modifiers: .command)
-      .accessibilityLabel("Send")
-      .accessibilityIdentifier("thread.send")
-      .disabled(!canSendReply)
       if pendingHold && !issue.isEmpty {
         Button("Try again") {
           pendingHold = false
@@ -563,7 +600,7 @@ struct JobScreen: View {
   }
 
   private var canSendReply: Bool {
-    newerTurn.isEmpty && !acting && !detail.isEmpty && store.canMutate
+    loadedTurn == shownID && newerTurn.isEmpty && !acting && !detail.isEmpty && store.canMutate
       && store.permissions.contains("tasks")
       && !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
@@ -606,24 +643,6 @@ struct JobScreen: View {
     return connections.first { $0.id == current }
   }
 
-  private var displayedConnection: RemoteRecord? {
-    nextConnection ?? selectedRequestConnection
-  }
-
-  private var displayedModel: String {
-    if let nextConnection, nextConnection.id != detail.object("request").text("harness") {
-      let model = nextConnection.text("model")
-      if !model.isEmpty { return model }
-      let saved = projectProfile?.text("model") ?? ""
-      if !saved.isEmpty, projectProfile?.text("provider") != "agent",
-        HarnessChoiceGroup.groupID(nextConnection) == "harness" {
-        return saved
-      }
-      return "The next message uses this harness"
-    }
-    return detail.object("request").text("model", "Agent-managed model")
-  }
-
   private func connectionLabel(_ choice: RemoteRecord) -> String {
     let model = choice.text("model")
     let name = model.isEmpty ? choice.text("name") : choice.text("name") + " · " + model
@@ -635,8 +654,8 @@ struct JobScreen: View {
     do {
       connections = try await api.rpc("project.connections", ["project": .string(job.text("project"))]).array.map { RemoteRecord(raw: $0.object) }
       if nextConnection == nil {
-        let current = store.profiles.first { $0.text("project") == job.text("project") }?.text("harness")
-          ?? detail.object("request").text("harness")
+        let current = store.features.flag("session_replies") ? detail.object("request").text("harness")
+          : projectProfile?.text("harness") ?? detail.object("request").text("harness")
         nextConnection = connections.first { $0.id == current }
       }
     } catch {
@@ -684,6 +703,17 @@ struct JobScreen: View {
 
   private func commitHarness(_ choice: RemoteRecord, model: RemoteRecord?) async {
     guard let api = store.api, !acting else { return }
+    if store.features.flag("session_replies") {
+      var selected: [String: JSONValue] = ["harness": .string(choice.id)]
+      if let model {
+        selected["provider"] = .string(model.text("provider"))
+        selected["model"] = .string(model.text("model"))
+      }
+      replyConnection = selected
+      nextConnection = RemoteRecord(raw: choice.raw.merging(selected) { _, new in new })
+      CompanionHaptics.notify(.success)
+      return
+    }
     let previous = nextConnection
     nextConnection = choice
     acting = true
@@ -708,9 +738,9 @@ struct JobScreen: View {
     composing = false
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty, !detail.isEmpty else { return }
+    guard canSendReply else { return }
     CompanionHaptics.impact(.light)
-    pending.append(PendingSend(id: UUID().uuidString, text: text))
+    pending.append(PendingSend(id: UUID().uuidString, text: text, connection: replyConnection))
     reply = ""
     pendingHold = false
     issue = ""
@@ -719,26 +749,29 @@ struct JobScreen: View {
   }
 
   private func deliverPending() async {
-    guard newerTurn.isEmpty, !acting, !pendingHold, let item = pending.first, !detail.isEmpty, !job.active else { return }
+    guard loadedTurn == shownID, newerTurn.isEmpty, !acting, !pendingHold, let item = pending.first, !detail.isEmpty, !job.active else { return }
     guard let api = store.api else { return }
-    guard let profile = store.profiles.first(where: { $0.text("project") == job.text("project") }) else {
-      issue = "Share this project on the Mac before sending."
-      pendingHold = true
-      return
-    }
     acting = true
     defer { acting = false }
     do {
       let mode = detail.object("request").text("interaction_mode", "code")
-      let result = try await api.rpc("tasks.start", [
-        "profile": .string(profile.id), "prompt": .string(item.text), "parent_id": .string(shownID),
+      var params: [String: JSONValue] = [
+        "prompt": .string(item.text), "parent_id": .string(shownID),
         "interaction_mode": .string(mode.isEmpty ? "code" : mode),
-      ], key: item.id).object
+      ]
+      if store.features.flag("session_replies") {
+        if let connection = item.connection { params["reply_connection"] = .object(connection) }
+      } else if let profile = projectProfile {
+        params["profile"] = .string(profile.id)
+      } else {
+        throw CompanionError("Share this project on the Mac before sending.")
+      }
+      let result = try await api.rpc("tasks.start", params, key: item.id).object
       let next = result.text("id")
       guard !next.isEmpty else { throw CompanionError("The Mac returned no run ID. Check Activity before sending again.") }
       pending.removeAll { $0.id == item.id }
       issue = ""
-      shownID = next
+      showTurn(next)
       await store.refreshActivity()
     } catch is CancellationError { }
     catch {
@@ -761,12 +794,12 @@ struct JobScreen: View {
       if !next.isEmpty {
         pending.removeAll { $0.id == item.id }
         issue = ""
-        shownID = next
+        showTurn(next)
         await store.refreshActivity()
         return
       }
       pending.removeAll { $0.id == item.id }
-      pending.insert(PendingSend(id: UUID().uuidString, text: item.text), at: 0)
+      pending.insert(PendingSend(id: UUID().uuidString, text: item.text, connection: item.connection), at: 0)
       issue = "That message was not accepted. Try again."
       pendingHold = true
     } catch {
@@ -812,31 +845,42 @@ struct JobScreen: View {
     let id = shownID
     do {
       // Catch up in bounded pages; never discard unseen events or replay a mutation.
-      var cursor = eventCursor
-      var merged = events
+      let advancing = loadedTurn != id
+      var cursor = advancing ? 0 : eventCursor
+      var merged = advancing ? [] : events
       var page = detail
       for _ in 0..<4 {
         page = try await api.rpc("jobs.get", ["id": .string(id), "after": .number(cursor)]).object
-        guard generation == loadGeneration, id == shownID else { return }
+        guard !Task.isCancelled, generation == loadGeneration, id == shownID else { return }
         let next = page.records("events")
         if !next.isEmpty { merged.append(contentsOf: next) }
         cursor = page.number("next_sequence")
         if !page.flag("has_more_events") { break }
       }
-      guard generation == loadGeneration, id == shownID else { return }
+      guard !Task.isCancelled, generation == loadGeneration, id == shownID else { return }
+      if historyTurn != id, page.text("kind") == "task" {
+        await loadHistory()
+        guard !Task.isCancelled, generation == loadGeneration, id == shownID else { return }
+      }
+      loadedTurn = id
       events = merged
       eventCursor = cursor
+      let previousApproval = approvalRequest.text("request_id")
       detail = page
-      if !scrolledInitial && !page.isEmpty {
+      if !page.isEmpty {
+        if followingBottom && !approvalRequest.isEmpty && (!scrolledInitial || previousApproval != approvalRequest.text("request_id")) {
+          scrollToAnchor = "approval"
+        } else if followingBottom && !scrolledInitial {
+          scrollToAnchor = "bottom"
+        }
         scrolledInitial = true
-        if !page.object("pending_approval").isEmpty { scrollToAnchor = "approval" }
       }
       if !pendingHold { issue = "" }
       await deliverPending()
     } catch is CancellationError { }
     catch {
-      guard generation == loadGeneration, id == shownID else { return }
-      if detail.isEmpty { issue = error.localizedDescription }
+      guard !Task.isCancelled, generation == loadGeneration, id == shownID else { return }
+      if detail.isEmpty || loadedTurn != id { issue = error.localizedDescription }
     }
   }
   private func loadHistory(before: String? = nil) async {
@@ -847,13 +891,20 @@ struct JobScreen: View {
       let generation = loadGeneration
       let history = try await api.rpc("conversations.get", params).object
       guard !Task.isCancelled, generation == loadGeneration else { return }
-      earlier = history.records("turns") + earlier
-      historyCursor = history.text("earlier")
+      let turns = history.records("turns")
+      if before != nil {
+        earlier = turns + earlier
+      } else {
+        let ids = Set(turns.map(\.id))
+        earlier = earlier.filter { !ids.contains($0.id) } + turns
+        historyTurn = shownID
+      }
+      if before != nil || earlier.count == turns.count { historyCursor = history.text("earlier") }
     } catch is CancellationError { }
     catch { issue = error.localizedDescription }
   }
   private func act(_ method: String, _ params: [String: JSONValue], key: String) async -> Bool {
-    guard let api = store.api, store.canMutate, !acting else { return false }
+    guard loadedTurn == shownID, let api = store.api, store.canMutate, !acting else { return false }
     acting = true; issue = ""
     defer { acting = false }
     do {
@@ -1101,5 +1152,204 @@ struct JSONDetails: View {
         guard !Task.isCancelled else { return }
         formatted = rendered
       }
+  }
+}
+
+
+/// Only user scrolling changes follow mode. Streaming text and keyboard layout
+/// must not turn it off while a reply is growing.
+private struct ConversationScrolling: ViewModifier {
+  @Binding var followingBottom: Bool
+  @State private var interacting = false
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if #available(iOS 18, *) {
+      content
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .onScrollPhaseChange { _, phase, context in
+          if phase == .idle && interacting {
+            followingBottom = context.geometry.contentSize.height - context.geometry.visibleRect.maxY < 64
+          }
+          interacting = phase == .interacting || phase == .decelerating
+          if phase == .interacting { followingBottom = false }
+        }
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+          geometry.contentSize.height - geometry.visibleRect.maxY < 64
+        } action: { _, nearBottom in
+          if interacting { followingBottom = nearBottom }
+        }
+    } else {
+      content.defaultScrollAnchor(.bottom)
+        .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { gesture in
+          if gesture.translation.height > 8 { followingBottom = false }
+        })
+    }
+  }
+}
+
+/// Inline preview card for validated image artifacts served by the paired Mac.
+private struct CompanionArtifactImageCard: View {
+  @EnvironmentObject private var store: CompanionStore
+  let artifact: [String: JSONValue]
+  @State private var image: UIImage?
+  @State private var loading = false
+  @State private var error = ""
+  @State private var showFull = false
+
+  private var artifactID: String { artifact.text("id") }
+  private var filename: String { artifact.text("filename", "image.png") }
+  private var title: String { artifact.text("title", filename) }
+  private var width: Double { artifact.number("width") }
+  private var height: Double { artifact.number("height") }
+  private var byteSize: Int64 { Int64(artifact.number("byte_size")) }
+  private var aspectRatio: CGFloat {
+    guard width > 0, height > 0 else { return 4.0 / 3.0 }
+    return min(max(CGFloat(width / height), 0.5), 2.2)
+  }
+
+  private func loadImage() async {
+    guard !artifactID.isEmpty, let api = store.api, !store.isPreview, !loading else { return }
+    loading = true
+    error = ""
+    defer { loading = false }
+    do {
+      let result = try await api.rpc("artifacts.read", ["id": .string(artifactID)]).object
+      guard let data = Data(base64Encoded: result.text("data_base64")),
+        let decoded = UIImage(data: data) else {
+        error = "Preview unavailable"
+        return
+      }
+      image = decoded
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+
+  var body: some View {
+    CompanionCard {
+      ZStack {
+        RoundedRectangle(cornerRadius: 10)
+          .fill(Color.primary.opacity(0.05))
+          .aspectRatio(aspectRatio, contentMode: .fit)
+        if let image {
+          Image(uiImage: image)
+            .resizable()
+            .scaledToFit()
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .onTapGesture { showFull = true }
+        } else if loading {
+          ProgressView("Loading preview…")
+        } else {
+          VStack(spacing: 8) {
+            Image(systemName: "photo").font(.title2).foregroundStyle(.secondary)
+            Text(error.isEmpty ? "Preview unavailable" : error)
+              .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Button("Retry") { Task { await loadImage() } }
+              .buttonStyle(.bordered).controlSize(.small)
+          }
+          .padding(12)
+        }
+      }
+      HStack {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(title).font(.caption.weight(.semibold)).lineLimit(1)
+          if width > 0 && height > 0 {
+            Text("\(Int(width)) × \(Int(height)) · \(ByteCountFormatter.string(fromByteCount: byteSize, countStyle: .file))")
+              .font(.caption2).foregroundStyle(.secondary)
+          }
+        }
+        Spacer()
+        if let image {
+          ShareLink(item: Image(uiImage: image), preview: SharePreview(title, image: Image(uiImage: image))) {
+            Label("Save", systemImage: "square.and.arrow.up").font(.caption.weight(.semibold))
+          }
+        }
+      }
+    }
+    .task(id: artifactID) { await loadImage() }
+    .sheet(isPresented: $showFull) {
+      NavigationStack {
+        Group {
+          if let image {
+            Image(uiImage: image).resizable().scaledToFit().padding()
+          }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("Done") { showFull = false }
+          }
+          if let image {
+            ToolbarItem(placement: .primaryAction) {
+              ShareLink(item: Image(uiImage: image), preview: SharePreview(title, image: Image(uiImage: image)))
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+private struct CompanionMemoryDisclosureCard: View {
+  let payload: [String: JSONValue]
+  @State private var expanded = false
+
+  private var agentName: String { payload.text("agent_name", "Superagent") }
+  private var items: [[String: JSONValue]] {
+    (payload["items"]?.array ?? []).map(\.object)
+  }
+  private var staleCount: Int { Int(payload.number("stale_count")) }
+
+  var body: some View {
+    if !items.isEmpty {
+      CompanionCard {
+        Button {
+          withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
+        } label: {
+          HStack(spacing: 8) {
+            Image(systemName: "sparkles.rectangle.stack")
+              .foregroundStyle(CompanionTheme.accent)
+            Text("Used \(items.count) \(items.count == 1 ? "memory" : "memories") from \(agentName)")
+              .font(.caption.weight(.medium))
+              .foregroundStyle(.secondary)
+            if staleCount > 0 {
+              Text("· \(staleCount) stale skipped")
+                .font(.caption2)
+                .foregroundStyle(CompanionTheme.warning)
+            }
+            Spacer()
+            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+          }
+        }
+        .buttonStyle(.plain)
+
+        if expanded {
+          Divider()
+          VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+              VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                  Text(item.text("kind", "note").replacingOccurrences(of: "_", with: " ").capitalized)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(CompanionTheme.accent)
+                  if !item.text("verification").isEmpty {
+                    Text(item.text("verification").replacingOccurrences(of: "_", with: " "))
+                      .font(.caption2)
+                      .foregroundStyle(.secondary)
+                  }
+                }
+                Text(item.text("text"))
+                  .font(.caption)
+                  .foregroundStyle(.primary)
+                  .textSelection(.enabled)
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

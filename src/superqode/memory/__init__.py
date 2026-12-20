@@ -15,10 +15,24 @@ from .providers import (
     CogneeProvider,
     LocalAgentMemoryProvider,
     Mem0Provider,
+    SpecMemCoreProvider,
     SpecMemProvider,
     SupermemoryProvider,
     default_local_memory_path,
+    default_specmem_db_path,
     project_hash,
+)
+from .specmem_core import (
+    EvidenceRef,
+    ForgetReceipt,
+    RecallHit,
+    RecallResult,
+    RelationLink,
+    RepoSnapshot,
+    RevisionConflictError,
+    ScopePermissionError,
+    SpecMemStore,
+    SpecMemoryRecord,
 )
 from .types import MemoryProviderStatus, MemoryRecord, MemorySearchResult
 
@@ -35,6 +49,8 @@ def create_memory_provider(
     provider_config = memory_config.provider(provider_id)
     if provider_id == "local":
         return LocalAgentMemoryProvider(project_root=project_root, path=path)
+    if provider_id in {"specmem-core", "specmem_live"}:
+        return SpecMemCoreProvider(project_root=project_root, db_path=path)
     if provider_id == "specmem":
         root = path or provider_config.get("root") or ".specmem"
         return SpecMemProvider(project_root=project_root, root=root, config=provider_config)
@@ -65,6 +81,8 @@ def available_memory_providers(project_root: str | Path = ".") -> list[MemoryPro
 __all__ = [
     "AgentMemoryProvider",
     "CogneeProvider",
+    "EvidenceRef",
+    "ForgetReceipt",
     "LocalAgentMemoryProvider",
     "Mem0Provider",
     "MemoryConfig",
@@ -72,11 +90,21 @@ __all__ = [
     "MemoryProviderConfig",
     "MemoryRecord",
     "MemorySearchResult",
+    "RecallHit",
+    "RecallResult",
+    "RelationLink",
+    "RepoSnapshot",
+    "RevisionConflictError",
+    "ScopePermissionError",
+    "SpecMemCoreProvider",
     "SpecMemProvider",
+    "SpecMemStore",
+    "SpecMemoryRecord",
     "SupermemoryProvider",
     "available_memory_providers",
     "create_memory_provider",
     "default_local_memory_path",
+    "default_specmem_db_path",
     "load_memory_config",
     "project_hash",
 ]

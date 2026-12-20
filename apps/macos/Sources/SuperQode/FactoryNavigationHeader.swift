@@ -12,10 +12,16 @@ struct FactoryNavigationHeader: View {
     ("Runs", "Runs & Trials", "play.circle"),
     ("Inbox", "Inbox", "tray"),
     ("Stack", "Quick Setup", "wand.and.stars"),
+    ("Workflow", "Workflow", "point.3.connected.trianglepath.dotted"),
+    ("Acceptance", "Acceptance Checks", "checkmark.seal"),
+    ("SuperTrace", "SuperTrace", "waveform.path.ecg"),
   ]
   private static let primaryIDs: Set<String> = Set(primaryItems.map(\.id))
 
   private var advancedExpanded: Bool { showAdvanced }
+  private var advancedCount: Int {
+    FactoryNavigation.tabs.filter { !Self.primaryIDs.contains($0.id) }.count
+  }
 
   @ViewBuilder
   private func trailingBadge(for destination: String) -> some View {
@@ -91,15 +97,22 @@ struct FactoryNavigationHeader: View {
           } label: {
             HStack(spacing: 6) {
               Image(systemName: advancedExpanded ? "chevron.down" : "chevron.right")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 12)
-              Text("Advanced")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
+                .frame(width: 14)
+              Text("All Studio Tools")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
               Spacer()
+              Text("\(advancedCount)")
+                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(Color.primary.opacity(0.07), in: Capsule())
             }
-            .padding(.horizontal, 8).padding(.vertical, 4)
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
           }
           .buttonStyle(.plain)

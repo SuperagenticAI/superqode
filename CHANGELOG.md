@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.50.0] - 2026-12-20
+
+- **SuperQode Quorum × Superagents (Q0–Q5)**. Implemented fail-closed multi-agent Quorum review over preauthenticated official CLIs (`agy`, `codex`, `grok`) with paid API-key environment stripping, isolated read-only reviewer snapshots, symlink-safe candidate capture, external receipts, bounded opt-in single-repair loops, frozen 5-criterion phase rubrics (`plan`, `build`, `qa`, `release`), **Save as Factory…** preset compilation, B6 actual-executed property/invariant verification evidence, verified SpecMem lesson ingestion, and Q5 Solo/Pair/Panel replay benchmark, Cohen's kappa L3 calibration, and offline GEPA instruction evaluation.
+- **Local-First SpecMem & Git-Backed Superagents**. Added standalone SQLite + FTS5 + SHA-256 freshness SpecMem (`specmem_core.py`) with repository/agent scoping, provenance, transactional correction/consolidation, Forget suppression tombstones, cross-agent consults, and Agent Spaces.
+- **macOS, iOS & watchOS UX Upgrades**. Added an always-visible top-level Studio switcher across Threads, Harness Studio, Factory Studio, and Local AI; redesigned Harness Studio with a **My Harnesses** switcher; widened Factory Studio navigation with sibling sub-navigation tabs; added native themes, inline CLI switching, and safe inline image artifacts; fixed CLI-only Mac project sharing, worktree inclusion, iPhone foreground chat continuity, and Watch reply confirmations; added read-only project-scoped Quorum views on iPhone and `"Quorum · Needs You"` alerts on Apple Watch.
+- **Release versions**. Python/PyPI `2.50.0`, macOS public beta `0.8.43 (build 120)`, and iOS/watchOS companion `0.2.3 (build 14)`.
+
 ## [2.49.0] - 2026-12-20
 
 - **One unified, model-aware RLM harness**. Consolidated the native RLM variants (`rlm-host`, `rlm-docker`, `rlm-monty`, `rlm-hybrid`, `rlm-hybrid-docker`, `rlm-selective`) into a single `rlm` harness across CLI, TUI, Harness Hub, macOS, and iOS. Legacy names and saved sessions remain resolvable for compatibility while no longer cluttering pickers or minting random profile YAML files. Project defaults now persist in `.superqode/rlm.yaml` with content-addressed launch snapshots outside harness discovery.

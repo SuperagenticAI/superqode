@@ -287,6 +287,12 @@ class RemoteAccess:
                         **row,
                         "profiles": json.loads(row["profiles"] or "[]"),
                         "auto_share": row["id"] in self._auto_share_ids(),
+                        "excluded_projects": [
+                            key.split("\n", 1)[1]
+                            for key in self.config.get("unshared_grants", [])
+                            if key.startswith(row["id"] + "\n")
+                        ],
+                        "all_sessions": row["id"] in self.config.get("session_devices", []),
                     }
                     for row in self.service._all(
                         "SELECT id,name,created,expires,revoked,principal,profiles FROM companion_devices ORDER BY created DESC"
@@ -401,6 +407,24 @@ class RemoteAccess:
                 return enable_all_for_device(self, params)
             if method == "remote.devices.grant":
                 return self._set_device_grant(params)
+            if method == "remote.devices.sessions":
+                device = text(params.get("id"), "a device")
+                if (
+                    device not in self._active_device_ids()
+                    or type(params.get("enabled")) is not bool
+                ):
+                    raise ValueError("Choose an active device and session access")
+                if "project" in params:
+                    project = text(params["project"], "a project")
+                    self.service.project(project)
+                    if params["enabled"]:
+                        self._clear_device_unshare(device, project)
+                    else:
+                        self._remember_device_unshare(device, project)
+                    self._save()
+                else:
+                    self._set_session_access(device, params["enabled"])
+                return {"ok": True}
             if method == "remote.devices.auto_share":
                 return self._set_auto_share(params)
             if method == "remote.projects.share":
@@ -512,7 +536,9 @@ class RemoteAccess:
                     )
                     pairing.update(state="approved", token=credential, device=identity)
                     self._audit(identity, "paired")
-                    if params.get("auto_share") is True:
+                    if params.get("all_sessions") is True and pairing.get("choose_on_approval"):
+                        self._set_session_access(identity, True)
+                    elif params.get("auto_share") is True:
                         saved = [item for item in self._auto_share_ids() if item != identity]
                         self.config["auto_share_devices"] = [*saved, identity]
                         self._save()
@@ -537,6 +563,7 @@ class RemoteAccess:
                     if pairing.get("device") == params["id"]:
                         pairing.pop("token", None)
                         pairing["state"] = "denied"
+                self._set_session_access(params["id"], False)
                 self._forget_auto_share(params["id"])
                 self._audit(params["id"], "revoked")
                 return {"ok": True}
@@ -950,6 +977,9 @@ class RemoteAccess:
         )
 
     def update_connection(self, device, params):
+        return self._save_project_profile(self.resolve_connection(device, params), "phone")
+
+    def resolve_connection(self, device, params):
         """The phone changes the harness inside a project that was already shared."""
         project = text(params.get("project"), "a project")
         grant = next((p for p in self.profiles(device) if p["project"] == project), None)
@@ -966,10 +996,7 @@ class RemoteAccess:
             if not choice or not choice.get("available"):
                 raise ValueError("Set up this harness or connection on the Mac first")
             provider, model = choice["provider"] or "agent", choice["model"]
-        return self._save_project_profile(
-            {**grant, "harness": harness, "provider": provider, "model": model},
-            "phone",
-        )
+        return {**grant, "harness": harness, "provider": provider, "model": model}
 
     def _grant(self, device_id, profile_id, allow):
         rows = self.service._all(
@@ -1027,6 +1054,15 @@ class RemoteAccess:
                     (json.dumps(updated), row["id"]),
                 )
 
+    def _set_session_access(self, device, enabled):
+        devices = set(self.config.get("session_devices", []))
+        if enabled:
+            devices.add(device)
+        else:
+            devices.discard(device)
+        self.config["session_devices"] = sorted(devices)
+        self._save()
+
     def _auto_share_ids(self):
         raw = self.config.get("auto_share_devices") or []
         if not isinstance(raw, list):
@@ -1076,7 +1112,7 @@ class RemoteAccess:
         key = self._unshare_key(device_id, project_id)
         if key not in raw:
             raw.append(key)
-        self.config["unshared_grants"] = raw[-500:]
+        self.config["unshared_grants"] = raw
 
     def _clear_device_unshare(self, device_id, project_id):
         key = self._unshare_key(device_id, project_id)

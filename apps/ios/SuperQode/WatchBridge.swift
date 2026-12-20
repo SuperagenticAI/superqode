@@ -6,6 +6,28 @@ import WatchConnectivity
 /// Only the paired phone talks to the Mac. The watch never receives credentials or approval requests.
 @MainActor final class WatchBridge: NSObject, WCSessionDelegate {
   static let shared = WatchBridge()
+  func intentStore() async -> CompanionStore? {
+    let current = store ?? CompanionStore.live
+    guard !current.isPreview else { return nil }
+    if !current.paired { await current.restore() }
+    return current
+  }
+
+  static func latestAnswer(api: any CompanionTransport, id: String) async throws -> ([String: JSONValue], String) {
+    var cursor = 0.0
+    var events: [RemoteRecord] = []
+    for _ in 0..<16 {
+      try Task.checkCancellation()
+      let page = try await api.rpc("jobs.get", ["id": .string(id), "after": .number(cursor)]).object
+      events += page.records("events")
+      if !page.flag("has_more_events") { return (page, RemoteRecord.assembledAnswer(events)) }
+      let next = page.number("next_sequence")
+      guard next > cursor else { break }
+      cursor = next
+    }
+    throw CompanionError("Open this long reply on iPhone.")
+  }
+
   weak var store: CompanionStore?
   private var last: [[String: String]]?
   private var lastSent = Date.distantPast
@@ -58,6 +80,14 @@ import WatchConnectivity
         replyHandler(store.watchSnapshot)
         return
       }
+      if input["action"] == "search" {
+        guard store.watchEnabled, store.paired, !store.isPreview else {
+          replyHandler(["error": "Check Watch sharing on iPhone."]); return
+        }
+        await store.refreshActivity()
+        replyHandler(["matches": store.watchMatches(String((input["query"] ?? "").prefix(100)))])
+        return
+      }
       if input["action"] == "read" {
         guard store.watchEnabled, !store.isPreview,
           let id = input["id"], !id.isEmpty,
@@ -66,20 +96,11 @@ import WatchConnectivity
         }
         do {
           if !store.reachable && store.paired { await store.refresh() }
-          let job = try await api.rpc("jobs.get", ["id": .string(id), "after": .number(0)]).object
-          let status = job.text("status")
-          let events = job.records("events")
-          var chunks: [String] = []
-          for ev in events {
-            let type = ev.text("type")
-            let data = ev.raw.object("data")
-            let payload = data.object("payload")
-            if type == "answer" || data.text("event") == "model_delta" {
-              let t = payload.text("text", data.text("text"))
-              if !t.isEmpty { chunks.append(t) }
-            }
+          let (job, rawAnswer) = try await WatchBridge.latestAnswer(api: api, id: id)
+          guard store.watchEnabled, store.paired, !store.isPreview else {
+            replyHandler(["reply": ""]); return
           }
-          let rawAnswer = chunks.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+          let status = job.text("status")
           let cleaned = WatchBridge.compactForWatch(rawAnswer)
           let filesCount = job.object("changes").records("files").count
           replyHandler([
@@ -89,7 +110,7 @@ import WatchConnectivity
             "files": filesCount > 0 ? "\(filesCount) file\(filesCount == 1 ? "" : "s") changed" : "",
           ])
         } catch {
-          replyHandler(["reply": "", "status": input["status"] ?? ""])
+          replyHandler(["reply": "Open this reply on iPhone.", "status": input["status"] ?? ""])
         }
         return
       }
@@ -158,14 +179,20 @@ import WatchConnectivity
         var draft = try store.watchDraft(input)
         if input["action"] == "send" {
           guard let key = input["key"], UUID(uuidString: key) != nil, let api = store.api,
-            let parent = draft.parent, store.canSendFromWatch(parent),
-            let profile = store.profiles.first(where: { $0.text("project") == draft.project }) else {
+            let parent = draft.parent, store.canSendFromWatch(parent) else {
             throw CompanionError("Review this reply on your iPhone.")
           }
-          let result = try await api.rpc("tasks.start", [
-            "profile": .string(profile.id), "parent_id": .string(parent), "watch_reply": .bool(true),
+          var params: [String: JSONValue] = [
+            "parent_id": .string(parent), "watch_reply": .bool(true),
             "prompt": .string(draft.prompt), "interaction_mode": .string("code"),
-          ], key: "watch-" + key)
+          ]
+          if !store.features.flag("session_replies") {
+            guard let profile = store.profiles.first(where: { $0.text("project") == draft.project }) else {
+              throw CompanionError("Review this reply on your iPhone.")
+            }
+            params["profile"] = .string(profile.id)
+          }
+          let result = try await api.rpc("tasks.start", params, key: "watch-" + key)
           guard !result.object.text("id").isEmpty else { throw CompanionError("Check Activity on iPhone.") }
           replyHandler(["started": true])
           await store.refreshActivity()
@@ -285,7 +312,7 @@ struct CheckSuperQodeStatusIntent: AppIntent {
   static let openAppWhenRun = false
 
   @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
-    guard let store = WatchBridge.shared.store else {
+    guard let store = await WatchBridge.shared.intentStore() else {
       return .result(dialog: "Open SuperQode on your iPhone to connect to your Mac over Tailscale.")
     }
     if !store.paired {
@@ -325,7 +352,7 @@ struct AskSuperQodeIntent: AppIntent {
     guard !text.isEmpty, text.count <= 2000 else {
       return .result(dialog: "Tell me what you want SuperQode to build or fix on your Mac.")
     }
-    guard let store = WatchBridge.shared.store, store.paired, let api = store.api else {
+    guard let store = await WatchBridge.shared.intentStore(), store.paired, let api = store.api else {
       return .result(dialog: "Open SuperQode on your iPhone to connect to your Mac over Tailscale.")
     }
     if !store.reachable { await store.refresh() }
@@ -366,7 +393,7 @@ struct StartFactoryTrialIntent: AppIntent {
     guard !text.isEmpty, text.count <= 2000 else {
       return .result(dialog: "Tell me the goal for your Software Factory trial.")
     }
-    guard let store = WatchBridge.shared.store, store.paired else {
+    guard let store = await WatchBridge.shared.intentStore(), store.paired else {
       return .result(dialog: "Open SuperQode on your iPhone to connect to your Mac over Tailscale.")
     }
     if !store.reachable { await store.refresh() }
@@ -400,7 +427,7 @@ struct ReadLatestSuperQodeReplyIntent: AppIntent {
   static let openAppWhenRun = false
 
   @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
-    guard let store = WatchBridge.shared.store, store.paired, let api = store.api else {
+    guard let store = await WatchBridge.shared.intentStore(), store.paired, let api = store.api else {
       return .result(dialog: "Open SuperQode on your iPhone to connect to your Mac over Tailscale.")
     }
     if !store.reachable { await store.refresh() }
@@ -409,18 +436,8 @@ struct ReadLatestSuperQodeReplyIntent: AppIntent {
       return .result(dialog: "There are no shared SuperQode sessions on your Mac yet.")
     }
     do {
-      let job = try await api.rpc("jobs.get", ["id": .string(latest.id), "after": .number(0)]).object
-      var chunks: [String] = []
-      for ev in job.records("events") {
-        let type = ev.text("type")
-        let data = ev.raw.object("data")
-        let payload = data.object("payload")
-        if type == "answer" || data.text("event") == "model_delta" {
-          let t = payload.text("text", data.text("text"))
-          if !t.isEmpty { chunks.append(t) }
-        }
-      }
-      let reply = WatchBridge.compactForWatch(chunks.joined(), maxLength: 420)
+      let (job, answer) = try await WatchBridge.latestAnswer(api: api, id: latest.id)
+      let reply = WatchBridge.compactForWatch(answer, maxLength: 420)
       if reply.isEmpty {
         let st = job.text("status", "active").replacingOccurrences(of: "_", with: " ")
         return .result(dialog: IntentDialog(stringLiteral: "The latest session is currently \(st) with no written reply yet."))
@@ -475,6 +492,8 @@ struct SuperQodeAppShortcuts: AppShortcutsProvider {
 }
 
 extension CompanionStore {
+  static let live = CompanionStore()
+
   func canSendFromWatch(_ id: String) -> Bool {
     watchEnabled && watchSending && canMutate && features.flag("watch_reply") && permissions.contains("tasks")
       && sessions.contains { $0.id == id && $0.text("status") == "completed" }
@@ -494,6 +513,38 @@ extension CompanionStore {
     }
   }
 
+  var watchSuperagentRows: [[String: String]] {
+    guard watchEnabled, paired, !isPreview, reachable else { return [] }
+    return superagents.prefix(6).map { agent in
+      let memOn = agent.flag("memory_enabled")
+      let count = Int(agent.raw.number("memory_count"))
+      return [
+        "id": agent.id,
+        "name": String(agent.text("name", "Superagent").prefix(50)),
+        "project": String(projectLabel(agent.text("project_id")).prefix(50)),
+        "memories": memOn ? "\(count) mem" : "Memory off",
+      ]
+    }
+  }
+
+  var watchQuorumRows: [[String: String]] {
+    guard watchEnabled, paired, !isPreview, reachable else { return [] }
+    var alerts: [[String: String]] = []
+    for (projectID, receipts) in quorumReceipts {
+      guard let latest = receipts.first else { continue }
+      let verdict = latest.raw.object("decision").text("verdict", "")
+      if verdict == "HOLD" || verdict == "REJECT" || verdict == "PAUSED" {
+        alerts.append([
+          "id": latest.raw.text("run_id", projectID),
+          "project": String(projectLabel(projectID).prefix(50)),
+          "verdict": verdict,
+          "detail": "Needs You · Open on iPhone",
+        ])
+      }
+    }
+    return Array(alerts.prefix(4))
+  }
+
   var watchSnapshot: [String: Any] {
     let hint: String
     if !paired || isPreview { hint = "Connect your Mac in SuperQode on iPhone." }
@@ -502,6 +553,7 @@ extension CompanionStore {
     else if projects.isEmpty { hint = "Open a project on your Mac. It shows up here automatically." }
     else { hint = "Start a session on Watch, iPhone, or Mac." }
     return ["rows": watchRows, "factories": watchFactoryRows, "projects": watchProjectRows,
+            "superagents": watchSuperagentRows, "quorum": watchQuorumRows,
             "date": lastConnected ?? Date.distantPast, "hint": hint]
   }
 
@@ -526,9 +578,15 @@ extension CompanionStore {
     return Array(trials.prefix(8)) + available
   }
 
-  var watchRows: [[String: String]] {
+  var watchRows: [[String: String]] { watchMatches("") }
+
+  func watchMatches(_ query: String) -> [[String: String]] {
     guard watchEnabled, paired, !isPreview, reachable else { return [] }
-    return sessions.prefix(6).map { row in
+    let matches = sessions.filter { row in
+      query.isEmpty || projectLabel(row.sessionKey.project).localizedCaseInsensitiveContains(query)
+        || row.text("conversation_title", row.text("title")).localizedCaseInsensitiveContains(query)
+    }
+    return matches.prefix(12).map { row in
       ["id": row.id, "harness": String(row.text("harness").prefix(40)), "project": row.sessionKey.project, "name": String(projectLabel(row.sessionKey.project).prefix(90)),
        "title": String(row.text("conversation_title", row.text("title", "Session")).prefix(100)),
        "progress": row.mcpProgress, "status": row.text("status"), "send": canSendFromWatch(row.id) ? "yes" : "no"]
@@ -538,7 +596,8 @@ extension CompanionStore {
   func watchDraft(_ input: [String: String]) throws -> LocalDraft {
     guard input["action"] == "draft" || input["action"] == "send", let text = input["text"]?.trimmingCharacters(in: .whitespacesAndNewlines),
       !text.isEmpty, text.count <= 2000, let project = input["project"], let id = input["id"],
-      watchRows.contains(where: { $0["id"] == id && $0["project"] == project }),
+      watchEnabled, paired, !isPreview, reachable,
+      sessions.contains(where: { $0.id == id && $0.sessionKey.project == project }),
       permissions.contains("tasks") else { throw CompanionError("Check the latest session on your iPhone.") }
     var draft = LocalDraft(project: project, parent: id)
     draft.prompt = text

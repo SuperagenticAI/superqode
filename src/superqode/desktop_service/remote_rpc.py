@@ -56,6 +56,25 @@ READS = {
     "factory.evidence.trace": {"project", "run"},
     "factory.team.inbox": {"project"},
     "context.preview": {"profile", "prompt", "context_files", "interaction_mode"},
+    "superagents.list": {"project"},
+    "superagents.get": {"id", "agent_id"},
+    "superagents.memory.list": {"id", "agent_id", "include_history", "limit"},
+    "superagents.memory.inspect": {"id", "agent_id", "memory_id"},
+    "superagents.memory.explain": {"id", "agent_id", "job_id"},
+    "superagents.consult": {
+        "id",
+        "agent_id",
+        "target_agent_id",
+        "requester_agent_id",
+        "consult_chain",
+        "query",
+        "limit",
+        "max_tokens",
+    },
+    "themes.resolve": {"id", "theme"},
+    "artifacts.list": {"job", "job_id"},
+    "artifacts.read": {"id", "artifact_id"},
+    "quorum.list": {"project", "conversation_id", "limit"},
 }
 WRITES = {
     "review.stage": ("review", {"project", "scope", "job", "base_ref", "file_id", "snapshot_id"}),
@@ -74,7 +93,31 @@ WRITES = {
             "context_files",
             "image_ids",
             "watch_reply",
+            "reply_connection",
+            "superagent_id",
+            "superagent_mode",
+            "private_task",
         },
+    ),
+    "superagents.memory.correct": (
+        "tasks",
+        {"id", "agent_id", "memory_id", "expected_revision", "content", "text", "reason"},
+    ),
+    "superagents.memory.forget": (
+        "tasks",
+        {"id", "agent_id", "memory_id", "expected_revision", "suppress"},
+    ),
+    "superagents.memory.consolidate": (
+        "tasks",
+        {"id", "agent_id", "dry_run", "synthesized_text", "source_ids", "synthesis_provider"},
+    ),
+    "superagents.memory.promote": (
+        "tasks",
+        {"id", "agent_id", "memory_id", "expected_revision"},
+    ),
+    "superagents.memory.accept": (
+        "tasks",
+        {"id", "agent_id", "memory_id"},
     ),
     "evaluations.start": ("evaluate", {"profile", "tasks", "tasks_hash", "live", "split"}),
     "optimizations.start": (
@@ -95,7 +138,7 @@ WRITES = {
 }
 
 
-from . import remote_editing
+from . import remote_editing, remote_sessions
 
 READS.update(remote_editing.READS)
 WRITES.update(remote_editing.WRITES)
@@ -126,9 +169,17 @@ def available_profiles(access, device):
 
 
 def dispatch(access, device, method, params, key):
+    if device.get("revoked"):
+        raise PermissionError("This device's pairing has been revoked")
+    if not access.config.get("enabled") and method != "companion.catalog":
+        raise PermissionError("Remote access is turned off on this Mac")
     service = access.service
     profiles = access.profiles(device)
     projects = {p["project"] for p in profiles}
+    scoped_projects = set()
+    if method in remote_sessions.SESSION_METHODS:
+        scoped_projects = remote_sessions.projects_for(access, device) - projects
+        projects.update(scoped_projects)
     permissions = set(json.loads(device["permissions"]))
     if "read" not in permissions:
         raise PermissionError("This device does not have read access")
@@ -151,16 +202,26 @@ def dispatch(access, device, method, params, key):
             ):
                 raise PermissionError("This project is no longer shared")
             if isinstance(result, dict) and result.get("id"):
-                rows = service._all("SELECT project FROM jobs WHERE id=?", (result["id"],))
-                if rows and rows[0]["project"] not in projects:
-                    raise PermissionError("This job's project is no longer shared")
+                rows = service._all("SELECT project,kind FROM jobs WHERE id=?", (result["id"],))
+                if rows:
+                    row = rows[0]
+                    if row["project"] not in projects or (
+                        row["project"] in scoped_projects and row["kind"] != "task"
+                    ):
+                        raise PermissionError("This job's project is no longer shared")
+                    if row["project"] in scoped_projects:
+                        return {"state": "completed", "result": {"id": result["id"]}}
+            if isinstance(result, dict) and result.get("project") in scoped_projects:
+                raise PermissionError("Project tools are no longer shared")
             return {"state": "completed", "result": result}
         accepted = service._all(
-            "SELECT id,project FROM jobs WHERE json_extract(request,'$.command_id')=? LIMIT 1",
+            "SELECT id,project,kind FROM jobs WHERE json_extract(request,'$.command_id')=? LIMIT 1",
             (f"companion:{device['id']}:{key}",),
         )
         if accepted:
-            if accepted[0]["project"] not in projects:
+            if accepted[0]["project"] not in projects or (
+                accepted[0]["project"] in scoped_projects and accepted[0]["kind"] != "task"
+            ):
                 raise PermissionError("This job's project is no longer shared")
             return {"state": "accepted", "result": {"id": accepted[0]["id"]}}
         return {"state": "uncertain"}
@@ -177,6 +238,8 @@ def dispatch(access, device, method, params, key):
             "features": {
                 "request_reconciliation": True,
                 "watch_reply": True,
+                "session_replies": True,
+                "all_sessions": device["id"] in access.config.get("session_devices", []),
                 "threads": ["search", "pagination", "rename", "pin", "archive"],
                 "tasks": True,
                 "evaluations": True,
@@ -190,6 +253,14 @@ def dispatch(access, device, method, params, key):
                 "factory_gates": True,
                 "factory_launch": True,
                 "factory_cancel": True,
+                "superagents": True,
+                "superagents_consult": True,
+                "remote_enabled": bool(access.config.get("enabled")),
+                "route": {
+                    "mode": "private_tailnet" if access.config.get("enabled") else "off",
+                    "relay_enabled": False,
+                    "local_first": True,
+                },
                 "factory_templates": True,
                 "multimodal_attachments": True,
                 "factory_team_inbox": True,
@@ -199,6 +270,8 @@ def dispatch(access, device, method, params, key):
                 "queue_management": True,
                 "checkpoint_restore": True,
                 "review_stage": True,
+                "themes": True,
+                "inline_artifacts": True,
             },
         }
     if method == "projects.list":
@@ -213,12 +286,18 @@ def dispatch(access, device, method, params, key):
         # Apply the device scope before the recency limit. Private runs must
         # never displace shared sessions from the phone and Watch.
         slots = ",".join("?" for _ in projects)
+        scope = f"project IN ({slots})"
+        values = tuple(projects)
+        if scoped_projects:
+            limited = ",".join("?" for _ in scoped_projects)
+            scope += f" AND (kind='task' OR project NOT IN ({limited}))"
+            values += tuple(scoped_projects)
         rows = service._all(
-            f"SELECT id FROM jobs WHERE project IN ({slots}) AND "
+            f"SELECT id FROM jobs WHERE {scope} AND "
             "(status IN ('running','needs_approval','queued','cancelling') OR "
-            f"id IN (SELECT id FROM jobs WHERE project IN ({slots}) ORDER BY updated DESC LIMIT 100)) "
+            f"id IN (SELECT id FROM jobs WHERE {scope} ORDER BY updated DESC LIMIT 100)) "
             "ORDER BY updated DESC",
-            (*projects, *projects),
+            (*values, *values),
         )
         summaries = service.job_summaries(identities=[row["id"] for row in rows])
         visible = {row["id"]: row for row in summaries if row["project"] in projects}
@@ -238,6 +317,17 @@ def dispatch(access, device, method, params, key):
         raise PermissionError("Allow this action in the Mac's device pairing permissions first")
     job = None
     profile = None
+    if method == "tasks.start" and "profile" not in request:
+        if not profiles and not scoped_projects:
+            raise PermissionError("No shared session")
+        if "image_ids" in request or "context_files" in request:
+            raise PermissionError("Attachments require a project profile")
+        if "superagent_id" in request or "superagent_mode" in request:
+            raise PermissionError("Managing Superagent bindings requires a project profile")
+        profile = remote_sessions.reply_profile(access, device, request, projects, profiles)
+        request["project"] = profile["project"]
+    elif "reply_connection" in request:
+        raise ValueError("Choose a session before changing the reply connection")
     if "profile" in request:
         # Pop once. Doing it inside the scan removes the id on the first miss,
         # so every shared project after the first raises KeyError.
@@ -249,6 +339,12 @@ def dispatch(access, device, method, params, key):
     if "project" in request and request["project"] not in projects:
         raise PermissionError("This project is not shared with this device")
     if method == "project.connections":
+        if request["project"] in scoped_projects:
+            return [
+                c
+                for c in access.connection_choices(request["project"])
+                if c["id"] in remote_sessions.CLI_ROUTES
+            ]
         return access.phone_connection_choices(device, request["project"])
     if method == "project.models":
         return access.model_choices(request["project"])
@@ -276,6 +372,7 @@ def dispatch(access, device, method, params, key):
             "factory.evidence.trace",
             "factory.gate",
             "factory.team.inbox",
+            "quorum.list",
         }
         and "project" not in request
     ):
@@ -304,10 +401,17 @@ def dispatch(access, device, method, params, key):
         method.startswith("checkpoints.")
         or method.startswith("queue.")
         or method.startswith("images.")
+        or method.startswith("superagents.")
+        or method.startswith("themes.")
+        or method.startswith("artifacts.")
     ):
         identity = text(request["id"], "a job ID")
-        found = service._all("SELECT project FROM jobs WHERE id=?", (identity,))
-        if not found or found[0]["project"] not in projects:
+        found = service._all("SELECT project,kind FROM jobs WHERE id=?", (identity,))
+        if (
+            not found
+            or found[0]["project"] not in projects
+            or (found[0]["project"] in scoped_projects and found[0]["kind"] != "task")
+        ):
             raise PermissionError("This run is not in a shared project")
         if "project" in request and request["project"] != found[0]["project"]:
             raise PermissionError("This run belongs to another project")
@@ -475,6 +579,34 @@ def dispatch(access, device, method, params, key):
             from .remote_factory import create_from_template
 
             result = create_from_template(access, device, request)
+        elif method.startswith("superagents."):
+            result = service.superagents.handle(
+                method.removeprefix("superagents."),
+                request,
+                allowed_projects=projects,
+            )
+        elif method == "themes.resolve":
+            from .themes import resolve_desktop_theme
+
+            result = resolve_desktop_theme(
+                str(request.get("id") or request.get("theme") or "superqode")
+            )
+        elif method == "artifacts.list":
+            from .artifacts import list_job_artifacts
+
+            result = list_job_artifacts(
+                service,
+                job_id=str(request.get("job") or request.get("job_id") or ""),
+                allowed_projects=projects,
+            )
+        elif method == "artifacts.read":
+            from .artifacts import read_artifact
+
+            result = read_artifact(
+                service,
+                artifact_id=str(request.get("id") or request.get("artifact_id") or ""),
+                allowed_projects=projects,
+            )
         elif method in {"factory.team.inbox", "factory.gate"}:
             from . import factory_team
 

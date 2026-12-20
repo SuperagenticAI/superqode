@@ -2,6 +2,15 @@ import XCTest
 @testable import SuperQodeCompanion
 
 final class SessionsTests: XCTestCase {
+  func testStreamedAnswerUsesAllDeltaTypesAndDeduplicatesFinalMessage() {
+    func event(_ type: String, _ text: String) -> RemoteRecord {
+      RemoteRecord(raw: ["type": .string("harness_event"), "data": .object([
+        "event": .string(type), "payload": .object(["text": .string(text)])])])
+    }
+    XCTAssertEqual(RemoteRecord.assembledAnswer([event("delta", "One "), event("model_delta", "two"),
+      event("message.delta", "."), event("message", "One two.")]), "One two.")
+  }
+
   func testLatestTaskPerSharedProjectAndConversation() {
     let projects = ["a", "b"].map { RemoteRecord(raw: ["id": .string($0)]) }
     func turn(_ id: String, _ project: String, _ time: Double, _ status: String = "completed",

@@ -127,6 +127,15 @@ def _memory_recall_reminder(
     """
     if not auto_recall_enabled():
         return ""
+    if os.environ.get("SUPERQODE_SUPERAGENT_ID", "").strip():
+        return ""
+    if os.environ.get("SUPERQODE_MEMORY_ENABLED", "1").strip().lower() in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }:
+        return ""
     prompt = (user_message or "").strip()
     if len(prompt) < 8:
         return ""

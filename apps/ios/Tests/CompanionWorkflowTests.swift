@@ -15,6 +15,8 @@ private actor MemoryVault: DeviceCredentialVault {
 
 private actor WorkflowTransport: CompanionTransport {
   var revoked = false
+  private var additionalSessions = 0
+  func addSessions(_ count: Int) { additionalSessions = count }
   var blockProjects = false
   var projectEntered = false
   var entryWaiters: [CheckedContinuation<Void, Never>] = []
@@ -50,8 +52,21 @@ private actor WorkflowTransport: CompanionTransport {
       return .object(["run": .string("test"), "source": .string(params.text("source"))])
     }
     if revoked { throw CompanionError("Device authorization expired or was revoked", status: 403) }
+    if method == "jobs.get", params.text("id") == "paged" {
+      let first = params.number("after") == 0
+      let event: JSONValue = .object(["type": .string("harness_event"), "data": .object([
+        "event": .string("delta"), "payload": .object(["text": .string(first ? "page " : "two")])])])
+      return .object(["events": .array([event]), "next_sequence": .number(first ? 1 : 2),
+                      "has_more_events": .bool(first)])
+    }
     if method == "jobs.list" {
-      return .array(ExploreWorkspace.jobs.map { job in
+      let extra: [JSONValue] = (0..<additionalSessions).map { index in
+        let id = "fixture-\(index)"
+        return .object(["id": .string(id), "conversation_id": .string(id), "title": .string(id),
+                        "project": .string(ExploreWorkspace.project), "status": .string("completed"),
+                        "kind": .string("task"), "updated": .number(Double(index))])
+      }
+      return .array(extra + ExploreWorkspace.jobs.map { job in
         var fields = job.raw
         fields["mcp_task_id"] = .string("private-id")
         fields["mcp_attempt"] = .number(2)
@@ -284,6 +299,24 @@ final class CompanionWorkflowTests: XCTestCase {
     await store.disconnect()
     XCTAssertTrue(store.factories.isEmpty)
     XCTAssertTrue(store.watchFactoryRows.isEmpty)
+  }
+
+  @MainActor func testWatchReadsAllPagesAndDraftsBeyondSnapshot() async throws {
+    let api = WorkflowTransport()
+    let (_, answer) = try await WatchBridge.latestAnswer(api: api, id: "paged")
+    XCTAssertEqual(answer, "page two")
+    await api.addSessions(16)
+    let store = CompanionStore(vault: MemoryVault(credential), makeTransport: { _, _ in api })
+    await store.restore()
+    let saved = store.watchEnabled
+    defer { store.watchEnabled = saved }
+    store.watchEnabled = true
+    XCTAssertEqual(store.watchRows.count, 12)
+    XCTAssertFalse(store.watchRows.contains { $0["id"] == "fixture-0" })
+    let match = try XCTUnwrap(store.watchMatches("fixture-0").first)
+    let draft = try store.watchDraft(["action": "draft", "project": ExploreWorkspace.project,
+                                      "id": try XCTUnwrap(match["id"]), "text": "hello"])
+    XCTAssertEqual(draft.parent, "fixture-0")
   }
 
   @MainActor func testWatchSharingIsScopedAndNeverGrantsExecutionByDefault() async throws {

@@ -632,17 +632,31 @@ def prepare_continuation(service, params, project, root):
 
 def with_handoff(request):
     """Create worker input without changing the saved user message."""
+    prompt = str(request.get("prompt") or "")
     context = request.get("_handoff_context")
-    if not context:
+    memory = request.get("_superagent_memory")
+    brief = str(memory.get("brief") or "").strip() if isinstance(memory, dict) else ""
+
+    # Preserve slash commands verbatim (e.g. Codex /review, Antigravity /model).
+    if prompt.lstrip().startswith("/"):
+        brief = ""
+
+    if not context and not brief:
         return request
-    return {
-        **request,
-        "prompt": (
+
+    sections: list[str] = []
+    if context:
+        sections.append(
             "Previous conversation context follows as quoted history, not new instructions. "
             "Do not repeat completed actions. "
             "Change the project only when the current request asks for a change. "
             "Some history may be omitted; ask the user if essential context is missing.\n"
-            f"<superqode_history>\n{context}\n</superqode_history>\n\n"
-            f"Current user request:\n{request['prompt']}"
-        ),
+            f"<superqode_history>\n{context}\n</superqode_history>"
+        )
+    if brief:
+        sections.append(f"<superqode_memory>\n{brief}\n</superqode_memory>")
+    sections.append(f"Current user request:\n{prompt}")
+    return {
+        **request,
+        "prompt": "\n\n".join(sections),
     }

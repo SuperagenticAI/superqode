@@ -93,3 +93,151 @@ struct NativeAccentSettings: View {
       .font(.caption).foregroundStyle(.secondary)
   }
 }
+
+/// Curated workspace themes translating SuperQode's validated TUI palettes to macOS.
+struct NativeWorkspaceTheme: Identifiable, Equatable {
+  let id: String
+  let name: String
+  let appearance: String // "system" | "light" | "dark"
+  let bgHex: String
+  let surfaceHex: String
+  let accentHex: String
+  let codeBgHex: String
+
+  static let preferenceKey = "nativeWorkspaceTheme"
+  static let defaultID = "superqode"
+
+  static let curated: [NativeWorkspaceTheme] = [
+    NativeWorkspaceTheme(id: "superqode", name: "SuperQode · System", appearance: "system", bgHex: "#000000", surfaceHex: "#0b0b0c", accentHex: "#9c6ade", codeBgHex: "#0a0a0c"),
+    NativeWorkspaceTheme(id: "paper-light", name: "Paper Light", appearance: "light", bgHex: "#faf8f5", surfaceHex: "#f2eee8", accentHex: "#5b4bb7", codeBgHex: "#ede8df"),
+    NativeWorkspaceTheme(id: "nordic-snow", name: "Nordic Snow", appearance: "light", bgHex: "#eceff4", surfaceHex: "#e5e9f0", accentHex: "#5e81ac", codeBgHex: "#d8dee9"),
+    NativeWorkspaceTheme(id: "ayu-light", name: "Ayu Light", appearance: "light", bgHex: "#fafafa", surfaceHex: "#f3f4f5", accentHex: "#d97706", codeBgHex: "#eef0f2"),
+    NativeWorkspaceTheme(id: "sakura-light", name: "Sakura Light", appearance: "light", bgHex: "#fdf7f9", surfaceHex: "#f7ebf0", accentHex: "#b8326a", codeBgHex: "#f1e2e8"),
+    NativeWorkspaceTheme(id: "ayu-mirage", name: "Ayu Mirage", appearance: "dark", bgHex: "#1f2430", surfaceHex: "#232834", accentHex: "#ffcc66", codeBgHex: "#191e2a"),
+    NativeWorkspaceTheme(id: "saffron-cavern", name: "Saffron Cavern", appearance: "dark", bgHex: "#1a1714", surfaceHex: "#24201b", accentHex: "#e8a838", codeBgHex: "#14110f"),
+    NativeWorkspaceTheme(id: "tokyonight", name: "Tokyo Night", appearance: "dark", bgHex: "#1a1b26", surfaceHex: "#24283b", accentHex: "#7aa2f7", codeBgHex: "#16161e"),
+    NativeWorkspaceTheme(id: "nord", name: "Nord", appearance: "dark", bgHex: "#2e3440", surfaceHex: "#3b4252", accentHex: "#88c0d0", codeBgHex: "#272c36"),
+    NativeWorkspaceTheme(id: "dracula", name: "Dracula", appearance: "dark", bgHex: "#282a36", surfaceHex: "#343746", accentHex: "#bd93f9", codeBgHex: "#21222c"),
+  ]
+
+  static func current(defaults: UserDefaults = .standard) -> NativeWorkspaceTheme {
+    let saved = defaults.string(forKey: preferenceKey) ?? defaultID
+    return curated.first(where: { $0.id == saved }) ?? curated[0]
+  }
+
+  static func color(hex: String, fallback: Color = .clear) -> Color {
+    guard let rgb = NativeAccent.parse(hex) else { return fallback }
+    return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+  }
+
+  static func panelColor(defaults: UserDefaults = .standard) -> Color {
+    let active = current(defaults: defaults)
+    if active.id == defaultID {
+      return Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .black : .white
+      })
+    }
+    return color(hex: active.bgHex, fallback: active.appearance == "light" ? .white : .black)
+  }
+}
+
+struct NativeThemeGallery: View {
+  @EnvironmentObject var app: Workspace
+  @AppStorage(NativeWorkspaceTheme.preferenceKey) private var selectedID = NativeWorkspaceTheme.defaultID
+
+  private var activeTheme: NativeWorkspaceTheme {
+    NativeWorkspaceTheme.curated.first(where: { $0.id == selectedID }) ?? NativeWorkspaceTheme.curated[0]
+  }
+
+  private func apply(_ theme: NativeWorkspaceTheme) {
+    selectedID = theme.id
+    let appearance: String
+    if theme.appearance == "light" {
+      appearance = "light"
+    } else if theme.appearance == "dark" {
+      appearance = "dark"
+    } else {
+      appearance = "system"
+    }
+    app.theme = appearance
+    if app.connected {
+      Task { _ = try? await app.engine.call("settings.set", ["key": "theme", "value": appearance]) }
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("Workspace palette").font(.callout.weight(.medium))
+        Spacer()
+        if selectedID != NativeWorkspaceTheme.defaultID {
+          Button("Reset to SuperQode") { apply(NativeWorkspaceTheme.curated[0]) }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.medium))
+        }
+      }
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+        ForEach(NativeWorkspaceTheme.curated) { item in
+          let isSelected = item.id == selectedID
+          Button { apply(item) } label: {
+            HStack(spacing: 7) {
+              ZStack {
+                Circle()
+                  .fill(item.id == NativeWorkspaceTheme.defaultID
+                    ? AnyShapeStyle(Brand.gradient)
+                    : AnyShapeStyle(NativeWorkspaceTheme.color(hex: item.bgHex)))
+                  .frame(width: 18, height: 18)
+                Circle()
+                  .fill(NativeWorkspaceTheme.color(hex: item.accentHex))
+                  .frame(width: 7, height: 7)
+              }
+              .overlay(Circle().strokeBorder(Color.primary.opacity(0.2), lineWidth: 0.75))
+              Text(item.name)
+                .font(.caption.weight(isSelected ? .semibold : .regular))
+                .lineLimit(1)
+              Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+              isSelected ? Color.qAccent.opacity(0.14) : Color.primary.opacity(0.035),
+              in: RoundedRectangle(cornerRadius: 8)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(isSelected ? Color.qAccent : Color.primary.opacity(0.1), lineWidth: 1)
+            )
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("theme.option.\(item.id)")
+        }
+      }
+      // Compact live preview showing conversation, code, and diff contrast.
+      VStack(alignment: .leading, spacing: 5) {
+        HStack {
+          Text(activeTheme.name).font(.caption.weight(.semibold))
+          Spacer()
+          Text(activeTheme.appearance.capitalized).font(.caption2).foregroundStyle(.secondary)
+        }
+        Text("Atlas updated checkout backoff to retry_after seconds.")
+          .font(.caption2)
+          .foregroundStyle(activeTheme.appearance == "light" ? Color.black.opacity(0.85) : Color.white.opacity(0.9))
+        Text("+ let delay = max(1, response.retryAfter)")
+          .font(.system(size: 10, design: .monospaced))
+          .padding(.horizontal, 6)
+          .padding(.vertical, 3)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(NativeWorkspaceTheme.color(hex: activeTheme.codeBgHex), in: RoundedRectangle(cornerRadius: 5))
+          .foregroundStyle(NativeWorkspaceTheme.color(hex: activeTheme.accentHex))
+      }
+      .padding(9)
+      .background(
+        activeTheme.id == NativeWorkspaceTheme.defaultID
+          ? Color.qPanel
+          : NativeWorkspaceTheme.color(hex: activeTheme.bgHex),
+        in: RoundedRectangle(cornerRadius: 9)
+      )
+      .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+    }
+  }
+}

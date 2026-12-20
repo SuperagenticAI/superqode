@@ -84,3 +84,59 @@ memory:
     assert status.available is False
     assert "TEST_MEM0_API_KEY" in status.detail or "install" in status.detail
     json.dumps(status.to_dict())
+
+
+def test_local_forget_requires_unique_nonempty_id(tmp_path):
+    path = tmp_path / "scratch.json"
+    path.write_text(json.dumps({"records": [{"id": "abc1"}, {"id": "abc2"}]}))
+    before = path.read_bytes()
+    store = LocalAgentMemoryProvider(tmp_path, path)
+    for invalid in ("", " ", "abc", "missing", None):
+        assert not store.forget(invalid)
+        assert path.read_bytes() == before
+    assert store.forget("abc1")
+    assert store.export()["records"] == [{"id": "abc2"}]
+
+
+def test_supermemory_consistent_container(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from superqode.memory import SupermemoryProvider
+
+    client = Mock()
+    client.add.return_value = {"id": "new"}
+    client.search.memories.return_value = []
+    client.memories.forget.return_value.id = "new"
+    client.memories.forget.return_value.forgotten = True
+    provider = SupermemoryProvider(tmp_path)
+    monkeypatch.setattr(provider, "_client", lambda: client)
+    provider.remember("note", tags=("user-tag",))
+    provider.search("note")
+    assert provider.forget("new")
+    tags = client.add.call_args.kwargs["container_tags"]
+    assert client.search.memories.call_args.kwargs["container_tags"] == tags
+    assert str(tmp_path) not in str(client.add.call_args.kwargs["metadata"])
+    assert tags != ["user-tag"] and tags != list(
+        SupermemoryProvider(tmp_path / "other").container_tags
+    )
+    client.memories.forget.assert_called_once_with(container_tag=tags[0], id="new")
+
+
+def test_cognee_project_scope_and_no_dataset_delete(tmp_path, monkeypatch):
+    import pytest
+    from unittest.mock import AsyncMock
+    from superqode.memory import CogneeProvider, MemoryProviderConfig
+
+    provider = CogneeProvider(tmp_path, MemoryProviderConfig(name="cognee", enabled=True))
+    sdk = AsyncMock()
+    sdk.recall.return_value = []
+    sdk.remember.return_value = {"id": "example"}
+    monkeypatch.setattr("superqode.memory.providers._module_installed", lambda name: True)
+    monkeypatch.setattr(provider, "_module", lambda: sdk)
+    provider.remember("sample")
+    provider.search("sample")
+    assert sdk.remember.call_args.kwargs["dataset_name"] == provider.dataset
+    assert sdk.recall.call_args.kwargs["datasets"] == [provider.dataset]
+    assert "forget" not in provider.status().capabilities
+    with pytest.raises(NotImplementedError):
+        provider.forget("example")
+    sdk.forget.assert_not_called()

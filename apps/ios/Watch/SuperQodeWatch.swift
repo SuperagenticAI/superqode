@@ -9,6 +9,72 @@ import WatchKit
     WindowGroup {
       NavigationStack {
         List {
+          let approvalRows = link.rows.filter { $0["status"] == "needs_approval" }
+          if !approvalRows.isEmpty {
+            Section("Needs Approval") {
+              ForEach(approvalRows, id: \.self) { row in
+                NavigationLink {
+                  ReplyScreen(link: link, row: row)
+                } label: {
+                  VStack(alignment: .leading, spacing: 2) {
+                    Label(row["name"] ?? "Session", systemImage: "hand.raised.fill")
+                      .font(.caption2.weight(.semibold))
+                      .foregroundStyle(.orange)
+                    Text(row["title"] ?? "Pending action")
+                      .font(.footnote)
+                      .lineLimit(2)
+                    Text("Review full diff on iPhone")
+                      .font(.caption2)
+                      .foregroundStyle(.secondary)
+                  }
+                }
+              }
+            }
+          }
+          if !link.quorum.isEmpty {
+            Section("Quorum · Needs You") {
+              ForEach(link.quorum, id: \.self) { item in
+                VStack(alignment: .leading, spacing: 2) {
+                  Label(item["project"] ?? "Project", systemImage: "checkmark.shield.fill")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.orange)
+                  Text(item["verdict"] ?? "HOLD")
+                    .font(.footnote.weight(.semibold))
+                  Text(item["detail"] ?? "Open on iPhone")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+              }
+            }
+          }
+          if !link.superagents.isEmpty {
+            Section("Superagents") {
+              ForEach(link.superagents, id: \.self) { agent in
+                HStack {
+                  VStack(alignment: .leading, spacing: 1) {
+                    Text(agent["name"] ?? "Superagent")
+                      .font(.footnote.weight(.semibold))
+                      .lineLimit(1)
+                    Text(agent["project"] ?? "")
+                      .font(.caption2)
+                      .foregroundStyle(.secondary)
+                      .lineLimit(1)
+                  }
+                  Spacer()
+                  Text(agent["memories"] ?? "")
+                    .font(.caption2)
+                    .foregroundStyle(.purple)
+                }
+              }
+            }
+          }
+          if !link.projects.isEmpty {
+            NavigationLink {
+              List(link.projects, id: \.self) { row in
+                NavigationLink(row["name"] ?? "Project") { ReplyScreen(link: link, row: row) }
+              }.navigationTitle("New session")
+            } label: { Label("New session", systemImage: "plus") }
+          }
           if !link.factories.isEmpty {
             let activeRuns = link.factories.filter { $0["kind"] == "progress" }.count
             Section {
@@ -73,6 +139,11 @@ import WatchKit
               }
             }
           }
+          if !link.rows.isEmpty {
+            NavigationLink { SessionSearch(link: link) } label: {
+              Label("Search on iPhone", systemImage: "magnifyingglass")
+            }
+          }
           Section {
             if !link.issue.isEmpty { Text(link.issue).font(.footnote).foregroundStyle(.orange) }
             Button("Refresh") { link.refresh() }
@@ -88,6 +159,47 @@ import WatchKit
         guard phase == .active else { return }
         await link.connect()
       }
+    }
+  }
+}
+
+private struct SessionSearch: View {
+  @ObservedObject var link: PhoneLink
+  @State private var query = ""
+  @State private var results = [[String: String]]()
+  @State private var hint = ""
+  @State private var searching = false
+
+  var body: some View {
+    List {
+      TextField("Project or title", text: $query).onSubmit { search() }
+      Button("Search recent sessions") { search() }.disabled(searching || query.isEmpty)
+      if searching { ProgressView() }
+      if !hint.isEmpty { Text(hint).font(.footnote) }
+      ForEach(results, id: \.self) { row in
+        NavigationLink { ReplyScreen(link: link, row: row) } label: {
+          VStack(alignment: .leading) {
+            Text(row["name"] ?? "").font(.caption2).foregroundStyle(.purple)
+            Text(row["title"] ?? "Session").lineLimit(2)
+          }
+        }
+      }
+    }
+    .navigationTitle("Sessions")
+    .onChange(of: link.rows) { _, _ in results = [] }
+  }
+
+  private func search() {
+    let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !searching, !value.isEmpty else { return }
+    searching = true
+    results = []
+    hint = ""
+    link.send(["action": "search", "query": value]) { response in
+      searching = false
+      guard !link.rows.isEmpty else { return }
+      results = response["matches"] as? [[String: String]] ?? []
+      hint = response["error"] as? String ?? (results.isEmpty ? "No recent matches. Try Explore on iPhone." : "")
     }
   }
 }
@@ -259,7 +371,8 @@ private struct ReplyScreen: View {
   private func submitText() {
     guard !invalid else { return }
     if row["send"] == "yes" {
-      transfer(sendAction)
+      typing = false
+      confirming = true
     } else if !trial && !isNewSession {
       transfer("draft")
     }
@@ -287,6 +400,12 @@ private struct ReplyScreen: View {
         if !trial && !isNewSession { latestResponse }
       }
     }
+    .confirmationDialog(sendTitle + "?", isPresented: $confirming, titleVisibility: .visible) {
+      Button(sendTitle) { if !invalid && !sending { transfer(sendAction) } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text((row["name"] ?? "") + " · " + (row["title"] ?? "") + "\n" + text)
+    }
     .task { loadLatestReply() }
     .onChange(of: text) { _, _ in key = UUID().uuidString }
     .navigationTitle(row["name"] ?? "Session")
@@ -312,7 +431,7 @@ private struct ReplyScreen: View {
     }
   }
 
-  /// Speak opens the system sheet. Its Send key submits. The button under the field is the same action if that key only closes the sheet.
+  /// Speak opens the system sheet. Its Send key opens confirmation for actions on the Mac. The button under the field is the same action if that key only closes the sheet.
   private var composeBox: some View {
     VStack(alignment: .leading, spacing: 8) {
       Button { typing = true } label: {
@@ -379,6 +498,8 @@ private struct ReplyScreen: View {
   @Published var hint = "Open SuperQode on iPhone to sync sessions."
   @Published var factories = [[String: String]]()
   @Published var projects = [[String: String]]()
+  @Published var superagents = [[String: String]]()
+  @Published var quorum = [[String: String]]()
   @Published var rows = [[String: String]]()
   @Published var date = Date.distantPast
   @Published var issue = ""
@@ -403,6 +524,8 @@ private struct ReplyScreen: View {
       hint = data["hint"] as? String ?? "Open SuperQode on iPhone to sync sessions."
       factories = data["factories"] as? [[String: String]] ?? []
       projects = data["projects"] as? [[String: String]] ?? []
+      superagents = data["superagents"] as? [[String: String]] ?? []
+      quorum = data["quorum"] as? [[String: String]] ?? []
       self.rows = rows
       self.date = date
       issue = ""

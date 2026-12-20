@@ -4,14 +4,54 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from dataclasses import replace
 
 from superqode.tools.base import Tool, ToolRegistry, ToolResult
 
 
+def _superagent_specmem_binding():
+    """Return active Superagent SpecMem binding from worker env, or None."""
+    agent_id = os.environ.get("SUPERQODE_SUPERAGENT_ID", "").strip()
+    if not agent_id:
+        return None
+    enabled = os.environ.get("SUPERQODE_MEMORY_ENABLED", "1").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
+    db_path = os.environ.get("SUPERQODE_SPECMEM_DB", "").strip()
+    repo_id = os.environ.get("SUPERQODE_SUPERAGENT_REPO_ID", "").strip()
+    raw_scopes = os.environ.get("SUPERQODE_SUPERAGENT_SCOPES", "").strip()
+    scopes: list[tuple[str, str]] = []
+    if raw_scopes:
+        try:
+            parsed = json.loads(raw_scopes)
+            if isinstance(parsed, list):
+                scopes = [
+                    (str(item[0]), str(item[1]))
+                    for item in parsed
+                    if isinstance(item, (list, tuple)) and len(item) == 2
+                ]
+        except ValueError:
+            scopes = []
+    if not scopes:
+        scopes = [("agent", agent_id)]
+        if repo_id:
+            scopes.append(("repo", repo_id))
+    return {
+        "agent_id": agent_id,
+        "repo_id": repo_id,
+        "enabled": enabled,
+        "db_path": db_path,
+        "scopes": tuple(scopes),
+    }
+
+
 class MemorySearch(Tool):
     name = "memory_search"
-    description = "Search SuperQode's local project memory."
+    description = "Search SuperQode's scoped project or Superagent memory."
     read_only = True
     parameters = {
         "type": "object",
@@ -24,6 +64,41 @@ class MemorySearch(Tool):
     }
 
     async def execute(self, args, ctx):
+        binding = _superagent_specmem_binding()
+        if binding is not None:
+            if not binding["enabled"] or not binding["db_path"]:
+                return ToolResult(success=True, output="[]")
+
+            def read_specmem():
+                from superqode.desktop_service.superagents import capture_repo_snapshot
+                from superqode.memory.specmem_core import SpecMemStore
+
+                with SpecMemStore(binding["db_path"], repo_id=binding["repo_id"]) as store:
+
+                    def _resolve_snap(req_paths):
+                        try:
+                            return capture_repo_snapshot(
+                                ctx.working_directory,
+                                repo_id=binding["repo_id"],
+                                anchor_paths=tuple(dict.fromkeys(req_paths)),
+                            )
+                        except ValueError:
+                            return None
+
+                    recalled = store.recall(
+                        args["query"],
+                        allowed_scopes=binding["scopes"],
+                        repo_snapshot=_resolve_snap(()),
+                        limit=min(int(args.get("limit", 8)), 12),
+                        max_tokens=1600,
+                        snapshot_resolver=_resolve_snap,
+                    )
+                    return [hit.to_dict() for hit in recalled.items]
+
+            return ToolResult(
+                success=True, output=json.dumps(await asyncio.to_thread(read_specmem))
+            )
+
         from superqode.memory import create_memory_provider
 
         def read():
@@ -38,7 +113,9 @@ class MemorySearch(Tool):
 
 class MemoryRemember(Tool):
     name = "memory_remember"
-    description = "Save a note in SuperQode's local project memory. Requires host permission."
+    description = (
+        "Save a note in SuperQode's scoped project or Superagent memory. Requires host permission."
+    )
     parameters = {
         "type": "object",
         "properties": {"content": {"type": "string", "minLength": 1}},
@@ -47,6 +124,33 @@ class MemoryRemember(Tool):
     }
 
     async def execute(self, args, ctx):
+        binding = _superagent_specmem_binding()
+        if binding is not None:
+            if not binding["enabled"] or not binding["db_path"]:
+                return ToolResult(
+                    success=False, output="", error="Memory is turned off for this Superagent."
+                )
+
+            def write_specmem():
+                from superqode.memory.specmem_core import EvidenceRef, SpecMemStore
+
+                with SpecMemStore(binding["db_path"], repo_id=binding["repo_id"]) as store:
+                    rec = store.remember(
+                        args["content"],
+                        scope="agent",
+                        owner_id=binding["agent_id"],
+                        repo_id=binding["repo_id"],
+                        kind="observation",
+                        status="proposed",
+                        verification="unverified",
+                        evidence=(EvidenceRef(source_provider="codex-host-tool"),),
+                    )
+                    return rec.to_dict() if rec is not None else {"suppressed": True}
+
+            return ToolResult(
+                success=True, output=json.dumps(await asyncio.to_thread(write_specmem))
+            )
+
         from superqode.memory import create_memory_provider
 
         record = await asyncio.to_thread(

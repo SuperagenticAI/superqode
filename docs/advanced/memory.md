@@ -225,7 +225,10 @@ superqode memory search "pytest examples" --provider mem0
 
 Cognee is available as an optional local or cloud provider through a separately
 installed Cognee SDK or `cognee-cli`. SuperQode calls Cognee's `remember` and
-`recall` operations when available.
+`recall` operations when available. Both use a dataset derived from the project path.
+An optional `session_id` uses a project-prefixed session and requires the SDK.
+Single-record Forget is disabled because a dataset deletion can remove other records.
+Older, unscoped records stay with Cognee and may no longer appear in searches.
 
 Install Cognee separately in an environment compatible with Cognee's dependency
 tree, or expose `cognee-cli` on `PATH`:
@@ -280,12 +283,15 @@ memory:
     supermemory:
       enabled: true
       api_key_env: SUPERMEMORY_API_KEY
-      container_tags:
-        - superqode
-        - my-project
+      # Optional override for an existing project container
+      # container_tags: [my-project]
 ```
 
-Then:
+By default, search and writes use one container derived from the project path.
+Configured containers override that isolation. Only use the same container across
+projects when you intend to share memory. Forget requires one container and a
+matching record ID. Older records in other containers remain there. Moving a
+checkout changes its default container and Cognee dataset.
 
 ```bash
 export SUPERMEMORY_API_KEY=...

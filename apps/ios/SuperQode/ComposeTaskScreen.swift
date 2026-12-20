@@ -188,7 +188,7 @@ struct ComposeTaskScreen: View {
         handleImportedFiles(result)
       }
       .task {
-        if activeProject.isEmpty, let first = store.projects.first {
+        if activeProject.isEmpty, let first = store.toolProjects.first {
           activeProject = first.id
           var next = LocalDraft(project: first.id, parent: parent)
           next.prompt = draft.prompt
@@ -885,9 +885,9 @@ private struct MacWorkspaceBrowserSheet: View {
           }
         }
         if currentPath.isEmpty {
-          if !store.projects.isEmpty {
+          if !store.toolProjects.isEmpty {
             Section("Shared projects") {
-              ForEach(store.projects) { proj in
+              ForEach(store.toolProjects) { proj in
                 Button {
                   let profID = store.profiles.first { $0.text("project") == proj.id }?.id ?? ""
                   onPicked(proj.id, profID)

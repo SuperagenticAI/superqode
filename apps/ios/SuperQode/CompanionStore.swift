@@ -15,6 +15,8 @@ enum MacConnectionPhase: Equatable {
   @Published private(set) var profiles: [RemoteRecord] = []
   @Published private(set) var suites: [RemoteRecord] = []
   @Published private(set) var jobs: [RemoteRecord] = []
+  @Published private(set) var superagents: [RemoteRecord] = []
+  @Published private(set) var quorumReceipts: [String: [RemoteRecord]] = [:]
   @Published private(set) var permissions: Set<String> = []
   @Published private(set) var features: [String: JSONValue] = [:]
   @Published private(set) var deviceExpires: Date?
@@ -49,10 +51,15 @@ enum MacConnectionPhase: Equatable {
     }
   }
 
+  var toolProjects: [RemoteRecord] {
+    let granted = Set(profiles.map { $0.text("project") })
+    return projects.filter { granted.contains($0.id) }
+  }
+
   func refreshFactories() async {
     guard let api, reachable, !fetchingFactories else { return }
     let request = generation
-    let scope = projects
+    let scope = toolProjects
     fetchingFactories = true
     defer { fetchingFactories = false }
     var pages = [FactoryPage]()
@@ -64,7 +71,7 @@ enum MacConnectionPhase: Equatable {
         pages.append(FactoryPage(id: project.id, data: page.object))
       } catch { missing.append(projectLabel(project.id)) }
     }
-    guard !Task.isCancelled, request == generation, scope == projects, reachable else { return }
+    guard !Task.isCancelled, request == generation, scope == toolProjects, reachable else { return }
     factories = pages
     factoryIssue = missing.isEmpty ? "" : "Couldn’t refresh " + missing.joined(separator: ", ")
     if !isPreview {
@@ -199,7 +206,7 @@ enum MacConnectionPhase: Equatable {
       let nextProfiles = catalog.records("profiles")
       let nextProjects = projectResult.array.map { RemoteRecord(raw: $0.object) }
       let nextJobs = jobResult.array.map { RemoteRecord(raw: $0.object) }
-      if profiles != nextProfiles { profiles = nextProfiles }
+      if profiles != nextProfiles { profiles = nextProfiles; factories = [] }
       if projects != nextProjects { projects = nextProjects; factories = [] }
       if jobs != nextJobs { jobs = nextJobs }
       if !isPreview {
@@ -208,6 +215,8 @@ enum MacConnectionPhase: Equatable {
       }
       let nextSuites = catalog.records("suites")
       if suites != nextSuites { suites = nextSuites }
+      let nextSuperagents = await fetchSuperagents(using: api)
+      if superagents != nextSuperagents { superagents = nextSuperagents }
       permissions = Set((catalog["permissions"]?.array ?? []).map(\.text))
       features = catalog.object("features")
       let expiry = catalog.object("device").number("expires")
@@ -235,7 +244,7 @@ enum MacConnectionPhase: Equatable {
       let nextProfiles = catalog.records("profiles")
       let nextProjects = projectResult.array.map { RemoteRecord(raw: $0.object) }
       let next = jobResult.array.map { RemoteRecord(raw: $0.object) }
-      if profiles != nextProfiles { profiles = nextProfiles }
+      if profiles != nextProfiles { profiles = nextProfiles; factories = [] }
       if projects != nextProjects { projects = nextProjects; factories = [] }
       if jobs != next { jobs = next }
       if !isPreview {
@@ -243,6 +252,8 @@ enum MacConnectionPhase: Equatable {
       }
       permissions = Set((catalog["permissions"]?.array ?? []).map(\.text))
       features = catalog.object("features")
+      let nextSuperagents = await fetchSuperagents(using: api)
+      if superagents != nextSuperagents { superagents = nextSuperagents }
       missedConnections = 0
       lastConnected = Date()
       if phase != .connected { await refresh() }
@@ -255,7 +266,7 @@ enum MacConnectionPhase: Equatable {
     let lower = value.lowercased()
     if (error as? CompanionError)?.status == 403 && (lower.contains("expired") || lower.contains("revoked")) {
       phase = .authorizationExpired
-      profiles = []; projects = []; jobs = []; factories = []
+      profiles = []; projects = []; jobs = []; superagents = []; factories = []
       message = value
       missedConnections = 0
       WatchBridge.shared.publish(force: true)
@@ -289,7 +300,7 @@ enum MacConnectionPhase: Equatable {
       paired = false
       factories = []; factoryIssue = ""; selectedTab = 0
       phase = .unpaired
-      profiles = []; projects = []; jobs = []; suites = []; permissions = []
+      profiles = []; projects = []; jobs = []; superagents = []; suites = []; permissions = []
       features = [:]
       deviceExpires = nil
       message = ""
@@ -321,7 +332,33 @@ enum MacConnectionPhase: Equatable {
     paired = false
     phase = .unpaired
     address = ""; pairingCode = ""; message = ""
-    projects = []; profiles = []; jobs = []; suites = []; permissions = []; features = [:]
+    projects = []; profiles = []; jobs = []; superagents = []; suites = []; permissions = []; features = [:]
     selectedTab = 0
+  }
+
+  private func fetchSuperagents(using api: any CompanionTransport) async -> [RemoteRecord] {
+    guard !isPreview else { return [] }
+    do {
+      let result = try await api.rpc("superagents.list")
+      return result.array.map { RemoteRecord(raw: $0.object) }
+    } catch {
+      return []
+    }
+  }
+
+  /// Read-only project-scoped Quorum receipts (never expands session-only permissions).
+  func loadQuorumReceipts(project: String) async -> [RemoteRecord] {
+    guard !isPreview, let api, !project.isEmpty else { return [] }
+    do {
+      let res = try await api.rpc("quorum.list", [
+        "project": .string(project),
+        "limit": .number(5),
+      ]).object
+      let items = res.records("items")
+      quorumReceipts[project] = items
+      return items
+    } catch {
+      return []
+    }
   }
 }

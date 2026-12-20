@@ -100,13 +100,113 @@ struct HarnessStudioView: View {
   private var inspection: [String: Any] { library.review["inspection"] as? [String: Any] ?? [:] }
   private var idle: Bool { !app.anyActive && !app.busy && !library.busy }
 
+  private static let studioTabs: [(id: String, title: String, icon: String)] = [
+    ("Definition", "Definition", "doc.text"),
+    ("Revisions", "My Harnesses & Revisions", "clock.arrow.circlepath"),
+    ("Evidence", "Check Evidence", "checkmark.shield"),
+  ]
+
+  private func tabBadgeCount(_ id: String) -> Int {
+    if id == "Revisions" { return library.catalog.count }
+    if id == "Evidence" { return library.evidence.count }
+    return 0
+  }
+
+  private var studioNavigationBar: some View {
+    HStack(spacing: 8) {
+      HStack(spacing: 6) {
+        ForEach(Self.studioTabs, id: \.id) { item in
+          let selected = tab == item.id
+          let count = tabBadgeCount(item.id)
+          Button {
+            tab = item.id
+          } label: {
+            HStack(spacing: 6) {
+              Image(systemName: item.icon)
+                .font(.system(size: 13, weight: .semibold))
+              Text(item.title)
+                .font(.system(size: 13, weight: selected ? .semibold : .medium))
+              if count > 0 {
+                Text("\(count)")
+                  .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                  .padding(.horizontal, 6)
+                  .padding(.vertical, 1.5)
+                  .background(
+                    selected ? Color.qAccent.opacity(0.22) : Color.primary.opacity(0.08),
+                    in: Capsule()
+                  )
+              }
+            }
+            .foregroundStyle(selected ? Color.qAccent : Color.primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(
+              selected ? Color.qAccent.opacity(0.14) : Color.clear,
+              in: RoundedRectangle(cornerRadius: 8)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(selected ? Color.qAccent.opacity(0.35) : Color.clear, lineWidth: 1)
+            )
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("harness.studio.tab." + item.id)
+        }
+      }
+      .padding(4)
+      .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+
+      Spacer()
+
+      if !library.catalog.isEmpty {
+        Menu {
+          ForEach(Array(library.catalog.enumerated()), id: \.offset) { _, row in
+            let savedName = string(row, "name", "my-harness")
+            let latestRev = string(row, "latest_revision", string(row, "revision"))
+            Button(savedName) {
+              tab = "Definition"
+              Task {
+                await library.load(
+                  engine: app.engine,
+                  reference: savedName,
+                  revision: latestRev,
+                  savedName: savedName
+                )
+              }
+            }
+          }
+        } label: {
+          HStack(spacing: 6) {
+            Image(systemName: "tray.full")
+              .font(.system(size: 12, weight: .semibold))
+            Text("My Harnesses (\(library.catalog.count))")
+              .font(.system(size: 12.5, weight: .medium))
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 6)
+          .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+      }
+
+      Button {
+        app.section = "Factory Studio"
+      } label: {
+        Label("Factory Studio", systemImage: "building.2")
+          .font(.system(size: 12.5, weight: .medium))
+      }
+      .buttonStyle(.bordered)
+      .controlSize(.regular)
+      .disabled(app.projectID.isEmpty)
+    }
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       PageTitle(eyebrow: "Create · validate · check · version", title: "Harness Studio",
-        subtitle: "Build a project harness, inspect its routes and keep check evidence beside the exact definition you tested.")
-      Picker("Studio workspace", selection: $tab) {
-        Text("Definition").tag("Definition"); Text("Revision history").tag("Revisions"); Text("Check evidence").tag("Evidence")
-      }.pickerStyle(.segmented)
+        subtitle: "Build a project harness, switch between your saved harnesses, inspect routes, and keep check evidence beside the exact definition you tested.")
+      studioNavigationBar
       if !library.failure.isEmpty { Text(library.failure).foregroundStyle(.orange).textSelection(.enabled) }
       if !library.message.isEmpty { Text(library.message).font(.caption).foregroundStyle(.secondary) }
       if preset == "codegem" || app.harness == "codegem" { CodeGemAPIView().environmentObject(app) }

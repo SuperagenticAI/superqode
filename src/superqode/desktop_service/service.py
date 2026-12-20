@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import difflib
 import json
+import logging
 import os
 from pathlib import Path
 import shlex
@@ -167,6 +168,12 @@ class DesktopService:
         from .run_stats import ensure_timing_table
 
         ensure_timing_table(self.db)
+        from .superagents import SuperagentService, ensure_tables as ensure_superagent_tables
+
+        ensure_superagent_tables(self.db)
+        from .artifacts import ensure_tables as ensure_artifact_tables
+
+        ensure_artifact_tables(self.db)
         self.db.execute(
             "UPDATE jobs SET status='interrupted' WHERE status IN ('running','needs_approval','queued','cancelling')"
         )
@@ -192,8 +199,11 @@ class DesktopService:
         self.task_queues = TaskQueues(self)
         for row in self._all("SELECT id FROM jobs WHERE kind='task' AND status='interrupted'"):
             self._notify(row["id"], "interrupted")
+        from .quorum_service import QuorumDesktopService
         from .remote_access import RemoteAccess
 
+        self.superagents = SuperagentService(self)
+        self.quorum = QuorumDesktopService(self)
         self.companion = RemoteAccess(self)
         if self.companion.config.get("enabled"):
             self._background(self.companion.resume)
@@ -557,6 +567,21 @@ class DesktopService:
                     lease.close()
                 self._mark_finished(job_id, status)
                 self._notify(job_id, status)
+            if status != "cancelled":
+                try:
+                    self.superagents.observe_completed_job(job_id)
+                except Exception as exc:
+                    logging.getLogger(__name__).warning(
+                        "Superagent job observation failed for %s: %s", job_id, exc
+                    )
+                try:
+                    from .artifacts import capture_job_artifacts
+
+                    capture_job_artifacts(self, job_id)
+                except Exception as exc:
+                    logging.getLogger(__name__).warning(
+                        "Artifact capture failed for %s: %s", job_id, exc
+                    )
         except Exception as exc:
             self.append(job_id, {"type": "error", "data": {"message": redact(str(exc), secrets)}})
             self._status(job_id, "failed")
@@ -594,6 +619,17 @@ class DesktopService:
             "factory",
         }:
             raise ValueError("Unknown job type")
+        prepared_superagent = None
+        detaching_superagent = kind == "task" and (
+            str(params.get("superagent_mode") or "").strip().lower() == "detach"
+            or ("superagent_id" in params and not str(params.get("superagent_id") or "").strip())
+        )
+        if detaching_superagent:
+            params = {**params, "superagent_mode": "detach"}
+            params.pop("superagent_id", None)
+        elif kind == "task" and (params.get("superagent_id") or params.get("parent_id")):
+            # Run Git staleness checks and SpecMem recall outside DesktopService.lock.
+            prepared_superagent = self.superagents.prepare_turn_context(project_id, params)
         with self.lock:
             if self._closing:
                 raise ValueError("The desktop engine is shutting down")
@@ -663,7 +699,10 @@ class DesktopService:
             params.pop("image_snapshots", None)
             params.pop("_chat_history", None)
             params.pop("_handoff_context", None)
+            params.pop("_superagent_memory", None)
             params.pop("_continuity", None)
+            if prepared_superagent is not None:
+                params["superagent_id"] = prepared_superagent["agent"]["id"]
             params.pop("_acp_resume_protocol_version", None)
             params.pop("_mcp", None)
             if mcp is None:
@@ -928,6 +967,29 @@ class DesktopService:
                     ),
                 )
                 self._mark_started(job_id, now)
+                if detaching_superagent:
+                    conv_id = (params.get("_continuity") or {}).get("conversation_id") or job_id
+                    self.superagents.detach_conversation(str(conv_id))
+                elif prepared_superagent is not None:
+                    conv_id = (params.get("_continuity") or {}).get("conversation_id") or job_id
+                    self.superagents.record_turn_binding(
+                        job_id=job_id,
+                        project_id=project_id,
+                        conversation_id=str(conv_id),
+                        prepared=prepared_superagent,
+                    )
+                    if prepared_superagent.get("explain"):
+                        self.append(
+                            job_id,
+                            {
+                                "type": "memory_recalled",
+                                "data": {
+                                    "agent_id": prepared_superagent["agent"]["id"],
+                                    "agent_name": prepared_superagent["agent"]["name"],
+                                    **prepared_superagent["explain"],
+                                },
+                            },
+                        )
             except Exception:
                 self._project_leases.pop(job_id, None)
                 lease.close()
@@ -1201,6 +1263,37 @@ class DesktopService:
                         reverse=True,
                     )
                 )
+                superagent_env = (
+                    dict(prepared_superagent.get("worker_env") or {})
+                    if prepared_superagent is not None
+                    else {}
+                )
+                worker_params = dict(params)
+                if prepared_superagent is not None and prepared_superagent.get("envelope"):
+                    envelope = prepared_superagent["envelope"]
+                    # Avoid duplicating the exact same recalled items into a pure
+                    # native-CLI resumed turn when no cross-CLI handoff occurred.
+                    skip_duplicate = False
+                    if (
+                        params.get("session_id")
+                        and not params.get("_handoff_context")
+                        and params.get("parent_id")
+                    ):
+                        prev_rows = self._all(
+                            "SELECT supplied_json FROM superagent_turn_memory WHERE job_id = ? AND agent_id = ?",
+                            (str(params["parent_id"]), str(prepared_superagent["agent"]["id"])),
+                        )
+                        if prev_rows:
+                            prev_ids = [
+                                str(item.get("id") or "")
+                                for item in (
+                                    json.loads(prev_rows[0]["supplied_json"]).get("items") or ()
+                                )
+                            ]
+                            if prev_ids == list(envelope.get("item_ids") or []):
+                                skip_duplicate = True
+                    if not skip_duplicate:
+                        worker_params["_superagent_memory"] = envelope
                 process = subprocess.Popen(
                     [sys.executable, "-u", "-m", "superqode.desktop_service.worker"],
                     cwd=root,
@@ -1208,6 +1301,7 @@ class DesktopService:
                         **inherited,
                         **decision_environment,
                         **credential_env,
+                        **superagent_env,
                         "SUPERQODE_DESKTOP_KEY_VARS": json.dumps(sorted(key_vars)),
                         "SUPERQODE_DESKTOP_REMOTE": json.dumps(remote_config),
                         "SUPERQODE_DESKTOP_TOOL_ARGV": json.dumps(
@@ -1237,7 +1331,7 @@ class DesktopService:
                 self._background(reap_children, process, reaped)
                 logger = self._background(record_stderr, process.stderr, log_path, secrets)
                 self.processes[job_id] = process
-                process.stdin.write(json.dumps(params) + "\n")
+                process.stdin.write(json.dumps(worker_params) + "\n")
                 process.stdin.flush()
                 self._background(self._watch, job_id, process, secrets, logger)
                 if kind == "factory" and params.get("factory_deadline_seconds"):
@@ -1346,6 +1440,24 @@ class DesktopService:
                 return self._dispatch(method, params)
         return self._dispatch(method, params)
 
+    def _read_agent_space_home(self) -> str:
+        rows = self._all("SELECT value FROM settings WHERE key='agent_space_home'")
+        if not rows:
+            return ""
+        raw = rows[0]["value"]
+        if not isinstance(raw, str):
+            return ""
+        try:
+            decoded = json.loads(raw)
+            return str(decoded) if isinstance(decoded, str) else ""
+        except (ValueError, TypeError):
+            # Migrate legacy raw path stored before JSON encoding.
+            self._write(
+                "INSERT OR REPLACE INTO settings(key, value) VALUES('agent_space_home', ?)",
+                (json.dumps(raw),),
+            )
+            return raw
+
     def _is_mcp_run(self, identity):
         return bool(
             self._all(
@@ -1355,6 +1467,90 @@ class DesktopService:
         )
 
     def _dispatch(self, method: str, params: dict):
+        if method.startswith("superagents."):
+            return self.superagents.handle(method.removeprefix("superagents."), params)
+        if method.startswith("quorum."):
+            return self.quorum.handle(method.removeprefix("quorum."), params)
+        if method == "themes.list":
+            from .themes import list_desktop_themes
+
+            return list_desktop_themes(include_catalog=bool(params.get("include_catalog", False)))
+        if method == "themes.resolve":
+            from .themes import resolve_desktop_theme
+
+            return resolve_desktop_theme(
+                str(params.get("id") or params.get("theme") or "superqode")
+            )
+        if method == "artifacts.list":
+            from .artifacts import list_job_artifacts
+
+            return list_job_artifacts(
+                self, job_id=str(params.get("job") or params.get("job_id") or "")
+            )
+        if method == "artifacts.read":
+            from .artifacts import read_artifact
+
+            return read_artifact(
+                self, artifact_id=str(params.get("id") or params.get("artifact_id") or "")
+            )
+        if method == "agent_space.home.get":
+            saved = self._read_agent_space_home()
+            available = bool(saved and Path(saved).expanduser().is_dir())
+            return {"path": saved, "available": available}
+        if method == "agent_space.home.set":
+            raw = str(params.get("path") or "").strip()
+            if not raw:
+                self._write("DELETE FROM settings WHERE key='agent_space_home'")
+                return {"path": "", "available": False}
+            resolved = Path(raw).expanduser().resolve()
+            if not resolved.is_dir():
+                raise ValueError("Choose an existing folder for your Agent Space")
+            self._write(
+                "INSERT OR REPLACE INTO settings(key, value) VALUES('agent_space_home', ?)",
+                (json.dumps(str(resolved)),),
+            )
+            return {"path": str(resolved), "available": True}
+        if method == "agent_space.home.list":
+            saved = self._read_agent_space_home()
+            if not saved:
+                return {"path": "", "available": False, "entries": []}
+            root = Path(saved).expanduser().resolve()
+            if not root.is_dir():
+                return {"path": saved, "available": False, "entries": []}
+            skip = {
+                "node_modules",
+                ".venv",
+                "venv",
+                ".build",
+                "dist",
+                "build",
+                "target",
+                "__pycache__",
+            }
+            entries = []
+            try:
+                for child in sorted(root.iterdir(), key=lambda p: p.name.casefold()):
+                    if child.name.startswith(".") or child.name in skip:
+                        continue
+                    try:
+                        resolved_child = child.resolve()
+                        resolved_child.relative_to(root)
+                    except (OSError, ValueError):
+                        continue
+                    if not resolved_child.is_dir():
+                        continue
+                    entries.append(
+                        {
+                            "name": child.name,
+                            "path": str(resolved_child),
+                            "is_git": (resolved_child / ".git").exists(),
+                        }
+                    )
+                    if len(entries) >= 80:
+                        break
+            except OSError:
+                return {"path": saved, "available": False, "entries": []}
+            return {"path": str(root), "available": True, "entries": entries}
         if method.startswith("mcp.runs."):
             from .mcp_runs import handle
 
@@ -1809,7 +2005,23 @@ class DesktopService:
                 for row in rows
             ]
         if method == "settings.get":
-            return {r["key"]: json.loads(r["value"]) for r in self._all("SELECT * FROM settings")}
+            out: dict[str, Any] = {}
+            for r in self._all("SELECT * FROM settings"):
+                key = str(r["key"])
+                raw_val = r["value"]
+                try:
+                    out[key] = json.loads(raw_val)
+                except (ValueError, TypeError):
+                    if key == "agent_space_home" and isinstance(raw_val, str):
+                        # Transparently migrate legacy raw path saved before JSON encoding.
+                        out[key] = raw_val
+                        self._write(
+                            "INSERT OR REPLACE INTO settings(key, value) VALUES('agent_space_home', ?)",
+                            (json.dumps(raw_val),),
+                        )
+                    else:
+                        raise
+            return out
         if method == "settings.set":
             if params["key"] not in {
                 "theme",
@@ -3314,6 +3526,7 @@ class DesktopService:
                 raise RuntimeError(
                     "Desktop workers are still shutting down; retry closing the engine"
                 )
+            self.superagents.close()
             self.db.close()
             for lease in self._project_leases.values():
                 lease.close()

@@ -1156,6 +1156,7 @@ struct SettingsView: View {
           Text("System").tag("system")
         }
         NativeAccentSettings()
+        NativeThemeGallery()
         Toggle("Animate navigation and active agent indicators", isOn: $animatedInterface)
         Text("Animations respect macOS Reduce Motion.")
           .font(.caption).foregroundStyle(.secondary)
@@ -1165,6 +1166,9 @@ struct SettingsView: View {
         Toggle("SuperQode gradient in agent responses", isOn: $colourfulResponses)
         Text("Code blocks keep readable syntax colours. Increase Contrast uses plain, high-contrast code.")
           .font(.caption).foregroundStyle(.secondary)
+      }
+      Section("Agent Space") {
+        AgentSpaceHomeSettings()
       }
       Section("Local engine") {
         LabeledContent("Status", value: app.connected ? (app.backgroundEngineMode ? "Connected to background engine" : "Connected over private pipes") : "Offline")

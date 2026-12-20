@@ -1,27 +1,52 @@
-"""Zero-harness, subscription-only native CLI adapters (US, European, and Chinese labs).
+"""Zero-harness, subscription-only native CLI adapters with enforced read-only isolation.
 
 SuperQode Quorum never extracts, stores, or proxies vendor OAuth tokens, and
-never bills pay-per-token API keys by default. It invokes the unmodified
-official CLI binary already installed on PATH with paid API-key environment
-variables stripped from the child process so each CLI uses its native
-subscription authentication.
+never bills pay-per-token API keys. It reuses ``superqode.providers.subscription_env``
+to strip all diverting API-key and provider-override variables across vendors,
+strips private Superagent/SpecMem env vars, passes vendor read-only/plan flags,
+and rejects any non-zero exit code even when stdout looks valid.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping
 
+from superqode.providers.subscription_env import (
+    VENDOR_API_KEY_ENVS,
+    subscription_child_env,
+)
+
+from .ballot import canonical_member_id
+
 NATIVE_CLI_COMMANDS: dict[str, list[str]] = {
-    # US Frontier Labs
-    "antigravity": ["agy", "-p", "{prompt}", "--output-format", "text", "--sandbox"],
+    # US Frontier Labs (read-only / plan flags enforced at CLI boundary)
+    "antigravity": [
+        "agy",
+        "-p",
+        "{prompt}",
+        "--output-format",
+        "text",
+        "--sandbox",
+        "--mode",
+        "plan",
+    ],
     "gemini": ["gemini", "-p", "{prompt}"],
-    "grok": ["grok", "-p", "{prompt}", "--output-format", "plain"],
-    "codex": ["codex", "exec", "{prompt}"],
+    "grok": [
+        "grok",
+        "-p",
+        "{prompt}",
+        "--output-format",
+        "plain",
+        "--permission-mode",
+        "dontAsk",
+    ],
+    "codex": ["codex", "exec", "--sandbox", "read-only", "{prompt}"],
     "claude": ["claude", "-p", "{prompt}", "--output-format", "text"],
     "copilot": ["copilot", "-p", "{prompt}", "-s"],
     "kiro": ["kiro-cli", "chat", "--no-interactive", "{prompt}"],
@@ -59,15 +84,19 @@ MODEL_FAMILY: dict[str, str] = {
     "zcode": "zhipu",
 }
 
-# Paid pay-per-token API key variables stripped from child CLI environments so
-# Quorum never triggers surprise API billing instead of native subscriptions.
-BLOCKED_API_KEY_ENV_VARS: frozenset[str] = frozenset(
+# Union of all vendor diverting API/provider keys from subscription_env.py plus
+# additional known API keys and private Superagent/SpecMem runtime env vars.
+_EXTRA_BLOCKED_VARS: frozenset[str] = frozenset(
     {
         "ANTHROPIC_API_KEY",
         "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "OPENAI_BASE_URL",
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
+        "GOOGLE_GENAI_USE_VERTEXAI",
         "XAI_API_KEY",
+        "GROK_CODE_XAI_API_KEY",
         "DEEPSEEK_API_KEY",
         "MINIMAX_API_KEY",
         "MOONSHOT_API_KEY",
@@ -79,10 +108,31 @@ BLOCKED_API_KEY_ENV_VARS: frozenset[str] = frozenset(
         "OPENROUTER_API_KEY",
         "KIRO_API_KEY",
         "JUNIE_API_KEY",
+        "JETBRAINS_API_KEY",
         "AMP_API_KEY",
         "FACTORY_API_KEY",
+        "META_API_KEY",
+        "AI_GATEWAY_API_KEY",
+        # Never leak another Superagent's private SpecMem database or scope into a reviewer.
+        "SUPERQODE_SPECMEM_DB",
+        "SUPERQODE_SUPERAGENT_ID",
+        "SUPERQODE_SUPERAGENT_REPO_ID",
+        "SUPERQODE_SUPERAGENT_SCOPES",
+        "SUPERQODE_MEMORY_ENABLED",
     }
 )
+
+BLOCKED_API_KEY_ENV_VARS: frozenset[str] = _EXTRA_BLOCKED_VARS | frozenset(
+    key for keys in VENDOR_API_KEY_ENVS.values() for key in keys
+)
+
+
+class UnverifiedRouteError(RuntimeError):
+    """Raised when a Quorum seat's subscription-only route cannot be affirmatively verified."""
+
+
+class IsolationViolationError(RuntimeError):
+    """Raised when a reviewer attempts to modify files inside its isolated snapshot."""
 
 
 @dataclass
@@ -93,16 +143,120 @@ class DetectedCLI:
     family: str
 
 
+@dataclass(frozen=True)
+class RouteVerification:
+    member_id: str
+    verified: bool  # True when official CLI is installed & ready to invoke (vendor owns auth)
+    status: str  # available | sign_in_required | not_installed | unavailable
+    binary_path: str = ""
+    stripped_env_vars: tuple[str, ...] = ()
+    reason: str = ""
+    read_only_enforced: bool = False
+
+    @property
+    def available(self) -> bool:
+        return self.verified
+
+
 def detect_exposed_api_keys(env: Mapping[str, str] | None = None) -> list[str]:
-    """Return sorted list of paid API key env vars currently set in the shell."""
+    """Return sorted list of paid API key / diversion env vars currently set in the shell."""
     source = os.environ if env is None else env
     return sorted(k for k in BLOCKED_API_KEY_ENV_VARS if str(source.get(k) or "").strip())
 
 
-def subscription_only_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Return a child-process environment with all paid API key vars stripped."""
+def subscription_only_env(
+    member_id: str | Mapping[str, str] = "",
+    env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Return a clean child-process environment with ALL paid API key & private memory vars stripped.
+
+    Accepts either ``subscription_only_env(env)`` (legacy) or ``subscription_only_env(member_id, env)``.
+    Reuses ``superqode.providers.subscription_env.subscription_child_env`` and additionally
+    strips all cross-vendor API keys and Superagent private memory env vars.
+    """
+    if isinstance(member_id, Mapping):
+        env = member_id
+        member_id = ""
+    source = dict(os.environ if env is None else env)
+    if member_id:
+        cleaned, _ = subscription_child_env(canonical_member_id(member_id), source)
+    else:
+        cleaned = dict(source)
+    return {k: v for k, v in cleaned.items() if k not in BLOCKED_API_KEY_ENV_VARS}
+
+
+def verify_subscription_route(
+    member_id: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    probe_auth: bool = True,
+) -> RouteVerification:
+    """Check whether an official native CLI is installed and compatible.
+
+    Authentication, credentials, and subscription billing remain 100% vendor-owned.
+    SuperQode NEVER reads, inspects, or validates vendor OAuth/JWT tokens or
+    credential files; it only strips paid API-key env vars before invoking the
+    user's preauthenticated official CLI.
+    """
+    _ = probe_auth  # Unused; auth is always vendor-owned.
+    cid = canonical_member_id(member_id)
+    template = NATIVE_CLI_COMMANDS.get(cid)
+    if template is None:
+        return RouteVerification(
+            member_id=cid,
+            verified=False,
+            status="unavailable",
+            reason=f"Unsupported Quorum CLI member: {cid!r}",
+        )
+    binary = template[0]
+    binary_path = shutil.which(binary) or ""
+    if not binary_path:
+        return RouteVerification(
+            member_id=cid,
+            verified=False,
+            status="not_installed",
+            reason=f"Official CLI binary {binary!r} not found on PATH.",
+        )
+
     source = os.environ if env is None else env
-    return {k: v for k, v in source.items() if k not in BLOCKED_API_KEY_ENV_VARS}
+    stripped = tuple(detect_exposed_api_keys(source))
+    read_only_enforced = cid in {"codex", "antigravity", "grok"}
+
+    if cid == "antigravity":
+        try:
+            from superqode.runtime.antigravity_status import probe_antigravity_cli
+
+            st = probe_antigravity_cli()
+            if not st.compatible:
+                return RouteVerification(
+                    member_id=cid,
+                    verified=False,
+                    status="unavailable",
+                    binary_path=binary_path,
+                    stripped_env_vars=stripped,
+                    reason=st.issue or "Antigravity CLI version is incompatible.",
+                    read_only_enforced=True,
+                )
+        except Exception as exc:
+            return RouteVerification(
+                member_id=cid,
+                verified=False,
+                status="unavailable",
+                binary_path=binary_path,
+                stripped_env_vars=stripped,
+                reason=f"Could not probe Antigravity CLI version: {exc}",
+                read_only_enforced=True,
+            )
+
+    return RouteVerification(
+        member_id=cid,
+        verified=True,
+        status="available",
+        binary_path=binary_path,
+        stripped_env_vars=stripped,
+        reason="Official CLI installed; vendor manages sign-in. API-key env vars stripped.",
+        read_only_enforced=read_only_enforced,
+    )
 
 
 def detect_native_clis() -> list[DetectedCLI]:
@@ -125,8 +279,29 @@ def detect_native_clis() -> list[DetectedCLI]:
 
 def has_model_diversity(members: list[str]) -> bool:
     """Return True if members span at least two distinct model families."""
-    families = {MODEL_FAMILY.get(m, m) for m in members}
+    families = {MODEL_FAMILY.get(canonical_member_id(m), canonical_member_id(m)) for m in members}
     return len(families) >= 2
+
+
+def snapshot_directory_digest(root: Path) -> dict[str, str]:
+    """Compute a deterministic relative-path -> sha256 map for workspace delta detection."""
+    digests: dict[str, str] = {}
+    if not root.is_dir():
+        return digests
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for fname in sorted(filenames):
+            fpath = Path(dirpath) / fname
+            if fpath.is_symlink():
+                digests[fpath.relative_to(root).as_posix()] = f"symlink:{os.readlink(fpath)}"
+                continue
+            try:
+                digests[fpath.relative_to(root).as_posix()] = hashlib.sha256(
+                    fpath.read_bytes()
+                ).hexdigest()
+            except OSError:
+                continue
+    return digests
 
 
 Invoker = Callable[[str, str, Path, int], str]
@@ -137,9 +312,17 @@ def invoke_native_cli(
     prompt: str,
     cwd: Path,
     timeout_s: int = 180,
+    *,
+    require_verified_route: bool = True,
 ) -> str:
-    """Invoke an installed official coding-agent CLI strictly in subscription-only mode."""
-    template = NATIVE_CLI_COMMANDS.get(member_id)
+    """Invoke an installed official coding-agent CLI strictly in subscription-only read-only mode.
+
+    - Fails closed if the subscription route is unverified (when ``require_verified_route=True``).
+    - Fails closed on ANY non-zero exit code, even if stdout contains valid-looking JSON.
+    - Detects any file writes inside ``cwd`` and raises ``IsolationViolationError``.
+    """
+    cid = canonical_member_id(member_id)
+    template = NATIVE_CLI_COMMANDS.get(cid)
     if template is None:
         raise ValueError(
             f"Unsupported native CLI member {member_id!r}. "
@@ -150,18 +333,33 @@ def invoke_native_cli(
         raise FileNotFoundError(
             f"CLI binary {binary!r} not found on PATH. Install and authenticate it first."
         )
+    if require_verified_route:
+        check = verify_subscription_route(cid)
+        if not check.verified:
+            raise UnverifiedRouteError(
+                f"Reviewer {cid!r} route is unverified ({check.status}): {check.reason}"
+            )
 
+    before_tree = snapshot_directory_digest(cwd)
     argv = [part.replace("{prompt}", prompt) for part in template]
     proc = subprocess.run(
         argv,
         cwd=str(cwd),
-        env=subscription_only_env(),
+        env=subscription_only_env(cid),
         capture_output=True,
         text=True,
         timeout=timeout_s,
     )
-    if proc.returncode != 0 and not proc.stdout.strip():
-        raise RuntimeError(
-            f"{member_id} exited with code {proc.returncode}: {proc.stderr.strip()[:400]}"
+    after_tree = snapshot_directory_digest(cwd)
+    if after_tree != before_tree:
+        changed = sorted(set(before_tree) ^ set(after_tree)) + sorted(
+            k for k in set(before_tree) & set(after_tree) if before_tree[k] != after_tree[k]
         )
-    return proc.stdout.strip() or proc.stderr.strip()
+        raise IsolationViolationError(
+            f"Reviewer {cid!r} modified isolated workspace files: {', '.join(changed[:5])}"
+        )
+
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()[:400]
+        raise RuntimeError(f"{cid} exited with code {proc.returncode}: {detail}")
+    return proc.stdout.strip()

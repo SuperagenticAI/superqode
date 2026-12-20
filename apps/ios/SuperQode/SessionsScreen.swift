@@ -44,9 +44,20 @@ struct SessionsScreen: View {
   @EnvironmentObject private var store: CompanionStore
   @State private var query = ""
   @State private var project = ""
+  @State private var viewMode = "sessions"
+  @State private var inspectedSuperagent: RemoteRecord?
   @State private var composing: RemoteRecord?
   @State private var drafts = false
   @State private var settings = false
+
+  private var filteredSuperagents: [RemoteRecord] {
+    store.superagents.filter { agent in
+      let projectID = agent.text("project_id")
+      return (project.isEmpty || project == projectID) && (query.isEmpty ||
+        [agent.text("name"), agent.text("role"), agent.text("repo_path"), store.projectLabel(projectID)]
+          .contains { $0.localizedCaseInsensitiveContains(query) })
+    }
+  }
 
   private var matches: [RemoteRecord] {
     store.sessions.filter { job in
@@ -59,7 +70,7 @@ struct SessionsScreen: View {
 
   var body: some View {
     let rows = matches
-    let choices = store.projects.filter { project.isEmpty || $0.id == project }
+    let choices = store.toolProjects.filter { project.isEmpty || $0.id == project }
     List {
       Section {
         ConnectionStatus()
@@ -75,34 +86,60 @@ struct SessionsScreen: View {
             Label("Review pending actions", systemImage: "hand.raised.fill").foregroundStyle(CompanionTheme.warning)
           }
         }
-        if store.permissions.contains("tasks") {
+        if store.permissions.contains("tasks"), !choices.isEmpty || store.projects.isEmpty {
           Button {
             composing = choices.first ?? RemoteRecord(raw: ["id": .string("")])
           } label: { newLabel }
             .accessibilityIdentifier("sessions.new")
         }
       }.listRowBackground(CompanionTheme.panel)
+      if !store.superagents.isEmpty {
+        Picker("View", selection: $viewMode) {
+          Text("Sessions").tag("sessions")
+          Text("Superagents (\(store.superagents.count))").tag("superagents")
+        }
+        .pickerStyle(.segmented)
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+      }
       if store.projects.count > 1 {
         Picker("Project", selection: $project) {
           Text("All projects").tag("")
           ForEach(store.projects) { Text(store.projectLabel($0.id)).tag($0.id) }
         }.listRowBackground(CompanionTheme.panel)
       }
-      if let first = rows.first {
-        Section(query.isEmpty ? "Continue" : "Best recent match") { sessionRow(first) }
-          .listRowBackground(CompanionTheme.accent.opacity(0.10))
-        if rows.count > 1 {
-          Section("Recent") {
-            ForEach(rows.dropFirst()) { sessionRow($0) }
+      if viewMode == "superagents" && !store.superagents.isEmpty {
+        let agents = filteredSuperagents
+        if agents.isEmpty {
+          ContentUnavailableView(
+            "No matching Superagents",
+            systemImage: "sparkles.rectangle.stack",
+            description: Text("Try clearing the search or project filter.")
+          )
+        } else {
+          Section("Repository Superagents") {
+            ForEach(agents) { agent in
+              superagentRow(agent)
+            }
           }.listRowBackground(CompanionTheme.panel)
         }
-      } else if store.reachable {
-        ContentUnavailableView(store.projects.isEmpty ? "No shared projects" : "No recent sessions",
-          systemImage: "bubble.left.and.bubble.right",
-          description: Text(store.projects.isEmpty ? "Open a project on your Mac. New projects show up here automatically and start on Workbench. Installed CLIs with a subscription stay on the CLIs tab." : "Find older sessions in Explore or start a new session."))
+      } else {
+        if let first = rows.first {
+          Section(query.isEmpty ? "Continue" : "Best recent match") { sessionRow(first) }
+            .listRowBackground(CompanionTheme.accent.opacity(0.10))
+          if rows.count > 1 {
+            Section("Recent") {
+              ForEach(rows.dropFirst()) { sessionRow($0) }
+            }.listRowBackground(CompanionTheme.panel)
+          }
+        } else if store.reachable {
+          ContentUnavailableView(store.projects.isEmpty ? "No shared projects" : "No recent sessions",
+            systemImage: "bubble.left.and.bubble.right",
+            description: Text(store.projects.isEmpty ? "Start a session on your Mac. In Remote Access, check that this iPhone can sync sessions or has a shared project." : "Find older sessions in Explore or start a new session."))
+        }
+        NavigationLink("Browse all projects and older sessions") { ProjectsScreen() }.accessibilityIdentifier("sessions.projects")
+          .listRowBackground(Color.clear)
       }
-      NavigationLink("Browse all projects and older sessions") { ProjectsScreen() }.accessibilityIdentifier("sessions.projects")
-        .listRowBackground(Color.clear)
     }
     .scrollContentBackground(.hidden).background(CompanionTheme.background)
     .navigationTitle("Sessions").searchable(text: $query, prompt: "Search recent sessions and projects")
@@ -124,6 +161,10 @@ struct SessionsScreen: View {
       }
     }
     .onChange(of: store.projects) { _, items in if !items.contains(where: { $0.id == project }) { project = "" } }
+    .onChange(of: store.superagents) { _, items in if items.isEmpty { viewMode = "sessions" } }
+    .sheet(item: $inspectedSuperagent) { agent in
+      NavigationStack { CompanionSuperagentMemorySheet(agent: agent) }
+    }
     .sheet(item: $composing) { item in NavigationStack { ComposeTaskScreen(project: item.id) } }
     .sheet(isPresented: $drafts, onDismiss: { store.watchDraftID = nil }) { NavigationStack { DraftsScreen() } }
     .sheet(isPresented: $settings) {
@@ -155,5 +196,353 @@ struct SessionsScreen: View {
         JobRow(job: job)
       }.padding(.vertical, 4)
     }.buttonStyle(.plain).accessibilityIdentifier("session." + key.conversation)
+  }
+
+  private func superagentRow(_ agent: RemoteRecord) -> some View {
+    let memoryEnabled = agent.flag("memory_enabled")
+    let memoryCount = Int(agent.raw.number("memory_count"))
+    let projectID = agent.text("project_id")
+    return Button {
+      inspectedSuperagent = agent
+    } label: {
+      HStack(spacing: 12) {
+        Image(systemName: "sparkles.rectangle.stack")
+          .font(.title3)
+          .foregroundStyle(CompanionTheme.accent)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(agent.text("name", "Superagent"))
+            .font(.headline)
+            .foregroundStyle(.primary)
+          Text(store.projectLabel(projectID))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          if !agent.text("role").isEmpty {
+            Text(agent.text("role"))
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+        }
+        Spacer()
+        VStack(alignment: .trailing, spacing: 2) {
+          Text(memoryEnabled ? "\(memoryCount) memories" : "Memory off")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(memoryEnabled ? CompanionTheme.accent : .secondary)
+          Image(systemName: "chevron.right")
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
+        }
+      }
+      .padding(.vertical, 4)
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("superagent." + agent.id)
+  }
+}
+
+private struct CompanionMemoryEntry: Identifiable, Equatable {
+  let id: String
+  let record: [String: JSONValue]
+  let applicability: [String: JSONValue]
+
+  init(raw: [String: JSONValue]) {
+    let rec = raw.object("record")
+    self.record = rec
+    self.applicability = raw.object("applicability")
+    self.id = rec.text("id", UUID().uuidString)
+  }
+}
+
+private struct CompanionSuperagentMemorySheet: View {
+  let agent: RemoteRecord
+  @EnvironmentObject private var store: CompanionStore
+  @Environment(\.dismiss) private var dismiss
+  @State private var items: [CompanionMemoryEntry] = []
+  @State private var quorumItems: [RemoteRecord] = []
+  @State private var loading = true
+  @State private var busy = false
+  @State private var error = ""
+  @State private var editingRecord: CompanionMemoryEntry?
+  @State private var editDraft = ""
+  @State private var editReason = ""
+  @State private var pendingForget: CompanionMemoryEntry?
+
+  var body: some View {
+    List {
+      Section {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(agent.text("name", "Superagent")).font(.headline)
+          if !agent.text("role").isEmpty {
+            Text(agent.text("role")).font(.subheadline).foregroundStyle(.secondary)
+          }
+          Text(agent.flag("memory_enabled")
+            ? "SpecMem · \(items.count) active memories"
+            : "Memory is turned off for this Superagent")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+      }.listRowBackground(CompanionTheme.panel)
+
+      if !error.isEmpty {
+        Section {
+          Text(error).font(.caption).foregroundStyle(CompanionTheme.warning)
+        }.listRowBackground(CompanionTheme.panel)
+      }
+
+      if !quorumItems.isEmpty {
+        Section("Quorum Reviews") {
+          ForEach(quorumItems.prefix(3)) { rec in
+            quorumRow(rec)
+          }
+        }.listRowBackground(CompanionTheme.panel)
+      }
+
+      if loading {
+        Section {
+          HStack(spacing: 8) {
+            ProgressView()
+            Text("Loading memories…").font(.subheadline).foregroundStyle(.secondary)
+          }
+        }.listRowBackground(CompanionTheme.panel)
+      } else if items.isEmpty {
+        ContentUnavailableView(
+          "No memories yet",
+          systemImage: "brain",
+          description: Text("Verified checks, file findings, and explicit notes remembered by this Superagent appear here.")
+        )
+      } else {
+        Section("Memories") {
+          ForEach(items) { entry in
+            memoryRow(entry)
+          }
+        }.listRowBackground(CompanionTheme.panel)
+      }
+    }
+    .scrollContentBackground(.hidden)
+    .background(CompanionTheme.background)
+    .navigationTitle("Memory")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .confirmationAction) {
+        Button("Done") { dismiss() }
+      }
+    }
+    .task {
+      await loadMemories()
+      quorumItems = await store.loadQuorumReceipts(project: agent.text("project_id"))
+    }
+    .refreshable {
+      await loadMemories()
+      quorumItems = await store.loadQuorumReceipts(project: agent.text("project_id"))
+    }
+    .sheet(item: $editingRecord) { entry in
+      let rec = entry.record
+      NavigationStack {
+        Form {
+          Section("Corrected memory") {
+            TextEditor(text: $editDraft).frame(minHeight: 110)
+          }
+          Section("Reason (optional)") {
+            TextField("Why this changed", text: $editReason)
+          }
+        }
+        .navigationTitle("Correct Memory")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel") { editingRecord = nil }
+          }
+          ToolbarItem(placement: .confirmationAction) {
+            Button("Save") {
+              Task { await saveCorrection(record: rec) }
+            }
+            .disabled(busy || !store.canMutate || editDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          }
+        }
+      }
+    }
+    .confirmationDialog(
+      "Forget this memory?",
+      isPresented: Binding(
+        get: { pendingForget != nil },
+        set: { if !$0 { pendingForget = nil } }
+      ),
+      titleVisibility: .visible
+    ) {
+      Button("Forget Permanently", role: .destructive) {
+        if let entry = pendingForget {
+          let rec = entry.record
+          pendingForget = nil
+          Task { await forgetMemory(record: rec) }
+        }
+      }
+      Button("Cancel", role: .cancel) { pendingForget = nil }
+    } message: {
+      Text("This permanently deletes the memory from this Superagent’s SpecMem store and suppresses re-learning it.")
+    }
+  }
+
+  private func memoryRow(_ entry: CompanionMemoryEntry) -> some View {
+    let rec = entry.record
+    let app = entry.applicability
+    let stale = app.text("status") == "stale"
+    let kind = rec.text("kind", "note").replacingOccurrences(of: "_", with: " ").capitalized
+    let verification = rec.text("verification", "unverified").replacingOccurrences(of: "_", with: " ")
+    let rev = Int(rec.number("revision"))
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 6) {
+        Text(kind)
+          .font(.caption2.weight(.semibold))
+          .padding(.horizontal, 6)
+          .padding(.vertical, 2)
+          .background(CompanionTheme.accent.opacity(0.14), in: Capsule())
+          .foregroundStyle(CompanionTheme.accent)
+        Text(verification)
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+        if stale {
+          Text("Stale")
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(CompanionTheme.warning.opacity(0.16), in: Capsule())
+            .foregroundStyle(CompanionTheme.warning)
+        }
+        Spacer()
+        Text("rev \(rev)")
+          .font(.caption2.monospacedDigit())
+          .foregroundStyle(.tertiary)
+      }
+      Text(rec.text("text"))
+        .font(.subheadline)
+        .textSelection(.enabled)
+      if stale, !app.text("reason").isEmpty {
+        Text(app.text("reason"))
+          .font(.caption2)
+          .foregroundStyle(CompanionTheme.warning)
+      }
+      if store.permissions.contains("tasks") {
+        HStack(spacing: 14) {
+          Button("Correct") {
+            editDraft = rec.text("text")
+            editReason = ""
+            editingRecord = entry
+          }
+          .font(.caption.weight(.medium))
+          .disabled(busy || !store.canMutate)
+
+          Button("Forget", role: .destructive) {
+            pendingForget = entry
+          }
+          .font(.caption.weight(.medium))
+          .disabled(busy || !store.canMutate)
+        }
+        .padding(.top, 2)
+      } else {
+        Text("Read-only access on this device")
+          .font(.caption2)
+          .foregroundStyle(.tertiary)
+      }
+    }
+    .padding(.vertical, 4)
+  }
+
+  @ViewBuilder
+  private func quorumRow(_ rec: RemoteRecord) -> some View {
+    let dec = rec.raw.object("decision")
+    let verdict = dec.text("verdict", "PAUSED")
+    let members: [String] = (rec.raw["members"]?.array ?? []).compactMap { val in
+      if case .string(let s) = val { return s.capitalized }
+      return nil
+    }
+    let isStale = rec.flag("stale")
+    let title = verdict == "APPROVE" ? "Reviewer approved" : (verdict == "REJECT" ? "Rejected" : (verdict == "PAUSED" ? "Paused" : "Changes requested"))
+    let tint: Color = verdict == "APPROVE" ? .green : (verdict == "PAUSED" ? .orange : .red)
+    let reason = dec.text("reason")
+    VStack(alignment: .leading, spacing: 3) {
+      HStack {
+        Text(title)
+          .font(.subheadline.weight(.semibold))
+          .foregroundStyle(tint)
+        Spacer()
+        if isStale {
+          Text("Stale").font(.caption2).foregroundStyle(.orange)
+        }
+      }
+      Text(members.isEmpty ? "Independent reviewer" : members.joined(separator: ", "))
+        .font(.caption).foregroundStyle(.secondary)
+      if !reason.isEmpty {
+        Text(reason).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+      }
+    }
+  }
+
+  private func loadMemories() async {
+    guard let api = store.api else { loading = false; return }
+    loading = true
+    error = ""
+    defer { loading = false }
+    do {
+      let result = try await api.rpc("superagents.memory.list", [
+        "agent_id": .string(agent.id),
+        "limit": .number(50),
+      ])
+      items = (result.object["items"]?.array ?? []).map { CompanionMemoryEntry(raw: $0.object) }
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+
+  private func saveCorrection(record: [String: JSONValue]) async {
+    guard let api = store.api else { return }
+    busy = true
+    error = ""
+    defer { busy = false }
+    let memoryID = record.text("id")
+    let rev = Int(record.number("revision"))
+    do {
+      _ = try await api.rpc(
+        "superagents.memory.correct",
+        [
+          "agent_id": .string(agent.id),
+          "memory_id": .string(memoryID),
+          "expected_revision": .number(Double(rev)),
+          "content": .string(editDraft.trimmingCharacters(in: .whitespacesAndNewlines)),
+          "reason": .string(editReason.trimmingCharacters(in: .whitespacesAndNewlines)),
+        ],
+        key: "correct:\(agent.id):\(memoryID):\(rev):\(UUID().uuidString)"
+      )
+      editingRecord = nil
+      await loadMemories()
+      await store.refreshActivity()
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+
+  private func forgetMemory(record: [String: JSONValue]) async {
+    guard let api = store.api else { return }
+    busy = true
+    error = ""
+    defer { busy = false }
+    let memoryID = record.text("id")
+    let rev = Int(record.number("revision"))
+    do {
+      _ = try await api.rpc(
+        "superagents.memory.forget",
+        [
+          "agent_id": .string(agent.id),
+          "memory_id": .string(memoryID),
+          "expected_revision": .number(Double(rev)),
+          "suppress": .bool(true),
+        ],
+        key: "forget:\(agent.id):\(memoryID):\(rev):\(UUID().uuidString)"
+      )
+      await loadMemories()
+      await store.refreshActivity()
+    } catch {
+      self.error = error.localizedDescription
+    }
   }
 }

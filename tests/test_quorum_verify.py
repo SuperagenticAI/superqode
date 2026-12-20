@@ -88,18 +88,29 @@ def test_ballot_parsing_and_quorum_policies():
         member_id="codex",
         phase="review",
         round_num=1,
-        verdict="REQUEST_CHANGES",
+        verdict="APPROVE",
         blocking_issues=[BlockingIssue("low", "app.py:12", "docstring nit")],
-        summary="Minor nit",
+        summary="Approved with minor nit",
     )
 
-    # severity-gated ignores low nits and approves
+    # severity-gated allows APPROVE with low advisory notes
     dec_sg = evaluate_quorum([b1, b2], policy="severity-gated")
     assert dec_sg.consensus_reached is True
     assert dec_sg.verdict == "APPROVE"
+    assert len(dec_sg.advisory_notes) == 2
 
-    # unanimous blocks because codex voted REQUEST_CHANGES
-    dec_un = evaluate_quorum([b1, b2], policy="unanimous")
+    # explicit REQUEST_CHANGES blocks even when only low-severity issues are attached (Q0-B1)
+    b2_req = Ballot(
+        member_id="codex",
+        phase="review",
+        round_num=1,
+        verdict="REQUEST_CHANGES",
+        blocking_issues=[BlockingIssue("low", "app.py:12", "docstring nit")],
+        summary="Please fix docstring",
+    )
+    dec_req = evaluate_quorum([b1, b2_req], policy="severity-gated")
+    assert dec_req.consensus_reached is False
+    dec_un = evaluate_quorum([b1, b2_req], policy="unanimous")
     assert dec_un.consensus_reached is False
 
     # critical issue blocks severity-gated
@@ -149,7 +160,9 @@ def test_blind_round_1_and_anonymized_round_2(tmp_path: Path):
 
     assert result.model_diverse is True
     assert result.rounds_executed == 2
-    assert result.decision is not None and result.decision.consensus_reached is True
+    # Unresolved Round 1 high blocker on the same unchanged candidate cannot vanish in Round 2 (Q0-B1).
+    assert result.decision is not None and result.decision.consensus_reached is False
+    assert result.decision.blocking_count == 1
     assert (result.run_dir / "state.json").exists()
 
 
@@ -275,10 +288,11 @@ def test_live_verification_suite_all_layers_and_supergauge_record(tmp_path: Path
             "verification.mobile_e2e",
             "verification.accessibility",
             "verification.visual_proof",
-            "assurance.quorum_review",
         }.issubset(measure_ids)
-        # Advisory Quorum review MUST NEVER appear as a deterministic gate!
+        # Uncalibrated Quorum stays linked outside `measures` & `gates` to preserve L3 conformance (Q0-B5).
+        assert "assurance.quorum_review" not in measure_ids
         assert "assurance.quorum_review" not in gate_ids
+        assert record.get("quorum_receipt", {}).get("run_id") == q_res.run_id
         assert "verification.contract_tests" in gate_ids
         assert (
             q_res.verification.record_path is not None and q_res.verification.record_path.exists()

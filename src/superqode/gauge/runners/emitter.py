@@ -312,11 +312,20 @@ def emit_verification_record(
         )
         record.add_gate("verification.visual_proof", "pass" if proof else "fail", source="native")
     if quorum_advisory:
-        record.add_measure(
-            "assurance.quorum_review",
-            float(quorum_advisory.get("approval_ratio", 0)),
-            n=max(1, len(quorum_advisory.get("members") or [])),
+        judge_info = quorum_advisory.get("judge") if isinstance(quorum_advisory, dict) else None
+        is_calibrated = (
+            isinstance(judge_info, dict)
+            and bool(judge_info.get("id"))
+            and bool(judge_info.get("model"))
+            and judge_info.get("human_agreement_kappa") is not None
         )
+        if is_calibrated:
+            record.assurance["judge"] = dict(judge_info)
+            record.add_measure(
+                "assurance.quorum_review",
+                float(quorum_advisory.get("approval_ratio", 0)),
+                n=max(1, len(quorum_advisory.get("members") or [])),
+            )
     passed = all(layer.passed for layer in layers) and not (
         ("browser" in required or "mobile" in required) and not proof
     )
@@ -326,6 +335,9 @@ def emit_verification_record(
         "rationale": "Local checks do not establish sealed held-out tests, independent evaluation, or release authorization.",
     }
     result = record.to_dict()
+    if quorum_advisory:
+        # Link uncalibrated Quorum receipt outside `measures` so L3 conformance is preserved.
+        result["quorum_receipt"] = dict(quorum_advisory)
     result["verification"] = {
         "required_layers": required,
         "omitted_layers": {

@@ -87,6 +87,9 @@ struct DeveloperShortcuts: View {
 struct WorkflowProjectPicker: View {
   let workflow: DeveloperWorkflow
   var fixedProject: RemoteRecord? = nil
+  private var availableProjects: [RemoteRecord] {
+    workflow == .conversations ? store.projects : store.toolProjects
+  }
   @EnvironmentObject private var store: CompanionStore
   var body: some View {
     Group {
@@ -94,14 +97,17 @@ struct WorkflowProjectPicker: View {
       else if workflow == .connections { HarnessLabScreen(initialSection: "Connections") }
       else if workflow == .code && !store.permissions.contains("tasks") {
         ContentUnavailableView("Task permission required", systemImage: "lock", description: Text("Allow coding tasks when pairing this phone on your Mac."))
-      } else if let fixedProject { destination(fixedProject) }
-      else if store.projects.count == 1 {
-        destination(store.projects[0])
+      } else if let fixedProject {
+        if availableProjects.contains(where: { $0.id == fixedProject.id }) { destination(fixedProject) }
+        else { Text("Share project tools for this folder in Remote Access on the Mac.") }
+      }
+      else if availableProjects.count == 1 {
+        destination(availableProjects[0])
       } else {
         List {
           Section { ConnectionStatus(); Text("Choose the workspace for " + workflow.rawValue.lowercased() + ".").font(.footnote).foregroundStyle(.secondary) }
-          ForEach(store.projects) { project in NavigationLink(project.text("name")) { destination(project) } }
-          if store.projects.isEmpty { ContentUnavailableView("Share a workspace first", systemImage: "folder.badge.plus", description: Text("Open a project on your Mac. New projects show up here automatically.")) }
+          ForEach(availableProjects) { project in NavigationLink(project.text("name")) { destination(project) } }
+          if availableProjects.isEmpty { ContentUnavailableView("Share a workspace first", systemImage: "folder.badge.plus", description: Text("Share project tools in Remote Access on your Mac. You can still reply to synced sessions.")) }
         }.navigationTitle(workflow.rawValue).navigationBarTitleDisplayMode(.inline)
       }
     }

@@ -766,6 +766,15 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     didSet { preferences.set(customAccentHex, forKey: NativeAccent.customKey) }
   }
   @Published var theme = "dark"
+  @Published var superagents: [[String: Any]] = []
+  @Published var activeSuperagentID = ""
+  @Published var superagentMode = "inherit"
+  @Published var showCreateSuperagent = false
+  @Published var createSuperagentSessionID = ""
+  @Published var showSuperagentInspector = false
+  @Published var inspectedSuperagentID = ""
+  @Published var showQuorumReview = false
+  @Published var quorumReceiptsByScope: [String: [String: Any]] = [:]
   @Published var busy = false
   @Published var candidate: [String: Any] = [:]
   private var poller: Task<Void, Never>?
@@ -1700,6 +1709,13 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     let wasRestoring = restoringNavigation
     restoringNavigation = true
     defer { restoringNavigation = wasRestoring; persistDestination() }
+    if !id.isEmpty {
+      superagentMode = "inherit"
+      if let job = jobs.first(where: { string($0, "id") == id }),
+        let req = job["request"] as? [String: Any] {
+        activeSuperagentID = string(req, "superagent_id")
+      }
+    }
     var nextNavigation = navigationState
     nextNavigation.closeExpandedDrawer()
     if nextNavigation != navigationState { navigationState = nextNavigation }
@@ -2148,6 +2164,14 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         string(detail, "kind") == "compaction"
         ? string(detail["result"] as? [String: Any] ?? [:], "source_job") : selectedJob
     }
+    if !activeSuperagentID.isEmpty,
+      let agent = activeSuperagent,
+      string(agent, "project_id") == projectID {
+      extra["superagent_id"] = activeSuperagentID
+      extra["superagent_mode"] = "select"
+    } else if superagentMode == "detach" {
+      extra["superagent_mode"] = "detach"
+    }
     let submittedProject = projectID
     var params: [String: Any] = [
       "project": submittedProject, "harness": harness, "provider": provider,
@@ -2167,6 +2191,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       let id = string(result, "id")
       guard !id.isEmpty else { throw EngineError(message: "The engine did not accept this message.") }
       accepted = true
+      if self.superagentMode == "detach" { self.superagentMode = "inherit" }
       self.clearAcceptedSubmission(key: submittedKey, submitted: submittedRecord)
       StarterGuide.markCompleted()
       self.starterTourRequested = false

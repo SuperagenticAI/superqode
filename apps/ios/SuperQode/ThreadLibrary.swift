@@ -41,35 +41,39 @@ struct ProjectScreen: View {
   @State private var renameTitle = ""
   @State private var tool: ProjectTool?
   private enum ProjectTool: Hashable { case files, review, factory }
+  private var hasTools: Bool { store.toolProjects.contains { $0.id == project.id } }
   private var canOrganize: Bool {
-    store.canMutate && store.permissions.contains("tasks")
+    hasTools && store.canMutate && store.permissions.contains("tasks")
       && (store.features["threads"]?.array.contains(.string("rename")) == true)
   }
 
   var body: some View {
     List {
-      Section {
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 14) {
-            Button { tool = .files } label: { Label("Files", systemImage: "doc.text") }
-              .accessibilityIdentifier("project.files")
-            Button { tool = .review } label: { Label("Review", systemImage: "text.magnifyingglass") }
-              .accessibilityIdentifier("project.review")
-            Button { tool = .factory } label: { Label("Factory", systemImage: "building.2") }
-              .accessibilityIdentifier("project.factory")
-            Button { evaluate = true } label: { Label("Evaluate", systemImage: "chart.bar.xaxis") }
-              .disabled(!store.permissions.contains("evaluate") && !store.permissions.contains("optimize"))
-          }.font(.subheadline).buttonStyle(.borderless)
-        }
-        NavigationLink("All project tools") { ProjectToolsScreen(project: project) }
-      }.listRowBackground(CompanionTheme.panel)
+      if hasTools {
+        Section {
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+              Button { tool = .files } label: { Label("Files", systemImage: "doc.text") }
+                .accessibilityIdentifier("project.files")
+              Button { tool = .review } label: { Label("Review", systemImage: "text.magnifyingglass") }
+                .accessibilityIdentifier("project.review")
+              Button { tool = .factory } label: { Label("Factory", systemImage: "building.2") }
+                .accessibilityIdentifier("project.factory")
+              Button { evaluate = true } label: { Label("Evaluate", systemImage: "chart.bar.xaxis") }
+                .disabled(!store.permissions.contains("evaluate") && !store.permissions.contains("optimize"))
+            }.font(.subheadline).buttonStyle(.borderless)
+          }
+          NavigationLink("All project tools") { ProjectToolsScreen(project: project) }
+        }.listRowBackground(CompanionTheme.panel)
+      }
       Section {
         Picker("Conversations", selection: $filter) {
           Text("Recent").tag("active"); Text("Pinned").tag("pinned"); Text("Archived").tag("archived")
         }.pickerStyle(.segmented).listRowBackground(Color.clear)
         if !library.issue.isEmpty { Text(library.issue).foregroundStyle(CompanionTheme.warning) }
-        Button { compose = true } label: { Label("New thread", systemImage: "square.and.pencil") }
-          .disabled(!store.permissions.contains("tasks"))
+        if hasTools && store.permissions.contains("tasks") {
+          Button { compose = true } label: { Label("New thread", systemImage: "square.and.pencil") }
+        }
         if library.loading && library.items.isEmpty { ProgressView("Loading conversations…") }
         ForEach(library.items) { thread in
           NavigationLink { JobScreen(identity: thread.id, following: thread.sessionKey) } label: { JobRow(job: thread) }

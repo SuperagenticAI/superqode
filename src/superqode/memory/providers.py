@@ -152,12 +152,20 @@ class LocalAgentMemoryProvider:
         return record
 
     def forget(self, memory_id: str) -> bool:
-        data = self._load()
-        records = [item for item in data.get("records", []) if isinstance(item, dict)]
-        kept = [item for item in records if not str(item.get("id", "")).startswith(memory_id)]
-        if len(kept) == len(records):
+        if not isinstance(memory_id, str) or not memory_id.strip():
             return False
-        data["records"] = kept
+        data = self._load()
+        records = data.get("records", [])
+        matches = [
+            index
+            for index, item in enumerate(records)
+            if isinstance(item, dict)
+            and isinstance(item.get("id"), str)
+            and item["id"].startswith(memory_id)
+        ]
+        if len(matches) != 1:
+            return False
+        del records[matches[0]]
         self._save(data)
         return True
 
@@ -285,6 +293,142 @@ class SpecMemProvider:
         }
 
 
+def default_specmem_db_path(project_root: str | Path = ".", *, repo_id: str = "") -> Path:
+    """Default per-user SQLite SpecMem path outside the repository."""
+    key = repo_id.strip() or project_hash(project_root)
+    return Path.home() / ".superqode" / "specmem" / "repos" / f"{key}.sqlite3"
+
+
+class SpecMemCoreProvider:
+    """Live local read/write SpecMem provider backed by pure-Python SQLite."""
+
+    name = "specmem-core"
+
+    def __init__(
+        self,
+        project_root: str | Path = ".",
+        *,
+        db_path: str | Path | None = None,
+        repo_id: str = "",
+        scope: str = "repo",
+        owner_id: str = "",
+        allowed_scopes: tuple[tuple[str, str], ...] | None = None,
+    ):
+        from .specmem_core import SpecMemStore
+
+        self.project_root = Path(project_root).expanduser().resolve()
+        self.repo_id = repo_id.strip() or project_hash(self.project_root)
+        self.scope = scope if scope in ("task", "agent", "repo", "space") else "repo"
+        self.owner_id = owner_id.strip() or self.repo_id
+        self.allowed_scopes = (
+            tuple(allowed_scopes) if allowed_scopes is not None else ((self.scope, self.owner_id),)
+        )
+        self.db_path = (
+            Path(db_path).expanduser().resolve()
+            if db_path
+            else default_specmem_db_path(self.project_root, repo_id=self.repo_id)
+        )
+        self._store = SpecMemStore(self.db_path, repo_id=self.repo_id)
+
+    @property
+    def store(self):
+        return self._store
+
+    def close(self) -> None:
+        self._store.close()
+
+    def status(self) -> MemoryProviderStatus:
+        caps = self._store.capabilities()
+        count = self._store.count_records(allowed_scopes=self.allowed_scopes)
+        return MemoryProviderStatus(
+            provider=self.name,
+            available=True,
+            detail=f"local SQLite SpecMem ({caps['fts5_mode']})",
+            record_count=count,
+            path=str(self.db_path),
+            capabilities=("search", "remember", "forget", "export", "correct", "inspect"),
+            enabled=True,
+            installed=True,
+        )
+
+    def search(self, query: str, *, limit: int = 8) -> list[MemorySearchResult]:
+        recalled = self._store.recall(
+            query,
+            allowed_scopes=self.allowed_scopes,
+            limit=limit,
+            max_tokens=4000,
+        )
+        results: list[MemorySearchResult] = []
+        for hit in recalled.items:
+            rec = hit.record
+            results.append(
+                MemorySearchResult(
+                    record=MemoryRecord(
+                        id=rec.id,
+                        content=rec.text,
+                        kind=rec.kind,
+                        scope=rec.scope,
+                        source=self.name,
+                        tags=rec.tags,
+                        created_at=rec.created_at,
+                        updated_at=rec.updated_at,
+                        metadata={
+                            **rec.metadata,
+                            "revision": rec.revision,
+                            "verification": rec.verification,
+                            "applicability": hit.applicability,
+                            "applicability_reason": hit.applicability_reason,
+                            "evidence": [ev.to_dict() for ev in rec.evidence],
+                        },
+                    ),
+                    score=hit.score,
+                    provider=self.name,
+                )
+            )
+        return results
+
+    def remember(
+        self,
+        content: str,
+        *,
+        kind: str = "decision",
+        scope: str | None = None,
+        tags: tuple[str, ...] = (),
+    ) -> MemoryRecord:
+        from .specmem_core import RECORD_KINDS
+
+        mapped_kind = kind if kind in RECORD_KINDS else "decision"
+        target_scope = scope if scope in ("task", "agent", "repo", "space") else self.scope
+        rec = self._store.remember(
+            content,
+            scope=target_scope,
+            owner_id=self.owner_id,
+            repo_id=self.repo_id,
+            kind=mapped_kind,
+            tags=tags,
+        )
+        if rec is None:
+            raise ValueError("Memory source is suppressed")
+        return MemoryRecord(
+            id=rec.id,
+            content=rec.text,
+            kind=rec.kind,
+            scope=rec.scope,
+            source=self.name,
+            tags=rec.tags,
+            created_at=rec.created_at,
+            updated_at=rec.updated_at,
+            metadata={"revision": rec.revision, "verification": rec.verification},
+        )
+
+    def forget(self, memory_id: str) -> bool:
+        receipt = self._store.forget(memory_id, allowed_scopes=self.allowed_scopes)
+        return receipt.forgotten
+
+    def export(self) -> dict:
+        return self._store.export_portable(allowed_scopes=self.allowed_scopes)
+
+
 class Mem0Provider:
     """Optional Mem0 provider.
 
@@ -388,7 +532,9 @@ class CogneeProvider:
     def __init__(self, project_root: str | Path = ".", config: MemoryProviderConfig | None = None):
         self.project_root = Path(project_root).expanduser().resolve()
         self.config = config or MemoryProviderConfig(name=self.name, enabled=False)
-        self.session_id = self.config.get("session_id")
+        self.dataset = "superqode_" + project_hash(self.project_root)
+        session = self.config.get("session_id")
+        self.session_id = f"{self.dataset}_{session}" if session else None
 
     def _module(self) -> Any:
         _ensure_enabled(self.config)
@@ -416,7 +562,7 @@ class CogneeProvider:
             provider=self.name,
             available=self.config.enabled and installed,
             detail=detail,
-            capabilities=("search", "remember", "forget") if self.config.enabled else (),
+            capabilities=("search", "remember") if self.config.enabled else (),
             enabled=self.config.enabled,
             installed=installed,
         )
@@ -424,10 +570,14 @@ class CogneeProvider:
     def search(self, query: str, *, limit: int = 8) -> list[MemorySearchResult]:
         _ensure_enabled(self.config)
         if _module_installed("cognee"):
-            kwargs = {"session_id": self.session_id} if self.session_id else {}
+            kwargs = (
+                {"session_id": self.session_id} if self.session_id else {"datasets": [self.dataset]}
+            )
             response = _run_coro_sync(self._module().recall(query, **kwargs))
+        elif self.session_id:
+            raise RuntimeError("Install the Cognee SDK to use a scoped session.")
         elif shutil.which("cognee-cli"):
-            response = _run_cognee_cli("recall", query)
+            response = _run_cognee_cli("recall", query, self.dataset)
         else:
             self._module()
             response = None
@@ -446,10 +596,16 @@ class CogneeProvider:
         if not content:
             raise ValueError("memory content cannot be empty")
         if _module_installed("cognee"):
-            kwargs = {"session_id": self.session_id} if self.session_id else {}
+            kwargs = (
+                {"session_id": self.session_id}
+                if self.session_id
+                else {"dataset_name": self.dataset}
+            )
             response = _run_coro_sync(self._module().remember(content, **kwargs))
+        elif self.session_id:
+            raise RuntimeError("Install the Cognee SDK to use a scoped session.")
         elif shutil.which("cognee-cli"):
-            response = _run_cognee_cli("remember", content)
+            response = _run_cognee_cli("remember", content, self.dataset)
         else:
             self._module()
             response = None
@@ -465,11 +621,9 @@ class CogneeProvider:
 
     def forget(self, memory_id: str) -> bool:
         _ensure_enabled(self.config)
-        if not _module_installed("cognee"):
-            raise RuntimeError("Cognee forget requires the Cognee Python SDK.")
-        kwargs = {"dataset": memory_id} if memory_id else {}
-        _run_coro_sync(self._module().forget(**kwargs))
-        return True
+        # A recall result is not necessarily a Cognee data UUID. Never pass
+        # its ID as a dataset selector, which deletes the entire dataset.
+        raise NotImplementedError("Single-record deletion is unavailable for Cognee.")
 
     def export(self) -> dict:
         return {"version": 1, "provider": self.name, "status": self.status().to_dict()}
@@ -484,7 +638,14 @@ class SupermemoryProvider:
         self.project_root = Path(project_root).expanduser().resolve()
         self.config = config or MemoryProviderConfig(name=self.name, enabled=False)
         self.api_key_env = str(self.config.get("api_key_env") or "SUPERMEMORY_API_KEY")
-        self.container_tags = tuple(self.config.get("container_tags") or ())
+        configured = self.config.get("container_tags")
+        self.container_tags = (
+            tuple(configured)
+            if isinstance(configured, (list, tuple))
+            and configured
+            and all(isinstance(tag, str) and tag.strip() for tag in configured)
+            else ("superqode_" + project_hash(self.project_root),)
+        )
 
     def _api_key(self) -> str:
         return str(self.config.get("api_key") or os.environ.get(self.api_key_env) or "")
@@ -517,13 +678,21 @@ class SupermemoryProvider:
             provider=self.name,
             available=self.config.enabled and installed and bool(api_key),
             detail=detail,
-            capabilities=("search", "remember", "forget") if self.config.enabled else (),
+            capabilities=(
+                ("search", "remember", "forget")
+                if len(self.container_tags) == 1
+                else ("search", "remember")
+            )
+            if self.config.enabled
+            else (),
             enabled=self.config.enabled,
             installed=installed,
         )
 
     def search(self, query: str, *, limit: int = 8) -> list[MemorySearchResult]:
-        response = self._client().search.memories(q=query, limit=limit)
+        response = self._client().search.memories(
+            q=query, limit=limit, container_tags=list(self.container_tags)
+        )
         return _results_from_payload(response, provider=self.name, default_kind="memory")[:limit]
 
     def remember(
@@ -537,7 +706,7 @@ class SupermemoryProvider:
         content = content.strip()
         if not content:
             raise ValueError("memory content cannot be empty")
-        container_tags = list(self.container_tags or tags or ("superqode",))
+        container_tags = list(self.container_tags)
         response = self._client().add(
             content=content,
             container_tags=container_tags,
@@ -545,7 +714,7 @@ class SupermemoryProvider:
                 "kind": kind,
                 "scope": scope,
                 "tags": list(tags),
-                "project": str(self.project_root),
+                "project": project_hash(self.project_root),
             },
         )
         return _record_from_write_response(
@@ -555,12 +724,16 @@ class SupermemoryProvider:
             kind=kind,
             scope=scope,
             tags=tags,
-            metadata={"project": str(self.project_root), "container_tags": container_tags},
+            metadata={"project": project_hash(self.project_root), "container_tags": container_tags},
         )
 
     def forget(self, memory_id: str) -> bool:
-        self._client().memories.forget(ids=[memory_id])
-        return True
+        if not isinstance(memory_id, str) or not memory_id.strip():
+            return False
+        if len(self.container_tags) != 1:
+            raise ValueError("Select one Supermemory container to forget a record.")
+        receipt = self._client().memories.forget(container_tag=self.container_tags[0], id=memory_id)
+        return receipt.forgotten is True and receipt.id == memory_id
 
     def export(self) -> dict:
         return {"version": 1, "provider": self.name, "status": self.status().to_dict()}
@@ -593,12 +766,19 @@ def _ensure_enabled(config: MemoryProviderConfig) -> None:
         )
 
 
-def _run_cognee_cli(command: str, value: str) -> list[dict[str, Any]]:
+def _run_cognee_cli(command: str, value: str, dataset: str) -> list[dict[str, Any]]:
     executable = shutil.which("cognee-cli")
     if not executable:
         raise RuntimeError("cognee-cli is not installed.")
     completed = subprocess.run(
-        [executable, command, value],
+        [
+            executable,
+            command,
+            "--datasets" if command == "recall" else "--dataset-name",
+            dataset,
+            "--",
+            value,
+        ],
         check=True,
         capture_output=True,
         text=True,

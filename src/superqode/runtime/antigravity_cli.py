@@ -755,20 +755,43 @@ class AntigravityCLIRuntime:
                     )
                 if step_state in {"DONE", "ERROR", "FAILED", "CANCELLED"}:
                     err = step.get("error") or tool_info.get("error")
-                    success = step_state == "DONE" and not err
-                    events.append(
-                        HarnessEvent(
-                            type="tool_result",
-                            data={
-                                "tool_name": tool_name,
-                                "tool_call_id": call_id,
-                                "success": success,
-                                "output": tool_info.get("output"),
-                                "error": str(err) if err else None,
-                                "duration_seconds": step.get("duration_seconds"),
-                            },
-                        )
+                    raw_out = tool_info.get("output")
+                    exit_code = None
+                    for src in (step, tool_info, raw_out):
+                        if not isinstance(src, dict):
+                            continue
+                        for key in ("exit_code", "exitCode", "return_code", "returnCode"):
+                            val = src.get(key)
+                            if isinstance(val, int) and not isinstance(val, bool):
+                                exit_code = val
+                                break
+                        if exit_code is not None:
+                            break
+                    raw_args = tool_info.get("parameters") or tool_info.get("args") or {}
+                    cmd = ""
+                    if isinstance(raw_args, dict):
+                        cmd = str(
+                            raw_args.get("command")
+                            or raw_args.get("cmd")
+                            or raw_args.get("command_line")
+                            or raw_args.get("CommandLine")
+                            or ""
+                        ).strip()
+                    success = (
+                        step_state == "DONE" and not err and (exit_code is None or exit_code == 0)
                     )
+                    res_data: dict[str, Any] = {
+                        "tool_name": tool_name,
+                        "tool_call_id": call_id,
+                        "success": success,
+                        "output": raw_out,
+                        "error": str(err) if err else None,
+                        "duration_seconds": step.get("duration_seconds"),
+                        "exit_code": exit_code,
+                    }
+                    if cmd:
+                        res_data["command"] = cmd
+                    events.append(HarnessEvent(type="tool_result", data=res_data))
             elif step_type in {
                 "artifact",
                 "plan",

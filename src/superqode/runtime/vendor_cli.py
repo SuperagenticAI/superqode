@@ -171,6 +171,17 @@ def _grok_end_data(obj: dict, *, status: str, error: str | None = None) -> dict[
     return data
 
 
+def _extract_exit_code(*sources: Any) -> int | None:
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        for key in ("exit_code", "exitCode", "return_code", "returnCode", "returncode"):
+            val = src.get(key)
+            if isinstance(val, int) and not isinstance(val, bool):
+                return val
+    return None
+
+
 def parse_grok_event(obj: dict) -> list[HarnessEvent]:
     """Grok CLI ``--output-format streaming-json`` (ACP session updates as NDJSON)."""
     kind = str(obj.get("type") or "")
@@ -203,19 +214,25 @@ def parse_grok_event(obj: dict) -> list[HarnessEvent]:
             output = raw_output
         else:
             output = json.dumps(raw_output, ensure_ascii=False)
-        failed = status in {"failed", "error", "cancelled", "canceled"}
-        return [
-            HarnessEvent(
-                type="tool_result",
-                data={
-                    "tool_name": str(obj.get("toolName") or ""),
-                    "tool_call_id": obj.get("toolCallId") or obj.get("tool_call_id"),
-                    "success": not failed,
-                    "output": output,
-                    "status": status,
-                },
-            )
-        ]
+        exit_code = _extract_exit_code(obj, raw_output)
+        failed = status in {"failed", "error", "cancelled", "canceled"} or (
+            exit_code is not None and exit_code != 0
+        )
+        raw_input = obj.get("rawInput") if isinstance(obj.get("rawInput"), dict) else {}
+        command = str(
+            raw_input.get("command") or raw_input.get("cmd") or raw_input.get("command_line") or ""
+        ).strip()
+        data: dict[str, Any] = {
+            "tool_name": str(obj.get("toolName") or ""),
+            "tool_call_id": obj.get("toolCallId") or obj.get("tool_call_id"),
+            "success": not failed,
+            "output": output,
+            "status": status,
+            "exit_code": exit_code,
+        }
+        if command:
+            data["command"] = command
+        return [HarnessEvent(type="tool_result", data=data)]
     if kind == "plan":
         todos = _grok_plan_todos(obj.get("entries"))
         return [HarnessEvent(type="plan_update", data={"todos": todos})] if todos else []

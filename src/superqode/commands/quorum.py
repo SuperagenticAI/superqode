@@ -184,23 +184,40 @@ def quorum_verify_cmd(
 @quorum.command("status")
 @click.argument("run_id", required=False)
 def quorum_status_cmd(run_id: str | None) -> None:
-    """Inspect the latest or a specific Quorum run."""
-    quorum_root = Path.cwd() / ".superqode" / "quorum"
-    if not quorum_root.exists():
+    """Inspect the latest or a specific Quorum run (external state root + legacy fallback)."""
+    from superqode.quorum.engine import _repo_storage_key, default_quorum_state_root
+
+    root = Path.cwd().resolve()
+    external_root = default_quorum_state_root() / _repo_storage_key(root)
+    legacy_root = root / ".superqode" / "quorum"
+    search_roots = [p for p in (external_root, legacy_root) if p.exists()]
+    if not search_roots:
         click.echo("No Quorum runs recorded in this repository yet.")
         return
 
+    target: Path | None = None
     if run_id:
-        target = quorum_root / run_id / "state.json"
+        for base in search_roots:
+            for fname in ("receipt.json", "state.json"):
+                cand = base / run_id / fname
+                if cand.exists():
+                    target = cand
+                    break
+            if target is not None:
+                break
     else:
-        runs = sorted(quorum_root.glob("qrm-*/state.json"))
-        if not runs:
+        candidates: list[Path] = []
+        for base in search_roots:
+            candidates.extend(base.glob("qrm-*/receipt.json"))
+            candidates.extend(base.glob("qrm-*/state.json"))
+        if not candidates:
             click.echo("No Quorum runs recorded in this repository yet.")
             return
-        target = runs[-1]
+        candidates.sort(key=lambda p: (p.parent.name, p.name == "receipt.json"))
+        target = candidates[-1]
 
-    if not target.exists():
-        raise click.ClickException(f"Run state not found: {target}")
+    if target is None or not target.exists():
+        raise click.ClickException(f"Run state not found: {run_id}")
 
     data = json.loads(target.read_text(encoding="utf-8"))
     click.echo(json.dumps(data, indent=2))
