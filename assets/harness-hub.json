@@ -1,7 +1,7 @@
 {
   "schema_version": "1.7",
-  "generated_at": "2026-12-01T17:28:34.128609+00:00",
-  "count": 100,
+  "generated_at": "2026-12-19T21:31:35.076982+00:00",
+  "count": 96,
   "categories": [
     "SuperQode harnesses",
     "Coding agents",
@@ -84,7 +84,7 @@
     {
       "id": "rlm",
       "name": "RLM",
-      "description": "Built-in recursive coding harness: one persistent Python tool, child agents, and a kernel that runs on the host, in Docker, or under Pydantic Monty.",
+      "description": "Recursive coding with model-aware persistent Python, child agents, and a kernel that runs on the host, in Docker, or under Pydantic Monty.",
       "category": "SuperQode harnesses",
       "kind": "harness",
       "runtime": "rlm",
@@ -110,7 +110,7 @@
         ":harness show rlm",
         ":harness status",
         ":rlm settings",
-        ":rlm profile",
+        ":rlm tools",
         ":rlm budget",
         ":rlm history",
         ":rlm jobs",
@@ -299,7 +299,6 @@
       ],
       "capabilities": [
         "single workflow",
-        "Parallel tool calls",
         "Structured run events"
       ],
       "based_on": "workbench",
@@ -437,7 +436,6 @@
       ],
       "capabilities": [
         "single workflow",
-        "Parallel tool calls",
         "Structured run events"
       ],
       "based_on": "systemone",
@@ -1170,9 +1168,71 @@
       "language_evidence": "Not yet researched; read from the npm install command."
     },
     {
+      "id": "grok-cli",
+      "name": "Grok CLI",
+      "description": "Use the installed Grok CLI with your X/SuperGrok login, the same way as Codex CLI and Antigravity CLI",
+      "category": "Coding agents",
+      "kind": "connection",
+      "runtime": "grok-cli",
+      "source": "connection:runtime",
+      "readiness": "setup-required",
+      "integration_level": "managed",
+      "continuity": "fresh-session",
+      "provider": "",
+      "model": "",
+      "setup": "install the Grok CLI, then run `grok login` (or `grok login --device-auth`)",
+      "warning": "",
+      "project_path": "",
+      "homepage": "",
+      "repository": "",
+      "interface": "",
+      "support_note": "",
+      "last_verified": "",
+      "aliases": [],
+      "docs_url": "https://docs.superqode.dev/concepts/modes/",
+      "install_command": "install the Grok CLI, then run `grok login` (or `grok login --device-auth`)",
+      "tui_commands": [
+        ":connect grok-cli",
+        ":runtime grok-cli",
+        ":grok cli"
+      ],
+      "cli_commands": [
+        "superqode harness run grok-cli \"Describe your task\""
+      ],
+      "eval_commands": [],
+      "optimize_commands": [],
+      "tools": [],
+      "policies": [
+        "The connected coding agent owns its tool loop",
+        "Authentication remains with the vendor CLI or account",
+        "SuperQode provides discovery, launch, and session continuity",
+        "Evaluation and optimization apply to SuperQode HarnessSpecs, not to this agent's internal loop"
+      ],
+      "capabilities": [
+        "open harness",
+        "Grok models",
+        "via CLI",
+        "Managed connection from SuperQode"
+      ],
+      "based_on": "Grok CLI",
+      "popularity_rank": 500,
+      "setup_steps": [
+        {
+          "title": "Complete the required setup",
+          "command": "",
+          "description": "install the Grok CLI, then run `grok login` (or `grok login --device-auth`)"
+        }
+      ],
+      "openness": "open",
+      "license": "",
+      "language": "Unknown",
+      "language_confidence": "inferred",
+      "language_evidence": "No public source or distribution signal yet."
+    },
+    {
       "id": "grok",
-      "name": "Grok",
-      "description": "Grok Build coding agent on your X/SuperGrok login (xAI's own harness, over ACP). Headless vendor loop: :runtime grok-cli. SuperQode harness on the same plan: :grok api",
+      "name": "Grok (ACP)",
+      "description": "Grok Build coding agent on your X/SuperGrok login over ACP (`grok agent stdio`). SuperQode harness on the same plan: :grok api",
       "category": "Coding agents",
       "kind": "connection",
       "runtime": "grok-cli",
@@ -1214,10 +1274,10 @@
       "capabilities": [
         "open harness",
         "Grok models",
-        "via ACP or CLI",
+        "via ACP",
         "Managed connection from SuperQode"
       ],
-      "based_on": "Grok",
+      "based_on": "Grok (ACP)",
       "popularity_rank": 80,
       "setup_steps": [
         {
@@ -2042,6 +2102,64 @@
       "language_evidence": "vercel-labs/fx carries build.zig (Zig 81%)."
     },
     {
+      "id": "acp:opencode",
+      "name": "OpenCode",
+      "description": "The AI coding agent built for the terminal with client/server architecture and ACP support via adapter.",
+      "category": "ACP agents",
+      "kind": "acp",
+      "runtime": "ACP",
+      "source": "acp:featured",
+      "readiness": "setup-required",
+      "integration_level": "protocol",
+      "continuity": "context-replay",
+      "provider": "",
+      "model": "",
+      "setup": "npm i -g opencode-ai",
+      "warning": "",
+      "project_path": "",
+      "homepage": "https://opencode.ai/",
+      "repository": "https://github.com/anomalyco/opencode",
+      "interface": "",
+      "support_note": "",
+      "last_verified": "",
+      "aliases": [],
+      "docs_url": "https://opencode.ai/",
+      "install_command": "npm i -g opencode-ai",
+      "tui_commands": [
+        ":connect acp opencode",
+        ":harness switch acp:opencode",
+        ":harness status"
+      ],
+      "cli_commands": [
+        "superqode harness run acp:opencode \"Describe your task\""
+      ],
+      "eval_commands": [],
+      "optimize_commands": [],
+      "tools": [],
+      "policies": [
+        "External agent owns its tool loop and tool inventory",
+        "SuperQode provides ACP connection, session handoff, and context replay"
+      ],
+      "capabilities": [
+        "Agent Client Protocol",
+        "Context replay"
+      ],
+      "based_on": "OpenCode agent",
+      "popularity_rank": 60,
+      "setup_steps": [
+        {
+          "title": "Install OpenCode",
+          "command": "npm i -g opencode-ai",
+          "description": ""
+        }
+      ],
+      "openness": "open",
+      "license": "MIT",
+      "language": "TypeScript",
+      "language_confidence": "confirmed",
+      "language_evidence": "OpenCode carries tsconfig.json and bun.lock. (The Go repo in this entry is the archived 2024 project.)"
+    },
+    {
       "id": "acp:fast-agent",
       "name": "fast-agent",
       "description": "Create and interact with sophisticated Agents and Workflows in minutes. MCP native.",
@@ -2562,64 +2680,6 @@
       "language": "TypeScript/Rust",
       "language_confidence": "confirmed",
       "language_evidence": "can1357/oh-my-pi is a TypeScript monorepo with a Rust native core; both tsconfig.json and Cargo.toml are published."
-    },
-    {
-      "id": "acp:opencode",
-      "name": "OpenCode",
-      "description": "The AI coding agent built for the terminal with client/server architecture and ACP support via adapter.",
-      "category": "ACP agents",
-      "kind": "acp",
-      "runtime": "ACP",
-      "source": "acp:featured",
-      "readiness": "setup-required",
-      "integration_level": "protocol",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "",
-      "setup": "npm i -g opencode-ai",
-      "warning": "",
-      "project_path": "",
-      "homepage": "https://opencode.ai/",
-      "repository": "https://github.com/anomalyco/opencode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "https://opencode.ai/",
-      "install_command": "npm i -g opencode-ai",
-      "tui_commands": [
-        ":connect acp opencode",
-        ":harness switch acp:opencode",
-        ":harness status"
-      ],
-      "cli_commands": [
-        "superqode harness run acp:opencode \"Describe your task\""
-      ],
-      "eval_commands": [],
-      "optimize_commands": [],
-      "tools": [],
-      "policies": [
-        "External agent owns its tool loop and tool inventory",
-        "SuperQode provides ACP connection, session handoff, and context replay"
-      ],
-      "capabilities": [
-        "Agent Client Protocol",
-        "Context replay"
-      ],
-      "based_on": "OpenCode agent",
-      "popularity_rank": 60,
-      "setup_steps": [
-        {
-          "title": "Install OpenCode",
-          "command": "npm i -g opencode-ai",
-          "description": ""
-        }
-      ],
-      "openness": "open",
-      "license": "MIT",
-      "language": "TypeScript",
-      "language_confidence": "confirmed",
-      "language_evidence": "OpenCode carries tsconfig.json and bun.lock. (The Go repo in this entry is the archived 2024 project.)"
     },
     {
       "id": "acp:pi",
@@ -5005,393 +5065,6 @@
         "Structured run events"
       ],
       "based_on": "benchmark-coding",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
-    },
-    {
-      "id": "rlm-docker",
-      "name": "rlm-docker",
-      "description": "Recursive coding harness with the Python kernel in a Docker container. Writes are allowed, networking is off.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "rlm",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "",
-      "setup": "",
-      "warning": "Docker Python: the kernel runs inside a container with networking disabled. Requires a running Docker daemon.",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch rlm-docker",
-        ":harness show rlm-docker",
-        ":harness status",
-        ":rlm settings",
-        ":rlm profile",
-        ":rlm budget",
-        ":rlm history",
-        ":rlm jobs",
-        ":rlm a2a",
-        ":rlm routing",
-        ":rlm delegations"
-      ],
-      "cli_commands": [
-        "superqode harness run rlm-docker \"Describe your task\"",
-        "superqode harness show rlm-docker"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "python"
-      ],
-      "policies": [
-        "Sandbox: docker",
-        "Approvals: none",
-        "Shell: allowed",
-        "Network: blocked",
-        "Checks: not required",
-        "Paid A2A: off; credit limit 0"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Recursive child agents",
-        "Optional A2A: off",
-        "Structured run events"
-      ],
-      "based_on": "rlm-docker",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Runs in the SuperQode engine (SuperagenticAI/superqode, Python)."
-    },
-    {
-      "id": "rlm-hybrid",
-      "name": "rlm-hybrid",
-      "description": "Experimental native RLM with persistent Python, explicit Bash jobs and shared history. Host execution; A2A off.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "rlm",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "",
-      "setup": "",
-      "warning": "Host Python permissions: RLM Python runs with the permissions of the SuperQode process, with no approval prompts or sandbox.",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch rlm-hybrid",
-        ":harness show rlm-hybrid",
-        ":harness status",
-        ":rlm settings",
-        ":rlm profile",
-        ":rlm budget",
-        ":rlm history",
-        ":rlm jobs",
-        ":rlm a2a",
-        ":rlm routing",
-        ":rlm delegations"
-      ],
-      "cli_commands": [
-        "superqode harness run rlm-hybrid \"Describe your task\"",
-        "superqode harness show rlm-hybrid"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "python",
-        "bash"
-      ],
-      "policies": [
-        "Sandbox: none",
-        "Approvals: none",
-        "Shell: allowed",
-        "Network: allowed",
-        "Checks: not required",
-        "Paid A2A: off; credit limit 0"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Recursive child agents",
-        "Optional A2A: off",
-        "Structured run events"
-      ],
-      "based_on": "rlm-hybrid",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Native SuperQode RLM with Python and Bash tool surfaces."
-    },
-    {
-      "id": "rlm-hybrid-docker",
-      "name": "rlm-hybrid-docker",
-      "description": "Experimental Python+Bash RLM inside Docker. Networking off; A2A off.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "rlm",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "",
-      "setup": "",
-      "warning": "Docker Python: the kernel runs inside a container with networking disabled. Requires a running Docker daemon.",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch rlm-hybrid-docker",
-        ":harness show rlm-hybrid-docker",
-        ":harness status",
-        ":rlm settings",
-        ":rlm profile",
-        ":rlm budget",
-        ":rlm history",
-        ":rlm jobs",
-        ":rlm a2a",
-        ":rlm routing",
-        ":rlm delegations"
-      ],
-      "cli_commands": [
-        "superqode harness run rlm-hybrid-docker \"Describe your task\"",
-        "superqode harness show rlm-hybrid-docker"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "python",
-        "bash"
-      ],
-      "policies": [
-        "Sandbox: docker",
-        "Approvals: none",
-        "Shell: allowed",
-        "Network: blocked",
-        "Checks: not required",
-        "Paid A2A: off; credit limit 0"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Recursive child agents",
-        "Optional A2A: off",
-        "Structured run events"
-      ],
-      "based_on": "rlm-hybrid-docker",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Native SuperQode RLM with Python and Bash inside Docker."
-    },
-    {
-      "id": "rlm-selective",
-      "name": "rlm-selective",
-      "description": "Experimental native RLM with selective stored observations and branch-scoped history. Host execution; A2A off.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "rlm",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "",
-      "setup": "",
-      "warning": "Host Python permissions: RLM Python runs with the permissions of the SuperQode process, with no approval prompts or sandbox.",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch rlm-selective",
-        ":harness show rlm-selective",
-        ":harness status",
-        ":rlm settings",
-        ":rlm profile",
-        ":rlm budget",
-        ":rlm history",
-        ":rlm jobs",
-        ":rlm a2a",
-        ":rlm routing",
-        ":rlm delegations"
-      ],
-      "cli_commands": [
-        "superqode harness run rlm-selective \"Describe your task\"",
-        "superqode harness show rlm-selective"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "python"
-      ],
-      "policies": [
-        "Sandbox: none",
-        "Approvals: none",
-        "Shell: allowed",
-        "Network: allowed",
-        "Checks: not required",
-        "Paid A2A: off; credit limit 0"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Recursive child agents",
-        "Optional A2A: off",
-        "Structured run events"
-      ],
-      "based_on": "rlm-selective",
-      "popularity_rank": 500,
-      "setup_steps": [],
-      "openness": "open",
-      "license": "Apache-2.0",
-      "language": "Python",
-      "language_confidence": "confirmed",
-      "language_evidence": "Native SuperQode RLM with selective observations."
-    },
-    {
-      "id": "rlm-monty",
-      "name": "rlm-monty",
-      "description": "Recursive analysis harness on Pydantic Monty: persistent Python, repository reads, and semantic subcalls only.",
-      "category": "Model and task presets",
-      "kind": "harness",
-      "runtime": "rlm",
-      "source": "built-in-template",
-      "readiness": "ready",
-      "integration_level": "preset",
-      "continuity": "context-replay",
-      "provider": "",
-      "model": "",
-      "setup": "",
-      "warning": "Monty Python: no filesystem, subprocess, network, or third-party imports. Writes, shell and rlm.run refuse. Needs the 'monty' extra.",
-      "project_path": "",
-      "homepage": "",
-      "repository": "https://github.com/SuperagenticAI/superqode",
-      "interface": "",
-      "support_note": "",
-      "last_verified": "",
-      "aliases": [],
-      "docs_url": "",
-      "install_command": "",
-      "tui_commands": [
-        ":harness switch rlm-monty",
-        ":harness show rlm-monty",
-        ":harness status",
-        ":rlm settings",
-        ":rlm profile",
-        ":rlm budget",
-        ":rlm history",
-        ":rlm jobs",
-        ":rlm a2a",
-        ":rlm routing",
-        ":rlm delegations"
-      ],
-      "cli_commands": [
-        "superqode harness run rlm-monty \"Describe your task\"",
-        "superqode harness show rlm-monty"
-      ],
-      "eval_commands": [
-        "superqode harness test --spec harness.yaml",
-        "superqode harness eval --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness bench --manifest harnessbench.yaml"
-      ],
-      "optimize_commands": [
-        "superqode harness optimize-omni --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness optimize --spec harness.yaml --tasks eval-tasks.yaml",
-        "superqode harness promote stage"
-      ],
-      "tools": [
-        "python"
-      ],
-      "policies": [
-        "Sandbox: monty",
-        "Approvals: none",
-        "Shell: blocked",
-        "Network: blocked",
-        "Checks: not required",
-        "Paid A2A: off; credit limit 0"
-      ],
-      "capabilities": [
-        "single workflow",
-        "Recursive child agents",
-        "Optional A2A: off",
-        "Structured run events"
-      ],
-      "based_on": "rlm-monty",
       "popularity_rank": 500,
       "setup_steps": [],
       "openness": "open",
