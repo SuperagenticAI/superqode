@@ -98,14 +98,118 @@ struct WorkspaceNavigationGroup: Identifiable {
 
 struct WorkspaceNavigationRail: View {
   static let starterSections = ["Workspace", "Superagents", "Quorum", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"]
-  static let titles = ["Workspace": "Threads", "Harness Hub": "Harness Studio", "Evaluations": "Quality", "MCP": "Protocols"]
+  static let buildSections = ["Workspace", "Superagents", "Quorum"]
+  static let studioSections = ["Harness Hub", "Factory Studio", "Models"]
+  static let inspectQualitySections = ["SuperTrace", "SuperClaw", "Evaluations", "MCP"]
+  static let titles = [
+    "Workspace": "Threads",
+    "Harness Hub": "Harness Studio",
+    "Evaluations": "Quality",
+    "MCP": "Protocols",
+    "Features": "All Features",
+  ]
   static let families = [
     "Workspace": ["Workspace", "Threads", "Agent activity", "Files", "Review", "Terminal", "Checkpoints"],
-    "Harness Hub": ["Harness Hub", "Harness Studio", "Super Agent", "Recursive agents", "Local harnesses", "Models"],
+    "Harness Hub": ["Harness Hub", "Harness Studio", "Super Agent", "Recursive agents", "Local harnesses"],
     "Evaluations": ["Evaluations", "Optimization"], "MCP": ["MCP", "ACP", "A2A"]
   ]
   @EnvironmentObject private var app: Workspace
   @AppStorage("sidebarPins") private var pins = ""
+  @AppStorage("sidebarStudiosExpanded") private var studiosExpanded = false
+  @AppStorage("sidebarInspectExpanded") private var inspectExpanded = false
+
+  private func isSelected(_ section: String) -> Bool {
+    (Self.families[section] ?? [section]).contains(app.section)
+      && (section == app.section || !pins.split(separator: "|").contains(Substring(app.section)))
+  }
+
+  private func groupContainsActive(_ sections: [String]) -> Bool {
+    sections.contains { isSelected($0) }
+  }
+
+  @ViewBuilder
+  private func navRow(_ section: String, indented: Bool = false) -> some View {
+    let selected = isSelected(section)
+    let isFeatures = section == "Features"
+    let feature = CodingFeature(rawValue: section)
+    Button { app.section = section } label: {
+      HStack(spacing: 10) {
+        if let feature {
+          Text(feature.emoji).font(.system(size: 14)).frame(width: 17).accessibilityHidden(true)
+        } else {
+          Image(systemName: section == "Workspace" ? "bubble.left.and.bubble.right" : WorkspaceNavigationGroup.symbol(for: section))
+            .font(.system(size: 13))
+            .frame(width: 17).foregroundStyle(selected || isFeatures ? Color.qAccent : Color.secondary)
+        }
+        Text(Self.titles[section] ?? Sections.title(for: section))
+          .font(.system(size: 13, weight: selected || Self.buildSections.contains(section) || isFeatures ? .semibold : .regular))
+          .foregroundStyle(isFeatures && !selected ? Color.primary : Color.primary)
+        Spacer()
+      }
+      .padding(.leading, indented ? 18 : 9)
+      .padding(.trailing, 9)
+      .frame(height: 29)
+      .contentShape(Rectangle())
+      .background(
+        selected
+          ? (feature?.accent ?? Color.qAccent).opacity(0.11)
+          : Color.clear,
+        in: RoundedRectangle(cornerRadius: 7)
+      )
+      .overlay(alignment: .leading) {
+        if selected, let feature {
+          Capsule().fill(feature.accent.opacity(0.7)).frame(width: 3, height: 16)
+        }
+      }
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .disabled(!WorkspaceNavigationGroup.available(section, hasProject: !app.projectID.isEmpty))
+  }
+
+  @ViewBuilder
+  private func collapsibleGroup(
+    title: String,
+    icon: String,
+    sections: [String],
+    expanded: Binding<Bool>
+  ) -> some View {
+    let hasActive = groupContainsActive(sections)
+    let isOpen = expanded.wrappedValue || hasActive
+    VStack(alignment: .leading, spacing: 2) {
+      Button {
+        withAnimation(.easeInOut(duration: 0.14)) {
+          expanded.wrappedValue.toggle()
+        }
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .frame(width: 12)
+          Image(systemName: icon)
+            .font(.system(size: 12))
+            .foregroundStyle(hasActive ? Color.qAccent : Color.secondary)
+            .frame(width: 15)
+          Text(title)
+            .font(.system(size: 12.5, weight: hasActive ? .semibold : .medium))
+            .foregroundStyle(hasActive ? Color.primary : Color.secondary)
+          Spacer()
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 28)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+
+      if isOpen {
+        ForEach(sections, id: \.self) { section in
+          navRow(section, indented: true)
+        }
+      }
+    }
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
       Button { app.runWorkspaceCommand(.newTask) } label: {
@@ -113,52 +217,41 @@ struct WorkspaceNavigationRail: View {
           .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).frame(height: 35)
           .foregroundStyle(.white).background(LinearGradient(colors: [Brand.purple, Color(red: 0.69, green: 0.08, blue: 0.53)], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 9))
       }.buttonStyle(.plain).disabled(app.workspaceCommand(.newTask)?.isEnabled != true)
-      ForEach(Self.starterSections + pins.split(separator: "|").map(String.init).filter { Sections.names.contains($0) && !Self.starterSections.contains($0) }, id: \.self) { section in
-        if let label = ["Workspace": "Build", "SuperTrace": "Inspect", "Evaluations": "Tools"][section] {
-          Text(label.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(1.1)
-            .foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 9)
+
+      Text("BUILD")
+        .font(.system(size: 10, weight: .semibold)).tracking(1.1)
+        .foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 9)
+      ForEach(Self.buildSections, id: \.self) { section in
+        navRow(section)
+      }
+
+      Divider().padding(.vertical, 5)
+
+      collapsibleGroup(
+        title: "Studios",
+        icon: "square.stack.3d.up",
+        sections: Self.studioSections,
+        expanded: $studiosExpanded
+      )
+
+      collapsibleGroup(
+        title: "Inspect & Quality",
+        icon: "checkmark.seal",
+        sections: Self.inspectQualitySections,
+        expanded: $inspectExpanded
+      )
+
+      Divider().padding(.vertical, 5)
+
+      navRow("Features")
+
+      let extraPins = pins.split(separator: "|").map(String.init).filter {
+        Sections.names.contains($0) && !Self.starterSections.contains($0) && $0 != "Models"
+      }
+      if !extraPins.isEmpty {
+        ForEach(extraPins, id: \.self) { section in
+          navRow(section)
         }
-        let selected = (Self.families[section] ?? [section]).contains(app.section)
-          && (section == app.section || !pins.split(separator: "|").contains(Substring(app.section)))
-        let isFeatures = section == "Features"
-        let feature = CodingFeature(rawValue: section)
-        Button { app.section = section } label: {
-          HStack(spacing: 10) {
-            if let feature {
-              Text(feature.emoji).font(.system(size: 15)).frame(width: 17).accessibilityHidden(true)
-            } else {
-              Image(systemName: section == "Workspace" ? "bubble.left.and.bubble.right" : WorkspaceNavigationGroup.symbol(for: section))
-                .frame(width: 17).foregroundStyle(selected || isFeatures ? Color.qAccent : Color.secondary)
-            }
-            Text(Self.titles[section] ?? Sections.title(for: section))
-              .font(.system(size: 13, weight: selected || isFeatures || ["Workspace", "Superagents", "Quorum", "Harness Hub", "Factory Studio"].contains(section) ? .semibold : .regular))
-              .foregroundStyle(isFeatures && !selected ? Color.qAccent : Color.primary)
-            Spacer()
-            if isFeatures && !selected {
-              Text("Explore")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(Color.qAccent)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Color.qAccent.opacity(0.14), in: Capsule())
-            }
-          }.padding(.horizontal, 9).frame(height: 29).contentShape(Rectangle())
-            .background(
-              selected
-                ? (feature?.accent ?? Color.qAccent).opacity(0.18)
-                : isFeatures ? Color.qAccent.opacity(0.07) : Color.clear,
-              in: RoundedRectangle(cornerRadius: 7)
-            )
-            .overlay(alignment: .leading) {
-              if selected, let feature {
-                Capsule().fill(feature.gradient).frame(width: 3, height: 17)
-              }
-            }
-            .overlay(
-              RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(isFeatures && !selected ? Color.qAccent.opacity(0.24) : Color.clear, lineWidth: 1)
-            )
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-          .disabled(!WorkspaceNavigationGroup.available(section, hasProject: !app.projectID.isEmpty))
       }
     }
   }

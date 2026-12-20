@@ -461,23 +461,31 @@ struct PrivateAccountDetails: View {
   }
 }
 
-/// Two halves of the SuperQode palette. The title remains readable without color.
+/// Subtle native feature accents. The title remains readable without color.
 enum CodingFeature: String {
   case agents = "Superagents"
   case quorum = "Quorum"
 
   var emoji: String { self == .agents ? "🤖" : "⚖️" }
-  var accent: Color { self == .agents ? Brand.purple : Brand.orange }
+  var accent: Color { self == .agents ? Color.qAccent : Color.orange.opacity(0.85) }
   var gradient: LinearGradient {
-    LinearGradient(colors: self == .agents ? [Brand.purple, Brand.pink] : [Brand.pink, Brand.orange],
-                   startPoint: .topLeading, endPoint: .bottomTrailing)
+    LinearGradient(
+      colors: self == .agents
+        ? [Color.qAccent.opacity(0.85), Color.qAccent.opacity(0.6)]
+        : [Color.orange.opacity(0.8), Color.pink.opacity(0.65)],
+      startPoint: .topLeading,
+      endPoint: .bottomTrailing
+    )
   }
 
   func badge(_ size: CGFloat) -> some View {
-    Text(emoji).font(.system(size: size * 0.58))
+    Text(emoji).font(.system(size: size * 0.56))
       .frame(width: size, height: size)
-      .background(gradient.opacity(0.25), in: RoundedRectangle(cornerRadius: size * 0.28))
-      .overlay(RoundedRectangle(cornerRadius: size * 0.28).strokeBorder(gradient.opacity(0.62)))
+      .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: size * 0.26))
+      .overlay(
+        RoundedRectangle(cornerRadius: size * 0.26)
+          .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+      )
       .accessibilityHidden(true)
   }
 }

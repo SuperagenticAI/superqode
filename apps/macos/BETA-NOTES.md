@@ -1,5 +1,12 @@
 # SuperQode for macOS public beta
 
+## 0.8.45 (build 122)
+
+This version bundles Python engine 2.50.1. Publication is manual.
+
+- **Cleaner Grouped Left Sidebar**. Simplified navigation into **BUILD** (`Threads`, `Superagents`, `Quorum`), collapsible **Studios** (`Harness Studio`, `Factory Studio`, `Local AI`), collapsible **Inspect & Quality** (`SuperTrace`, `SuperClaw`, `Quality`, `Protocols`), and a standalone **All Features** row.
+- **Refined Native Styling & Superagent Management**. Replaced bright high-contrast gradients with subtle native macOS surfaces, renamed `MY AGENTS` to `SUPERAGENTS`, added **Delete Superagent** with confirmation (never touches Git files), and kept both **+ New Superagent** and **Quorum Review** pinned in the header.
+
 ## 0.8.44 (build 121)
 
 This version bundles Python engine 2.50.1. Publication is manual.

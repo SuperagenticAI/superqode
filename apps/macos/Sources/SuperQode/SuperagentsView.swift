@@ -89,6 +89,25 @@ import SwiftUI
     inspectedSuperagentID = target
     showSuperagentInspector = true
   }
+
+  func deleteSuperagent(_ agentID: String) {
+    guard !agentID.isEmpty else { return }
+    perform {
+      _ = try await self.engine.call("superagents.delete", [
+        "id": agentID,
+        "clear_memory": true,
+      ])
+      if self.activeSuperagentID == agentID {
+        self.activeSuperagentID = ""
+        self.superagentMode = "detach"
+      }
+      if self.inspectedSuperagentID == agentID {
+        self.inspectedSuperagentID = ""
+        self.showSuperagentInspector = false
+      }
+      await self.refreshSuperagents()
+    }
+  }
 }
 
 /// Full-page flagship Superagents, SpecMem & Quorum workspace (accessible from the main sidebar & top bar).
@@ -100,6 +119,7 @@ struct SuperagentsHubView: View {
   @State private var quorumSeats: [[String: Any]] = []
   @State private var recentReceipts: [[String: Any]] = []
   @State private var loadingQuorum = false
+  @State private var pendingDeleteAgent: [String: Any]?
 
   private var columns: [GridItem] {
     app.superagents.count == 1
@@ -129,7 +149,7 @@ struct SuperagentsHubView: View {
 
   private func tip(_ symbol: String, _ title: String, _ detail: String) -> some View {
     HStack(alignment: .top, spacing: 14) {
-      Image(systemName: symbol).font(.title3).foregroundStyle(feature.gradient).frame(width: 24)
+      Image(systemName: symbol).font(.title3).foregroundStyle(.secondary).frame(width: 24)
       VStack(alignment: .leading, spacing: 4) {
         Text(title).font(.headline)
         Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -141,19 +161,38 @@ struct SuperagentsHubView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
         HStack(spacing: 16) {
-          feature.badge(54)
-          VStack(alignment: .leading, spacing: 5) {
-            Text(feature.rawValue).font(.system(size: 28, weight: .bold)).accessibilityAddTraits(.isHeader)
+          feature.badge(48)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(feature.rawValue).font(.system(size: 26, weight: .bold)).accessibilityAddTraits(.isHeader)
             Text(quorumOnly
               ? "Get an independent review of your changes from one CLI or a panel."
-              : "Open a repository agent to continue a session, start a new one or inspect its memory.")
+              : "Open a repository agent to continue a session, start a new one, or inspect its memory.")
               .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           }
-          Spacer(minLength: 0)
+          Spacer(minLength: 12)
+          if app.connected && !app.projectID.isEmpty {
+            HStack(spacing: 8) {
+              if quorumOnly {
+                Button { app.openCreateSuperagent() } label: {
+                  Label("New Superagent", systemImage: "plus")
+                }.buttonStyle(.bordered)
+                Button { app.showQuorumReview = true } label: {
+                  Label("Review changes", systemImage: "checkmark.shield")
+                }.buttonStyle(.borderedProminent)
+              } else {
+                Button { app.showQuorumReview = true } label: {
+                  Label("Quorum Review", systemImage: "checkmark.shield")
+                }.buttonStyle(.bordered)
+                Button { app.openCreateSuperagent() } label: {
+                  Label("New Superagent", systemImage: "plus")
+                }.buttonStyle(.borderedProminent)
+              }
+            }
+          }
         }
         .padding(18)
-        .background(feature.gradient.opacity(0.11), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(feature.gradient.opacity(0.42)))
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.09)))
 
         if !app.connected {
           Label("Waiting for the local service…", systemImage: "clock")
@@ -167,15 +206,7 @@ struct SuperagentsHubView: View {
             }
           } label: {
             Label("Open Git repository", systemImage: "folder.badge.plus")
-          }.buttonStyle(BrandButtonStyle())
-        } else if quorumOnly {
-          Button { app.showQuorumReview = true } label: {
-            Label("Review changes", systemImage: "checkmark.shield")
-          }.buttonStyle(BrandButtonStyle())
-        } else {
-          Button { app.openCreateSuperagent() } label: {
-            Label("New Superagent", systemImage: "plus")
-          }.buttonStyle(BrandButtonStyle())
+          }.buttonStyle(.borderedProminent)
         }
 
         if app.projectID.isEmpty && app.connected && (quorumOnly || app.superagents.isEmpty) {
@@ -290,7 +321,7 @@ struct SuperagentsHubView: View {
                     ForEach(Array(sessions.prefix(3).enumerated()), id: \.offset) { _, session in
                       Button { app.selectSuperagent(agent, session: session) } label: {
                         HStack {
-                          Image(systemName: "bubble.left").foregroundStyle(feature.gradient)
+                          Image(systemName: "bubble.left").foregroundStyle(.secondary)
                           Text(string(session, "conversation_title", string(session, "title", "Session"))).lineLimit(1)
                           Spacer()
                           Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
@@ -332,6 +363,19 @@ struct SuperagentsHubView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+
+                    Spacer(minLength: 4)
+
+                    Button(role: .destructive) {
+                      pendingDeleteAgent = agent
+                    } label: {
+                      Image(systemName: "trash")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Delete \(name) (does not touch your Git repository)")
+                    .accessibilityLabel("Delete \(name)")
                   }
                 }
                 .padding(16)
@@ -413,6 +457,23 @@ struct SuperagentsHubView: View {
     .task(id: app.connected && !app.showQuorumReview) {
       if !app.showQuorumReview { await loadHubData() }
     }
+    .alert(
+      "Delete Superagent?",
+      isPresented: Binding(
+        get: { pendingDeleteAgent != nil },
+        set: { if !$0 { pendingDeleteAgent = nil } }
+      ),
+      presenting: pendingDeleteAgent
+    ) { agent in
+      Button("Cancel", role: .cancel) { pendingDeleteAgent = nil }
+      Button("Delete", role: .destructive) {
+        let id = string(agent, "id")
+        pendingDeleteAgent = nil
+        app.deleteSuperagent(id)
+      }
+    } message: { agent in
+      Text("Delete \"\(string(agent, "name", "Superagent"))\" and its saved SpecMem memory? Your Git repository and code files will not be touched.")
+    }
   }
 }
 
@@ -430,7 +491,7 @@ struct SuperagentsSidebarSection: View {
               Image(systemName: expanded ? "chevron.down" : "chevron.right")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(.tertiary)
-              Text("MY AGENTS")
+              Text("SUPERAGENTS")
                 .font(.system(size: 10, weight: .bold))
                 .tracking(1.4)
                 .foregroundStyle(.secondary)

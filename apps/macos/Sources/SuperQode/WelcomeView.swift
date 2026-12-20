@@ -106,8 +106,8 @@ struct WelcomeView: View {
         Spacer()
         Image(systemName: "chevron.right").foregroundStyle(.secondary)
       }.padding(16)
-        .background(feature.gradient.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(feature.gradient.opacity(0.45)))
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.10)))
         .contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityIdentifier("welcome." + section)
   }
