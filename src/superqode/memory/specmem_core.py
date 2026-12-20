@@ -18,16 +18,16 @@ Safety invariants:
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
 import hashlib
 import json
-from pathlib import Path
 import re
 import sqlite3
 import threading
-from typing import Any, Iterable, Sequence
 import uuid
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable, Sequence
 
 PROTOCOL_VERSION = 1
 
@@ -44,7 +44,13 @@ LIFECYCLE_STATES = ("proposed", "accepted", "superseded", "retracted", "deleted"
 APPLICABILITY_STATES = ("current", "uncertain", "stale", "outside_scope")
 VERIFICATION_STATES = ("unverified", "observed", "user_confirmed")
 SCOPES = ("task", "agent", "repo", "space")
-RELATION_TYPES = ("implements", "verified_by", "contradicts", "supersedes", "derived_from")
+RELATION_TYPES = (
+    "implements",
+    "verified_by",
+    "contradicts",
+    "supersedes",
+    "derived_from",
+)
 
 _SQLITE_SAFE_FTS5_WAL_VERSION = (3, 54, 0)
 _IDENT_SPLIT_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|\b)|[A-Z]?[a-z]+|[0-9]+")
@@ -415,7 +421,10 @@ def evaluate_applicability(
     )
     if snapshot is None:
         if has_file_blobs or has_check_anchors:
-            return "uncertain", "Checkout snapshot unavailable to verify anchored evidence"
+            return (
+                "uncertain",
+                "Checkout snapshot unavailable to verify anchored evidence",
+            )
         return "current", ""
     if snapshot.repo_id and record.repo_id and snapshot.repo_id != record.repo_id:
         return "outside_scope", "Record belongs to a different repository"
@@ -444,10 +453,12 @@ def evaluate_applicability(
                 else:
                     unverified_paths.append(rel_path)
         if record.kind == "check_result":
+            if ev.commit_sha and not snapshot.commit_sha and not ev.file_blobs:
+                return "uncertain", "Checked commit cannot be verified"
             if ev.file_paths and any(path in dirty for path in ev.file_paths):
                 return "stale", "Checked files have uncommitted edits"
             if ev.commit_sha and snapshot.commit_sha and ev.commit_sha != snapshot.commit_sha:
-                if not checked_blob or unverified_paths:
+                if not ev.file_blobs or unverified_paths:
                     return (
                         "stale",
                         f"Check ran on commit {ev.commit_sha[:8]}, current checkout is {snapshot.commit_sha[:8]}",
@@ -570,8 +581,13 @@ class SpecMemStore:
         self._conn = self._open_disk_connection()
         self._fts_conn: sqlite3.Connection | None = None
         self._closed = False
-        self._init_schema()
-        self._init_ephemeral_fts()
+        try:
+            self._init_schema()
+            self._data_version = self._conn.execute("PRAGMA data_version").fetchone()[0]
+            self._init_ephemeral_fts()
+        except Exception:
+            self.close()
+            raise
 
     def _open_disk_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(
@@ -606,6 +622,13 @@ class SpecMemStore:
                         "INSERT OR IGNORE INTO meta(key, value) VALUES('repo_id', ?)",
                         (self.repo_id,),
                     )
+                saved = self._conn.execute("SELECT value FROM meta WHERE key='repo_id'").fetchone()
+                if saved:
+                    if self.repo_id and self.repo_id != saved[0]:
+                        raise ScopePermissionError(
+                            "Memory database belongs to a different repository"
+                        )
+                    self.repo_id = saved[0]
                 self._conn.execute("COMMIT")
             except Exception:
                 self._conn.execute("ROLLBACK")
@@ -621,15 +644,16 @@ class SpecMemStore:
             mem = sqlite3.connect(":memory:", check_same_thread=False)
             mem.execute(
                 "CREATE VIRTUAL TABLE fts_records USING fts5("
-                "record_id UNINDEXED, text, tags, symbols, paths, tokenize='unicode61')"
+                "record_id UNINDEXED, scope UNINDEXED, owner_id UNINDEXED, status UNINDEXED, text, tags, symbols, paths, tokenize='unicode61')"
             )
             rows = self._conn.execute(
-                "SELECT id, text, tags_json FROM records WHERE status NOT IN ('deleted', 'retracted')"
+                "SELECT id, scope, owner_id, status, text, tags_json FROM records WHERE status NOT IN ('deleted', 'retracted')"
             ).fetchall()
+            evidence_by_id: dict[str, list[sqlite3.Row]] = {}
+            for evidence_row in self._conn.execute("SELECT record_id, payload_json FROM evidence"):
+                evidence_by_id.setdefault(evidence_row["record_id"], []).append(evidence_row)
             for row in rows:
-                ev_rows = self._conn.execute(
-                    "SELECT payload_json FROM evidence WHERE record_id = ?", (row["id"],)
-                ).fetchall()
+                ev_rows = evidence_by_id.get(row["id"], [])
                 symbols: list[str] = []
                 paths: list[str] = []
                 for ev_row in ev_rows:
@@ -638,9 +662,12 @@ class SpecMemStore:
                     paths.extend(ev.file_paths)
                 tags = json.loads(row["tags_json"] or "[]")
                 mem.execute(
-                    "INSERT INTO fts_records(record_id, text, tags, symbols, paths) VALUES(?, ?, ?, ?, ?)",
+                    "INSERT INTO fts_records(record_id, scope, owner_id, status, text, tags, symbols, paths) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         row["id"],
+                        row["scope"],
+                        row["owner_id"],
+                        row["status"],
                         row["text"],
                         " ".join(str(t) for t in tags),
                         " ".join(symbols),
@@ -661,10 +688,16 @@ class SpecMemStore:
             return
         symbols = [s for ev in evidence for s in ev.symbols]
         paths = [p for ev in evidence for p in ev.file_paths]
+        attributes = self._conn.execute(
+            "SELECT scope, owner_id, status FROM records WHERE id = ?", (record_id,)
+        ).fetchone()
         self._fts_conn.execute("DELETE FROM fts_records WHERE record_id = ?", (record_id,))
+        if attributes is None:
+            self._fts_conn.commit()
+            return
         self._fts_conn.execute(
-            "INSERT INTO fts_records(record_id, text, tags, symbols, paths) VALUES(?, ?, ?, ?, ?)",
-            (record_id, text, " ".join(tags), " ".join(symbols), " ".join(paths)),
+            "INSERT INTO fts_records(record_id, scope, owner_id, status, text, tags, symbols, paths) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+            (record_id, *attributes, text, " ".join(tags), " ".join(symbols), " ".join(paths)),
         )
         self._fts_conn.commit()
 
@@ -804,6 +837,8 @@ class SpecMemStore:
         updated_at: str,
         metadata: dict[str, Any],
     ) -> SpecMemoryRecord:
+        if self.repo_id and repo_id and self.repo_id != repo_id:
+            raise ScopePermissionError("Record belongs to a different repository")
         self._conn.execute(
             """
             INSERT INTO records (
@@ -919,9 +954,20 @@ class SpecMemStore:
             self._ensure_open()
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                if (
+                    status == "proposed" or verification != "user_confirmed"
+                ) and self._is_suppressed_tx(
+                    scope,
+                    cleaned_owner,
+                    _hash_key("text", _normalize_text_for_hash(cleaned_text)),
+                ):
+                    self._conn.execute("ROLLBACK")
+                    return None
                 if cleaned_source_key:
                     if self._is_suppressed_tx(
-                        scope, cleaned_owner, _hash_key("source_key", cleaned_source_key)
+                        scope,
+                        cleaned_owner,
+                        _hash_key("source_key", cleaned_source_key),
                     ):
                         self._conn.execute("ROLLBACK")
                         return None
@@ -1127,6 +1173,8 @@ class SpecMemStore:
                 if row is None:
                     raise KeyError("Memory record not found in permitted scope")
                 old = self._hydrate_record(row)
+                if old.status == "proposed":
+                    raise ValueError("Accept this proposal before correcting it")
                 if old.status == "superseded" or old.superseded_by:
                     raise RevisionConflictError(
                         f"Memory record {old.id} was already superseded by {old.superseded_by or 'a newer revision'}"
@@ -1309,7 +1357,9 @@ class SpecMemStore:
 
                 if self._is_suppressed_tx("repo", repo_id, _hash_key("source_key", source_key)) or (
                     self._is_suppressed_tx(
-                        "repo", repo_id, _hash_key("text", _normalize_text_for_hash(rec.text))
+                        "repo",
+                        repo_id,
+                        _hash_key("text", _normalize_text_for_hash(rec.text)),
                     )
                 ):
                     self._conn.execute("COMMIT")
@@ -1421,7 +1471,10 @@ class SpecMemStore:
                         if lid in visited:
                             continue
                         visited.add(lid)
-                        if (str(linked["scope"]), str(linked["owner_id"])) in permitted_set:
+                        if (
+                            str(linked["scope"]),
+                            str(linked["owner_id"]),
+                        ) in permitted_set:
                             to_delete.append(linked)
                             queue.append(lid)
                         else:
@@ -1434,7 +1487,12 @@ class SpecMemStore:
                         self._conn.execute(
                             "INSERT OR IGNORE INTO suppressions(hash_key, scope, owner_id, created_at) "
                             "VALUES(?, ?, ?, ?)",
-                            (_hash_key("record_id", row["id"]), row["scope"], row["owner_id"], now),
+                            (
+                                _hash_key("record_id", row["id"]),
+                                row["scope"],
+                                row["owner_id"],
+                                now,
+                            ),
                         )
                         norm_text = _normalize_text_for_hash(row["text"])
                         if norm_text:
@@ -1511,7 +1569,12 @@ class SpecMemStore:
                             self._conn.execute(
                                 "INSERT OR IGNORE INTO suppressions(hash_key, scope, owner_id, created_at) "
                                 "VALUES(?, ?, ?, ?)",
-                                (_hash_key("source_key", row["source_key"]), scope, owner_id, now),
+                                (
+                                    _hash_key("source_key", row["source_key"]),
+                                    scope,
+                                    owner_id,
+                                    now,
+                                ),
                             )
                 placeholders = ",".join("?" for _ in ids)
                 self._conn.execute(
@@ -1542,6 +1605,8 @@ class SpecMemStore:
         include_proposed: bool = False,
         include_uncertain: bool = False,
         snapshot_resolver: Any = None,
+        semantic_ids: Sequence[str] = (),
+        semantic_generation: int | None = None,
     ) -> RecallResult:
         """Scoped hybrid recall (exact symbol/path + token overlap + ephemeral FTS5 RRF).
 
@@ -1562,6 +1627,11 @@ class SpecMemStore:
 
         with self._lock:
             self._ensure_open()
+            # Another process may have committed a correction or Forget.
+            version = self._conn.execute("PRAGMA data_version").fetchone()[0]
+            if version != self._data_version:
+                self._init_ephemeral_fts()
+                self._data_version = version
             gen = self.generation()
             if capped_limit == 0 or token_budget == 0:
                 return RecallResult(items=(), stale=(), generation=gen, estimated_tokens=0)
@@ -1584,7 +1654,26 @@ class SpecMemStore:
                 tok for tok, kind in q_tokens if kind in ("term", "alias", "path_lower", "tag")
             }
 
-            if not exact_query_anchors and not lexical_query_terms and not pinned_ids:
+            # An external index supplies hints only. Re-authorize every ID here.
+            semantic = []
+            if semantic_ids and semantic_generation == gen:
+                ids = list(dict.fromkeys(semantic_ids[:100]))
+                marks = ",".join("?" for _ in ids)
+                allowed = {
+                    r["id"]
+                    for r in self._conn.execute(
+                        f"SELECT id FROM records WHERE id IN ({marks}) AND status='accepted' AND {clause}",
+                        [*ids, *scope_params],
+                    )
+                }
+                semantic = [rid for rid in ids if rid in allowed]
+
+            if (
+                not exact_query_anchors
+                and not lexical_query_terms
+                and not pinned_ids
+                and not semantic
+            ):
                 return RecallResult(items=(), stale=(), generation=gen, estimated_tokens=0)
 
             # Signal 1: Exact symbol / identifier / path matches (scoped directly in SQL).
@@ -1624,8 +1713,9 @@ class SpecMemStore:
                 try:
                     rows = self._fts_conn.execute(
                         "SELECT record_id, bm25(fts_records) AS rank "
-                        "FROM fts_records WHERE fts_records MATCH ? ORDER BY rank ASC LIMIT 250",
-                        (fts_query,),
+                        f"FROM fts_records WHERE fts_records MATCH ? AND {clause} AND {status_filter} "
+                        "ORDER BY rank ASC LIMIT 250",
+                        (fts_query, *scope_params),
                     ).fetchall()
                     cand_ids = [r[0] for r in rows]
                     if cand_ids:
@@ -1658,6 +1748,9 @@ class SpecMemStore:
             if token_hits:
                 ordered_tokens = sorted(token_hits, key=lambda rid: token_hits[rid], reverse=True)
                 add_rank_list(ordered_tokens, 1.0, "lexical_token")
+
+            if semantic:
+                add_rank_list(semantic, 1.0, "semantic")
 
             if fts_ranked:
                 add_rank_list(fts_ranked, 1.2, "fts5_bm25")
@@ -1737,6 +1830,10 @@ class SpecMemStore:
                 if len(active_hits) >= capped_limit:
                     break
 
+            # A concurrent correction or deletion wins over a slow checkout read.
+            latest = self.generation()
+            if latest != gen:
+                return RecallResult(generation=latest)
             return RecallResult(
                 items=tuple(active_hits),
                 stale=tuple(stale_hits),
@@ -1751,18 +1848,30 @@ class SpecMemStore:
         include_history: bool = False,
     ) -> dict[str, Any]:
         """Export authorized records into a versioned portable manifest."""
-        items = self.list_records(
-            allowed_scopes=allowed_scopes,
-            include_history=include_history,
-            limit=500,
+        clause, args = self._scope_clause(allowed_scopes)
+        status = (
+            "status NOT IN ('deleted','retracted')"
+            if include_history
+            else "status IN ('accepted','proposed')"
         )
+        with self._lock:
+            self._ensure_open()
+            self._conn.execute("BEGIN")
+            try:
+                rows = self._conn.execute(
+                    f"SELECT * FROM records WHERE {status} AND {clause} ORDER BY created_at, id",
+                    args,
+                )
+                records = [self._hydrate_record(row).to_dict() for row in rows]
+            finally:
+                self._conn.execute("ROLLBACK")
         return {
             "format_version": PROTOCOL_VERSION,
             "exporter": "specmem-core",
             "exported_at": utc_now_iso(),
             "complete_snapshot": True,
-            "record_count": len(items),
-            "records": [entry["record"] for entry in items],
+            "record_count": len(records),
+            "records": records,
         }
 
     def import_portable(
@@ -1785,16 +1894,34 @@ class SpecMemStore:
         skipped_suppressed = 0
         skipped_invalid = 0
         for item in raw_records:
-            if not isinstance(item, dict):
+            if not isinstance(item, dict) or item.get("status", "accepted") not in (
+                "accepted",
+                "proposed",
+            ):
                 skipped_invalid += 1
                 continue
-            text = str(item.get("text") or "").strip()
+            if (
+                not isinstance(item.get("text"), str)
+                or not isinstance(item.get("tags", []), list)
+                or not all(isinstance(t, str) for t in item.get("tags", []))
+            ):
+                skipped_invalid += 1
+                continue
+            text = item["text"].strip()
             if not text:
                 skipped_invalid += 1
                 continue
             foreign_id = str(item.get("id") or "")
-            foreign_rev = int(item.get("revision") or 1)
-            source_key = f"import:{foreign_id}:r{foreign_rev}" if foreign_id else ""
+            try:
+                foreign_rev = int(item.get("revision") or 1)
+            except (TypeError, ValueError, OverflowError):
+                skipped_invalid += 1
+                continue
+            identity = json.dumps(
+                [bundle.get("exporter", "import"), foreign_id, foreign_rev, text],
+                ensure_ascii=False,
+            )
+            source_key = "import:" + _hash_key("import", identity)
             kind = str(item.get("kind") or "observation")
             if kind not in RECORD_KINDS:
                 kind = "observation"
@@ -1806,7 +1933,9 @@ class SpecMemStore:
                     skipped_suppressed += 1
                     continue
                 if self._is_suppressed_tx(
-                    target_scope, target_owner, _hash_key("text", _normalize_text_for_hash(text))
+                    target_scope,
+                    target_owner,
+                    _hash_key("text", _normalize_text_for_hash(text)),
                 ):
                     skipped_suppressed += 1
                     continue
@@ -1905,7 +2034,12 @@ class SpecMemStore:
                     }
 
                 # Never elevate verification above the weakest source's evidence tier.
-                ver_rank = {"unverified": 0, "inferred": 1, "observed": 2, "user_confirmed": 3}
+                ver_rank = {
+                    "unverified": 0,
+                    "inferred": 1,
+                    "observed": 2,
+                    "user_confirmed": 3,
+                }
                 lowest = min(sources, key=lambda s: ver_rank.get(s.verification, 0)).verification
                 synth_ver = "observed" if lowest in {"observed", "user_confirmed"} else "inferred"
 
@@ -1990,7 +2124,12 @@ class SpecMemStore:
                         if ev.check_command and ev.exit_code is not None:
                             check_key = f"check:{ev.check_command.strip()}:{ev.exit_code}"
                             break
-                group_key = (rec.scope, rec.owner_id, rec.kind, check_key or f"text:{text_fp}")
+                group_key = (
+                    rec.scope,
+                    rec.owner_id,
+                    rec.kind,
+                    check_key or f"text:{text_fp}",
+                )
                 groups.setdefault(group_key, []).append(rec)
 
             superseded_pairs: list[tuple[SpecMemoryRecord, SpecMemoryRecord]] = []

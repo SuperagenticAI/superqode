@@ -47,8 +47,11 @@ def build_quorum_factory_definition(
     )
 
     # Wire selected Quorum reviewers into actual compiled execution settings (routes + harnesses).
+    # Use an explicit subscription-enabled Quorum default route so the Factory compiler permits
+    # subscription runtimes while still keeping the existing no-subscription route intact.
+    definition["default_route"] = "quorum-review"
     definition.setdefault("routes", {})["quorum-review"] = {
-        "allow_cloud": False,
+        "allow_cloud": True,
         "allow_subscription_runtimes": True,
         "prefer": list(reviewer_ids),
         "harness": "quorum-reviewer",
@@ -107,7 +110,7 @@ def build_quorum_factory_definition(
             "builder": builder_id,
             "members": list(reviewer_ids),
             "policy": "severity-gated",
-            "phase": "build",
+            "phase": "build" if "build" in norm_phases else norm_phases[0],
             "max_review_rounds": 1 if len(reviewer_ids) == 1 else 2,
         },
         "goal": (

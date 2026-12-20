@@ -32,13 +32,14 @@ import WatchKit
             }
           }
           if !link.quorum.isEmpty {
-            Section("Quorum · Needs You") {
+            Section("⚖️ Quorum") {
               ForEach(link.quorum, id: \.self) { item in
                 VStack(alignment: .leading, spacing: 2) {
                   Label(item["project"] ?? "Project", systemImage: "checkmark.shield.fill")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.orange)
-                  Text(item["verdict"] ?? "HOLD")
+                  let verdict = item["verdict"]
+                  Text(verdict == "REJECT" ? "Rejected" : verdict == "PAUSED" ? "Paused" : "On hold")
                     .font(.footnote.weight(.semibold))
                   Text(item["detail"] ?? "Open on iPhone")
                     .font(.caption2)
@@ -48,22 +49,17 @@ import WatchKit
             }
           }
           if !link.superagents.isEmpty {
-            Section("Superagents") {
+            Section("🤖 Superagents") {
               ForEach(link.superagents, id: \.self) { agent in
-                HStack {
-                  VStack(alignment: .leading, spacing: 1) {
-                    Text(agent["name"] ?? "Superagent")
-                      .font(.footnote.weight(.semibold))
-                      .lineLimit(1)
-                    Text(agent["project"] ?? "")
-                      .font(.caption2)
-                      .foregroundStyle(.secondary)
-                      .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(agent["name"] ?? "Superagent")
+                    .font(.footnote.weight(.semibold)).lineLimit(2)
+                  if agent["project"] != agent["name"] {
+                    Text(agent["project"] ?? "").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                   }
-                  Spacer()
-                  Text(agent["memories"] ?? "")
-                    .font(.caption2)
-                    .foregroundStyle(.purple)
+                  Label(agent["memories"] ?? "", systemImage: "brain")
+                    .font(.caption2).foregroundStyle(LinearGradient(colors: [.purple, .pink],
+                      startPoint: .leading, endPoint: .trailing))
                 }
               }
             }

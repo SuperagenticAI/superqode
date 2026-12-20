@@ -147,6 +147,17 @@ def run_quorum_repair_cycle(
             open_findings=initial_finding_ids,
         )
 
+    from .engine import _hash_authorized_paths
+
+    # Bind reported locations to the snapshot allowlist before inspecting files.
+    affected = {
+        f.get("location", "").split(":", 1)[0]
+        for f in initial.receipt["findings"]
+        if f.get("blocking")
+    }
+    included = set(initial.receipt["coverage"]["included_paths"])
+    before = _hash_authorized_paths(root_path, sorted(affected & included))
+
     # Single authorized writer executes exactly ONE repair under writer lease.
     lease_root = (
         Path(lease_state_root).resolve()
@@ -179,7 +190,10 @@ def run_quorum_repair_cycle(
     )
 
     # If the builder made zero changes to the candidate manifest, prior blockers cannot be closed.
-    if recheck.candidate_manifest_digest == initial.candidate_manifest_digest:
+    after = _hash_authorized_paths(root_path, sorted(before))
+    if recheck.candidate_manifest_digest == initial.candidate_manifest_digest or any(
+        path not in before or before[path] == after[path] for path in affected
+    ):
         return QuorumRepairOutcome(
             status="escalated",
             attempts_used=2,
@@ -187,7 +201,7 @@ def run_quorum_repair_cycle(
             initial_review=initial,
             final_review=recheck,
             escalation_reason=(
-                "Repair attempt produced no candidate change; original blockers remain open."
+                "Repair did not change every cited file. Original blockers remain open."
             ),
             open_findings=initial_finding_ids,
         )

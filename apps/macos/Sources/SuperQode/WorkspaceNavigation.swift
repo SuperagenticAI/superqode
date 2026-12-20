@@ -62,6 +62,7 @@ struct WorkspaceNavigationGroup: Identifiable {
       sections: ["Workspace", "Review", "Files", "Terminal", "Checkpoints"]),
     .init(id: "superagents", title: "Superagents", symbol: "sparkles",
       sections: ["Superagents"]),
+    .init(id: "quorum", title: "Quorum", symbol: "checkmark.shield", sections: ["Quorum"]),
     .init(id: "harness", title: "Harnesses", symbol: "square.stack.3d.up",
       sections: ["Harness Hub", "Harness Studio", "Factory Studio", "Super Agent"]),
     .init(id: "quality", title: "Quality", symbol: "checkmark.seal",
@@ -91,12 +92,12 @@ struct WorkspaceNavigationGroup: Identifiable {
     Sections.icons[Sections.names.firstIndex(of: section) ?? 0]
   }
   static func available(_ section: String, hasProject: Bool) -> Bool {
-    hasProject || ["Features", "SuperClaw", "Models", "A2A", "MCP", "ACP", "SuperTrace", "Agent activity", "Workspace", "Superagents"].contains(section)
+    hasProject || ["Features", "SuperClaw", "Models", "A2A", "MCP", "ACP", "SuperTrace", "Agent activity", "Workspace", "Superagents", "Quorum"].contains(section)
   }
 }
 
 struct WorkspaceNavigationRail: View {
-  static let starterSections = ["Workspace", "Superagents", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"]
+  static let starterSections = ["Workspace", "Superagents", "Quorum", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"]
   static let titles = ["Workspace": "Threads", "Harness Hub": "Harness Studio", "Evaluations": "Quality", "MCP": "Protocols"]
   static let families = [
     "Workspace": ["Workspace", "Threads", "Agent activity", "Files", "Review", "Terminal", "Checkpoints"],
@@ -112,7 +113,7 @@ struct WorkspaceNavigationRail: View {
           .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).frame(height: 35)
           .foregroundStyle(.white).background(LinearGradient(colors: [Brand.purple, Color(red: 0.69, green: 0.08, blue: 0.53)], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 9))
       }.buttonStyle(.plain).disabled(app.workspaceCommand(.newTask)?.isEnabled != true)
-      ForEach(Self.starterSections + pins.split(separator: "|").map(String.init).filter { Sections.names.contains($0) }, id: \.self) { section in
+      ForEach(Self.starterSections + pins.split(separator: "|").map(String.init).filter { Sections.names.contains($0) && !Self.starterSections.contains($0) }, id: \.self) { section in
         if let label = ["Workspace": "Build", "SuperTrace": "Inspect", "Evaluations": "Tools"][section] {
           Text(label.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(1.1)
             .foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 9)
@@ -120,12 +121,17 @@ struct WorkspaceNavigationRail: View {
         let selected = (Self.families[section] ?? [section]).contains(app.section)
           && (section == app.section || !pins.split(separator: "|").contains(Substring(app.section)))
         let isFeatures = section == "Features"
+        let feature = CodingFeature(rawValue: section)
         Button { app.section = section } label: {
           HStack(spacing: 10) {
-            Image(systemName: section == "Workspace" ? "bubble.left.and.bubble.right" : WorkspaceNavigationGroup.symbol(for: section))
-              .frame(width: 17).foregroundStyle(selected || isFeatures ? Color.qAccent : Color.secondary)
+            if let feature {
+              Text(feature.emoji).font(.system(size: 15)).frame(width: 17).accessibilityHidden(true)
+            } else {
+              Image(systemName: section == "Workspace" ? "bubble.left.and.bubble.right" : WorkspaceNavigationGroup.symbol(for: section))
+                .frame(width: 17).foregroundStyle(selected || isFeatures ? Color.qAccent : Color.secondary)
+            }
             Text(Self.titles[section] ?? Sections.title(for: section))
-              .font(.system(size: 13, weight: selected || isFeatures || ["Workspace", "Harness Hub", "Factory Studio"].contains(section) ? .semibold : .regular))
+              .font(.system(size: 13, weight: selected || isFeatures || ["Workspace", "Superagents", "Quorum", "Harness Hub", "Factory Studio"].contains(section) ? .semibold : .regular))
               .foregroundStyle(isFeatures && !selected ? Color.qAccent : Color.primary)
             Spacer()
             if isFeatures && !selected {
@@ -138,10 +144,15 @@ struct WorkspaceNavigationRail: View {
           }.padding(.horizontal, 9).frame(height: 29).contentShape(Rectangle())
             .background(
               selected
-                ? Color.qAccent.opacity(0.14)
+                ? (feature?.accent ?? Color.qAccent).opacity(0.18)
                 : isFeatures ? Color.qAccent.opacity(0.07) : Color.clear,
               in: RoundedRectangle(cornerRadius: 7)
             )
+            .overlay(alignment: .leading) {
+              if selected, let feature {
+                Capsule().fill(feature.gradient).frame(width: 3, height: 17)
+              }
+            }
             .overlay(
               RoundedRectangle(cornerRadius: 7)
                 .strokeBorder(isFeatures && !selected ? Color.qAccent.opacity(0.24) : Color.clear, lineWidth: 1)

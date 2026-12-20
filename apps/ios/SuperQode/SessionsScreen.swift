@@ -39,6 +39,19 @@ private struct OpenSession: Hashable {
   let key: SessionKey
 }
 
+private struct RepositoryBadge: View {
+  var quorum = false
+  var body: some View {
+    Text(quorum ? "⚖️" : "🤖")
+      .font(.title3)
+      .frame(width: 38, height: 38)
+      .background(LinearGradient(colors: quorum ? [.pink, .orange] : [.purple, .pink],
+                                 startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .opacity(0.22), in: RoundedRectangle(cornerRadius: 11))
+      .accessibilityHidden(true)
+  }
+}
+
 struct SessionsScreen: View {
   @State private var opened: OpenSession?
   @EnvironmentObject private var store: CompanionStore
@@ -93,28 +106,43 @@ struct SessionsScreen: View {
             .accessibilityIdentifier("sessions.new")
         }
       }.listRowBackground(CompanionTheme.panel)
-      if !store.superagents.isEmpty {
-        Picker("View", selection: $viewMode) {
-          Text("Sessions").tag("sessions")
-          Text("Superagents (\(store.superagents.count))").tag("superagents")
-        }
-        .pickerStyle(.segmented)
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+      Picker("View", selection: $viewMode) {
+        Text("Sessions").tag("sessions")
+        Text("Superagents").tag("superagents")
+        Text("Quorum").tag("quorum")
       }
+      .pickerStyle(.segmented)
+      .listRowBackground(Color.clear)
+      .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
       if store.projects.count > 1 {
         Picker("Project", selection: $project) {
           Text("All projects").tag("")
           ForEach(store.projects) { Text(store.projectLabel($0.id)).tag($0.id) }
         }.listRowBackground(CompanionTheme.panel)
       }
-      if viewMode == "superagents" && !store.superagents.isEmpty {
+      if viewMode == "quorum" {
+        let shared = store.projects.filter {
+          (project.isEmpty || $0.id == project) &&
+          (query.isEmpty || store.projectLabel($0.id).localizedCaseInsensitiveContains(query))
+        }
+        if shared.isEmpty {
+          ContentUnavailableView("No matching projects", systemImage: "checkmark.shield",
+            description: Text("Reviews appear here for shared projects. Start a review in Quorum on your Mac."))
+        }
+        ForEach(shared) { item in
+          Section {
+            QuorumHistory(project: item.id)
+          } header: {
+            HStack { RepositoryBadge(quorum: true); Text(store.projectLabel(item.id)) }
+          }.listRowBackground(CompanionTheme.panel)
+        }
+      } else if viewMode == "superagents" {
         let agents = filteredSuperagents
         if agents.isEmpty {
           ContentUnavailableView(
-            "No matching Superagents",
+            store.superagents.isEmpty ? "No Superagents yet" : "No matching Superagents",
             systemImage: "sparkles.rectangle.stack",
-            description: Text("Try clearing the search or project filter.")
+            description: Text(store.superagents.isEmpty ? "Open Superagents on your Mac and create one for a shared repository." : "Try clearing the search or project filter.")
           )
         } else {
           Section("Repository Superagents") {
@@ -142,7 +170,7 @@ struct SessionsScreen: View {
       }
     }
     .scrollContentBackground(.hidden).background(CompanionTheme.background)
-    .navigationTitle("Sessions").searchable(text: $query, prompt: "Search recent sessions and projects")
+    .navigationTitle("Sessions").searchable(text: $query, prompt: viewMode == "quorum" ? "Search projects" : viewMode == "superagents" ? "Search Superagents" : "Search recent sessions and projects")
     .navigationDestination(item: $opened) { selection in
       JobScreen(identity: selection.id, following: selection.key)
     }
@@ -161,7 +189,7 @@ struct SessionsScreen: View {
       }
     }
     .onChange(of: store.projects) { _, items in if !items.contains(where: { $0.id == project }) { project = "" } }
-    .onChange(of: store.superagents) { _, items in if items.isEmpty { viewMode = "sessions" } }
+    .onChange(of: viewMode) { _, _ in query = "" }
     .sheet(item: $inspectedSuperagent) { agent in
       NavigationStack { CompanionSuperagentMemorySheet(agent: agent) }
     }
@@ -172,7 +200,15 @@ struct SessionsScreen: View {
         ToolbarItem(placement: .confirmationAction) { Button("Done") { settings = false } }
       } }
     }
-    .refreshable { await store.refresh() }
+    .refreshable {
+      await store.refresh()
+      if viewMode == "quorum" {
+        for item in store.projects where project.isEmpty || project == item.id {
+          if Task.isCancelled { break }
+          _ = await store.loadQuorumReceipts(project: item.id)
+        }
+      }
+    }
   }
 
   private var newLabel: some View {
@@ -206,9 +242,7 @@ struct SessionsScreen: View {
       inspectedSuperagent = agent
     } label: {
       HStack(spacing: 12) {
-        Image(systemName: "sparkles.rectangle.stack")
-          .font(.title3)
-          .foregroundStyle(CompanionTheme.accent)
+        RepositoryBadge()
         VStack(alignment: .leading, spacing: 3) {
           Text(agent.text("name", "Superagent"))
             .font(.headline)
@@ -379,7 +413,7 @@ private struct CompanionSuperagentMemorySheet: View {
       }
       Button("Cancel", role: .cancel) { pendingForget = nil }
     } message: {
-      Text("This permanently deletes the memory from this Superagent’s SpecMem store and suppresses re-learning it.")
+      Text("This permanently removes the memory and prevents this Superagent from learning it again from the same source.")
     }
   }
 
@@ -446,36 +480,6 @@ private struct CompanionSuperagentMemorySheet: View {
       }
     }
     .padding(.vertical, 4)
-  }
-
-  @ViewBuilder
-  private func quorumRow(_ rec: RemoteRecord) -> some View {
-    let dec = rec.raw.object("decision")
-    let verdict = dec.text("verdict", "PAUSED")
-    let members: [String] = (rec.raw["members"]?.array ?? []).compactMap { val in
-      if case .string(let s) = val { return s.capitalized }
-      return nil
-    }
-    let isStale = rec.flag("stale")
-    let title = verdict == "APPROVE" ? "Reviewer approved" : (verdict == "REJECT" ? "Rejected" : (verdict == "PAUSED" ? "Paused" : "Changes requested"))
-    let tint: Color = verdict == "APPROVE" ? .green : (verdict == "PAUSED" ? .orange : .red)
-    let reason = dec.text("reason")
-    VStack(alignment: .leading, spacing: 3) {
-      HStack {
-        Text(title)
-          .font(.subheadline.weight(.semibold))
-          .foregroundStyle(tint)
-        Spacer()
-        if isStale {
-          Text("Stale").font(.caption2).foregroundStyle(.orange)
-        }
-      }
-      Text(members.isEmpty ? "Independent reviewer" : members.joined(separator: ", "))
-        .font(.caption).foregroundStyle(.secondary)
-      if !reason.isEmpty {
-        Text(reason).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-      }
-    }
   }
 
   private func loadMemories() async {
@@ -546,3 +550,63 @@ private struct CompanionSuperagentMemorySheet: View {
     }
   }
 }
+
+private struct QuorumHistory: View {
+  @EnvironmentObject private var store: CompanionStore
+  let project: String
+  @State private var loading = false
+  @State private var refreshID = UUID()
+
+  var body: some View {
+    Group {
+      if !store.reachable {
+        Text("Reconnect to view reviews.")
+      } else if store.isPreview {
+        Text("Run a review on a paired Mac to see results here.")
+      } else if let items = store.quorumReceipts[project] {
+        if items.isEmpty { Text("No reviews yet. Start one on your Mac.").foregroundStyle(.secondary) }
+        ForEach(items) { item in quorumRow(item) }
+      } else if loading {
+        ProgressView("Loading reviews…")
+      } else {
+        Button("Reviews unavailable. Retry") { refreshID = UUID() }
+      }
+    }
+    .task(id: store.reachable ? refreshID : nil) {
+      guard store.reachable else { return }
+      loading = true
+      defer { loading = false }
+      _ = await store.loadQuorumReceipts(project: project)
+    }
+  }
+}
+
+@ViewBuilder
+private func quorumRow(_ rec: RemoteRecord) -> some View {
+    let dec = rec.raw.object("decision")
+    let verdict = dec.text("verdict", "PAUSED")
+    let members: [String] = (rec.raw["members"]?.array ?? []).compactMap { val in
+      if case .string(let s) = val { return s.capitalized }
+      return nil
+    }
+    let isStale = rec.flag("stale")
+    let title = verdict == "APPROVE" ? "Reviewer approved" : (verdict == "REJECT" ? "Rejected" : (verdict == "PAUSED" ? "Paused" : "Changes requested"))
+    let tint: Color = verdict == "APPROVE" ? .green : (verdict == "PAUSED" ? .orange : .red)
+    let reason = dec.text("reason")
+    VStack(alignment: .leading, spacing: 3) {
+      HStack {
+        Text(title)
+          .font(.subheadline.weight(.semibold))
+          .foregroundStyle(tint)
+        Spacer()
+        if isStale {
+          Text("Stale").font(.caption2).foregroundStyle(.orange)
+        }
+      }
+      Text(members.isEmpty ? "Independent reviewer" : members.joined(separator: ", "))
+        .font(.caption).foregroundStyle(.secondary)
+      if !reason.isEmpty {
+        Text(reason).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+      }
+    }
+  }

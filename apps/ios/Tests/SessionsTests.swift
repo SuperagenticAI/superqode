@@ -2,6 +2,11 @@ import XCTest
 @testable import SuperQodeCompanion
 
 final class SessionsTests: XCTestCase {
+  func testQuorumHistoryUsesRunIdentity() {
+    let rows = ["first", "second"].map { RemoteRecord(raw: ["run_id": .string($0)]) }
+    XCTAssertEqual(rows.map { $0.id }, ["first", "second"])
+  }
+
   func testStreamedAnswerUsesAllDeltaTypesAndDeduplicatesFinalMessage() {
     func event(_ type: String, _ text: String) -> RemoteRecord {
       RemoteRecord(raw: ["type": .string("harness_event"), "data": .object([

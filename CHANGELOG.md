@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.50.1] - 2026-12-20
+
+- **🤖 Superagents & ⚖️ Quorum UX Polish**. Permanent macOS sidebar & Home shortcuts, brand gradient styling, recent linked sessions inside Superagent cards, expandable Quorum receipts, and always-discoverable iPhone/Watch Superagents & Quorum surfaces (`0.2.3` build `15`).
+- **Quorum Factory Compilation & Correctness Fixes**. Fixed Quorum-generated `.superqode/factory.yaml` compilation through `compile_factory`, hardened review scoring, stale-approval invalidation, cross-repo memory boundaries, and SkillOpt evaluation safeguards.
+- **Standalone SpecMem Core Parity**. Verified 100% parity with standalone `specmem` `1.0.0a3` (`scripts/sync_specmem_core.py`).
+- **macOS public beta `0.8.44 (build 121)`** bundles Python engine `2.50.1`.
+
 ## [2.50.0] - 2026-12-20
 
 - **SuperQode Quorum × Superagents (Q0–Q5)**. Implemented fail-closed multi-agent Quorum review over preauthenticated official CLIs (`agy`, `codex`, `grok`) with paid API-key environment stripping, isolated read-only reviewer snapshots, symlink-safe candidate capture, external receipts, bounded opt-in single-repair loops, frozen 5-criterion phase rubrics (`plan`, `build`, `qa`, `release`), **Save as Factory…** preset compilation, B6 actual-executed property/invariant verification evidence, verified SpecMem lesson ingestion, and Q5 Solo/Pair/Panel replay benchmark, Cohen's kappa L3 calibration, and offline GEPA instruction evaluation.

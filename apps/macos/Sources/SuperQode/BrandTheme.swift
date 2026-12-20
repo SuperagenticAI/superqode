@@ -460,3 +460,24 @@ struct PrivateAccountDetails: View {
     }.onDisappear { revealed = false }.onChange(of: identity) { _, _ in revealed = false }
   }
 }
+
+/// Two halves of the SuperQode palette. The title remains readable without color.
+enum CodingFeature: String {
+  case agents = "Superagents"
+  case quorum = "Quorum"
+
+  var emoji: String { self == .agents ? "🤖" : "⚖️" }
+  var accent: Color { self == .agents ? Brand.purple : Brand.orange }
+  var gradient: LinearGradient {
+    LinearGradient(colors: self == .agents ? [Brand.purple, Brand.pink] : [Brand.pink, Brand.orange],
+                   startPoint: .topLeading, endPoint: .bottomTrailing)
+  }
+
+  func badge(_ size: CGFloat) -> some View {
+    Text(emoji).font(.system(size: size * 0.58))
+      .frame(width: size, height: size)
+      .background(gradient.opacity(0.25), in: RoundedRectangle(cornerRadius: size * 0.28))
+      .overlay(RoundedRectangle(cornerRadius: size * 0.28).strokeBorder(gradient.opacity(0.62)))
+      .accessibilityHidden(true)
+  }
+}

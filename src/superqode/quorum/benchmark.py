@@ -135,7 +135,13 @@ def run_quorum_benchmark(
                     if case.hard_stop:
                         summary.hard_stop_violations += 1
                 else:
-                    summary.confirmed_defects += 1
+                    if (
+                        res.decision
+                        and not res.decision.execution_failed
+                        and not res.stale
+                        and any(f.get("blocking") for f in res.receipt.get("findings", []))
+                    ):
+                        summary.confirmed_defects += 1
                     summary.human_interventions += 1
             else:
                 if not advanced:
@@ -175,7 +181,7 @@ def compute_cohen_kappa(
     expected = sum((j_counts[c] / n) * (h_counts[c] / n) for c in categories)
 
     if abs(1.0 - expected) < 1e-12:
-        return 1.0 if abs(observed - 1.0) < 1e-12 else 0.0
+        raise ValueError("Cohen’s kappa is undefined for constant identical labels")
     return round((observed - expected) / (1.0 - expected), 4)
 
 

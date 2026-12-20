@@ -354,7 +354,10 @@ def test_modern_skill_optimizer_uses_string_candidate_and_sealed_test_set(tmp_pa
     assert captured["config"]["engine_config"]["model"] == "claude-test"
     assert [item["id"] for item in captured["kwargs"]["dataset"]] == ["train-a", "train-b"]
     assert [item["id"] for item in captured["kwargs"]["valset"]] == ["train-a", "train-b"]
-    assert [item["id"] for item in captured["kwargs"]["test_set"]] == ["gate"]
+    assert "test_set" not in captured["kwargs"]
+    assert result.metadata["live"] is False
+    assert len(result.metadata["candidate_sha256"]) == 64
+    assert "gate" not in [t["id"] for t in captured["kwargs"]["evaluator"].__self__.tasks]
     assert result.engine == "autoresearch"
     assert result.baseline_score == 0.25
     assert result.best_score == 0.75
@@ -450,3 +453,32 @@ def test_omni_skill_optimizer_partitions_budget_and_continues_from_winner(tmp_pa
     assert result.metadata["omni_total_evals"] == 20
     assert result.metadata["omni_total_cost"] == 0.0
     assert result.total_metric_calls == 20
+
+
+def test_skillopt_rejects_ungraded_and_all_zero_pairs():
+    from superqode.skillopt import _run_skill_heldout_gate
+
+    class Runner:
+        def evaluate(self, text, task):
+            return float(text == "passed"), {"Feedback": {"Task status": text}}
+
+    def check(before, after):
+        return _run_skill_heldout_gate(
+            evaluator=Runner(), baseline_text=before, candidate_text=after, tasks=[{"id": "x"}]
+        )
+
+    for status in ("error", "ungraded", "skipped", "abstained", None):
+        assert not check(status, "passed")["accepted"]
+        assert check("failed", status)["unresolved"] == ["x"]
+    assert not check("failed", "failed")["accepted"]
+    assert not check("passed", "failed")["accepted"]
+    assert check("failed", "passed")["accepted"]
+
+
+def test_skillopt_rejects_overlapping_ids():
+    import pytest
+
+    from superqode.skillopt import _optimization_splits
+
+    with pytest.raises(ValueError, match="unique"):
+        _optimization_splits([{"id": "x"}, {"id": "x", "split": "held-out"}])

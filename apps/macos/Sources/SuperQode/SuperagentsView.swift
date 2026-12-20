@@ -9,7 +9,7 @@ import SwiftUI
 
   func refreshSuperagents() async {
     guard connected else { superagents = []; return }
-    if let rows = try? await engine.call("superagents.list", [:]) as? [[String: Any]] {
+    if let rows = try? await engine.call("superagents.list", ["include_sessions": true]) as? [[String: Any]] {
       superagents = rows
       if !activeSuperagentID.isEmpty && !rows.contains(where: { string($0, "id") == activeSuperagentID }) {
         activeSuperagentID = ""
@@ -17,16 +17,57 @@ import SwiftUI
     }
   }
 
-  func selectSuperagent(_ agent: [String: Any]) {
+  func recentAgentSessions(_ agent: [String: Any]) -> [[String: Any]] {
+    let conversations = Set(agent["conversation_ids"] as? [String] ?? [])
+    let project = string(agent, "project_id")
+    return groupedRecentRuns(jobs.filter { row in
+      string(row, "project") == project && string(row, "kind") == "task" &&
+        conversations.contains(string(row, "conversation_id", string(row, "id")))
+    })
+  }
+
+  func selectSuperagent(_ agent: [String: Any], session: [String: Any]? = nil) {
     let id = string(agent, "id")
-    guard !id.isEmpty else { return }
-    activeSuperagentID = id
-    superagentMode = "select"
+    let target = string(agent, "project_id")
     let path = string(agent, "repo_path")
-    if !path.isEmpty && string(agent, "project_id") != projectID {
-      openProjectInAgentSpace(path)
+    guard !id.isEmpty, !target.isEmpty, !path.isEmpty else { return }
+    perform {
+      if self.projectID != target {
+        try await self.open(path, expectedProjectID: target, landing: .agentSpace)
+      }
+      guard self.projectID == target else { return }
+      var job = ""
+      if let session {
+        let conversation = string(session, "conversation_id", string(session, "id"))
+        let current = try await self.engine.call("superagents.get", ["id": id]) as? [String: Any]
+        let linked = current?["sessions"] as? [[String: Any]] ?? []
+        guard self.projectID == target,
+              linked.contains(where: { string($0, "project_id") == target && string($0, "conversation_id") == conversation })
+        else {
+          self.notice = "This session is no longer linked. Refresh Superagents to see current sessions."
+          await self.refreshSuperagents()
+          return
+        }
+        job = string(session, "id")
+      }
+      self.selectJob(job, targetSection: "Workspace")
+      self.activeSuperagentID = id
+      self.superagentMode = "select"
     }
-    section = "Workspace"
+  }
+
+  func reviewRepository(of agent: [String: Any]) {
+    let target = string(agent, "project_id")
+    let path = string(agent, "repo_path")
+    guard !target.isEmpty, !path.isEmpty else { return }
+    perform {
+      if self.projectID != target {
+        try await self.open(path, expectedProjectID: target, landing: .agentSpace)
+      }
+      guard self.projectID == target else { return }
+      self.section = "Quorum"
+      self.showQuorumReview = true
+    }
   }
 
   func detachToPlainSession() {
@@ -53,83 +94,119 @@ import SwiftUI
 /// Full-page flagship Superagents, SpecMem & Quorum workspace (accessible from the main sidebar & top bar).
 struct SuperagentsHubView: View {
   @EnvironmentObject var app: Workspace
+  var quorumOnly = false
+  private var feature: CodingFeature { quorumOnly ? .quorum : .agents }
+  @State private var historyError = ""
   @State private var quorumSeats: [[String: Any]] = []
   @State private var recentReceipts: [[String: Any]] = []
   @State private var loadingQuorum = false
 
-  private let columns = [
-    GridItem(.adaptive(minimum: 320, maximum: 520), spacing: 14)
-  ]
+  private var columns: [GridItem] {
+    app.superagents.count == 1
+      ? [GridItem(.flexible())]
+      : [GridItem(.adaptive(minimum: 340, maximum: 520), spacing: 14)]
+  }
 
   private func loadHubData() async {
-    guard app.connected else { return }
+    guard app.connected else { recentReceipts = []; quorumSeats = []; return }
+    guard quorumOnly else { await app.refreshSuperagents(); return }
+    guard !app.projectID.isEmpty else { return }
     loadingQuorum = true
+    historyError = ""
     defer { loadingQuorum = false }
-    await app.refreshSuperagents()
-    if let routeRes = try? await app.engine.call("quorum.routes", [:]) as? [String: Any] {
-      quorumSeats = routeRes["seats"] as? [[String: Any]] ?? []
-    }
-    if !app.projectID.isEmpty,
-      let listRes = try? await app.engine.call("quorum.list", [
-        "project": app.projectID,
-        "limit": 6,
-      ]) as? [String: Any] {
-      recentReceipts = listRes["items"] as? [[String: Any]] ?? []
-    } else {
+    do {
+      let routes = try await app.engine.call("quorum.routes", [:]) as? [String: Any]
+      quorumSeats = routes?["seats"] as? [[String: Any]] ?? []
+      let list = try await app.engine.call("quorum.list", [
+        "project": app.projectID, "limit": 12,
+      ]) as? [String: Any]
+      recentReceipts = list?["items"] as? [[String: Any]] ?? []
+    } catch {
       recentReceipts = []
+      historyError = error.localizedDescription
     }
+  }
+
+  private func tip(_ symbol: String, _ title: String, _ detail: String) -> some View {
+    HStack(alignment: .top, spacing: 14) {
+      Image(systemName: symbol).font(.title3).foregroundStyle(feature.gradient).frame(width: 24)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(.headline)
+        Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
-        // Hero Header
-        HStack(alignment: .top, spacing: 16) {
-          PageTitle(
-            eyebrow: "Superagents · SpecMem · Quorum",
-            title: "Superagents",
-            subtitle: "Git-backed coding agents with local-first SpecMem memory and multi-model Quorum review across your preauthenticated CLIs."
-          )
-          Spacer(minLength: 12)
-          HStack(spacing: 10) {
-            Button {
-              app.showQuorumReview = true
-            } label: {
-              Label("Quorum Review", systemImage: "checkmark.shield")
-                .font(.system(size: 13, weight: .semibold))
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .disabled(!app.connected || app.projectID.isEmpty)
-
-            Button {
-              app.openCreateSuperagent()
-            } label: {
-              Label("New Superagent", systemImage: "plus")
-                .font(.system(size: 13, weight: .semibold))
-            }
-            .buttonStyle(BrandButtonStyle())
-            .disabled(!app.connected || app.projectID.isEmpty)
+        HStack(spacing: 16) {
+          feature.badge(54)
+          VStack(alignment: .leading, spacing: 5) {
+            Text(feature.rawValue).font(.system(size: 28, weight: .bold)).accessibilityAddTraits(.isHeader)
+            Text(quorumOnly
+              ? "Get an independent review of your changes from one CLI or a panel."
+              : "Open a repository agent to continue a session, start a new one or inspect its memory.")
+              .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           }
-          .padding(.top, 6)
+          Spacer(minLength: 0)
+        }
+        .padding(18)
+        .background(feature.gradient.opacity(0.11), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(feature.gradient.opacity(0.42)))
+
+        if !app.connected {
+          Label("Waiting for the local service…", systemImage: "clock")
+        } else if app.projectID.isEmpty {
+          Button {
+            app.chooseProject { path in
+              app.perform {
+                try await app.open(path, landing: .agentSpace)
+                app.section = quorumOnly ? "Quorum" : "Superagents"
+              }
+            }
+          } label: {
+            Label("Open Git repository", systemImage: "folder.badge.plus")
+          }.buttonStyle(BrandButtonStyle())
+        } else if quorumOnly {
+          Button { app.showQuorumReview = true } label: {
+            Label("Review changes", systemImage: "checkmark.shield")
+          }.buttonStyle(BrandButtonStyle())
+        } else {
+          Button { app.openCreateSuperagent() } label: {
+            Label("New Superagent", systemImage: "plus")
+          }.buttonStyle(BrandButtonStyle())
         }
 
-        // Quorum Preauthenticated CLI Status Bar
-        VStack(alignment: .leading, spacing: 10) {
-          HStack {
-            Label("Quorum Reviewers (Preauthenticated Official CLIs)", systemImage: "checkmark.shield.fill")
-              .font(.system(size: 13, weight: .semibold))
-              .foregroundStyle(Color.qAccent)
-            Spacer()
-            if loadingQuorum {
-              ProgressView().controlSize(.small)
+        if app.projectID.isEmpty && app.connected && (quorumOnly || app.superagents.isEmpty) {
+          VStack(spacing: 18) {
+            if quorumOnly {
+              tip("person.2", "Choose reviewers", "Choose from Codex, Antigravity and Grok. The CLI that wrote the change sits out.")
+              Divider()
+              tip("doc.text.magnifyingglass", "Check the scope", "See which files each reviewer will receive before sending a snapshot.")
+              Divider()
+              tip("checklist", "Compare findings", "Read the verdict and each concern. Release reviews need at least two independent reviewers.")
             } else {
-              Button("Refresh") { Task { await loadHubData() } }
-                .buttonStyle(.borderless)
-                .font(.caption)
+              tip("folder", "Choose a repository", "Open an existing Git project. Your regular threads stay available.")
+              Divider()
+              tip("person.crop.circle.badge.plus", "Continue across sessions", "Start with the repository name. Give the agent a role if you want one.")
+              Divider()
+              tip("brain", "Control what carries over", "Review saved decisions and verified checks. Correct outdated advice or forget an entry.")
             }
-          }
-          HStack(spacing: 10) {
+          }.padding(20).outlinedSurface(radius: 14)
+        } else if quorumOnly && app.connected {
+          VStack(alignment: .leading, spacing: 10) {
+            HStack {
+              Text("Reviewers").font(.headline)
+              Spacer()
+              if loadingQuorum {
+                ProgressView().controlSize(.small)
+              } else {
+                Button("Refresh") { Task { await loadHubData() } }.buttonStyle(.borderless)
+              }
+            }
+            Text("Sign in through each CLI before starting a review.").foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 10)]) {
             ForEach(Array(quorumSeats.enumerated()), id: \.offset) { _, seat in
               let id = string(seat, "id")
               let available = (seat["available"] as? Bool ?? seat["verified"] as? Bool) == true
@@ -140,78 +217,27 @@ struct SuperagentsHubView: View {
                   .frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 1) {
                   Text(id.capitalized).font(.system(size: 12.5, weight: .semibold))
-                  Text(available ? "Available · Subscription CLI" : status.replacingOccurrences(of: "_", with: " ").capitalized)
+                  Text(available ? "CLI available" : status.replacingOccurrences(of: "_", with: " ").capitalized)
                     .font(.caption2).foregroundStyle(.secondary)
                 }
               }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 8)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(10)
               .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
               .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
             }
-            Spacer()
-            Button {
-              app.showQuorumReview = true
-            } label: {
-              Text("Review latest change →")
-                .font(.system(size: 12.5, weight: .semibold))
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(!app.connected || app.projectID.isEmpty)
-          }
-        }
-        .padding(14)
-        .outlinedSurface(radius: 12)
-
-        // Superagents Board
-        if app.projectID.isEmpty {
-          VStack(spacing: 12) {
-            Image(systemName: "folder.badge.plus")
-              .font(.system(size: 32))
+          }.padding(14).outlinedSurface(radius: 12)
+          if !historyError.isEmpty {
+            Text(historyError).foregroundStyle(.orange)
+          } else if recentReceipts.isEmpty && !loadingQuorum && !app.projectID.isEmpty {
+            Text("No reviews yet. After a review, its verdict and findings will appear here.")
               .foregroundStyle(.secondary)
-            Text("Open a Git repository to create Superagents")
-              .font(.headline)
-            Text("Superagents bind persistent SpecMem memory and multi-model Quorum reviews to a repository.")
-              .font(.callout).foregroundStyle(.secondary)
           }
-          .frame(maxWidth: .infinity)
-          .padding(36)
-          .outlinedSurface(radius: 14)
-        } else if app.superagents.isEmpty {
-          VStack(spacing: 16) {
-            Image(systemName: "sparkles")
-              .font(.system(size: 36))
-              .foregroundStyle(Color.qAccent)
-            Text("Create your first Superagent")
-              .font(.title2.bold())
-            Text("Give this repository a persistent agent identity with local-first SpecMem memory (zero cloud lock-in, full provenance, Correct & Forget) and independent Quorum reviews across Codex, Antigravity, and Grok.")
-              .font(.callout)
-              .foregroundStyle(.secondary)
-              .multilineTextAlignment(.center)
-              .frame(maxWidth: 560)
-            HStack(spacing: 12) {
-              Button {
-                app.openCreateSuperagent()
-              } label: {
-                Label("Create Superagent", systemImage: "plus")
-                  .font(.system(size: 13.5, weight: .semibold))
-              }
-              .buttonStyle(BrandButtonStyle())
-
-              Button {
-                app.showQuorumReview = true
-              } label: {
-                Label("Run Quorum Review", systemImage: "checkmark.shield")
-                  .font(.system(size: 13.5, weight: .semibold))
-              }
-              .buttonStyle(.bordered)
-              .controlSize(.large)
-            }
-          }
-          .frame(maxWidth: .infinity)
-          .padding(36)
-          .outlinedSurface(radius: 14)
-        } else {
+        } else if !quorumOnly && app.connected && app.superagents.isEmpty && !app.projectID.isEmpty {
+          Text("Start with a role such as test engineer. You can return to the same agent across threads.")
+            .foregroundStyle(.secondary)
+        } else if !quorumOnly && app.connected && !app.superagents.isEmpty {
           VStack(alignment: .leading, spacing: 10) {
             Text("YOUR SUPERAGENTS (\(app.superagents.count))")
               .font(.system(size: 11, weight: .bold))
@@ -225,16 +251,16 @@ struct SuperagentsHubView: View {
                 let repoName = URL(fileURLWithPath: string(agent, "repo_path")).lastPathComponent
                 let harness = string(agent, "preferred_harness", "auto")
                 let memEnabled = agent["memory_enabled"] as? Bool == true
+                let provider = string(agent, "memory_provider", "specmem")
                 let memCount = agent["memory_count"] as? Int ?? 0
                 let isActive = app.activeSuperagentID == id
+                let sessions = app.recentAgentSessions(agent)
 
                 VStack(alignment: .leading, spacing: 12) {
                   HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 3) {
                       HStack(spacing: 7) {
-                        Circle()
-                          .fill(isActive ? Color.qAccent : (memEnabled ? Color.green : Color.secondary))
-                          .frame(width: 8, height: 8)
+                        feature.badge(28)
                         Text(name).font(.headline)
                         if isActive {
                           Text("Active")
@@ -244,27 +270,49 @@ struct SuperagentsHubView: View {
                             .foregroundStyle(Color.qAccent)
                         }
                       }
-                      Text(role).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                      if !role.isEmpty { Text(role).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                     }
                     Spacer()
-                    Pill(title: harness.uppercased())
+                    if !harness.isEmpty { Pill(title: harness.uppercased()) }
                   }
 
                   HStack(spacing: 12) {
                     Label(repoName, systemImage: "folder")
                       .font(.caption).foregroundStyle(.secondary)
-                    Label(memEnabled ? "SpecMem · \(memCount) memories" : "Memory off", systemImage: "brain")
+                    Label(memEnabled ? (provider == "specmem" ? "\(memCount) memories" : provider) : "Memory off", systemImage: "brain")
                       .font(.caption).foregroundStyle(memEnabled ? Color.primary : Color.secondary)
                   }
 
                   Divider()
 
+                  if !sessions.isEmpty {
+                    Text("Recent sessions").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(Array(sessions.prefix(3).enumerated()), id: \.offset) { _, session in
+                      Button { app.selectSuperagent(agent, session: session) } label: {
+                        HStack {
+                          Image(systemName: "bubble.left").foregroundStyle(feature.gradient)
+                          Text(string(session, "conversation_title", string(session, "title", "Session"))).lineLimit(1)
+                          Spacer()
+                          Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }.contentShape(Rectangle())
+                      }.buttonStyle(.plain)
+                    }
+                    if sessions.count > 3 {
+                      Menu("More sessions (\(sessions.count - 3))") {
+                        ForEach(Array(sessions.dropFirst(3).enumerated()), id: \.offset) { _, session in
+                          Button(string(session, "conversation_title", string(session, "title", "Session"))) {
+                            app.selectSuperagent(agent, session: session)
+                          }
+                        }
+                      }
+                    }
+                    Divider()
+                  }
                   HStack(spacing: 8) {
                     Button {
                       app.selectSuperagent(agent)
-                      app.section = "Workspace"
                     } label: {
-                      Label("Open in Threads", systemImage: "bubble.left.and.bubble.right")
+                      Label("New session", systemImage: "plus")
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -278,8 +326,7 @@ struct SuperagentsHubView: View {
                     .controlSize(.small)
 
                     Button {
-                      app.selectSuperagent(agent)
-                      app.showQuorumReview = true
+                      app.reviewRepository(of: agent)
                     } label: {
                       Label("Quorum", systemImage: "checkmark.shield")
                     }
@@ -302,7 +349,7 @@ struct SuperagentsHubView: View {
         }
 
         // Recent Quorum Reviews
-        if !recentReceipts.isEmpty {
+        if quorumOnly && !recentReceipts.isEmpty {
           VStack(alignment: .leading, spacing: 10) {
             Text("RECENT QUORUM REVIEWS")
               .font(.system(size: 11, weight: .bold))
@@ -318,6 +365,16 @@ struct SuperagentsHubView: View {
                 let isStale = rec["stale"] as? Bool == true
                 let findingsCount = (rec["findings"] as? [[String: Any]] ?? []).count
 
+                DisclosureGroup {
+                  VStack(alignment: .leading, spacing: 8) {
+                    Text(string(rec, "run_id")).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    if !reason.isEmpty { Text(reason) }
+                    ForEach(Array((rec["findings"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, finding in
+                      Text(string(finding, "severity").uppercased() + " · " + string(finding, "location")).bold()
+                      Text(string(finding, "rationale"))
+                    }
+                  }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                } label: {
                 HStack(spacing: 12) {
                   Text(verdict == "APPROVE" ? "Approved" : verdict == "REJECT" ? "Rejected" : verdict == "PAUSED" ? "Paused" : "Changes")
                     .font(.caption.weight(.bold))
@@ -342,11 +399,7 @@ struct SuperagentsHubView: View {
                   Spacer()
                   Text("\(findingsCount) \(findingsCount == 1 ? "finding" : "findings")")
                     .font(.caption).foregroundStyle(.secondary)
-                  Button("Inspect") {
-                    app.showQuorumReview = true
                   }
-                  .buttonStyle(.bordered)
-                  .controlSize(.mini)
                 }
                 .padding(12)
                 .outlinedSurface(radius: 10)
@@ -357,19 +410,19 @@ struct SuperagentsHubView: View {
       }
       .padding(28)
     }
-    .task(id: app.projectID) {
-      await loadHubData()
+    .task(id: app.connected && !app.showQuorumReview) {
+      if !app.showQuorumReview { await loadHubData() }
     }
   }
 }
 
-/// Collapsible Superagents section in the Mac sidebar (always discoverable when a project is open).
+/// Quick access to existing agents below the permanent navigation links.
 struct SuperagentsSidebarSection: View {
   @EnvironmentObject var app: Workspace
   @State private var expanded = true
 
   var body: some View {
-    if !app.projectID.isEmpty {
+    if !app.projectID.isEmpty && !app.superagents.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
         HStack {
           Button { expanded.toggle() } label: {
@@ -377,7 +430,7 @@ struct SuperagentsSidebarSection: View {
               Image(systemName: expanded ? "chevron.down" : "chevron.right")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(.tertiary)
-              Text("SUPERAGENTS")
+              Text("MY AGENTS")
                 .font(.system(size: 10, weight: .bold))
                 .tracking(1.4)
                 .foregroundStyle(.secondary)
@@ -400,65 +453,43 @@ struct SuperagentsSidebarSection: View {
           .accessibilityLabel("Create Superagent")
         }
         if expanded {
-          if app.superagents.isEmpty {
-            Button { app.openCreateSuperagent() } label: {
-              HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                  .font(.system(size: 11, weight: .semibold))
-                  .foregroundStyle(Color.qAccent)
-                Text("New Superagent")
-                  .font(.system(size: 12, weight: .medium))
-                Spacer()
-                Text("SpecMem")
-                  .font(.system(size: 10))
-                  .foregroundStyle(.secondary)
-              }
-              .padding(.horizontal, 8)
-              .padding(.vertical, 6)
-              .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
-              .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .disabled(!app.connected)
-          } else {
-            ForEach(Array(app.superagents.enumerated()), id: \.offset) { _, agent in
-              let id = string(agent, "id")
-              let name = string(agent, "name", "Superagent")
-              let repoName = URL(fileURLWithPath: string(agent, "repo_path")).lastPathComponent
-              let selected = app.activeSuperagentID == id
-              let memEnabled = agent["memory_enabled"] as? Bool == true
-              let memCount = agent["memory_count"] as? Int ?? 0
-              HStack(spacing: 6) {
-                Button { app.selectSuperagent(agent) } label: {
-                  HStack(spacing: 7) {
-                    Circle()
-                      .fill(selected ? Color.qAccent : (memEnabled ? Color.green.opacity(0.75) : Color.secondary.opacity(0.4)))
-                      .frame(width: 7, height: 7)
-                    VStack(alignment: .leading, spacing: 1) {
-                      Text(name).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1)
-                      Text(memEnabled ? "\(repoName) · \(memCount) memories" : "\(repoName) · Memory off")
-                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
+          ForEach(Array(app.superagents.enumerated()), id: \.offset) { _, agent in
+            let id = string(agent, "id")
+            let name = string(agent, "name", "Superagent")
+            let repoName = URL(fileURLWithPath: string(agent, "repo_path")).lastPathComponent
+            let selected = app.activeSuperagentID == id
+            let memEnabled = agent["memory_enabled"] as? Bool == true
+            let memCount = agent["memory_count"] as? Int ?? 0
+            HStack(spacing: 6) {
+              Button { app.selectSuperagent(agent, session: app.recentAgentSessions(agent).first) } label: {
+                HStack(spacing: 7) {
+                  Circle()
+                    .fill(selected ? Color.qAccent : (memEnabled ? Color.green.opacity(0.75) : Color.secondary.opacity(0.4)))
+                    .frame(width: 7, height: 7)
+                  VStack(alignment: .leading, spacing: 1) {
+                    Text(name).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1)
+                    Text(memEnabled ? "\(repoName) · \(memCount) memories" : "\(repoName) · Memory off")
+                      .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                   }
-                  .contentShape(Rectangle())
+                  Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                Button { app.openSuperagentInspector(id) } label: {
-                  Image(systemName: "brain")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .help("Inspect \(name)'s SpecMem memories")
-                .accessibilityLabel("Inspect \(name) memory")
+                .contentShape(Rectangle())
               }
-              .padding(.horizontal, 8)
-              .padding(.vertical, 5)
-              .background(selected ? Color.qAccent.opacity(0.12) : Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
-              .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.qAccent.opacity(0.45) : Color.clear, lineWidth: 1))
+              .buttonStyle(.plain)
+              Button { app.openSuperagentInspector(id) } label: {
+                Image(systemName: "brain")
+                  .font(.system(size: 11))
+                  .foregroundStyle(.secondary)
+                  .frame(width: 24, height: 24)
+              }
+              .buttonStyle(.plain)
+              .help("Inspect \(name)'s memories")
+              .accessibilityLabel("Inspect \(name) memory")
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(selected ? Color.qAccent.opacity(0.12) : Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.qAccent.opacity(0.45) : Color.clear, lineWidth: 1))
           }
         }
       }
@@ -483,7 +514,7 @@ struct SuperagentActiveBanner: View {
         Text("\(name) · \(repoName)")
           .font(.system(size: 11.5, weight: .semibold))
           .lineLimit(1)
-        Text(memEnabled ? "Memory · SpecMem (\(memCount))" : "Memory · Off")
+        Text(memEnabled ? "Memory (\(memCount))" : "Memory · Off")
           .font(.system(size: 11))
           .foregroundStyle(.secondary)
           .lineLimit(1)
@@ -629,7 +660,7 @@ struct CreateSuperagentSheet: View {
     VStack(alignment: .leading, spacing: 14) {
       Text(app.createSuperagentSessionID.isEmpty ? "New Superagent" : "Create Superagent from Session")
         .font(.title3.bold())
-      Text("A Superagent is a named engineering agent bound to one Git repository with inspectable local SpecMem memory on this Mac.")
+      Text("This agent keeps its sessions and memory together for this Git repository.")
         .font(.callout)
         .foregroundStyle(.secondary)
       TextField("Name (e.g. \(suggestedName))", text: $name)
@@ -638,7 +669,7 @@ struct CreateSuperagentSheet: View {
         .textFieldStyle(.roundedBorder)
       HStack(spacing: 6) {
         Image(systemName: "internaldrive").foregroundStyle(Color.qAccent)
-        Text("Memory · SpecMem on this Mac (private by default, outside Git)")
+        Text("Memory stays on this Mac, outside Git.")
           .font(.caption).foregroundStyle(.secondary)
       }
       if !error.isEmpty {
@@ -678,9 +709,13 @@ struct CreateSuperagentSheet: View {
         }
         let created = try await app.engine.call("superagents.create", params) as? [String: Any] ?? [:]
         await app.refreshSuperagents()
-        app.activeSuperagentID = string(created, "id")
         app.showCreateSuperagent = false
-        app.notice = "Created Superagent \(string(created, "name", name)) with local SpecMem memory."
+        if app.createSuperagentSessionID.isEmpty {
+          app.selectSuperagent(created)
+        } else {
+          app.section = "Superagents"
+        }
+        app.notice = "Created Superagent \(string(created, "name", name)) with local memory."
       } catch {
         self.error = error.localizedDescription
       }
@@ -738,7 +773,10 @@ struct SuperagentMemoryInspectorSheet: View {
         VStack(alignment: .leading, spacing: 2) {
           Text("\(string(agent, "name", "Superagent")) · Memory")
             .font(.title3.bold())
-          Text(memoryEnabled ? "SpecMem on this Mac · outside Git" : "Memory is off for this Superagent")
+          let provider = string(agent, "memory_provider", "specmem")
+          Text(memoryEnabled
+            ? (provider == "specmem" ? "SpecMem on this Mac · outside Git" : "Memory provider · " + provider)
+            : "Memory is off for this Superagent")
             .font(.caption).foregroundStyle(.secondary)
         }
         Spacer()
@@ -1017,7 +1055,7 @@ struct SuperagentMemoryInspectorSheet: View {
         HStack {
           VStack(alignment: .leading, spacing: 2) {
             Text("Consult Another Superagent").font(.headline)
-            Text("Read-only recall across repositories. Neither SpecMem store is modified.")
+            Text("Read-only recall across repositories. Neither agent’s memory changes.")
               .font(.caption).foregroundStyle(.secondary)
           }
           Spacer()
@@ -1177,18 +1215,19 @@ struct QuorumPairReviewSheet: View {
   @State private var showFindings = false
   @State private var factoryPreview: [String: Any] = [:]
   @State private var showFactorySheet = false
-  @State private var factoryStatus = ""
   @State private var error = ""
 
   private var scopeKey: String { "\(app.projectID)|\(app.selectedJob)" }
+  private var reviewerNames: String { selectedReviewers.map { $0.capitalized }.joined(separator: ", ") }
   private var selectedReviewer: String { selectedReviewers.first ?? "codex" }
   private var selectedSeat: [String: Any]? {
     seats.first { string($0, "id") == selectedReviewer }
   }
   private var selectedSeatAvailable: Bool {
-    guard !selectedReviewers.isEmpty else { return false }
-    if panelMode && selectedReviewers.count < 2 { return false }
+    guard !selectedReviewers.isEmpty, !string(preview, "builder").isEmpty else { return false }
+    if (panelMode || selectedPhase == "release") && selectedReviewers.count < 2 { return false }
     return selectedReviewers.allSatisfy { id in
+      guard id != string(preview, "builder") else { return false }
       guard let seat = seats.first(where: { string($0, "id") == id }) else { return false }
       return (seat["available"] as? Bool ?? seat["verified"] as? Bool) == true
     }
@@ -1223,17 +1262,27 @@ struct QuorumPairReviewSheet: View {
   private func loadPreflight() async {
     guard app.connected, !app.projectID.isEmpty else { return }
     loadingPreview = true
+    preview = [:]
     error = ""
     defer { loadingPreview = false }
     do {
       let routeRes = try await app.engine.call("quorum.routes", [:]) as? [String: Any] ?? [:]
       seats = routeRes["seats"] as? [[String: Any]] ?? []
-      if !selectedSeatAvailable,
-        let firstAvailable = seats.first(where: { ($0["available"] as? Bool ?? $0["verified"] as? Bool) == true }) {
-        selectedReviewers = [string(firstAvailable, "id", "codex")]
+      preview = try await app.engine.call("quorum.preview", [
+        "project": app.projectID,
+        "builder": app.harness.isEmpty ? app.provider : app.harness,
+        "conversation_id": app.selectedJob,
+      ]) as? [String: Any] ?? [:]
+      if string(preview, "builder").isEmpty {
+        error = "Select the author’s CLI in Threads before starting an independent review."
       }
-      preview = try await app.engine.call("quorum.preview", ["project": app.projectID]) as? [String: Any] ?? [:]
-      receipt = app.quorumReceiptsByScope[scopeKey] ?? [:]
+      if !selectedSeatAvailable {
+        selectedReviewers = seats.filter {
+          ($0["available"] as? Bool ?? $0["verified"] as? Bool) == true &&
+            string($0, "id") != string(preview, "builder")
+        }.prefix(panelMode ? 2 : 1).map { string($0, "id") }
+      }
+      receipt = [:]
       if let listRes = try? await app.engine.call("quorum.list", [
         "project": app.projectID,
         "conversation_id": app.selectedJob,
@@ -1250,13 +1299,12 @@ struct QuorumPairReviewSheet: View {
 
   private func previewSaveAsFactory() {
     guard app.connected, !app.projectID.isEmpty else { return }
-    let builder = app.harness.isEmpty ? app.provider : app.harness
+    let builder = string(preview, "builder")
     Task {
       do {
-        factoryStatus = ""
         let res = try await app.engine.call("quorum.factory.preview", [
           "project": app.projectID,
-          "builder": builder.isEmpty ? "antigravity" : builder,
+          "builder": builder,
           "reviewers": selectedReviewers,
           "phases": ["plan", "build", "qa", "release"],
           "auto_repair": true,
@@ -1264,28 +1312,6 @@ struct QuorumPairReviewSheet: View {
         ]) as? [String: Any] ?? [:]
         factoryPreview = res
         showFactorySheet = true
-      } catch {
-        self.error = error.localizedDescription
-      }
-    }
-  }
-
-  private func confirmSaveAsFactory() {
-    guard app.connected, !app.projectID.isEmpty else { return }
-    let builder = app.harness.isEmpty ? app.provider : app.harness
-    Task {
-      do {
-        _ = try await app.engine.call("quorum.factory.save", [
-          "project": app.projectID,
-          "builder": builder.isEmpty ? "antigravity" : builder,
-          "reviewers": selectedReviewers,
-          "phases": ["plan", "build", "qa", "release"],
-          "auto_repair": true,
-          "max_iterations": 2,
-          "confirmed": true,
-        ])
-        factoryStatus = "Saved .superqode/factory.yaml"
-        showFactorySheet = false
       } catch {
         self.error = error.localizedDescription
       }
@@ -1311,18 +1337,22 @@ struct QuorumPairReviewSheet: View {
     reviewTask?.cancel()
     let expectedDigest = string(preview, "candidate_manifest_digest")
     let paths = includedPaths
-    let builder = app.harness.isEmpty ? app.provider : app.harness
+    let builder = string(preview, "builder")
     let currentScope = scopeKey
     let reviewersToRun = selectedReviewers
     let phaseToRun = selectedPhase
+    let project = app.projectID
+    let job = app.selectedJob
     reviewTask = Task {
       defer {
-        running = false
-        activeAttemptID = ""
+        if activeAttemptID == attempt {
+          running = false
+          activeAttemptID = ""
+        }
       }
       do {
         var params: [String: Any] = [
-          "project": app.projectID,
+          "project": project,
           "reviewers": reviewersToRun,
           "builder": builder,
           "phase": phaseToRun,
@@ -1330,16 +1360,17 @@ struct QuorumPairReviewSheet: View {
           "candidate_manifest_digest": expectedDigest,
           "attempt_id": attempt,
         ]
-        if !app.selectedJob.isEmpty {
-          params["conversation_id"] = app.selectedJob
+        if !job.isEmpty {
+          params["conversation_id"] = job
         }
-        let result = try await app.engine.call("quorum.review", params) as? [String: Any] ?? [:]
-        guard !Task.isCancelled else { return }
+        let result = try await app.engine.call("quorum.review", params, timeout: .seconds(420)) as? [String: Any] ?? [:]
+        guard !Task.isCancelled, currentScope == scopeKey else { return }
         receipt = result
         app.quorumReceiptsByScope[currentScope] = result
       } catch is CancellationError {
-        self.error = "Quorum review cancelled."
+        return
       } catch {
+        guard activeAttemptID == attempt else { return }
         self.error = error.localizedDescription
       }
     }
@@ -1364,231 +1395,241 @@ struct QuorumPairReviewSheet: View {
         .keyboardShortcut(.cancelAction)
       }
 
-      // Mode (Pair / Panel) and Phase (Plan / Build / QA / Release) controls.
-      HStack(spacing: 12) {
-        Picker("Mode", selection: $panelMode) {
-          Text("Pair (1)").tag(false)
-          Text("Panel (2+)").tag(true)
-        }
-        .pickerStyle(.segmented)
-        .frame(width: 170)
-        .onChange(of: panelMode) { _, isPanel in
-          if !isPanel, selectedReviewers.count > 1 {
-            selectedReviewers = [selectedReviewers[0]]
+      ScrollView {
+        VStack(alignment: .leading, spacing: 12) {
+          // Mode (Pair / Panel) and Phase (Plan / Build / QA / Release) controls.
+          HStack(spacing: 12) {
+            Picker("Mode", selection: $panelMode) {
+              Text("Pair (1)").tag(false)
+              Text("Panel (2+)").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 170)
+            .onChange(of: panelMode) { _, isPanel in
+              if !isPanel && selectedPhase == "release" { selectedPhase = "build" }
+              if !isPanel, selectedReviewers.count > 1 {
+                selectedReviewers = [selectedReviewers[0]]
+              }
+            }
+
+            Picker("Phase", selection: $selectedPhase) {
+              Text("Plan").tag("plan")
+              Text("Build").tag("build")
+              Text("QA").tag("qa")
+              Text("Release").tag("release")
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 260)
+            .onChange(of: selectedPhase) { _, phase in
+              if phase == "release" { panelMode = true }
+            }
+          }.disabled(running)
+
+          HStack {
+            if selectedPhase == "release" || panelMode {
+              Text("Select at least two independent reviewers.").font(.caption)
+            }
+            Spacer()
+            Button("Preview Factory…") {
+              previewSaveAsFactory()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(running || !selectedSeatAvailable)
           }
-        }
 
-        Picker("Phase", selection: $selectedPhase) {
-          Text("Plan").tag("plan")
-          Text("Build").tag("build")
-          Text("QA").tag("qa")
-          Text("Release").tag("release")
-        }
-        .pickerStyle(.segmented)
-        .frame(width: 240)
+          if !error.isEmpty {
+            Label(error, systemImage: "exclamationmark.triangle.fill")
+              .font(.caption).foregroundStyle(.orange)
+          }
 
-        Spacer()
-        Button("Save as Factory…") {
-          previewSaveAsFactory()
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .disabled(running || !selectedSeatAvailable)
-      }
+          // Reviewer seat picker with honest CLI status (vendor owns authentication).
+          VStack(alignment: .leading, spacing: 6) {
+            Text(panelMode
+              ? "Reviewers"
+              : "Reviewer")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+              ForEach(Array(seats.enumerated()), id: \.offset) { _, seat in
+                let id = string(seat, "id")
+                let available = (seat["available"] as? Bool ?? seat["verified"] as? Bool) == true
+                let status = string(seat, "status", "unavailable")
+                let isWriter = id == string(preview, "builder")
+                let isSelected = selectedReviewers.contains(id)
+                Button {
+                  toggleReviewer(id)
+                } label: {
+                  HStack(spacing: 6) {
+                    Circle()
+                      .fill(available ? Color.green : Color.orange)
+                      .frame(width: 7, height: 7)
+                    VStack(alignment: .leading, spacing: 1) {
+                      Text(id.capitalized).font(.caption.weight(.semibold))
+                      Text(isWriter ? "Author" : available ? "Available" : status.replacingOccurrences(of: "_", with: " ").capitalized)
+                        .font(.caption2).foregroundStyle(.secondary)
+                    }
+                  }
+                  .padding(.horizontal, 10)
+                  .padding(.vertical, 6)
+                  .background(
+                    isSelected ? Color.qAccent.opacity(0.14) : Color.primary.opacity(0.04),
+                    in: RoundedRectangle(cornerRadius: 8)
+                  )
+                  .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                      .strokeBorder(isSelected ? Color.qAccent : Color.primary.opacity(0.12), lineWidth: 1)
+                  )
+                }
+                .buttonStyle(.plain)
+                .disabled(running || isWriter || !available)
+              }
+            }
+            if let seat = selectedSeat, !((seat["available"] as? Bool ?? seat["verified"] as? Bool) == true) {
+              Text(string(seat, "reason", "Install and sign in to this official CLI first."))
+                .font(.caption2).foregroundStyle(.orange)
+            }
+          }
 
-      if !factoryStatus.isEmpty {
-        Label(factoryStatus, systemImage: "checkmark.circle.fill")
-          .font(.caption).foregroundStyle(.green)
-      }
-
-      if !error.isEmpty {
-        Label(error, systemImage: "exclamationmark.triangle.fill")
-          .font(.caption).foregroundStyle(.orange)
-      }
-
-      // Reviewer seat picker with honest CLI status (vendor owns authentication).
-      VStack(alignment: .leading, spacing: 6) {
-        Text(panelMode
-          ? "Independent reviewers (select 2+ preauthenticated official CLIs)"
-          : "Independent reviewer (preauthenticated official CLI)")
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(.secondary)
-        HStack(spacing: 8) {
-          ForEach(Array(seats.enumerated()), id: \.offset) { _, seat in
-            let id = string(seat, "id")
-            let available = (seat["available"] as? Bool ?? seat["verified"] as? Bool) == true
-            let status = string(seat, "status", "unavailable")
-            let isSelected = selectedReviewers.contains(id)
-            Button {
-              toggleReviewer(id)
-            } label: {
-              HStack(spacing: 6) {
-                Circle()
-                  .fill(available ? Color.green : Color.orange)
-                  .frame(width: 7, height: 7)
-                VStack(alignment: .leading, spacing: 1) {
-                  Text(id.capitalized).font(.caption.weight(.semibold))
-                  Text(available ? "Available" : status.replacingOccurrences(of: "_", with: " ").capitalized)
-                    .font(.caption2).foregroundStyle(.secondary)
+          // Pre-disclosure scope preview.
+          VStack(alignment: .leading, spacing: 6) {
+            HStack {
+              Text("Review scope · \(reviewerNames)")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+              Spacer()
+              Button("Refresh scope") { Task { await loadPreflight() } }
+                .buttonStyle(.borderless).font(.caption)
+                .disabled(loadingPreview || running)
+            }
+            if loadingPreview {
+              ProgressView("Inspecting working tree…").controlSize(.small)
+            } else if !hasChanges {
+              Text("No local changes found to review in this repository.")
+                .font(.caption).foregroundStyle(.secondary)
+            } else {
+              Text("\(includedPaths.count) changed \(includedPaths.count == 1 ? "file" : "files") · \(excludedPaths.count) excluded (secrets/internal)")
+                .font(.caption)
+              if !includedPaths.isEmpty {
+                Text(includedPaths.prefix(5).joined(separator: ", ") + (includedPaths.count > 5 ? " +\(includedPaths.count - 5) more" : ""))
+                  .font(.caption2.monospaced())
+                  .foregroundStyle(.secondary)
+                  .lineLimit(2)
+              }
+              if !excludedPaths.isEmpty {
+                let excludedNames = excludedPaths.prefix(3).map { string($0, "path") }.filter { !$0.isEmpty }
+                if !excludedNames.isEmpty {
+                  Text("Excluded: \(excludedNames.joined(separator: ", "))")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
                 }
               }
-              .padding(.horizontal, 10)
-              .padding(.vertical, 6)
-              .background(
-                isSelected ? Color.qAccent.opacity(0.14) : Color.primary.opacity(0.04),
-                in: RoundedRectangle(cornerRadius: 8)
-              )
-              .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                  .strokeBorder(isSelected ? Color.qAccent : Color.primary.opacity(0.12), lineWidth: 1)
-              )
-            }
-            .buttonStyle(.plain)
-          }
-        }
-        if let seat = selectedSeat, !((seat["available"] as? Bool ?? seat["verified"] as? Bool) == true) {
-          Text(string(seat, "reason", "Install and sign in to this official CLI first."))
-            .font(.caption2).foregroundStyle(.orange)
-        }
-      }
-
-      // Pre-disclosure scope preview.
-      VStack(alignment: .leading, spacing: 6) {
-        HStack {
-          Text("Scope disclosed to \(selectedReviewer.capitalized)")
-            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-          Spacer()
-          Button("Refresh scope") { Task { await loadPreflight() } }
-            .buttonStyle(.borderless).font(.caption)
-            .disabled(loadingPreview || running)
-        }
-        if loadingPreview {
-          ProgressView("Inspecting working tree…").controlSize(.small)
-        } else if !hasChanges {
-          Text("No local changes found to review in this repository.")
-            .font(.caption).foregroundStyle(.secondary)
-        } else {
-          Text("\(includedPaths.count) changed \(includedPaths.count == 1 ? "file" : "files") · \(excludedPaths.count) excluded (secrets/internal)")
-            .font(.caption)
-          if !includedPaths.isEmpty {
-            Text(includedPaths.prefix(5).joined(separator: ", ") + (includedPaths.count > 5 ? " +\(includedPaths.count - 5) more" : ""))
-              .font(.caption2.monospaced())
-              .foregroundStyle(.secondary)
-              .lineLimit(2)
-          }
-          if !excludedPaths.isEmpty {
-            let excludedNames = excludedPaths.prefix(3).map { string($0, "path") }.filter { !$0.isEmpty }
-            if !excludedNames.isEmpty {
-              Text("Excluded: \(excludedNames.joined(separator: ", "))")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+              if !coverageComplete {
+                Label("Change exceeds single-review prompt ceiling and will pause with incomplete_coverage.", systemImage: "exclamationmark.triangle")
+                  .font(.caption2).foregroundStyle(.orange)
+              }
             }
           }
-          if !coverageComplete {
-            Label("Change exceeds single-review prompt ceiling and will pause with incomplete_coverage.", systemImage: "exclamationmark.triangle")
-              .font(.caption2).foregroundStyle(.orange)
-          }
-        }
-      }
-      .padding(10)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .outlinedSurface(radius: 8)
+          .padding(10)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .outlinedSurface(radius: 8)
 
-      // Compact Quorum result card (no fabricated agreement % for single reviewer).
-      if !receipt.isEmpty {
-        let dec = receipt["decision"] as? [String: Any] ?? [:]
-        let verdict = string(dec, "verdict", "PAUSED")
-        let reason = string(dec, "reason")
-        let findings = receipt["findings"] as? [[String: Any]] ?? []
-        let isStale = receipt["stale"] as? Bool == true
-        let cov = receipt["coverage"] as? [String: Any] ?? [:]
-        let covComplete = cov["complete"] as? Bool ?? false
-        let reviewedCount = covComplete ? (cov["included_paths"] as? [String] ?? []).count : 0
-        let recordedMembers = (receipt["members"] as? [String] ?? []).map(\.capitalized)
-        let recordedLabel = recordedMembers.isEmpty ? "Unknown reviewer" : recordedMembers.joined(separator: ", ")
-        let verifiedChecks = receipt["verification_passed"] as? Bool == true
+          // Compact Quorum result card (no fabricated agreement % for single reviewer).
+          if !receipt.isEmpty {
+            let dec = receipt["decision"] as? [String: Any] ?? [:]
+            let verdict = string(dec, "verdict", "PAUSED")
+            let reason = string(dec, "reason")
+            let findings = receipt["findings"] as? [[String: Any]] ?? []
+            let isStale = receipt["stale"] as? Bool == true
+            let cov = receipt["coverage"] as? [String: Any] ?? [:]
+            let covComplete = cov["complete"] as? Bool ?? false
+            let reviewedCount = covComplete ? (cov["included_paths"] as? [String] ?? []).count : 0
+            let recordedMembers = (receipt["members"] as? [String] ?? []).map(\.capitalized)
+            let recordedLabel = recordedMembers.isEmpty ? "Unknown reviewer" : recordedMembers.joined(separator: ", ")
+            let verifiedChecks = receipt["verification_passed"] as? Bool == true
 
-        VStack(alignment: .leading, spacing: 8) {
-          HStack(spacing: 8) {
-            Text(verdict == "APPROVE" ? "Reviewer approved" : verdict == "REJECT" ? "Rejected" : verdict == "PAUSED" ? "Paused" : "Changes requested")
-              .font(.callout.weight(.semibold))
-              .foregroundStyle(
-                verdict == "APPROVE"
-                  ? (verifiedChecks ? Color.green : Color.qAccent)
-                  : verdict == "PAUSED" ? Color.orange : Color.red
-              )
-            Text("· \(recordedLabel)")
-              .font(.caption).foregroundStyle(.secondary)
-            if isStale {
-              Text("Stale")
-                .font(.caption2.weight(.semibold))
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Color.orange.opacity(0.16), in: Capsule())
-                .foregroundStyle(.orange)
-            }
-            Spacer()
-            Text(verifiedChecks ? "Verified" : "Verification pending")
-              .font(.caption2).foregroundStyle(.secondary)
-          }
-          if recordedMembers.count >= 2, let scoring = receipt["scoring"] as? [String: Any] {
-            let supportPct = Int((scoring["support_pct"] as? Double ?? 0).rounded())
-            let agreementPct = scoring["agreement_pct"] as? Double
-            HStack(spacing: 12) {
-              Text("Support \(supportPct)%")
-                .font(.caption2.weight(.semibold))
-              if let agr = agreementPct {
-                Text("Agreement \(Int(agr.rounded()))%")
+            VStack(alignment: .leading, spacing: 8) {
+              HStack(spacing: 8) {
+                Text(verdict == "APPROVE" ? "Reviewer approved" : verdict == "REJECT" ? "Rejected" : verdict == "PAUSED" ? "Paused" : "Changes requested")
+                  .font(.callout.weight(.semibold))
+                  .foregroundStyle(
+                    verdict == "APPROVE"
+                      ? (verifiedChecks ? Color.green : Color.qAccent)
+                      : verdict == "PAUSED" ? Color.orange : Color.red
+                  )
+                Text("· \(recordedLabel)")
+                  .font(.caption).foregroundStyle(.secondary)
+                if isStale {
+                  Text("Stale")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Color.orange.opacity(0.16), in: Capsule())
+                    .foregroundStyle(.orange)
+                }
+                Spacer()
+                Text(verifiedChecks ? "Verified" : "Verification pending")
                   .font(.caption2).foregroundStyle(.secondary)
               }
-            }
-          }
-          if let top = findings.first {
-            Text("[\(string(top, "severity").uppercased())] \(string(top, "location")): \(string(top, "rationale"))")
-              .font(.callout)
-              .lineLimit(3)
-          } else if !reason.isEmpty {
-            Text(reason).font(.callout).foregroundStyle(.secondary)
-          }
-          HStack(spacing: 12) {
-            Text("\(reviewedCount) \(reviewedCount == 1 ? "file" : "files") reviewed · \(findings.count) \(findings.count == 1 ? "finding" : "findings")")
-              .font(.caption2).foregroundStyle(.secondary)
-            Spacer()
-            if !findings.isEmpty {
-              Button(showFindings ? "Hide evidence" : "Inspect evidence") {
-                showFindings.toggle()
-              }
-              .buttonStyle(.borderless).font(.caption)
-            }
-          }
-          if showFindings && !findings.isEmpty {
-            Divider()
-            ScrollView {
-              VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(findings.enumerated()), id: \.offset) { _, f in
-                  VStack(alignment: .leading, spacing: 2) {
-                    Text("[\(string(f, "severity").uppercased())] \(string(f, "location"))")
-                      .font(.caption2.weight(.semibold))
-                      .foregroundStyle(f["blocking"] as? Bool == true ? .orange : .secondary)
-                    Text(string(f, "rationale"))
-                      .font(.caption)
-                      .textSelection(.enabled)
+              if recordedMembers.count >= 2, let scoring = receipt["scoring"] as? [String: Any] {
+                let supportPct = Int((scoring["support_pct"] as? Double ?? 0).rounded())
+                let agreementPct = scoring["agreement_pct"] as? Double
+                HStack(spacing: 12) {
+                  Text("Support \(supportPct)%")
+                    .font(.caption2.weight(.semibold))
+                  if let agr = agreementPct {
+                    Text("Agreement \(Int(agr.rounded()))%")
+                      .font(.caption2).foregroundStyle(.secondary)
                   }
                 }
               }
+              if let top = findings.first {
+                Text("[\(string(top, "severity").uppercased())] \(string(top, "location")): \(string(top, "rationale"))")
+                  .font(.callout)
+                  .lineLimit(3)
+              } else if !reason.isEmpty {
+                Text(reason).font(.callout).foregroundStyle(.secondary)
+              }
+              HStack(spacing: 12) {
+                Text("\(reviewedCount) \(reviewedCount == 1 ? "file" : "files") reviewed · \(findings.count) \(findings.count == 1 ? "finding" : "findings")")
+                  .font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                if !findings.isEmpty {
+                  Button(showFindings ? "Hide evidence" : "Inspect evidence") {
+                    showFindings.toggle()
+                  }
+                  .buttonStyle(.borderless).font(.caption)
+                }
+              }
+              if showFindings && !findings.isEmpty {
+                Divider()
+                ScrollView {
+                  VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(findings.enumerated()), id: \.offset) { _, f in
+                      VStack(alignment: .leading, spacing: 2) {
+                        Text("[\(string(f, "severity").uppercased())] \(string(f, "location"))")
+                          .font(.caption2.weight(.semibold))
+                          .foregroundStyle(f["blocking"] as? Bool == true ? .orange : .secondary)
+                        Text(string(f, "rationale"))
+                          .font(.caption)
+                          .textSelection(.enabled)
+                      }
+                    }
+                  }
+                }
+                .frame(maxHeight: 140)
+              }
             }
-            .frame(maxHeight: 140)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .outlinedSurface(radius: 10)
           }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .outlinedSurface(radius: 10)
-      }
 
+        }
+      }
       HStack {
         if running {
           ProgressView().controlSize(.small)
-          Text("Reviewing frozen snapshot with \(selectedReviewer.capitalized)…")
+          Text("Reviewing frozen snapshot with \(reviewerNames)…")
             .font(.caption).foregroundStyle(.secondary)
           Spacer()
           Button("Cancel", role: .destructive) {
@@ -1605,17 +1646,19 @@ struct QuorumPairReviewSheet: View {
       }
     }
     .padding(18)
-    .frame(width: 580)
+    .frame(width: 580, height: 600)
     .task { await loadPreflight() }
     .sheet(isPresented: $showFactorySheet) {
       VStack(alignment: .leading, spacing: 12) {
-        Text("Save as Software Factory")
+        Text("Factory preview")
           .font(.headline)
+        Text("Preview only. Factory cannot run this reviewer configuration yet. No files will be changed.")
+          .font(.callout)
         if factoryPreview["existing_custom"] as? Bool == true {
           Label("An existing custom .superqode/factory.yaml was detected and will be preserved.", systemImage: "exclamationmark.triangle.fill")
             .font(.caption).foregroundStyle(.orange)
         } else {
-          Text("Validated .superqode/factory.yaml preview:")
+          Text("Draft .superqode/factory.yaml")
             .font(.caption).foregroundStyle(.secondary)
         }
         ScrollView {
@@ -1629,10 +1672,7 @@ struct QuorumPairReviewSheet: View {
         .outlinedSurface(radius: 8)
         HStack {
           Spacer()
-          Button("Cancel") { showFactorySheet = false }
-          Button("Save .superqode/factory.yaml") { confirmSaveAsFactory() }
-            .buttonStyle(.borderedProminent)
-            .disabled(factoryPreview["existing_custom"] as? Bool == true)
+          Button("Done") { showFactorySheet = false }
         }
       }
       .padding(16)

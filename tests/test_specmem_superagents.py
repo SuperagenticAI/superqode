@@ -594,6 +594,11 @@ def test_create_superagent_from_session_and_companion_scope_isolation(tmp_path):
         assert atlas["project_id"] == proj_a
         assert atlas["preferred_harness"] == "connection:codex"
         assert atlas["sessions"][0]["conversation_id"] == "sess_root_1"
+        roster = service.dispatch("superagents.list", {"include_sessions": True})
+        assert roster[0]["conversation_ids"] == ["sess_root_1"]
+        assert "conversation_ids" not in service.dispatch("superagents.list", {})[0]
+        scoped = service.superagents.list({"include_sessions": True}, allowed_projects={proj_a})
+        assert "conversation_ids" not in scoped[0]
 
         mem = service.dispatch(
             "superagents.memory.remember",

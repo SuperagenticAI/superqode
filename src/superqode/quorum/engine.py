@@ -483,6 +483,11 @@ def _build_review_prompt(
     phase: str = "build",
     anonymized_peer_notes: str = "",
 ) -> str:
+    from .rubric import get_phase_rubric
+
+    rubric = get_phase_rubric(phase)
+    criteria = json.dumps({item.id: "MET|CONCERN|BLOCKER|PENDING" for item in rubric})
+    instructions = "\n".join(f"{item.id}: {item.description}" for item in rubric)
     peer_block = ""
     if anonymized_peer_notes:
         peer_block = (
@@ -493,10 +498,12 @@ def _build_review_prompt(
     return (
         f"You are an independent QA & code reviewer in Phase '{phase}', Round {round_num} of a cross-model Quorum.\n"
         f"Your dedicated review lens: {lens}.\n"
+        f"Choose one label per criterion. Use PENDING for insufficient evidence.\n{instructions}\n"
         "Do NOT modify any files. Respond ONLY with a single JSON object matching this exact schema:\n"
         "{\n"
         '  "verdict": "APPROVE" | "REQUEST_CHANGES" | "REJECT",\n'
         '  "blocking_issues": [{"severity": "critical|high|medium|low", "location": "file:line", "rationale": "..."}],\n'
+        f'  "criteria": {criteria},\n'
         '  "proposed_edits": ["concrete fix or missing real test"],\n'
         '  "summary": "short crisp summary"\n'
         "}\n"
@@ -598,14 +605,12 @@ def _build_receipt(
     panel_scoring: dict[str, Any] | None = None
     if len(result.members) >= 2 and result.ballots_by_round:
         final_round = result.ballots_by_round[-1]
-        if any(b.criteria for b in final_round):
-            panel_scoring = evaluate_panel_criteria(
-                final_round,
-                phase=norm_phase,
-                expected_members=result.members,
-                strict_release=(norm_phase == "release"),
-            ).to_dict()
-
+        panel_scoring = evaluate_panel_criteria(
+            final_round,
+            phase=norm_phase,
+            expected_members=result.members,
+            strict_release=(norm_phase == "release"),
+        ).to_dict()
     return {
         "format_version": RECEIPT_FORMAT_VERSION,
         "run_id": result.run_id,
@@ -713,6 +718,8 @@ def run_quorum_review(
     - Fails closed on manifest mismatch, incomplete coverage, timeouts, non-zero exits, or malformed ballots.
     """
     canonical_members = validate_panel(spec.members, builder=builder, policy=spec.policy)
+    if phase.strip().lower() == "release" and len(canonical_members) < 2:
+        raise ValueError("Release requires at least two independent reviewers.")
     root_path = Path(root).resolve()
     repo_id = _repo_storage_key(root_path)
     base_state = Path(state_root).resolve() if state_root else default_quorum_state_root()
@@ -743,6 +750,7 @@ def run_quorum_review(
     effective_rounds = 1 if len(canonical_members) == 1 else max(1, spec.max_review_rounds)
     reviewer_dirs: list[Path] = []
     unresolved_blockers: list[Any] = []
+    rejected = False
 
     try:
         if not snapshot.coverage_complete:
@@ -856,6 +864,7 @@ def run_quorum_review(
 
                 for b in round_ballots:
                     if b.is_valid:
+                        rejected |= b.verdict == "REJECT"
                         for issue in b.blocking_issues:
                             if issue.is_blocking():
                                 unresolved_blockers.append(issue)
@@ -868,6 +877,15 @@ def run_quorum_review(
                 )
                 # Prior-round critical/high blockers on the SAME unchanged candidate cannot
                 # vanish in Round 2 via a bare APPROVE without a new candidate or closure evidence.
+                if rejected and decision.consensus_reached:
+                    decision = QuorumDecision(
+                        consensus_reached=False,
+                        verdict="REJECT",
+                        policy=decision.policy,
+                        approval_ratio=decision.approval_ratio,
+                        blocking_count=len(unresolved_blockers),
+                        reason="An explicit rejection remains unresolved on this candidate.",
+                    )
                 if round_num > 1 and unresolved_blockers and decision.consensus_reached:
                     decision = QuorumDecision(
                         consensus_reached=False,
@@ -887,25 +905,22 @@ def run_quorum_review(
                     from .rubric import evaluate_panel_criteria, normalize_phase
 
                     norm_p = normalize_phase(phase)
-                    if any(b.criteria for b in round_ballots) or norm_p == "release":
-                        panel_score = evaluate_panel_criteria(
-                            round_ballots,
-                            phase=norm_p,
-                            expected_members=canonical_members,
-                            strict_release=(norm_p == "release"),
+                    panel_score = evaluate_panel_criteria(
+                        round_ballots,
+                        phase=norm_p,
+                        expected_members=canonical_members,
+                        strict_release=(norm_p == "release"),
+                    )
+                    if not panel_score.can_advance:
+                        decision = QuorumDecision(
+                            consensus_reached=False,
+                            verdict="HOLD",
+                            policy=decision.policy,
+                            approval_ratio=decision.approval_ratio,
+                            blocking_count=max(decision.blocking_count, panel_score.blocker_votes),
+                            reason=panel_score.reason,
+                            advisory_notes=decision.advisory_notes,
                         )
-                        if not panel_score.can_advance:
-                            decision = QuorumDecision(
-                                consensus_reached=False,
-                                verdict="HOLD",
-                                policy=decision.policy,
-                                approval_ratio=decision.approval_ratio,
-                                blocking_count=max(
-                                    decision.blocking_count, panel_score.blocker_votes
-                                ),
-                                reason=panel_score.reason,
-                                advisory_notes=decision.advisory_notes,
-                            )
                 if decision.consensus_reached or decision.execution_failed:
                     break
                 peer_notes = _anonymize_ballots(round_ballots)
@@ -1032,6 +1047,32 @@ def run_quorum_verify(
         artifact_dir=result.run_dir / "supergauge",
         quorum_advisory=None if skip_review else result.advisory_summary,
     )
+    if result.receipt and diff_text is None and not result.stale:
+        after = result.run_dir / "_after_verification"
+        try:
+            current = capture_candidate_snapshot(root_path, run_dir=after, base_ref=base_ref)
+            result.stale = (
+                current.stale_during_capture
+                or current.manifest_digest != result.candidate_manifest_digest
+            )
+        finally:
+            _cleanup_snapshot(after)
+        if result.stale:
+            result.receipt["stale"] = True
+            result.decision = QuorumDecision(
+                consensus_reached=False,
+                verdict="HOLD",
+                policy=spec.policy,
+                approval_ratio=0,
+                blocking_count=0,
+                reason="Candidate changed during verification.",
+            )
+            result.receipt["decision"].update(
+                consensus_reached=False,
+                verdict="HOLD",
+                reason=result.decision.reason,
+                approval_ratio=0,
+            )
     result.verification = verification
     from .report import write_visual_reports
 
@@ -1044,7 +1085,7 @@ def run_quorum_verify(
     verification.html_report_path = html_path
     verification.pr_summary_path = md_path
     if result.receipt:
-        result.receipt["verification_passed"] = verification.passed
+        result.receipt["verification_passed"] = verification.passed and not result.stale
         result.receipt["record_path"] = (
             str(verification.record_path) if verification.record_path else None
         )

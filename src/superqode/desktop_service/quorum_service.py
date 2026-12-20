@@ -42,7 +42,6 @@ class QuorumDesktopService:
         self.service = desktop_service
         self._attempt_lock = threading.Lock()
         self._active_cancels: dict[str, threading.Event] = {}
-        self._completed_attempts: dict[str, dict[str, Any]] = {}
 
     @property
     def state_root(self) -> Path:
@@ -129,7 +128,16 @@ class QuorumDesktopService:
             lease.close()
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+        try:
+            builder = self._resolve_builder(
+                project_id,
+                str(params.get("builder") or ""),
+                str(params.get("conversation_id") or ""),
+            )
+        except ValueError:
+            builder = ""
         return {
+            "builder": builder,
             "project": project_id,
             "repo_id": _repo_storage_key(root),
             "base_ref": snap.base_ref,
@@ -194,15 +202,6 @@ class QuorumDesktopService:
         # Atomically reserve attempt_id and register cancel_ev BEFORE snapshot capture.
         attempt_file = self._attempt_record_path(repo_id, attempt_id)
         with self._attempt_lock:
-            if attempt_id in self._completed_attempts:
-                return dict(self._completed_attempts[attempt_id])
-            if attempt_file.is_file():
-                try:
-                    cached = json.loads(attempt_file.read_text(encoding="utf-8"))
-                    self._completed_attempts[attempt_id] = cached
-                    return dict(cached)
-                except Exception:
-                    pass
             if attempt_id in self._active_cancels:
                 raise ValueError(f"Quorum attempt {attempt_id!r} is already running")
             cancel_ev = threading.Event()
@@ -251,6 +250,24 @@ class QuorumDesktopService:
                         "No authorized local changes found to review in this repository"
                     )
                 verified_digest = snap.manifest_digest
+                # Retry only the same review of the same candidate in this repository.
+                identity = {
+                    "attempt_id": attempt_id,
+                    "project": project_id,
+                    "builder": builder,
+                    "conversation_id": conversation_id,
+                    "reviewers": reviewers,
+                    "phase": phase,
+                    "policy": policy,
+                    "rounds": max_rounds,
+                    "base_ref": base_ref,
+                    "digest": verified_digest,
+                }
+                if attempt_file.is_file():
+                    cached = json.loads(attempt_file.read_text(encoding="utf-8"))
+                    if snap.stale_during_capture or cached.get("request") != identity:
+                        raise ValueError("Review attempt changed. Refresh and start a new review.")
+                    return cached["receipt"]
             finally:
                 lease.close()
                 shutil.rmtree(tmp_check, ignore_errors=True)
@@ -283,9 +300,9 @@ class QuorumDesktopService:
                 "verification_status": "pending",
             }
             attempt_file.parent.mkdir(parents=True, exist_ok=True)
-            attempt_file.write_text(json.dumps(out, indent=2), encoding="utf-8")
-            with self._attempt_lock:
-                self._completed_attempts[attempt_id] = out
+            pending = attempt_file.with_suffix(".tmp")
+            pending.write_text(json.dumps({"request": identity, "receipt": out}), encoding="utf-8")
+            pending.replace(attempt_file)
             return out
         finally:
             with self._attempt_lock:
@@ -308,8 +325,12 @@ class QuorumDesktopService:
                 data = json.loads(f.read_text(encoding="utf-8"))
             except Exception:
                 continue
-            if conv_filter and str(data.get("conversation_id") or "") != conv_filter:
+            if (
+                "conversation_id" in params
+                and str(data.get("conversation_id") or "") != conv_filter
+            ):
                 continue
+            data["id"] = data["run_id"]
             data["receipt_path"] = str(f)
             matched.append((str(data.get("created_at") or ""), str(data.get("run_id") or ""), data))
 
@@ -331,7 +352,7 @@ class QuorumDesktopService:
                     base_ref=str(data.get("base_ref") or "HEAD"),
                     selected_paths=included,
                 )
-                if snap.manifest_digest != expected_digest:
+                if snap.stale_during_capture or snap.manifest_digest != expected_digest:
                     data["stale"] = True
             except Exception:
                 data["stale"] = True

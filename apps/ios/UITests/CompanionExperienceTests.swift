@@ -40,6 +40,20 @@ final class CompanionExperienceTests: XCTestCase {
     XCTAssertTrue(app.buttons["approval.action-details"].waitForExistence(timeout: 10))
   }
 
+  func testSessionsShowsAgentAndQuorumDestinationsBeforeSetup() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--design-preview", "sessions"]
+    app.launch()
+    let tabs = app.segmentedControls.firstMatch
+    XCTAssertTrue(tabs.buttons["Superagents"].waitForExistence(timeout: 10))
+    tabs.buttons["Superagents"].tap()
+    XCTAssertTrue(app.staticTexts["No Superagents yet"].waitForExistence(timeout: 5))
+    tabs.buttons["Quorum"].tap()
+    XCTAssertTrue(app.staticTexts["Run a review on a paired Mac to see results here."].waitForExistence(timeout: 5))
+    tabs.buttons["Sessions"].tap()
+    XCTAssertTrue(app.buttons["session.sample-approval"].waitForExistence(timeout: 5))
+  }
+
   func testSessionsHomeOpensComposerWithoutWorkspaceSetup() {
     let app = XCUIApplication()
     app.launchArguments = ["--design-preview", "sessions"]

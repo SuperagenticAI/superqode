@@ -2,10 +2,11 @@
 
 ## 0.8.44 (build 121)
 
-This version bundles Python engine 2.50.0. Publication is manual.
+This version bundles Python engine 2.50.1. Publication is manual.
 
-- **Flagship Superagents Hub**. Promoted **Superagents** to a first-class top-level destination in both the main left sidebar (**BUILD → Superagents**) and the top toolbar (**Threads · Superagents · Harness Studio · Factory Studio · Local AI**), featuring a dedicated full-page board for your Git-backed Superagents, local-first SpecMem memory, live preauthenticated Quorum CLI status (`Codex`, `Antigravity`, `Grok`), and recent Quorum reviews.
-- **Always-Visible Superagents & Quorum Controls**. The **Threads** sidebar and composer strip now always surface **+ New Superagent** and **Quorum Review** whenever a project is open.
+- **🤖 Superagents & ⚖️ Quorum Visual Refresh**. Permanent sidebar and Home shortcuts for **🤖 Superagents** (purple-to-pink gradient) and **⚖️ Quorum** (pink-to-orange gradient), recent linked sessions directly inside Superagent cards, expandable Quorum receipts, and narrow-width toolbar menu polish.
+- **Factory Compilation & SkillOpt Safeguards**. Fixed Quorum Factory preset compilation (`quorum-review` subscription route) and hardened SkillOpt evaluation against zero-score tie passes and held-out leakage.
+- **iOS & watchOS `0.2.3 (build 15)`**. Matching 🤖 Superagents and ⚖️ Quorum branding, discoverable empty states before setup, improved Watch layouts, and automatic Quorum review refresh.
 
 ## 0.8.43 (build 120)
 

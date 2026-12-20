@@ -750,6 +750,16 @@ class SuperagentService:
             if allowed_projects is not None and str(row["project_id"]) not in allowed_projects:
                 continue
             out.append(self._serialize_agent(row, companion=companion))
+        if not companion and params.get("include_sessions") is True:
+            linked = {(a["id"], a["project_id"]): [] for a in out}
+            for binding in self.service._all(
+                "SELECT agent_id, project_id, conversation_id FROM superagent_sessions ORDER BY created DESC"
+            ):
+                ids = linked.get((binding["agent_id"], binding["project_id"]))
+                if ids is not None and len(ids) < 50:
+                    ids.append(binding["conversation_id"])
+            for agent in out:
+                agent["conversation_ids"] = linked[agent["id"], agent["project_id"]]
         return out
 
     def update(self, params: dict[str, Any]) -> dict[str, Any]:

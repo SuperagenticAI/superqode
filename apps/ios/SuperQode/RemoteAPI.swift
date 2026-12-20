@@ -45,7 +45,7 @@ extension Dictionary where Key == String, Value == JSONValue {
 
 struct RemoteRecord: Identifiable, Equatable, Sendable {
   let raw: [String: JSONValue]
-  var id: String { raw.text("id", String(Int(raw.number("sequence")))) }
+  var id: String { raw.text("id", raw.text("run_id", String(Int(raw.number("sequence"))))) }
   func text(_ key: String, _ fallback: String = "") -> String { raw.text(key, fallback) }
   func flag(_ key: String) -> Bool { raw.flag(key) }
   var mcpProgress: String {

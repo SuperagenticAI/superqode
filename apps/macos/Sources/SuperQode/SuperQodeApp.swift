@@ -182,12 +182,12 @@ enum Sections {
     section == "Workspace" ? "Agent Space" : section == "Agent activity" ? "All work" : section == "Models" ? "Local AI" : section
   }
   static let names = [
-    "Workspace", "Superagents", "Harness Hub", "Models", "Evaluations", "Optimization", "Files", "Tools",
+    "Workspace", "Superagents", "Quorum", "Harness Hub", "Models", "Evaluations", "Optimization", "Files", "Tools",
     "Terminal", "Checkpoints", "Review", "Threads", "Agent activity", "Harness Studio", "Super Agent", "Local harnesses",
     "Recursive agents", "Factory Studio", "A2A", "MCP", "ACP", "SuperTrace", "SuperClaw", "Features",
   ]
   static let icons = [
-    "chevron.left.forwardslash.chevron.right", "sparkles", "square.stack.3d.up", "cpu", "checkmark.seal",
+    "chevron.left.forwardslash.chevron.right", "sparkles", "checkmark.shield", "square.stack.3d.up", "cpu", "checkmark.seal",
     "slider.horizontal.3", "folder", "wrench.and.screwdriver", "terminal", "clock.arrow.circlepath", "text.magnifyingglass", "bubble.left.and.bubble.right", "square.stack.3d.up", "hammer",
     "arrow.triangle.2.circlepath", "cpu.fill", "arrow.triangle.branch", "building.2", "point.3.connected.trianglepath.dotted", "puzzlepiece.extension", "terminal.fill", "eye", "shield.lefthalf.filled", "square.grid.2x2",
   ]
@@ -302,6 +302,7 @@ struct RootView: View {
   }
   @ViewBuilder private var featureContent: some View {
     switch app.section {
+    case "Quorum": SuperagentsHubView(quorumOnly: true).id(app.projectID)
     case "Superagents": SuperagentsHubView().id(app.projectID)
     case "Threads": ThreadsView(library: app.threadLibrary(for: app.projectID)).id(app.projectID)
     case "Agent activity": AgentFleetView()
@@ -323,6 +324,7 @@ struct RootView: View {
   private static let topLevelDestinations: [(section: String, title: String, icon: String, needsProject: Bool)] = [
     ("Workspace", "Threads", "bubble.left.and.bubble.right", false),
     ("Superagents", "Superagents", "sparkles", false),
+    ("Quorum", "Quorum", "checkmark.shield", false),
     ("Harness Studio", "Harness Studio", "slider.horizontal.3", true),
     ("Factory Studio", "Factory Studio", "building.2", true),
     ("Models", "Local AI", "cpu", false),
@@ -352,42 +354,59 @@ struct RootView: View {
           .help("Forward (⌘])").accessibilityLabel("Forward")
       }
 
-      // Prominent top-level workspace switcher visible across Threads, Harness Studio, Factory Studio, and Local AI.
-      HStack(spacing: 4) {
-        ForEach(Self.topLevelDestinations, id: \.section) { dest in
-          let isCurrent = activeSection == dest.section
-          let disabled = app.openingProject || app.restoringNavigation || (dest.needsProject && app.projectID.isEmpty)
-          Button {
-            app.showWelcome = false
-            app.section = dest.section
-          } label: {
-            HStack(spacing: 5) {
-              Image(systemName: dest.icon)
-                .font(.system(size: 12, weight: .semibold))
-              Text(dest.title)
-                .font(.system(size: 12.5, weight: isCurrent ? .semibold : .medium))
-                .lineLimit(1)
+      ViewThatFits(in: .horizontal) {
+        // Prominent top-level workspace switcher visible across Threads, Harness Studio, Factory Studio, and Local AI.
+        HStack(spacing: 4) {
+          ForEach(Self.topLevelDestinations, id: \.section) { dest in
+            let isCurrent = activeSection == dest.section
+            let disabled = app.openingProject || app.restoringNavigation || (dest.needsProject && app.projectID.isEmpty)
+            Button {
+              app.showWelcome = false
+              app.section = dest.section
+            } label: {
+              HStack(spacing: 5) {
+                Image(systemName: dest.icon)
+                  .font(.system(size: 12, weight: .semibold))
+                Text(dest.title)
+                  .font(.system(size: 12.5, weight: isCurrent ? .semibold : .medium))
+                  .lineLimit(1)
+              }
+              .foregroundStyle(isCurrent ? Color.qAccent : (disabled ? Color.secondary.opacity(0.5) : Color.primary))
+              .padding(.horizontal, 10)
+              .padding(.vertical, 5)
+              .background(
+                isCurrent ? Color.qAccent.opacity(0.15) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 7)
+              )
+              .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                  .strokeBorder(isCurrent ? Color.qAccent.opacity(0.38) : Color.clear, lineWidth: 1)
+              )
             }
-            .foregroundStyle(isCurrent ? Color.qAccent : (disabled ? Color.secondary.opacity(0.5) : Color.primary))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-              isCurrent ? Color.qAccent.opacity(0.15) : Color.clear,
-              in: RoundedRectangle(cornerRadius: 7)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(isCurrent ? Color.qAccent.opacity(0.38) : Color.clear, lineWidth: 1)
-            )
+            .buttonStyle(.plain)
+            .disabled(disabled)
+            .accessibilityIdentifier("topbar.studio." + dest.section)
           }
-          .buttonStyle(.plain)
-          .disabled(disabled)
-          .accessibilityIdentifier("topbar.studio." + dest.section)
         }
-      }
-      .padding(3)
-      .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+        .padding(3)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+        .fixedSize(horizontal: true, vertical: false)
 
+        Menu {
+          ForEach(Self.topLevelDestinations, id: \.section) { dest in
+            Button {
+              app.showWelcome = false
+              app.section = dest.section
+            } label: {
+              Label(dest.title, systemImage: dest.icon)
+            }
+            .disabled(app.openingProject || app.restoringNavigation || (dest.needsProject && app.projectID.isEmpty))
+          }
+        } label: {
+          Text(Self.topLevelDestinations.first { $0.section == activeSection }?.title ?? Sections.title(for: activeSection))
+            .lineLimit(1)
+        }.fixedSize().accessibilityLabel("Switch workspace")
+      }
       if factoryMode {
         Menu {
           Button("Open project…") { app.chooseProject(openFolder: app.openProjectInFactory) }

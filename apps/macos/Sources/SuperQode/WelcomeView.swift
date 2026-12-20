@@ -26,6 +26,10 @@ struct WelcomeView: View {
               }.buttonStyle(.link)
             }.font(.callout)
           }
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 330), spacing: 16)], spacing: 12) {
+            shortcut(.agents, "Return to a repository and its sessions.")
+            shortcut(.quorum, "Review changes with your signed-in coding CLIs.")
+          }.frame(maxWidth: 860)
           remoteTailscaleBanner.frame(maxWidth: 860)
           Group {
             if geometry.size.width >= 820 {
@@ -87,6 +91,27 @@ struct WelcomeView: View {
         )
       }
   }
+  private func shortcut(_ feature: CodingFeature, _ detail: String) -> some View {
+    let section = feature.rawValue
+    return Button {
+      app.section = section
+      app.showWelcome = false
+    } label: {
+      HStack(spacing: 12) {
+        feature.badge(40)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(section).font(.headline)
+          Text(detail).font(.callout).foregroundStyle(.secondary)
+        }
+        Spacer()
+        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+      }.padding(16)
+        .background(feature.gradient.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(feature.gradient.opacity(0.45)))
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityIdentifier("welcome." + section)
+  }
+
   private var remoteTailscaleBanner: some View {
     HStack(spacing: 12) {
       HStack(spacing: 5) {

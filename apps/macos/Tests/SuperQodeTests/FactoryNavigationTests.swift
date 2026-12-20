@@ -4,6 +4,50 @@ import XCTest
 @testable import SuperQode
 
 final class FactoryNavigationTests: XCTestCase {
+  @MainActor func testWorkspaceDestinationsAtMinimumWindowSize() throws {
+    let suite = UUID().uuidString
+    let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { prefs.removePersistentDomain(forName: suite) }
+    let workspace = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil), preferences: prefs)
+    workspace.connected = true
+    let bounds = NSRect(x: 0, y: 0, width: 1024, height: 740)
+    for name in ["Home", "Superagents", "Quorum", "Repository"] {
+      if name == "Repository" {
+        workspace.project = ["id": "demo", "name": "Storefront", "path": "/demo/Storefront"]
+        let agent: [String: Any] = [
+          "id": "atlas", "project_id": "demo", "repo_path": "/demo/Storefront",
+          "name": "Storefront", "role": "Checkout engineer", "memory_enabled": true,
+          "memory_count": 12, "preferred_harness": "codex", "conversation_ids": ["a", "b", "c"],
+        ]
+        workspace.superagents = [agent]
+        workspace.jobs = [
+          ["id": "old", "project": "demo", "conversation_id": "a", "kind": "task", "updated": 1.0],
+          ["id": "latest", "project": "demo", "conversation_id": "a", "kind": "task",
+           "updated": 3.0, "title": "Fix checkout timeout"],
+          ["id": "b", "project": "demo", "kind": "task", "title": "Test refunds on retry"],
+          ["id": "c", "project": "demo", "kind": "task", "archived": true],
+          ["id": "other", "project": "foreign", "kind": "task", "conversation_id": "a", "updated": 4.0],
+          ["id": "plain", "project": "demo", "kind": "task"],
+        ]
+        XCTAssertEqual(workspace.recentAgentSessions(agent).map { string($0, "id") }, ["latest", "b"])
+      }
+      workspace.showWelcome = name == "Home"
+      if !workspace.showWelcome { workspace.section = name == "Repository" ? "Superagents" : name }
+      let host = NSHostingView(rootView: RootView().environmentObject(workspace))
+      let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+      window.contentView = host
+      host.frame = bounds
+      host.layoutSubtreeIfNeeded()
+      XCTAssertEqual(host.frame.size, bounds.size)
+      if let directory = ProcessInfo.processInfo.environment["SUPERQODE_NAV_PREVIEW_DIR"] {
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: bounds))
+        host.cacheDisplay(in: bounds, to: bitmap)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
+      }
+    }
+  }
+
   @MainActor func testSidebarSectionsKeepAllToolsDiscoverableWithoutDuplicatingPages() {
     XCTAssertEqual(FactoryNavigation.groups.map(\.id), ["inbox", "build", "run", "observe", "improve", "export", "manage"])
     let destinations = FactoryNavigation.groups.flatMap(\.destinations)
@@ -12,7 +56,13 @@ final class FactoryNavigationTests: XCTestCase {
     XCTAssertTrue(FactoryNavigation.buildPages.contains("Configuration"))
     XCTAssertTrue(FactoryNavigation.buildPages.contains("Acceptance"))
     XCTAssertTrue(destinations.contains("ImproveEvidence")); XCTAssertTrue(destinations.contains("Export"))
-    XCTAssertEqual(WorkspaceNavigationRail.starterSections, ["Workspace", "Superagents", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"])
+    XCTAssertEqual(Sections.names.count, Sections.icons.count)
+    for destination in ["Superagents", "Quorum"] {
+      XCTAssertTrue(WorkspaceNavigationGroup.available(destination, hasProject: false))
+      XCTAssertFalse(WorkspaceNavigationGroup.usesCodingWorkspace(destination))
+      XCTAssertTrue(Sections.names.contains(destination))
+    }
+    XCTAssertEqual(WorkspaceNavigationRail.starterSections, ["Workspace", "Superagents", "Quorum", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"])
     XCTAssertEqual(WorkspaceNavigationRail.families["MCP"], ["MCP", "ACP", "A2A"])
     XCTAssertEqual(WorkspaceNavigationRail.families["Evaluations"], ["Evaluations", "Optimization"])
     XCTAssertTrue(WorkspaceNavigationGroup.all.contains { $0.sections.contains("Tools") })

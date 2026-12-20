@@ -44,6 +44,7 @@ import WatchConnectivity
     let session = WCSession.default
     guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
     let rows = store.watchRows + store.watchFactoryRows + store.watchProjectRows
+      + store.watchSuperagentRows + store.watchQuorumRows
     guard force || last != rows || Date().timeIntervalSince(lastSent) > 60 else { return }
     do {
       try session.updateApplicationContext(store.watchSnapshot)
@@ -75,6 +76,7 @@ import WatchConnectivity
         guard store.watchEnabled, !store.isPreview else { replyHandler(store.watchSnapshot); return }
         if !store.reachable { await store.refresh() }
         await store.refreshActivity()
+        await store.refreshWatchReviews()
         if store.watchFactories { await store.refreshFactories() }
         self.publish(force: true)
         replyHandler(store.watchSnapshot)
@@ -515,14 +517,15 @@ extension CompanionStore {
 
   var watchSuperagentRows: [[String: String]] {
     guard watchEnabled, paired, !isPreview, reachable else { return [] }
-    return superagents.prefix(6).map { agent in
+    let shared = Set(projects.map(\.id))
+    return superagents.filter { shared.contains($0.text("project_id")) }.prefix(6).map { agent in
       let memOn = agent.flag("memory_enabled")
       let count = Int(agent.raw.number("memory_count"))
       return [
         "id": agent.id,
         "name": String(agent.text("name", "Superagent").prefix(50)),
         "project": String(projectLabel(agent.text("project_id")).prefix(50)),
-        "memories": memOn ? "\(count) mem" : "Memory off",
+        "memories": memOn ? "\(count) memories" : "Memory off",
       ]
     }
   }
@@ -530,15 +533,15 @@ extension CompanionStore {
   var watchQuorumRows: [[String: String]] {
     guard watchEnabled, paired, !isPreview, reachable else { return [] }
     var alerts: [[String: String]] = []
-    for (projectID, receipts) in quorumReceipts {
-      guard let latest = receipts.first else { continue }
+    for projectID in watchReviewProjects {
+      guard let latest = quorumReceipts[projectID]?.first, !latest.flag("stale") else { continue }
       let verdict = latest.raw.object("decision").text("verdict", "")
       if verdict == "HOLD" || verdict == "REJECT" || verdict == "PAUSED" {
         alerts.append([
           "id": latest.raw.text("run_id", projectID),
           "project": String(projectLabel(projectID).prefix(50)),
           "verdict": verdict,
-          "detail": "Needs You · Open on iPhone",
+          "detail": "iPhone → Sessions → Quorum",
         ])
       }
     }

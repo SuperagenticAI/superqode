@@ -59,6 +59,16 @@ private actor WorkflowTransport: CompanionTransport {
       return .object(["events": .array([event]), "next_sequence": .number(first ? 1 : 2),
                       "has_more_events": .bool(first)])
     }
+    if method == "superagents.list" {
+      return .array([.object(["id": .string("atlas"), "name": .string("Atlas"),
+        "project_id": .string(ExploreWorkspace.project), "memory_enabled": .bool(true),
+        "memory_count": .number(4)])])
+    }
+    if method == "quorum.list" {
+      guard params.text("project") == ExploreWorkspace.project else { throw CompanionError("Unexpected project") }
+      return .object(["items": .array([.object(["run_id": .string("check"),
+        "decision": .object(["verdict": .string("HOLD")])])])])
+    }
     if method == "jobs.list" {
       let extra: [JSONValue] = (0..<additionalSessions).map { index in
         let id = "fixture-\(index)"
@@ -299,6 +309,21 @@ final class CompanionWorkflowTests: XCTestCase {
     await store.disconnect()
     XCTAssertTrue(store.factories.isEmpty)
     XCTAssertTrue(store.watchFactoryRows.isEmpty)
+  }
+
+  @MainActor func testWatchReviewsWithoutOpeningMemory() async throws {
+    let api = WorkflowTransport()
+    let store = CompanionStore(vault: MemoryVault(credential), makeTransport: { _, _ in api })
+    await store.restore()
+    store.watchEnabled = true
+    defer { store.watchEnabled = false }
+    await store.refreshWatchReviews()
+    XCTAssertEqual(store.watchSuperagentRows.first?["id"], "atlas")
+    XCTAssertEqual(store.watchQuorumRows.first?["id"], "check")
+    await api.setRevoked()
+    await store.refreshActivity()
+    XCTAssertTrue(store.watchQuorumRows.isEmpty)
+    XCTAssertTrue(store.watchSuperagentRows.isEmpty)
   }
 
   @MainActor func testWatchReadsAllPagesAndDraftsBeyondSnapshot() async throws {

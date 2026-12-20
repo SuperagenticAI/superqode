@@ -46,7 +46,8 @@ NATIVE_CLI_COMMANDS: dict[str, list[str]] = {
         "--permission-mode",
         "dontAsk",
     ],
-    "codex": ["codex", "exec", "--sandbox", "read-only", "{prompt}"],
+    # Review snapshots intentionally exclude .git and the original worktree.
+    "codex": ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "{prompt}"],
     "claude": ["claude", "-p", "{prompt}", "--output-format", "text"],
     "copilot": ["copilot", "-p", "{prompt}", "-s"],
     "kiro": ["kiro-cli", "chat", "--no-interactive", "{prompt}"],

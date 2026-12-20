@@ -10,8 +10,10 @@ Rules from docs/design/quorum-superagents.md:
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Sequence
 
+from .engine import _repo_storage_key
 from .factory_loop import QuorumRepairOutcome
 
 
@@ -44,6 +46,13 @@ def record_verified_quorum_lesson(
         return {"recorded": False, "reason": "no_repair_executed"}
     if repair_outcome.final_review.stale:
         return {"recorded": False, "reason": "final_review_stale"}
+
+    repo_path = agent.get("repo_path")
+    if not repo_path or any(
+        review.receipt.get("repo_id") != _repo_storage_key(Path(repo_path).resolve())
+        for review in (repair_outcome.initial_review, repair_outcome.final_review)
+    ):
+        return {"recorded": False, "reason": "repository_mismatch"}
 
     initial_findings = repair_outcome.initial_review.receipt.get("findings") or []
     blocking_rationales = [

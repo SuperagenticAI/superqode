@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import hashlib
 import json
 import shlex
 import shutil
@@ -270,7 +271,7 @@ def optimize_skill_with_gepa(
 
     evaluator = _GEPASkillEvaluator(
         source_harness_path=harness_source,
-        tasks=tasks,
+        tasks=[task for task in tasks if task not in test_tasks],
         eval_dir=eval_dir,
         provider=provider,
         model=model,
@@ -346,8 +347,6 @@ def optimize_skill_with_gepa(
         "objective": objective,
         "background": background,
     }
-    if test_tasks and engine != "gepa":
-        kwargs["test_set"] = test_tasks
     if config is not None:
         kwargs["config"] = config
     if optimizer is not None:
@@ -360,7 +359,6 @@ def optimize_skill_with_gepa(
             evaluator=evaluator.evaluate,
             dataset=train_tasks,
             valset=val_tasks,
-            test_set=test_tasks,
             objective=objective,
             background=background,
             output_dir=out,
@@ -394,7 +392,14 @@ def optimize_skill_with_gepa(
 
     baseline_score, best_score = _optimization_scores(result)
     result_metadata = _result_metadata(result)
+    result_metadata.update(
+        live=live,
+        candidate_sha256=hashlib.sha256(best_candidate.encode()).hexdigest(),
+        baseline_sha256=hashlib.sha256(source_text.encode()).hexdigest(),
+    )
     if live and test_tasks:
+        # Only expose these examples after candidate selection is complete.
+        evaluator.tasks = test_tasks
         heldout_gate = _run_skill_heldout_gate(
             evaluator=evaluator,
             baseline_text=source_text,
@@ -586,7 +591,7 @@ class _GEPASkillEvaluator:
         for task in self.tasks:
             if str(task.get("id") or "") == task_id:
                 return task
-        return dict(self.tasks[0])
+        raise ValueError("Unknown task ID for this evaluation split")
 
 
 def check_skill_candidate(
@@ -909,6 +914,9 @@ def _optimization_splits(
     tasks: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Create deterministic optimizer-visible and sealed task splits."""
+    ids = [str(task.get("id") or "").strip() for task in tasks]
+    if not all(ids) or len(ids) != len(set(ids)):
+        raise ValueError("Skill optimization requires unique, non-empty task IDs")
     held_in = [task for task in tasks if str(task.get("split") or "held-in") != "held-out"]
     held_out = [task for task in tasks if str(task.get("split") or "held-in") == "held-out"]
     if not held_in:
@@ -927,7 +935,6 @@ def _run_modern_optimizer(
     evaluator: Callable[..., Any],
     dataset: list[dict[str, Any]],
     valset: list[dict[str, Any]],
-    test_set: list[dict[str, Any]],
     objective: str,
     background: str,
     output_dir: Path,
@@ -969,8 +976,6 @@ def _run_modern_optimizer(
         "objective": objective,
         "background": background,
     }
-    if test_set:
-        common["test_set"] = test_set
 
     def make_config(
         engine_name: str,
@@ -1142,10 +1147,18 @@ def _run_skill_heldout_gate(
     baseline_scores: dict[str, float] = {}
     candidate_scores: dict[str, float] = {}
     regressions: list[str] = []
+    unresolved: list[str] = []
     for task in tasks:
         task_id = str(task.get("id") or "")
-        baseline_score, _ = evaluator.evaluate(baseline_text, task)
-        candidate_score, _ = evaluator.evaluate(candidate_text, task)
+        baseline_score, before = evaluator.evaluate(baseline_text, task)
+        candidate_score, after = evaluator.evaluate(candidate_text, task)
+        if any(
+            result.get("Feedback", {}).get("Task status") not in {"passed", "failed"}
+            or score not in (0.0, 1.0)
+            or (score == 1.0) != (result["Feedback"]["Task status"] == "passed")
+            for score, result in ((baseline_score, before), (candidate_score, after))
+        ):
+            unresolved.append(task_id)
         baseline_scores[task_id] = baseline_score
         candidate_scores[task_id] = candidate_score
         if baseline_score > candidate_score:
@@ -1153,7 +1166,8 @@ def _run_skill_heldout_gate(
     baseline_avg = sum(baseline_scores.values()) / len(baseline_scores)
     candidate_avg = sum(candidate_scores.values()) / len(candidate_scores)
     return {
-        "accepted": not regressions and candidate_avg >= baseline_avg,
+        "accepted": not unresolved and not regressions and candidate_avg > 0,
+        "unresolved": unresolved,
         "baseline_score": baseline_avg,
         "candidate_score": candidate_avg,
         "baseline_scores": baseline_scores,

@@ -207,7 +207,11 @@ enum MacConnectionPhase: Equatable {
       let nextProjects = projectResult.array.map { RemoteRecord(raw: $0.object) }
       let nextJobs = jobResult.array.map { RemoteRecord(raw: $0.object) }
       if profiles != nextProfiles { profiles = nextProfiles; factories = [] }
-      if projects != nextProjects { projects = nextProjects; factories = [] }
+      if projects != nextProjects {
+        projects = nextProjects
+        factories = []
+        quorumReceipts = quorumReceipts.filter { key, _ in nextProjects.contains { $0.id == key } }
+      }
       if jobs != nextJobs { jobs = nextJobs }
       if !isPreview {
         CompanionNotifications.shared.requestAuthorizationIfNeeded()
@@ -216,6 +220,7 @@ enum MacConnectionPhase: Equatable {
       let nextSuites = catalog.records("suites")
       if suites != nextSuites { suites = nextSuites }
       let nextSuperagents = await fetchSuperagents(using: api)
+      guard request == generation, paired else { return }
       if superagents != nextSuperagents { superagents = nextSuperagents }
       permissions = Set((catalog["permissions"]?.array ?? []).map(\.text))
       features = catalog.object("features")
@@ -245,7 +250,11 @@ enum MacConnectionPhase: Equatable {
       let nextProjects = projectResult.array.map { RemoteRecord(raw: $0.object) }
       let next = jobResult.array.map { RemoteRecord(raw: $0.object) }
       if profiles != nextProfiles { profiles = nextProfiles; factories = [] }
-      if projects != nextProjects { projects = nextProjects; factories = [] }
+      if projects != nextProjects {
+        projects = nextProjects
+        factories = []
+        quorumReceipts = quorumReceipts.filter { key, _ in nextProjects.contains { $0.id == key } }
+      }
       if jobs != next { jobs = next }
       if !isPreview {
         CompanionNotifications.shared.observe(jobs: next, projectLabel: projectLabel)
@@ -253,6 +262,7 @@ enum MacConnectionPhase: Equatable {
       permissions = Set((catalog["permissions"]?.array ?? []).map(\.text))
       features = catalog.object("features")
       let nextSuperagents = await fetchSuperagents(using: api)
+      guard request == generation, paired else { return }
       if superagents != nextSuperagents { superagents = nextSuperagents }
       missedConnections = 0
       lastConnected = Date()
@@ -266,7 +276,7 @@ enum MacConnectionPhase: Equatable {
     let lower = value.lowercased()
     if (error as? CompanionError)?.status == 403 && (lower.contains("expired") || lower.contains("revoked")) {
       phase = .authorizationExpired
-      profiles = []; projects = []; jobs = []; superagents = []; factories = []
+      profiles = []; projects = []; jobs = []; superagents = []; quorumReceipts = [:]; factories = []
       message = value
       missedConnections = 0
       WatchBridge.shared.publish(force: true)
@@ -300,7 +310,7 @@ enum MacConnectionPhase: Equatable {
       paired = false
       factories = []; factoryIssue = ""; selectedTab = 0
       phase = .unpaired
-      profiles = []; projects = []; jobs = []; superagents = []; suites = []; permissions = []
+      profiles = []; projects = []; jobs = []; superagents = []; quorumReceipts = [:]; suites = []; permissions = []
       features = [:]
       deviceExpires = nil
       message = ""
@@ -332,7 +342,7 @@ enum MacConnectionPhase: Equatable {
     paired = false
     phase = .unpaired
     address = ""; pairingCode = ""; message = ""
-    projects = []; profiles = []; jobs = []; superagents = []; suites = []; permissions = []; features = [:]
+    projects = []; profiles = []; jobs = []; superagents = []; quorumReceipts = [:]; suites = []; permissions = []; features = [:]
     selectedTab = 0
   }
 
@@ -346,18 +356,41 @@ enum MacConnectionPhase: Equatable {
     }
   }
 
+  // Limit Watch refresh to four authorized repositories, prioritizing recent work.
+  var watchReviewProjects: [String] {
+    let grants = Set(profiles.map { $0.text("project") }).intersection(projects.map(\.id))
+    var seen = Set<String>()
+    let ordered = sessions.map { $0.sessionKey.project } + projects.map(\.id)
+    return Array(ordered.filter { grants.contains($0) && seen.insert($0).inserted }.prefix(4))
+  }
+
+  func refreshWatchReviews() async {
+    let request = generation
+    for id in watchReviewProjects {
+      guard request == generation, watchEnabled, reachable, paired, !isPreview, !Task.isCancelled else { break }
+      _ = await loadQuorumReceipts(project: id, publish: false)
+    }
+  }
+
   /// Read-only project-scoped Quorum receipts (never expands session-only permissions).
-  func loadQuorumReceipts(project: String) async -> [RemoteRecord] {
-    guard !isPreview, let api, !project.isEmpty else { return [] }
+  func loadQuorumReceipts(project: String, publish: Bool = true) async -> [RemoteRecord] {
+    let request = generation
+    guard !isPreview, reachable, let api, projects.contains(where: { $0.id == project }) else { return [] }
     do {
       let res = try await api.rpc("quorum.list", [
         "project": .string(project),
         "limit": .number(5),
       ]).object
       let items = res.records("items")
+      guard request == generation, !Task.isCancelled, reachable,
+        projects.contains(where: { $0.id == project }) else { return [] }
       quorumReceipts[project] = items
+      if publish { WatchBridge.shared.publish(force: true) }
       return items
     } catch {
+      guard request == generation, !Task.isCancelled else { return [] }
+      quorumReceipts[project] = nil
+      if publish { WatchBridge.shared.publish(force: true) }
       return []
     }
   }

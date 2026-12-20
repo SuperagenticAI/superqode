@@ -453,7 +453,16 @@ def test_q5_replay_benchmark_zero_hard_stop_escapes(tmp_path: Path):
                         "summary": "Blocked",
                     }
                 )
-            return json.dumps({"verdict": "APPROVE", "blocking_issues": [], "summary": "Clean"})
+            from superqode.quorum.rubric import get_phase_rubric
+
+            return json.dumps(
+                {
+                    "verdict": "APPROVE",
+                    "blocking_issues": [],
+                    "summary": "Clean",
+                    "criteria": {item.id: "MET" for item in get_phase_rubric("build")},
+                }
+            )
 
         return _inv
 
@@ -751,3 +760,89 @@ def test_codex_regression_save_as_factory_compiles_quorum_reviewers_into_executi
         assert st["harness"] == "quorum-reviewer"
         assert st["quorum"]["members"] == ["codex", "grok"]
         assert st["quorum"]["builder"] == "antigravity"
+
+    # Also verify full end-to-end Factory compilation succeeds on a clean committed repo.
+    from superqode.factory.compiler import compile_factory
+    from superqode.factory.definition import load_factory
+    from superqode.factory.snapshot import resolve_factory
+
+    (repo / ".gitignore").write_text(
+        ".superqode/factory/\n.superqode/workorders/\n", encoding="utf-8"
+    )
+    save_factory_preset(
+        repo,
+        builder="antigravity",
+        reviewers=["codex", "grok"],
+        phases=["plan", "build", "qa", "release"],
+        auto_repair=True,
+        max_iterations=2,
+        confirmed=True,
+    )
+    subprocess.run(
+        ["git", "add", "-f", ".gitignore", ".superqode/factory.yaml"], cwd=repo, check=True
+    )
+    subprocess.run(["git", "commit", "-qm", "add quorum factory"], cwd=repo, check=True)
+    compiled = compile_factory(resolve_factory(load_factory(root=repo)), root=repo, goal="Fix bug")
+    assert compiled.to_dict()["execution_started"] is False
+
+
+def test_panel_prompt_and_unscored_approval(tmp_path):
+    from superqode.quorum.rubric import get_phase_rubric
+
+    root = _init_git_repo(tmp_path)
+    (root / "app.py").write_text("value = 1\n")
+    prompts = []
+
+    def approve(member, prompt, cwd, timeout):
+        prompts.append(prompt)
+        return json.dumps({"verdict": "APPROVE", "summary": "OK", "blocking_issues": []})
+
+    result = run_quorum_review(
+        root,
+        QuorumSpec(members=["codex", "grok"]),
+        state_root=tmp_path / "reviews",
+        invoker=approve,
+    )
+    assert prompts and all(
+        criterion.id in prompt for prompt in prompts for criterion in get_phase_rubric("build")
+    )
+    assert not result.decision.consensus_reached
+    assert result.receipt["scoring"]["pending_votes"] == 10
+    with pytest.raises(ValueError, match="two independent"):
+        run_quorum_review(
+            root,
+            QuorumSpec(members=["codex"]),
+            phase="release",
+            state_root=tmp_path / "reviews",
+            invoker=approve,
+        )
+
+
+def test_attempt_rechecks_checkout_and_history_scope(tmp_path):
+    root = _init_git_repo(tmp_path)
+    (root / "app.py").write_text("value = 1\n")
+    svc = DesktopService(root=tmp_path / "desktop")
+    try:
+        params = dict(
+            project=svc.open_project(str(root))["id"],
+            attempt_id="same",
+            builder="antigravity",
+            reviewers=["codex"],
+            conversation_id="a",
+        )
+        calls = []
+
+        def approve(*args):
+            calls.append(1)
+            return json.dumps({"verdict": "APPROVE", "summary": "OK", "blocking_issues": []})
+
+        receipt = svc.quorum.review(params, invoker=approve)
+        assert svc.quorum.review(params, invoker=approve)["run_id"] == receipt["run_id"]
+        assert not svc.quorum.list_receipts(dict(params, conversation_id=""))["items"]
+        assert svc.quorum.list_receipts(params)["items"][0]["id"] == receipt["run_id"]
+        (root / "app.py").write_text("value = 2\n")
+        with pytest.raises(ValueError):
+            svc.quorum.review(params, invoker=approve)
+        assert len(calls) == 1
+    finally:
+        svc.close()

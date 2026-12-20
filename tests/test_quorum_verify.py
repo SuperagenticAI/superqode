@@ -312,6 +312,7 @@ def test_live_verification_suite_all_layers_and_supergauge_record(tmp_path: Path
         assert "SuperGauge Verification Gate" in md_text
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_live_api_catches_500_server_error(tmp_path: Path):
@@ -330,6 +331,7 @@ def test_live_api_catches_500_server_error(tmp_path: Path):
         assert run.record["decision"]["verdict"] == "reject"
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_preserved_tests_detects_skip_tampering(tmp_path: Path):
@@ -378,6 +380,7 @@ def test_cli_init_and_verify(tmp_path: Path, monkeypatch):
         assert "SuperGauge Verdict: HOLD" in res_verify.output
     finally:
         server.shutdown()
+        server.server_close()
 
 
 def test_human_seal_blocks_agent_cheating_and_author_proposal_approval(tmp_path: Path):
