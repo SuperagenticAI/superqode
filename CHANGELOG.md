@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **⚖️ Quorum Automated Workflows**. Multi-stage Plan → Build → Verify workflow engine with writer-lease single-writer safety, budget/cancel gates, operation-based build apply with per-path conflict detection, and resume of paused/failed/interrupted runs; macOS workflow sheet with run/resume/cancel and recent-workflow history.
 - **Standalone SpecMem 1.0.0 Core Sync**. `superqode.memory.specmem_core` synced with standalone SpecMem 1.0.0.
 - **Live Quorum Save-as-Factory** and benchmark documentation updates, including the reproducible 35-trial Terminal-Bench 2.1 harness comparison (`docs/benchmarks/terminal-bench-2026-12-22/`).
-- **macOS public beta `0.8.47 (build 124)` → `0.8.48 (build 125)`** bundles Python engine `2.50.2`.
+- **macOS public beta `0.8.48 (build 125)` → `0.8.49 (build 126)`** bundles Python engine `2.50.2`, including the Quorum workflow resume race fix (resume state re-read under the writer lease) and Resume for interrupted runs.
 
 ## [2.50.1] - 2026-12-20
 
