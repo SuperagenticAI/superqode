@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run two Terminal-Bench tasks across SuperQode and four pinned comparator harnesses.
+"""Run two Terminal-Bench tasks across SuperQode WorkBench and four pinned comparator harnesses.
 
 Published reproduction variant: comparator versions are pinned to the exact
 versions achieved in the 2026-12-22 run (see ../manifest.json).

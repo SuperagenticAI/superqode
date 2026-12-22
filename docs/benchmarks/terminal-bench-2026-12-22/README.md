@@ -27,7 +27,7 @@ leaderboard.
 | `scripts/run_light.py` | Light-study runner (2 tasks × 5 harnesses) |
 | `scripts/run_block1.py` | Main-study runner (5 tasks × 5 harnesses) |
 | `scripts/gateway.py` | Metering gateway; billing key stays on the host |
-| `scripts/run-acp.sh`, `scripts/agent.json` | SuperQode ACP bootstrap + Harbor registry entry |
+| `scripts/run-acp.sh`, `scripts/agent.json` | SuperQode WorkBench ACP bootstrap + Harbor registry entry |
 | `verify_results.py` | Offline verification of every published number |
 
 ## Prerequisites
@@ -42,7 +42,7 @@ leaderboard.
 - An Alibaba Model Studio (international) API key for `qwen4-35b-a3b`,
   eligible for standard API inference. Put it in a host-only file, e.g.
   `/tmp/model.txt` (one line). **Never** mount this file into a container.
-- The SuperQode wheel `superqode-2.50.1+workbench.1-py3-none-any.whl`
+- The SuperQode WorkBench wheel `superqode-2.50.1+workbench.1-py3-none-any.whl`
   (SHA-256 `9f9b7253a81985aad5030ef392dc445e9952535ba14a94f43082a7e2d6dbe5ca`).
   It is not redistributed here. Rebuild from source commit
   `e65b06509267ffe179276d014fdcb32bc59309da` (see the wheel note in
@@ -94,8 +94,9 @@ between trials.
 Comparator versions are **pinned** in the runners (`version=` agent kwargs) to
 the exact versions achieved in the published run: Codex 0.179.0, Pi 1.11.0,
 Grok Build 1.0.116, OpenCode 1.19.6. Harbor installs them inside each trial
-container at setup. SuperQode runs from the pinned wheel via `run-acp.sh`
-(Python 3.12 venv inside the container).
+container at setup. SuperQode WorkBench runs from the pinned wheel via
+`run-acp.sh` (Python 3.12 venv inside the container,
+`SUPERQODE_ACP_SPEC=template:workbench`).
 
 ## Verify a fresh run
 

@@ -24,7 +24,7 @@
    }
   },
   "harnesses": [
-   "superqode (raw label: sq)",
+   "superqode-workbench (raw label: sq)",
    "codex",
    "pi",
    "grok-build (raw label: grok)",
@@ -38,7 +38,8 @@
    "context_window_env": 1000000
   },
   "verifier": "official Terminal-Bench task verifiers via Harbor; binary reward (1.0 pass / 0.0 fail); missing reward = invalid",
-  "run_order": "fixed per task (superqode, codex, pi, grok-build, opencode); not rotated"
+  "run_order": "fixed per task (superqode-workbench, codex, pi, grok-build, opencode); not rotated",
+  "superqode_harness": "SuperQode WorkBench — the WorkBench ACP harness (SUPERQODE_ACP_SPEC=template:workbench); not the SuperQode CLI, TUI, RLM, or other harnesses"
  },
  "dataset": {
   "name": "terminal-bench/terminal-bench-2-1",
@@ -118,7 +119,7 @@
   }
  },
  "label_mapping": {
-  "sq": "SuperQode",
+  "sq": "SuperQode WorkBench",
   "grok": "Grok Build"
  },
  "evidence_sha256": {

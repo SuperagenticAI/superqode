@@ -8,17 +8,20 @@ deployment** with matched inference settings on seven pinned Terminal-Bench 2.1
 tasks, graded by the official task verifiers through Harbor 0.23.0.
 
 The unit of comparison is the **harness with its native prompt and tools**.
+The SuperQode entry is specifically **SuperQode WorkBench** — the WorkBench ACP
+harness (`SUPERQODE_ACP_SPEC=template:workbench`, engine `2.50.1+workbench.1`) —
+not the SuperQode CLI, TUI, RLM, or any other SuperQode harness.
 "Codex" here means the Codex CLI driving Qwen, not OpenAI's flagship models.
 Nothing here establishes how the products compare with their own default models.
 
 ## Headline result
 
-**SuperQode leads with 4/7 tasks solved (57%)**, ahead of Codex and Grok Build
+**SuperQode WorkBench leads with 4/7 tasks solved (57%)**, ahead of Codex and Grok Build
 (3/7 each), then Pi and OpenCode (2/7 each). Overall 14/35 trials passed (40%).
 
 | Harness | Light study (2 easy tasks) | Main study (5 hard tasks) | Combined |
 |---|---|---|---|
-| **SuperQode** | 2/2 | **2/5** (+1 invalid) | **4/7 (57%)** |
+| **SuperQode WorkBench** | 2/2 | **2/5** (+1 invalid) | **4/7 (57%)** |
 | Codex | 2/2 | 1/5 | 3/7 (43%) |
 | Grok Build | 2/2 | 1/5 | 3/7 (43%) |
 | Pi | 2/2 | 0/5 | 2/7 (29%) |
@@ -34,14 +37,14 @@ produced (agent timeout); it is not counted as a pass or a fail.
 
 ### Light study — 10/10 pass
 
-| Task | SuperQode | Codex | Pi | Grok Build | OpenCode |
+| Task | SuperQode WorkBench | Codex | Pi | Grok Build | OpenCode |
 |---|---|---|---|---|---|
 | fix-git | pass | pass | pass | pass | pass |
 | git-multibranch | pass | pass | pass | pass | pass |
 
 ### Main study — 4 pass, 20 fail, 1 invalid
 
-| Task | SuperQode | Codex | Pi | Grok Build | OpenCode |
+| Task | SuperQode WorkBench | Codex | Pi | Grok Build | OpenCode |
 |---|---|---|---|---|---|
 | headless-terminal | fail | **pass** | fail | fail | fail |
 | large-scale-text-editing | **pass** | fail | fail | fail | fail |
@@ -52,7 +55,7 @@ produced (agent timeout); it is not counted as a pass or a fail.
 Every main-study task had exactly one solver except
 `schemelike-metacircular-eval`, which no harness solved.
 
-¹ SuperQode hit Harbor's 1-hour agent timeout while rebuilding the OCaml
+¹ SuperQode WorkBench hit Harbor's 1-hour agent timeout while rebuilding the OCaml
 compiler; no verifier reward was produced, so the cell is **invalid**, not a
 fail. Wall time 7,312 s including the verifier phase.
 ² Grok Build's agent hit its per-trial spend cap and the 1-hour agent timeout,
@@ -71,16 +74,16 @@ disclosed in the raw `result.json` (`exception_info`).
   at 8,192 tokens and enforced per-trial and global spend limits.
 - **Matched settings**: high reasoning effort wherever the harness exposes it;
   `HLB_CONTEXT_WINDOW=1000000`, `HLB_MAX_OUTPUT_TOKENS=8192`,
-  `HLB_REASONING_EFFORT=high` for SuperQode; web search disabled where
+  `HLB_REASONING_EFFORT=high` for SuperQode WorkBench; web search disabled where
   applicable. Native prompts and native tools were kept for every harness.
-- **Versions** (recorded per trial in `result.json`): Harbor 0.23.0; SuperQode
+- **Versions** (recorded per trial in `result.json`): Harbor 0.23.0; SuperQode WorkBench
   2.50.1+workbench.1 (wheel SHA-256 `9f9b7253…d6dbe5ca`); Codex 0.179.0; Pi
   1.11.0; Grok Build 1.0.116; OpenCode 1.19.6.
 - **Environment**: macOS on Apple Silicon, Docker Desktop (16 CPUs, ~7.65 GiB
   allocated), linux/amd64 task containers via emulation, disposable
   unprivileged trials, official verifiers, binary rewards.
 - **Run windows (UTC)**: light study 09:54–11:37; main study 12:18–20:59.
-- **Order**: fixed per task (SuperQode, Codex, Pi, Grok Build, OpenCode).
+- **Order**: fixed per task (SuperQode WorkBench, Codex, Pi, Grok Build, OpenCode).
 
 ## Deviations and incidents (disclosed)
 
@@ -94,7 +97,7 @@ disclosed in the raw `result.json` (`exception_info`).
    archived and the trial rerun; the gateway was restarted with spend restored
    from the meter ledger (accounting-only patch). The published CSV contains
    the rerun.
-5. **fix-ocaml-gc timeouts**: SuperQode's agent timed out at 1 h (invalid);
+5. **fix-ocaml-gc timeouts**: SuperQode WorkBench's agent timed out at 1 h (invalid);
    Grok Build hit its spend cap and the 1 h agent timeout but its verifier
    subsequently passed (see notes above).
 6. **Hosted model drift**: the model is a provider-hosted alias, not a local
@@ -106,7 +109,7 @@ disclosed in the raw `result.json` (`exception_info`).
    published. Enforcement logic is unchanged. The `uv` bootstrap inside
    `run-acp.sh` fetched the then-latest `uv` release; that build-tool version
    was not recorded and remains unpinned (it does not affect scoring).
-8. **SuperQode wheel source**: 1155/1157 packaged modules are byte-identical to
+8. **SuperQode WorkBench wheel source**: 1155/1157 packaged modules are byte-identical to
    commit `e65b0650`; the two exceptions are the version stamp and a
    pre-release `specmem_core.py` that is not on the ACP task path. The wheel
    binary is not redistributed here; its SHA-256 is pinned in `manifest.json`.
@@ -119,8 +122,10 @@ disclosed in the raw `result.json` (`exception_info`).
   config, agent version, token usage, verifier reward, exceptions, timestamps.
 - `evidence/<trial>/verifier-test-stdout.txt` — the official verifier's test
   output for that trial.
-- Raw files use the legacy short labels `sq` (= SuperQode) and `grok`
-  (= Grok Build); the mapping is pinned in `manifest.json`.
+- Raw files use the legacy short labels `sq` (= SuperQode WorkBench) and `grok`
+  (= Grok Build); the mapping is pinned in `manifest.json`. The raw
+  `result.json` records the Harbor registry display name `SuperQode` for the
+  WorkBench harness; the evidence files are hash-pinned and were not relabeled.
 - Local absolute paths were replaced with `<run-root>`/`<home>` and credential
   fields redacted; nothing else was altered.
 
@@ -134,7 +139,7 @@ python3 verify_results.py
 
 One attempt per cell, seven tasks, binary rewards and a hosted model mean this
 study shows **direction, not a ranking with statistical confidence**. In
-particular the SuperQode-vs-Codex/Grok margin is one task. Treat small gaps as
+particular the SuperQode WorkBench-vs-Codex/Grok margin is one task. Treat small gaps as
 inconclusive. Cost figures are intentionally omitted from this publication.
 
 See [README](README.md) for full reproduction steps.
