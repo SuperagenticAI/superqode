@@ -2003,10 +2003,11 @@ def _build_effective_models() -> Dict[str, Dict[str, ModelInfo]]:
 # ============================================================================
 
 
-# Alibaba documents this context for qwen4-max and qwen4-max-preview.
+# https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b
 # https://www.alibabacloud.com/help/en/model-studio/qwen4-max
 _QWEN4_PUBLISHED_CONTEXT = 1_000_000
 _QWEN4_PUBLISHED_OUTPUT = {
+    "qwen4-35b-a3b": 131_072,  # Conservative limit shared by both thinking modes.
     "qwen4-max": 131_072,
     "qwen4-max-preview": 393_216,
 }
@@ -2028,7 +2029,9 @@ def _published_qwen4_model(provider_id: str, model_id: str) -> Optional[ModelInf
         return None
     return ModelInfo(
         id=bare,
-        name="Qwen4-Max" if bare == "qwen4-max" else "Qwen4-Max Preview",
+        name={"qwen4-max": "Qwen4-Max", "qwen4-35b-a3b": "Qwen4-35B-A3B"}.get(
+            bare, "Qwen4-Max Preview"
+        ),
         provider=provider_id,
         context_window=_QWEN4_PUBLISHED_CONTEXT,
         max_output=max_output,
@@ -2043,7 +2046,7 @@ def _published_qwen4_model(provider_id: str, model_id: str) -> Optional[ModelInf
             ModelCapability.LONG_CONTEXT,
         ],
         description="Model Studio published context. Prices stay in the console.",
-        released="2026-11-16" if bare == "qwen4-max" else "2026-11-11",
+        released={"qwen4-max": "2026-11-16", "qwen4-max-preview": "2026-11-11"}.get(bare, ""),
     )
 
 

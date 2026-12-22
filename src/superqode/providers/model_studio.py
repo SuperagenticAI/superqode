@@ -25,7 +25,7 @@ WORKSPACE_URL_HINT = (
 # 24:00 on 25 November 2026 in China Standard Time (UTC+8).
 _PREVIEW_END = datetime(2026, 11, 25, 16, 0, tzinfo=timezone.utc)
 _PLAN_ONLY_MODELS = frozenset({"qwen4-max-preview"})
-_QWEN4_MODELS = frozenset({"qwen4-max", "qwen4-max-preview"})
+_QWEN4_MODELS = frozenset({"qwen4-max", "qwen4-max-preview", "qwen4-35b-a3b"})
 _QWEN4_EFFORT = {
     "low": "low",
     "medium": "high",
@@ -257,7 +257,8 @@ def thinking_policy(model: str) -> str:
 
 def output_limit(model: str, thinking: bool, requested: int | None) -> int | None:
     """Raise a short Qwen4 cap so thinking does not consume the whole answer."""
-    if not is_qwen4(model) or requested is None:
+    # Preserve the existing Max defaults. Never raise a caller's 35B budget.
+    if bare_model(model) not in {"qwen4-max", "qwen4-max-preview"} or requested is None:
         return None
     floor = _QWEN4_THINKING_OUTPUT if thinking else _QWEN4_ANSWER_OUTPUT
     if requested >= floor:

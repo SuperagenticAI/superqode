@@ -137,9 +137,23 @@ pip install "superqode[bench]"
 
 `superqode[bench]` includes the ATIF 2.0 SDK with v1 compatibility. Keep Harbor in the isolated environment above. The local [ATIF v2 exporter](atif.md) is independent of Harbor's ACP converter. The newer runner flags in that guide apply to Harbor 0.30.0 only.
 
-Harbor 0.23's runner imports `text_block` from `agent-client-protocol`. Release 0.9.0 still exports that helper. SuperQode depends on `agent-client-protocol==1.1.0`, and 1.1.0 no longer exports `text_block`. Harbor installs the runner package unpinned, so a current install pulls 1.1.0 and the runner exits at import. Pin that one install to `agent-client-protocol==0.9.0` in Harbor's ACP setup command (`harbor/agents/installed/acp.py`). The agent process keeps 1.1.0. A container-wide `UV_CONSTRAINT` of 0.9.0 also applies to `uvx` and makes the SuperQode package uninstallable.
+Harbor 0.23's runner imports `text_block` from `agent-client-protocol`. Release 0.9.0 still exports that helper. SuperQode depends on `agent-client-protocol==1.1.0`, and 1.1.0 no longer exports `text_block`. Check the runner installation in your Harbor build. If it is unpinned, it can pull 1.1.0 and exit at import. Pin that one install to `agent-client-protocol==0.9.0` in Harbor's ACP setup command (`harbor/agents/installed/acp.py`). The agent process keeps 1.1.0. A container-wide `UV_CONSTRAINT` of 0.9.0 also applies to `uvx` and makes the SuperQode package uninstallable.
 
 SuperQode's ACP `session/new` result includes a model config option with `category: model` and `type: select`. Harbor 0.23 looks for that option when `--model` is set, then calls `session/set_config_option` before the prompt.
+
+## Check Workbench with Qwen4 before spending credit
+
+From a checkout with the test dependencies installed, run the offline regression tests.
+
+```bash
+python -m pytest -q tests/test_workbench_dashscope.py
+```
+
+The tests use simulated streaming responses with a real ACP session and a temporary workspace. They check a fragmented file write, the tool result returned to the model, high reasoning effort, usage reporting requests and a 4,096-token test limit. They do not measure model quality or test live credentials.
+
+For `qwen4-35b-a3b`, set `HLB_CONTEXT_WINDOW=1000000` and choose the same explicit output limit and effort for each comparator. The [Model Studio model card](https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b) lists different output limits for thinking and non-thinking. The `qwen-intl` provider uses `QWEN_INTL_API_BASE` and `QWEN_INTL_API_KEY`. For metered experiments through a gateway, use `openai` with the gateway URL and a trial-scoped token. Clear any stale `OPENAI_API_BASE` before using `OPENAI_BASE_URL`. Keep the actual billing credential outside the task containers. Use standard Model Studio inference for automated trials. [Token Plan is interactive only](https://www.alibabacloud.com/help/en/model-studio/token-plan-permissions-and-usage).
+
+A reply limit applies to one model call. Enforce the total budget separately across retries, tools and repeated calls. [Coupon eligibility](https://www.alibabacloud.com/help/en/user-center/how-to-use-coupons) depends on the applicable product, order type and validity at billing time.
 
 ## How to run Harbor
 
@@ -201,7 +215,7 @@ harbor run -d terminal-bench/terminal-bench-2-1 \
 | `-m` | Model id Harbor forwards as `HARBOR_ACP_REQUESTED_MODEL` |
 | `--ae` | `KEY=VALUE` copied into the task container. Repeat per variable |
 | `--allow-agent-host` | Model host allowed while the agent runs |
-| `-k` | Trials per task. Start at `1`. The public board uses `5` |
+| `-k` | Trials per task. Start at `1`. The [HF Harness Leaderboard](https://huggingface.co/spaces/harness-hub/harness-leaderboard/blob/main/README.md) uses `3` |
 | `-n` | Concurrent trials. Start at `1` |
 | `-o` | Job directory |
 
@@ -211,7 +225,7 @@ The published manifest installs `superqode` from PyPI at the version in `agent.j
 
 After SuperQode is listed in the agent registry, `-a acp:superqode` replaces the `registry_entry_path` and `auth_policy` flags.
 
-Inspect `jobs/tb21-workbench` for failed tasks and timeouts. When that job finishes cleanly, raise `-k` to `5`.
+Inspect `jobs/tb21-workbench` for failed tasks and timeouts. For an HF-style replication, budget for three attempts per task before raising `-k`.
 
 Task containers cannot reach host loopback. For Ollama pass `--ae OLLAMA_HOST=http://host.docker.internal:11434`.
 
@@ -224,7 +238,7 @@ Record SuperQode version, template, provider, model, dataset id, trial count, an
 3. `sq harness bench-verify`.
 4. Optional second manifest that adds `pipy.yaml` and a capped `rlm.yaml`.
 5. Harbor Terminal-Bench 2.1 with `-k 1` and `template:workbench`.
-6. `-k 5` after that job finishes cleanly. One DeepSWE v1.1 task with `HLB_OFFLINE=1`.
+6. For HF-style replication, use `-k 3` once the single-attempt job finishes cleanly. One DeepSWE v1.1 task with `HLB_OFFLINE=1`.
 
 ## See also
 

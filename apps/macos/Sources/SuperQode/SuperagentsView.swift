@@ -1295,6 +1295,10 @@ struct QuorumPairReviewSheet: View {
   @State private var showFindings = false
   @State private var factoryPreview: [String: Any] = [:]
   @State private var showFactorySheet = false
+  @State private var savingFactory = false
+  @State private var factorySaved = false
+  @State private var overwriteCustomFactory = false
+  @State private var factoryError = ""
   @State private var error = ""
 
   private var scopeKey: String { "\(app.projectID)|\(app.selectedJob)" }
@@ -1380,6 +1384,9 @@ struct QuorumPairReviewSheet: View {
   private func previewSaveAsFactory() {
     guard app.connected, !app.projectID.isEmpty else { return }
     let builder = string(preview, "builder")
+    factorySaved = false
+    overwriteCustomFactory = false
+    factoryError = ""
     Task {
       do {
         let res = try await app.engine.call("quorum.factory.preview", [
@@ -1394,6 +1401,32 @@ struct QuorumPairReviewSheet: View {
         showFactorySheet = true
       } catch {
         self.error = error.localizedDescription
+      }
+    }
+  }
+
+  private func saveAsFactory() {
+    guard app.connected, !app.projectID.isEmpty, !savingFactory else { return }
+    let builder = string(preview, "builder")
+    savingFactory = true
+    factoryError = ""
+    Task {
+      defer { savingFactory = false }
+      do {
+        let res = try await app.engine.call("quorum.factory.save", [
+          "project": app.projectID,
+          "builder": builder,
+          "reviewers": selectedReviewers,
+          "phases": ["plan", "build", "qa", "release"],
+          "auto_repair": true,
+          "max_iterations": 2,
+          "confirmed": true,
+          "overwrite_custom": overwriteCustomFactory,
+        ]) as? [String: Any] ?? [:]
+        factoryPreview = res
+        factorySaved = (res["saved"] as? Bool) ?? true
+      } catch {
+        factoryError = error.localizedDescription
       }
     }
   }
@@ -1510,7 +1543,7 @@ struct QuorumPairReviewSheet: View {
               Text("Select at least two independent reviewers.").font(.caption)
             }
             Spacer()
-            Button("Preview Factory…") {
+            Button("Save as Factory…") {
               previewSaveAsFactory()
             }
             .buttonStyle(.bordered)
@@ -1729,17 +1762,21 @@ struct QuorumPairReviewSheet: View {
     .frame(width: 580, height: 600)
     .task { await loadPreflight() }
     .sheet(isPresented: $showFactorySheet) {
+      let existingCustom = factoryPreview["existing_custom"] as? Bool == true
       VStack(alignment: .leading, spacing: 12) {
-        Text("Factory preview")
+        Text("Save as Software Factory")
           .font(.headline)
-        Text("Preview only. Factory cannot run this reviewer configuration yet. No files will be changed.")
+        Text("Creates a validated .superqode/factory.yaml wiring your selected Quorum reviewers and revision loop into Factory Studio.")
           .font(.callout)
-        if factoryPreview["existing_custom"] as? Bool == true {
-          Label("An existing custom .superqode/factory.yaml was detected and will be preserved.", systemImage: "exclamationmark.triangle.fill")
+          .foregroundStyle(.secondary)
+        if existingCustom && !factorySaved {
+          Label("An existing custom .superqode/factory.yaml was detected.", systemImage: "exclamationmark.triangle.fill")
             .font(.caption).foregroundStyle(.orange)
+          Toggle("Overwrite existing .superqode/factory.yaml", isOn: $overwriteCustomFactory)
+            .font(.caption)
         } else {
-          Text("Draft .superqode/factory.yaml")
-            .font(.caption).foregroundStyle(.secondary)
+          Text(factorySaved ? "Saved .superqode/factory.yaml" : "Validated .superqode/factory.yaml")
+            .font(.caption).foregroundStyle(factorySaved ? .green : .secondary)
         }
         ScrollView {
           Text(string(factoryPreview, "yaml"))
@@ -1750,13 +1787,34 @@ struct QuorumPairReviewSheet: View {
         .frame(maxHeight: 240)
         .padding(8)
         .outlinedSurface(radius: 8)
+        if !factoryError.isEmpty {
+          Label(factoryError, systemImage: "exclamationmark.triangle.fill")
+            .font(.caption).foregroundStyle(.orange)
+        }
+        if factorySaved {
+          Label("Saved to .superqode/factory.yaml. Commit the file before running a reproducible Factory trial.", systemImage: "checkmark.circle.fill")
+            .font(.caption).foregroundStyle(.green)
+        }
         HStack {
+          Button("Cancel") { showFactorySheet = false }
           Spacer()
-          Button("Done") { showFactorySheet = false }
+          if factorySaved {
+            Button("Open Factory Studio") {
+              showFactorySheet = false
+              app.section = "Factory Studio"
+            }
+            .buttonStyle(.borderedProminent)
+          } else {
+            Button(savingFactory ? "Saving…" : "Save .superqode/factory.yaml") {
+              saveAsFactory()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(savingFactory || (existingCustom && !overwriteCustomFactory))
+          }
         }
       }
       .padding(16)
-      .frame(width: 520)
+      .frame(width: 540)
     }
   }
 }

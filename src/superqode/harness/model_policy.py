@@ -224,11 +224,14 @@ def _apply_pack(
             # Cloud Model Studio / Token Plan endpoints serve full-precision frontier
             # models; skip local quantization packs that disable parallel tools or
             # downgrade system prompts unless explicitly requested via model_policy.pack.
-            if detected is not None and not (
-                normalized_provider in {"qwen-intl", "qwen-cn", "alibaba-token-plan"}
-                and detected.name in {"ds4", "qwen3", "qwen-coder"}
-            ):
-                pack = detected
+            if detected is not None:
+                studio = normalized_provider in {"qwen-intl", "qwen-cn", "alibaba-token-plan"}
+                # Harbor also serves Qwen4 via its OpenAI-compatible proxy.
+                hosted_qwen4 = normalized_provider == "openai" and detected.name == "qwen4"
+                if not hosted_qwen4 and not (
+                    studio and detected.name in {"ds4", "qwen3", "qwen-coder", "qwen4"}
+                ):
+                    pack = detected
     if pack is None or not pack.policy:
         return policy
 

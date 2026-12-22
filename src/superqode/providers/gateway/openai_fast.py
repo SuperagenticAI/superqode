@@ -311,7 +311,9 @@ def _raise_http_error(
     )
 
 
-def _normalize_tool_calls(raw_calls: Any) -> Optional[list[Dict[str, Any]]]:
+def _normalize_tool_calls(
+    raw_calls: Any, *, streaming: bool = False
+) -> Optional[list[Dict[str, Any]]]:
     if not isinstance(raw_calls, list) or not raw_calls:
         return None
     normalized: list[Dict[str, Any]] = []
@@ -319,18 +321,23 @@ def _normalize_tool_calls(raw_calls: Any) -> Optional[list[Dict[str, Any]]]:
         if not isinstance(item, dict):
             continue
         fn = item.get("function") if isinstance(item.get("function"), dict) else {}
+        # In SSE the name may arrive before any arguments. A synthetic "{}"
+        # here would corrupt the following fragments when the loop joins them.
+        arguments = fn.get("arguments")
+        if not isinstance(arguments, str):
+            arguments = "" if streaming and arguments is None else json.dumps(arguments or {})
         entry: Dict[str, Any] = {
             "id": item.get("id") or "",
             "type": item.get("type") or "function",
             "function": {
                 "name": fn.get("name") or "",
-                "arguments": fn.get("arguments")
-                if isinstance(fn.get("arguments"), str)
-                else json.dumps(fn.get("arguments") or {}),
+                "arguments": arguments,
             },
         }
         if "index" in item:
             entry["index"] = item["index"]
+        if streaming and not entry["id"]:
+            entry.pop("id")
         normalized.append(entry)
     return normalized or None
 
@@ -445,6 +452,8 @@ async def fast_stream_completion(
     url, headers, body, timeout = _build_request(request_kwargs, candidate_model, stream=True)
     client, _borrowed = _shared_client()
 
+    # Retrying after yielding a partial call would splice two model responses.
+    emitted = False
     attempt = 0
     while True:
         try:
@@ -501,6 +510,7 @@ async def fast_stream_completion(
                     choices = chunk.get("choices") or []
                     if not choices:
                         if usage_obj is not None or cost_obj is not None:
+                            emitted = True
                             yield StreamChunk(usage=usage_obj, cost=cost_obj)
                         continue
 
@@ -515,8 +525,9 @@ async def fast_stream_completion(
                     content = delta.get("content") or ""
                     if not isinstance(content, str):
                         content = str(content)
-                    tool_calls = _normalize_tool_calls(delta.get("tool_calls"))
+                    tool_calls = _normalize_tool_calls(delta.get("tool_calls"), streaming=True)
 
+                    emitted = True
                     yield StreamChunk(
                         content=content,
                         role=delta.get("role"),
@@ -528,7 +539,7 @@ async def fast_stream_completion(
                     )
                 return
         except httpx.TimeoutException as exc:
-            if attempt < retries:
+            if not emitted and attempt < retries:
                 attempt += 1
                 await asyncio.sleep(0.5 * (2 ** (attempt - 1)))
                 continue
@@ -539,7 +550,7 @@ async def fast_stream_completion(
                 error_type="timeout",
             ) from exc
         except httpx.HTTPError as exc:
-            if attempt < retries:
+            if not emitted and attempt < retries:
                 attempt += 1
                 await asyncio.sleep(0.5 * (2 ** (attempt - 1)))
                 continue

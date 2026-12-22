@@ -354,3 +354,29 @@ def test_compaction_allowed_on_token_plan_and_base_url_not_stripped():
         allowed={"ALIBABA_TOKEN_PLAN_API_KEY", "ALIBABA_TOKEN_PLAN_API_BASE"},
     )
     assert env["ALIBABA_TOKEN_PLAN_API_BASE"] == TOKEN_PLAN_CN_BASE
+
+
+def test_qwen4_35b_uses_published_limits_and_respects_short_requests():
+    model = "qwen4-35b-a3b"
+    info = get_model_info("qwen-intl", model)
+    assert info.context_window == 1_000_000
+    assert info.name == "Qwen4-35B-A3B"
+    assert thinking_options(model, "off") == {"enable_thinking": False}
+    assert thinking_options(model, "high") == {"enable_thinking": True, "reasoning_effort": "high"}
+    assert output_limit(model, True, 4096) is None
+
+
+@pytest.mark.parametrize("provider", ["openai", "qwen-intl", "qwen-cn", "ollama"])
+def test_qwen4_local_pack_only_applies_automatically_to_local_routes(provider):
+    from dataclasses import replace
+    from superqode.harness.model_policy import resolve_harness_model_policy
+    from superqode.harness.templates import workbench_template
+
+    spec = workbench_template()
+    policy = resolve_harness_model_policy(spec, provider=provider, model="qwen4-35b-a3b")
+    assert policy.parallel_tools is (provider != "ollama")
+    assert policy.tool_profile == ("ds4" if provider == "ollama" else "coding")
+    explicit = replace(spec, model_policy=replace(spec.model_policy, pack="qwen4"))
+    assert not resolve_harness_model_policy(
+        explicit, provider=provider, model="qwen4-35b-a3b"
+    ).parallel_tools

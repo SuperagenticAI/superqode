@@ -414,3 +414,35 @@ async def test_openrouter_fast_path_reports_exact_cost_headers_and_reasoning(mon
         assert usage_chunk.cost.total_cost == pytest.approx(0.00065)
     finally:
         await client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.ReadError])
+async def test_stream_does_not_replay_partial_calls(monkeypatch, failure):
+    import superqode.providers.gateway.openai_fast as fast
+
+    class Interrupted(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"bash"}}]}}]}\n\n'
+            raise failure("interrupted")
+
+    requests = []
+
+    async def handler(request):
+        requests.append(request)
+        return httpx.Response(200, stream=Interrupted())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr(fast, "_shared_client", lambda: (client, True))
+        stream = fast.fast_stream_completion(
+            provider="openai",
+            model="test",
+            candidate_model="test",
+            request_kwargs={"api_base": "https://example.invalid/v1"},
+            track_costs=False,
+        )
+        first = await anext(stream)
+        assert first.tool_calls[0]["function"]["arguments"] == ""
+        with pytest.raises(fast.GatewayError, match="interrupted"):
+            await anext(stream)
+    assert len(requests) == 1
