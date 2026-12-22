@@ -307,6 +307,30 @@ tries instruction changes through CodeGem with Gemini or local Gemma. Start it
 with `superqode harness refine` or `:harness refine` in the TUI, inspect the
 selected patch and checks, then explicitly apply it.
 
+### Terminal-Bench 2.1 harness study (22 December 2026)
+
+A small independent study compared five harnesses driving the same hosted
+Qwen4-35B-A3B deployment with matched inference settings on seven pinned
+Terminal-Bench 2.1 tasks, graded by the official verifiers through Harbor
+0.23.0. The SuperQode entry is the WorkBench ACP harness
+(`SUPERQODE_ACP_SPEC=template:workbench`), not the CLI or TUI.
+
+| Harness | Light study (2 easy tasks) | Main study (5 hard tasks) | Combined |
+| --- | --- | --- | --- |
+| **SuperQode WorkBench** | 2/2 | **2/5** (+1 invalid) | **4/7 (57%)** |
+| Codex | 2/2 | 1/5 | 3/7 (43%) |
+| Grok Build | 2/2 | 1/5 | 3/7 (43%) |
+| Pi | 2/2 | 0/5 | 2/7 (29%) |
+| OpenCode | 2/2 | 0/5 | 2/7 (29%) |
+
+This is one attempt per cell, not an official Terminal-Bench submission, and
+"Codex" means the Codex CLI driving Qwen rather than OpenAI's flagship models.
+Every trial, log and verifier reward is pinned in a hash manifest; run
+`python3 docs/benchmarks/terminal-bench-2026-12-22/verify_results.py` to
+recompute the totals from the evidence. See the
+[full report](https://docs.superqode.dev/benchmarks/terminal-bench-2026-12-22/REPORT/)
+and the [reproduction guide](docs/benchmarks/terminal-bench-2026-12-22/README.md).
+
 
 ### Release records
 

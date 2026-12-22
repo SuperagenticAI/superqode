@@ -242,6 +242,7 @@ Record SuperQode version, template, provider, model, dataset id, trial count, an
 
 ## See also
 
+- [Terminal-Bench 2.1 harness study, 22 December 2026](../benchmarks/terminal-bench-2026-12-22/REPORT.md): five harnesses on one hosted Qwen deployment, with pinned evidence and a verification script
 - [HarnessBench](harnessbench.md)
 - [Headless and CI](headless-ci.md)
 - [ACP agent server](acp-agent-server.md)
