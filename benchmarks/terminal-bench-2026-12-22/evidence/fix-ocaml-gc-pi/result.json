@@ -1,0 +1,128 @@
+{
+ "id": "f59494d9-227b-4f94-9673-30f397c1a356",
+ "task_name": "terminal-bench/fix-ocaml-gc",
+ "trial_name": "fix-ocaml-gc__QxJEigP",
+ "trial_uri": "file://<run-root>/jobs/fix-ocaml-gc-pi/fix-ocaml-gc__QxJEigP",
+ "task_id": {
+  "org": "terminal-bench",
+  "name": "fix-ocaml-gc",
+  "ref": "sha256:2031f3d5224b891fe443a31526b569eb756be2f88b663cb025448af9c4f97e2c"
+ },
+ "source": "terminal-bench/terminal-bench-2-1",
+ "task_checksum": "811cace6625023ba2bed90b8a07aa23affc6bebf77e8e5870f6c8c61e5107ae2",
+ "config": {
+  "task": {
+   "path": null,
+   "git_url": null,
+   "git_commit_id": null,
+   "name": "terminal-bench/fix-ocaml-gc",
+   "ref": "sha256:2031f3d5224b891fe443a31526b569eb756be2f88b663cb025448af9c4f97e2c",
+   "overwrite": false,
+   "download_dir": null,
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  "trial_name": "fix-ocaml-gc__QxJEigP",
+  "trials_dir": "<run-root>/jobs/fix-ocaml-gc-pi",
+  "install_only": false,
+  "timeout_multiplier": 1.0,
+  "agent_timeout_multiplier": null,
+  "verifier_timeout_multiplier": null,
+  "agent_setup_timeout_multiplier": 3.0,
+  "environment_build_timeout_multiplier": null,
+  "agent": {
+   "name": "pi",
+   "import_path": null,
+   "model_name": "openai/qwen4-35b-a3b",
+   "n_concurrent": null,
+   "concurrency_group": null,
+   "skills": [],
+   "override_timeout_sec": null,
+   "override_setup_timeout_sec": null,
+   "max_timeout_sec": null,
+   "resume_trajectory": false,
+   "load_trajectory": null,
+   "extra_allowed_hosts": [
+    "host.docker.internal"
+   ],
+   "kwargs": {
+    "thinking": "high",
+    "model_api": "openai-completions"
+   },
+   "env": {
+    "OPENAI_API_KEY": "<redacted>",
+    "OPENAI_BASE_URL": "<redacted>"
+   },
+   "mcp_servers": []
+  },
+  "user_agent": null,
+  "environment": {
+   "type": "docker",
+   "import_path": null,
+   "force_build": false,
+   "delete": true,
+   "cpu_enforcement_policy": "auto",
+   "memory_enforcement_policy": "auto",
+   "override_cpus": null,
+   "override_memory_mb": null,
+   "override_storage_mb": null,
+   "override_gpus": null,
+   "override_tpu": null,
+   "mounts": null,
+   "extra_docker_compose": [],
+   "kwargs": {},
+   "extra_allowed_hosts": []
+  },
+  "verifier": {
+   "override_timeout_sec": null,
+   "max_timeout_sec": null,
+   "disable": false
+  },
+  "artifacts": [],
+  "extra_instruction_paths": [],
+  "extra_instructions": [],
+  "job_id": "2a12b63c-ff43-43e9-8e54-c7d81376cc13",
+  "source_trial": null
+ },
+ "agent_info": {
+  "name": "pi",
+  "version": "1.11.0",
+  "model_info": {
+   "name": "qwen4-35b-a3b",
+   "provider": "openai"
+  }
+ },
+ "agent_result": {
+  "n_input_tokens": 39232,
+  "n_cache_tokens": 17408,
+  "n_output_tokens": 8854,
+  "model_usage": null,
+  "rollout_details": null,
+  "metadata": null
+ },
+ "verifier_result": {
+  "rewards": {
+   "reward": 0.0
+  }
+ },
+ "verifier_environment_mode": "shared",
+ "exception_info": null,
+ "started_at": "2026-12-22T18:33:16.266957Z",
+ "finished_at": "2026-12-22T18:45:59.534096Z",
+ "environment_setup": {
+  "started_at": "2026-12-22T18:33:16.294953Z",
+  "finished_at": "2026-12-22T18:33:17.410580Z"
+ },
+ "agent_setup": {
+  "started_at": "2026-12-22T18:33:17.410656Z",
+  "finished_at": "2026-12-22T18:34:27.250248Z"
+ },
+ "agent_execution": {
+  "started_at": "2026-12-22T18:34:27.250967Z",
+  "finished_at": "2026-12-22T18:36:23.712622Z"
+ },
+ "verifier": {
+  "started_at": "2026-12-22T18:36:24.139622Z",
+  "finished_at": "2026-12-22T18:45:48.417706Z"
+ },
+ "step_results": null
+}

@@ -1,0 +1,11 @@
+trial,task,agent,outcome,reward,seconds,harbor_rc,result
+fix-git-sq,fix-git,sq,pass,1.0,432.1,0,evidence/fix-git-sq/result.json
+fix-git-codex,fix-git,codex,pass,1.0,1820.2,0,evidence/fix-git-codex/result.json
+fix-git-pi,fix-git,pi,pass,1.0,129.3,0,evidence/fix-git-pi/result.json
+fix-git-grok,fix-git,grok,pass,1.0,642.7,0,evidence/fix-git-grok/result.json
+fix-git-opencode,fix-git,opencode,pass,1.0,633.3,0,evidence/fix-git-opencode/result.json
+git-multibranch-sq,git-multibranch,sq,pass,1.0,752.0,0,evidence/git-multibranch-sq/result.json
+git-multibranch-codex,git-multibranch,codex,pass,1.0,372.4,0,evidence/git-multibranch-codex/result.json
+git-multibranch-pi,git-multibranch,pi,pass,1.0,293.1,0,evidence/git-multibranch-pi/result.json
+git-multibranch-grok,git-multibranch,grok,pass,1.0,243.7,0,evidence/git-multibranch-grok/result.json
+git-multibranch-opencode,git-multibranch,opencode,pass,1.0,908.5,0,evidence/git-multibranch-opencode/result.json

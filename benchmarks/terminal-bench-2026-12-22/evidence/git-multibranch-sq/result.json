@@ -1,0 +1,244 @@
+{
+ "id": "2940e3e0-453b-4e51-b314-876c26fcdf47",
+ "task_name": "terminal-bench/git-multibranch",
+ "trial_name": "git-multibranch__NhtDEWk",
+ "trial_uri": "file://<run-root>/jobs/git-multibranch-sq/git-multibranch__NhtDEWk",
+ "task_id": {
+  "org": "terminal-bench",
+  "name": "git-multibranch",
+  "ref": "sha256:7759a92a373c967dd31535975bad8659410644025673fe62385444fd2605c5fa"
+ },
+ "source": "terminal-bench/terminal-bench-2-1",
+ "task_checksum": "abe8a7f8f9dcb0e2170740e4735559b368cecd925ddee09c9ed81a7c67dce90a",
+ "config": {
+  "task": {
+   "path": null,
+   "git_url": null,
+   "git_commit_id": null,
+   "name": "terminal-bench/git-multibranch",
+   "ref": "sha256:7759a92a373c967dd31535975bad8659410644025673fe62385444fd2605c5fa",
+   "overwrite": false,
+   "download_dir": null,
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  "trial_name": "git-multibranch__NhtDEWk",
+  "trials_dir": "<run-root>/jobs/git-multibranch-sq",
+  "install_only": false,
+  "timeout_multiplier": 1.0,
+  "agent_timeout_multiplier": null,
+  "verifier_timeout_multiplier": null,
+  "agent_setup_timeout_multiplier": 3.0,
+  "environment_build_timeout_multiplier": null,
+  "agent": {
+   "name": "acp",
+   "import_path": null,
+   "model_name": "openai/qwen4-35b-a3b",
+   "n_concurrent": null,
+   "concurrency_group": null,
+   "skills": [],
+   "override_timeout_sec": null,
+   "override_setup_timeout_sec": null,
+   "max_timeout_sec": null,
+   "resume_trajectory": false,
+   "load_trajectory": null,
+   "extra_allowed_hosts": [
+    "host.docker.internal"
+   ],
+   "kwargs": {
+    "registry_entry_path": "<run-root>/agent.json",
+    "auth_policy": "disabled",
+    "permission_mode": "allow"
+   },
+   "env": {
+    "OPENAI_API_KEY": "<redacted>",
+    "OPENAI_BASE_URL": "<redacted>",
+    "SUPERQODE_ACP_SPEC": "<redacted>",
+    "SUPERQODE_ACP_PROVIDER": "<redacted>",
+    "SUPERQODE_ACP_MODEL": "<redacted>",
+    "HLB_CONTEXT_WINDOW": "<redacted>",
+    "HLB_MAX_OUTPUT_TOKENS": "<redacted>",
+    "HLB_REASONING_EFFORT": "<redacted>"
+   },
+   "mcp_servers": []
+  },
+  "user_agent": null,
+  "environment": {
+   "type": "docker",
+   "import_path": null,
+   "force_build": false,
+   "delete": true,
+   "cpu_enforcement_policy": "auto",
+   "memory_enforcement_policy": "auto",
+   "override_cpus": null,
+   "override_memory_mb": null,
+   "override_storage_mb": null,
+   "override_gpus": null,
+   "override_tpu": null,
+   "mounts": [
+    {
+     "type": "bind",
+     "source": "<run-root>/superqode-2.50.1+workbench.1-py3-none-any.whl",
+     "target": "/opt/sq/superqode-2.50.1+workbench.1-py3-none-any.whl",
+     "read_only": true
+    },
+    {
+     "type": "bind",
+     "source": "<run-root>/run-acp.sh",
+     "target": "/opt/sq/run-acp.sh",
+     "read_only": true
+    }
+   ],
+   "extra_docker_compose": [],
+   "kwargs": {},
+   "extra_allowed_hosts": []
+  },
+  "verifier": {
+   "override_timeout_sec": null,
+   "max_timeout_sec": null,
+   "disable": false
+  },
+  "artifacts": [],
+  "extra_instruction_paths": [],
+  "extra_instructions": [],
+  "job_id": "c5f2841c-1827-4a48-a155-dd7c4b0f41bd",
+  "source_trial": null
+ },
+ "agent_info": {
+  "name": "superqode",
+  "version": "2.50.1+workbench.1",
+  "model_info": {
+   "name": "qwen4-35b-a3b",
+   "provider": "openai"
+  }
+ },
+ "agent_result": {
+  "n_input_tokens": null,
+  "n_cache_tokens": null,
+  "n_output_tokens": null,
+  "model_usage": null,
+  "rollout_details": null,
+  "metadata": {
+   "acp": {
+    "registry_entry_id": "superqode",
+    "registry_entry_version": "2.50.1+workbench.1",
+    "source": null,
+    "auth_policy": "disabled",
+    "selected_authenticate_method_id": null,
+    "authenticate_response": null,
+    "requested_model": "openai/qwen4-35b-a3b",
+    "resolved_session_model_id": "openai/qwen4-35b-a3b",
+    "set_model_response": {
+     "configOptions": [
+      {
+       "currentValue": "openai/qwen4-35b-a3b",
+       "options": [
+        {
+         "name": "openai/qwen4-35b-a3b",
+         "value": "openai/qwen4-35b-a3b"
+        },
+        {
+         "name": "qwen4-35b-a3b",
+         "value": "qwen4-35b-a3b"
+        }
+       ],
+       "category": "model",
+       "id": "model",
+       "name": "Model",
+       "type": "select"
+      }
+     ]
+    },
+    "set_model_error": null,
+    "set_model_attempts": [
+     {
+      "model_id": "openai/qwen4-35b-a3b",
+      "response": {
+       "configOptions": [
+        {
+         "currentValue": "openai/qwen4-35b-a3b",
+         "options": [
+          {
+           "name": "openai/qwen4-35b-a3b",
+           "value": "openai/qwen4-35b-a3b"
+          },
+          {
+           "name": "qwen4-35b-a3b",
+           "value": "qwen4-35b-a3b"
+          }
+         ],
+         "category": "model",
+         "id": "model",
+         "name": "Model",
+         "type": "select"
+        }
+       ]
+      }
+     }
+    ],
+    "initial_session_models": null,
+    "latest_session_info_update": null,
+    "initialize": {
+     "agentCapabilities": {
+      "loadSession": false,
+      "mcpCapabilities": {
+       "http": false,
+       "sse": false
+      },
+      "promptCapabilities": {
+       "audio": false,
+       "embeddedContext": true,
+       "image": false
+      },
+      "sessionCapabilities": {}
+     },
+     "agentInfo": {
+      "name": "superqode",
+      "title": "SuperQode",
+      "version": "2.50.1"
+     },
+     "authMethods": [],
+     "protocolVersion": 1
+    },
+    "agent_info": {
+     "name": "superqode",
+     "title": "SuperQode",
+     "version": "2.50.1"
+    },
+    "auth_methods": [],
+    "error": null,
+    "prompt_response": {
+     "stopReason": "end_turn"
+    },
+    "latest_usage_update": null,
+    "selected_distribution": "local",
+    "events_file": "acp-events.jsonl"
+   }
+  }
+ },
+ "verifier_result": {
+  "rewards": {
+   "reward": 1.0
+  }
+ },
+ "verifier_environment_mode": "shared",
+ "exception_info": null,
+ "started_at": "2026-12-22T10:55:00.577088Z",
+ "finished_at": "2026-12-22T11:07:27.446485Z",
+ "environment_setup": {
+  "started_at": "2026-12-22T10:55:00.600807Z",
+  "finished_at": "2026-12-22T10:55:01.636936Z"
+ },
+ "agent_setup": {
+  "started_at": "2026-12-22T10:55:01.637003Z",
+  "finished_at": "2026-12-22T10:56:04.766392Z"
+ },
+ "agent_execution": {
+  "started_at": "2026-12-22T10:56:04.766519Z",
+  "finished_at": "2026-12-22T11:06:23.554993Z"
+ },
+ "verifier": {
+  "started_at": "2026-12-22T11:06:23.998534Z",
+  "finished_at": "2026-12-22T11:07:16.356580Z"
+ },
+ "step_results": null
+}
