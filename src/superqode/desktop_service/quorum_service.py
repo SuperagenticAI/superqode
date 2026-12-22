@@ -21,6 +21,7 @@ from superqode.desktop_service.ownership import Lease, project_lease_path
 from superqode.quorum.adapters import (
     Invoker,
     invoke_native_cli,
+    invoke_native_cli_write,
     verify_subscription_route,
 )
 from superqode.quorum.ballot import canonical_member_id
@@ -31,6 +32,15 @@ from superqode.quorum.engine import (
     run_quorum_review,
 )
 from superqode.quorum.spec import QuorumSpec
+from superqode.quorum.workflow import (
+    WorkflowConfig,
+    default_workflow_config,
+    list_workflow_runs,
+    load_workflow_config,
+    load_workflow_run,
+    run_workflow,
+    workflow_config_from_dict,
+)
 
 PRIMARY_QUORUM_SEATS = ("codex", "antigravity", "grok")
 
@@ -152,15 +162,15 @@ class QuorumDesktopService:
         }
 
     def cancel(self, params: dict[str, Any]) -> dict[str, Any]:
-        attempt_id = str(params.get("attempt_id") or "").strip()
+        attempt_id = str(params.get("attempt_id") or params.get("run_id") or "").strip()
         if not attempt_id:
-            return {"cancelled": False, "reason": "attempt_id required"}
+            return {"cancelled": False, "reason": "attempt_id or run_id required"}
         with self._attempt_lock:
             ev = self._active_cancels.get(attempt_id)
             if ev is not None:
                 ev.set()
-                return {"cancelled": True, "attempt_id": attempt_id}
-        return {"cancelled": False, "attempt_id": attempt_id}
+                return {"cancelled": True, "attempt_id": attempt_id, "run_id": attempt_id}
+        return {"cancelled": False, "attempt_id": attempt_id, "run_id": attempt_id}
 
     def review(
         self,
@@ -396,7 +406,171 @@ class QuorumDesktopService:
             overwrite_custom=bool(params.get("overwrite_custom", False)),
         )
 
+    def _workflow_config(self, root: Path, params: dict[str, Any]) -> WorkflowConfig:
+        raw = params.get("config") or params.get("workflow")
+        if isinstance(raw, dict):
+            return workflow_config_from_dict(raw)
+        config_path = str(params.get("config_path") or "").strip()
+        if config_path:
+            candidate = (root / config_path).resolve()
+            if root.resolve() not in candidate.parents and candidate != root.resolve():
+                raise ValueError("Workflow config path must stay inside the selected project")
+            if not candidate.is_file():
+                raise ValueError(f"Workflow config not found: {config_path}")
+            return load_workflow_config(candidate)
+        reviewers = params.get("reviewers") or ["antigravity"]
+        if isinstance(reviewers, str):
+            reviewers = [r.strip() for r in reviewers.split(",") if r.strip()]
+        phases = params.get("phases") or ["plan", "build", "verify"]
+        if isinstance(phases, str):
+            phases = [p.strip() for p in phases.split(",") if p.strip()]
+        return default_workflow_config(
+            builder=str(params.get("builder") or "codex"),
+            reviewers=reviewers,
+            phases=phases,
+            policy=str(params.get("policy") or "severity-gated"),
+            max_rounds=int(params.get("max_rounds") or 3),
+            on_exhaustion=str(params.get("on_exhaustion") or "pause"),
+            chair=str(params.get("chair") or ""),
+            max_provider_calls=int(params.get("max_provider_calls") or 24),
+            max_wall_seconds=int(params.get("max_wall_seconds") or 1800),
+            timeout_s=int(params.get("timeout_s") or 180),
+            base_ref=str(params.get("base_ref") or "HEAD"),
+            mode=str(params.get("mode") or "independent_parallel"),
+        )
+
+    def workflow_preview(self, params: dict[str, Any]) -> dict[str, Any]:
+        project_id = str(params.get("project") or "").strip()
+        if not project_id:
+            raise ValueError("Choose a project before previewing a Quorum workflow")
+        root = Path(self.service.project(project_id)).resolve()
+        cfg = self._workflow_config(root, params)
+        return {
+            "project": project_id,
+            "repo_id": _repo_storage_key(root),
+            "config": cfg.to_dict(),
+            "stages": [stage.to_dict() for stage in cfg.stages],
+        }
+
+    def workflow_run(
+        self,
+        params: dict[str, Any],
+        *,
+        invoker: Invoker = invoke_native_cli,
+        writer_invoker: Invoker = invoke_native_cli_write,
+    ) -> dict[str, Any]:
+        project_id = str(params.get("project") or "").strip()
+        if not project_id:
+            raise ValueError("Choose a project before running a Quorum workflow")
+        task = str(params.get("task") or "").strip()
+        if not task:
+            raise ValueError("A workflow task is required")
+        root = Path(self.service.project(project_id)).resolve()
+        cfg = self._workflow_config(root, params)
+        requested_run_id = str(params.get("run_id") or params.get("attempt_id") or "").strip()
+        run_id = (
+            "".join(ch for ch in requested_run_id if ch.isalnum() or ch in "-_")[:80]
+            or f"wfr-{secrets.token_hex(6)}"
+        )
+        if not run_id.startswith("wfr-"):
+            run_id = f"wfr-{run_id}"
+
+        with self._attempt_lock:
+            if run_id in self._active_cancels:
+                raise ValueError(f"Quorum workflow {run_id!r} is already running")
+            cancel_ev = threading.Event()
+            self._active_cancels[run_id] = cancel_ev
+        try:
+            state = run_workflow(
+                root,
+                cfg,
+                task,
+                state_root=self.state_root,
+                invoker=invoker,
+                writer_invoker=writer_invoker,
+                cancel_event=cancel_ev,
+                run_id=run_id,
+                lease_root=self.service.root,
+            )
+            state["state_path"] = str(
+                self.state_root / _repo_storage_key(root) / run_id / "state.json"
+            )
+            return state
+        finally:
+            with self._attempt_lock:
+                self._active_cancels.pop(run_id, None)
+
+    def workflow_resume(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Resume a paused, failed, or interrupted workflow from its first non-completed stage."""
+        project_id = str(params.get("project") or "").strip()
+        run_id = str(params.get("run_id") or "").strip()
+        if not project_id or not run_id:
+            raise ValueError("project and run_id are required")
+        root = Path(self.service.project(project_id)).resolve()
+        prior = load_workflow_run(root, run_id, state_root=self.state_root)
+        if prior is None:
+            raise ValueError(f"Workflow run not found: {run_id}")
+        cfg = workflow_config_from_dict(prior.get("config") or {})
+        task = str(prior.get("task") or "")
+        with self._attempt_lock:
+            if run_id in self._active_cancels:
+                raise ValueError(f"Quorum workflow {run_id!r} is already running")
+            cancel_ev = threading.Event()
+            self._active_cancels[run_id] = cancel_ev
+        try:
+            state = run_workflow(
+                root,
+                cfg,
+                task,
+                state_root=self.state_root,
+                cancel_event=cancel_ev,
+                run_id=run_id,
+                resume=True,
+                lease_root=self.service.root,
+            )
+            state["state_path"] = str(
+                self.state_root / _repo_storage_key(root) / run_id / "state.json"
+            )
+            return state
+        finally:
+            with self._attempt_lock:
+                self._active_cancels.pop(run_id, None)
+
+    def workflow_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        project_id = str(params.get("project") or "").strip()
+        if not project_id:
+            return {"items": []}
+        root = Path(self.service.project(project_id)).resolve()
+        limit = min(max(int(params.get("limit") or 20), 1), 50)
+        return {"items": list_workflow_runs(root, state_root=self.state_root, limit=limit)}
+
+    def workflow_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        project_id = str(params.get("project") or "").strip()
+        run_id = str(params.get("run_id") or "").strip()
+        if not project_id or not run_id:
+            raise ValueError("project and run_id are required")
+        root = Path(self.service.project(project_id)).resolve()
+        data = load_workflow_run(root, run_id, state_root=self.state_root)
+        if data is None:
+            raise ValueError(f"Workflow run not found: {run_id}")
+        return data
+
+    def workflow_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self.cancel(params)
+
     def handle(self, action: str, params: dict[str, Any]) -> Any:
+        if action == "workflow.preview":
+            return self.workflow_preview(params)
+        if action == "workflow.run":
+            return self.workflow_run(params)
+        if action == "workflow.resume":
+            return self.workflow_resume(params)
+        if action == "workflow.list":
+            return self.workflow_list(params)
+        if action == "workflow.status":
+            return self.workflow_status(params)
+        if action == "workflow.cancel":
+            return self.workflow_cancel(params)
         if action == "routes":
             return self.routes(params)
         if action == "preview":

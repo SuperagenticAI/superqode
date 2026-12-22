@@ -49,6 +49,21 @@ private func jobRank(_ row: [String: Any], live: Set<String>) -> (Int, Double, S
   (live.contains(string(row, "status")) ? 1 : 0, jobStamp(row), string(row, "id"))
 }
 
+func activeProjectRunRow(
+  in jobs: [[String: Any]], projectID: String, excluding: String = ""
+) -> [String: Any]? {
+  let live: Set<String> = ["running", "needs_approval", "queued", "cancelling"]
+  return jobs.filter { row in
+    let id = string(row, "id")
+    let kind = string(row, "kind")
+    return !id.isEmpty && id != excluding && string(row, "project") == projectID
+      && kind != "local" && live.contains(string(row, "status"))
+  }.max {
+    let left = jobStamp($0), right = jobStamp($1)
+    return left == right ? string($0, "id") < string($1, "id") : left < right
+  }
+}
+
 /// A phone run the Mac has not opened yet. A running turn wins over one that already finished.
 func phoneTurnToOpen(
   jobs: [[String: Any]], projectID: String, seen: Set<String>, includeFinished: Bool
@@ -774,6 +789,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   @Published var showSuperagentInspector = false
   @Published var inspectedSuperagentID = ""
   @Published var showQuorumReview = false
+  @Published var showQuorumWorkflow = false
   @Published var quorumReceiptsByScope: [String: [String: Any]] = [:]
   @Published var busy = false
   @Published var candidate: [String: Any] = [:]
@@ -994,6 +1010,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   }
   /// Working indicators and Stop follow the answer, not the worker process.
   var showsWorking: Bool { active && !turnAnswered && !acpForegroundIdle }
+  var finishingTurn: Bool { active && turnAnswered && !acpForegroundIdle }
   /// Detail loads after the jobs list. The working bar uses the list status until then.
   var activityStatus: String {
     let detailStatus = string(detail, "status")
@@ -1010,6 +1027,20 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   }
   func hasActiveWork(project: String) -> Bool {
     jobs.contains { string($0, "project") == project && ["running", "needs_approval", "queued", "cancelling"].contains(string($0, "status")) }
+  }
+  var blockingProjectRun: [String: Any]? {
+    activeProjectRunRow(in: jobs, projectID: projectID, excluding: selectedJob)
+  }
+  var selectedConversationActiveRun: [String: Any]? {
+    guard let run = blockingProjectRun else { return nil }
+    let conversation = selectedConversationID
+    guard !conversation.isEmpty else { return nil }
+    return string(run, "conversation_id", string(run, "id")) == conversation ? run : nil
+  }
+  func openActiveRun(_ run: [String: Any]) {
+    let id = string(run, "id")
+    guard !id.isEmpty else { return }
+    selectJob(id, restoreConnection: false, conversationID: string(run, "conversation_id", id))
   }
 
   func perform(_ action: @escaping @MainActor () async throws -> Void) {
@@ -2116,6 +2147,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   }
   var canSubmitDraft: Bool {
     connected && !loadingConversationDraft && !connectionDisconnected && !busy && !showsWorking && !acpForegroundIdle
+      && !finishingTurn && blockingProjectRun == nil
       && !checkingConnection && !projectID.isEmpty && (isManaged || !model.isEmpty)
       && detail["archived"] as? Bool != true
       && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2132,6 +2164,20 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
 
     guard detail["archived"] as? Bool != true else { notice = "Restore this archived thread before continuing."; return }
+    guard !finishingTurn else {
+      notice = "The previous turn is still finishing its checkpoint. Your draft is kept."
+      return
+    }
+    if let blocking = blockingProjectRun {
+      if selectedConversationActiveRun != nil {
+        notice = "This thread is still working on a newer turn. Opened it — wait for it to finish before sending."
+        openActiveRun(blocking)
+      } else {
+        let title = string(blocking, "title", "another thread")
+        notice = "Another thread is still working in this project: “\(title)”. Open it or use Worktree for parallel work."
+      }
+      return
+    }
     guard !loadingConversationDraft, !connectionDisconnected, !busy, !showsWorking, !checkingConnection, !projectID.isEmpty,
       (isManaged || !model.isEmpty), !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     if interactionMode == "plan" && !enforcesSessionControls {
@@ -2185,8 +2231,6 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         self.busy = false
         onSettled?(accepted)
       }
-      // An answered turn releases the workspace once its worker exits.
-      await self.waitForAnsweredTurn()
       let result = try await self.engine.call("tasks.start", params) as? [String: Any] ?? [:]
       let id = string(result, "id")
       guard !id.isEmpty else { throw EngineError(message: "The engine did not accept this message.") }
@@ -2234,14 +2278,6 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       if continueSession && self.selectedJob == id { await self.loadConversationHistory() }
       await self.refreshJobs()
       self.savePreferences()
-    }
-  }
-  /// Waits briefly for an answered turn's worker to finish sealing its checkpoint.
-  func waitForAnsweredTurn() async {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(20))
-    while active && turnAnswered && ContinuousClock.now < deadline {
-      do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-      await refreshDetail()
     }
   }
   func queueAction(_ method: String, extra: [String: Any] = [:]) {

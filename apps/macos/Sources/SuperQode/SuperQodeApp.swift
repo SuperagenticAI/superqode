@@ -299,6 +299,9 @@ struct RootView: View {
     .sheet(isPresented: $app.showQuorumReview) {
       QuorumPairReviewSheet().environmentObject(app)
     }
+    .sheet(isPresented: $app.showQuorumWorkflow) {
+      QuorumWorkflowSheet().environmentObject(app)
+    }
   }
   @ViewBuilder private var featureContent: some View {
     switch app.section {
@@ -820,8 +823,18 @@ struct CodingView: View {
           RunStopButton(busy: app.busy || app.activityStatus == "cancelling", action: app.cancel)
             .accessibilityIdentifier("toolbar.stop")
             .help(app.acpProtocolStatus.negotiated == 2 ? "Stop the current response" : "Stop the current run")
-        }
-        else {
+        } else if app.finishingTurn {
+          ProgressView().controlSize(.small)
+          Text("Finishing…").font(.caption).foregroundStyle(.secondary)
+          RunStopButton(busy: app.busy, action: app.cancel)
+            .accessibilityIdentifier("toolbar.stop")
+            .help("Stop the current run")
+        } else if let active = app.selectedConversationActiveRun {
+          BrandActivityIndicator(status: "running")
+          Text("Working on a newer turn").font(.caption).foregroundStyle(.secondary)
+          Button("Open") { app.openActiveRun(active) }
+            .buttonStyle(.borderless).font(.caption)
+        } else {
           let shownStatus = app.turnAnswered ? "completed" : string(app.detail, "status")
           ThreadStatusIndicator(status: shownStatus)
           Text(ThreadStatusIndicator.title(shownStatus)).font(.caption).foregroundStyle(.secondary)
@@ -1271,6 +1284,31 @@ struct CodingComposer: View {
   private var composer: some View {
     VStack(alignment: .leading, spacing: composerCollapsed ? 0 : 8) {
       SuperagentActiveBanner()
+      if let active = app.blockingProjectRun {
+        HStack(spacing: 8) {
+          Image(systemName: app.selectedConversationActiveRun != nil
+            ? "clock.arrow.circlepath" : "exclamationmark.triangle")
+            .foregroundStyle(app.selectedConversationActiveRun != nil ? Color.qAccent : .orange)
+          if app.selectedConversationActiveRun != nil {
+            Text("This thread is still working on a newer turn.")
+              .font(.caption).lineLimit(1)
+          } else {
+            Text("Another thread is working in this project: “\(string(active, "title", "Untitled"))”.")
+              .font(.caption).lineLimit(1)
+          }
+          Spacer(minLength: 0)
+          Button("Open") { app.openActiveRun(active) }
+            .buttonStyle(.borderless).font(.caption)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+      }
+      if app.finishingTurn {
+        HStack(spacing: 8) {
+          ProgressView().controlSize(.small)
+          Text("Finishing the previous turn…").font(.caption).foregroundStyle(.secondary)
+        }
+      }
       if !composerCollapsed { resizeHandle.padding(.top, -8).padding(.bottom, -4) }
       if editorHiddenWhileWorking {
         if app.canSteer {

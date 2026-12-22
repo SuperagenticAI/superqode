@@ -66,6 +66,18 @@ from .rubric import (
 )
 from .scaffold import DoctorCheck, run_doctor, scaffold_qa_stack
 from .spec import QuorumSpec, load_quorum_spec, render_starter_quorum_yaml
+from .workflow import (
+    StageSpec,
+    WorkflowConfig,
+    default_workflow_config,
+    list_workflow_runs,
+    load_workflow_config,
+    load_workflow_run,
+    normalize_workflow_config,
+    render_starter_workflow_yaml,
+    run_workflow,
+    workflow_config_from_dict,
+)
 
 __all__ = [
     "BLOCKED_API_KEY_ENV_VARS",
@@ -89,6 +101,8 @@ __all__ = [
     "QuorumRunResult",
     "QuorumSpec",
     "RouteVerification",
+    "StageSpec",
+    "WorkflowConfig",
     "UnverifiedRouteError",
     "approve_proposal",
     "author_blind_tests",
@@ -99,6 +113,7 @@ __all__ = [
     "capture_git_diff",
     "compute_cohen_kappa",
     "default_quorum_state_root",
+    "default_workflow_config",
     "detect_exposed_api_keys",
     "detect_native_clis",
     "evaluate_panel_criteria",
@@ -106,8 +121,12 @@ __all__ = [
     "get_phase_rubric",
     "has_model_diversity",
     "invoke_native_cli",
+    "list_workflow_runs",
     "load_quorum_spec",
+    "load_workflow_config",
+    "load_workflow_run",
     "normalize_phase",
+    "normalize_workflow_config",
     "parse_ballot_from_text",
     "preview_factory_preset",
     "propose_reviewer_instruction_update",
@@ -115,15 +134,18 @@ __all__ = [
     "quorum_result_to_gauge_dispositions",
     "record_verified_quorum_lesson",
     "render_starter_quorum_yaml",
+    "render_starter_workflow_yaml",
     "rubric_digest",
     "run_doctor",
     "run_quorum_benchmark",
     "run_quorum_repair_cycle",
     "run_quorum_review",
     "run_quorum_verify",
+    "run_workflow",
     "save_factory_preset",
     "scaffold_qa_stack",
     "subscription_only_env",
     "validate_panel",
     "verify_subscription_route",
+    "workflow_config_from_dict",
 ]

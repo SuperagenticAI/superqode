@@ -118,6 +118,7 @@ struct SuperagentsHubView: View {
   @State private var historyError = ""
   @State private var quorumSeats: [[String: Any]] = []
   @State private var recentReceipts: [[String: Any]] = []
+  @State private var recentWorkflows: [[String: Any]] = []
   @State private var loadingQuorum = false
   @State private var pendingDeleteAgent: [String: Any]?
 
@@ -128,7 +129,7 @@ struct SuperagentsHubView: View {
   }
 
   private func loadHubData() async {
-    guard app.connected else { recentReceipts = []; quorumSeats = []; return }
+    guard app.connected else { recentReceipts = []; recentWorkflows = []; quorumSeats = []; return }
     guard quorumOnly else { await app.refreshSuperagents(); return }
     guard !app.projectID.isEmpty else { return }
     loadingQuorum = true
@@ -141,6 +142,10 @@ struct SuperagentsHubView: View {
         "project": app.projectID, "limit": 12,
       ]) as? [String: Any]
       recentReceipts = list?["items"] as? [[String: Any]] ?? []
+      let workflows = try? await app.engine.call("quorum.workflow.list", [
+        "project": app.projectID, "limit": 8,
+      ]) as? [String: Any]
+      recentWorkflows = workflows?["items"] as? [[String: Any]] ?? []
     } catch {
       recentReceipts = []
       historyError = error.localizedDescription
@@ -175,6 +180,9 @@ struct SuperagentsHubView: View {
               if quorumOnly {
                 Button { app.openCreateSuperagent() } label: {
                   Label("New Superagent", systemImage: "plus")
+                }.buttonStyle(.bordered)
+                Button { app.showQuorumWorkflow = true } label: {
+                  Label("Workflow", systemImage: "arrow.triangle.branch")
                 }.buttonStyle(.bordered)
                 Button { app.showQuorumReview = true } label: {
                   Label("Review changes", systemImage: "checkmark.shield")
@@ -272,7 +280,17 @@ struct SuperagentsHubView: View {
               .controlSize(.large)
               .disabled(!app.connected || app.projectID.isEmpty)
 
-              Text("Choose Pair (1 reviewer) or Panel (2+ reviewers), pick a phase, and preview the exact file scope before sending.")
+              Button {
+                app.showQuorumWorkflow = true
+              } label: {
+                Label("Automated Workflow", systemImage: "arrow.triangle.branch")
+                  .font(.system(size: 13, weight: .semibold))
+              }
+              .buttonStyle(.bordered)
+              .controlSize(.large)
+              .disabled(!app.connected || app.projectID.isEmpty)
+
+              Text("Or run Plan → Build → Verify stages automatically with independent proposals, cross-review, and bounded consensus gates.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -411,6 +429,55 @@ struct SuperagentsHubView: View {
           }
         }
 
+        // Recent automated workflows
+        if quorumOnly && !recentWorkflows.isEmpty {
+          VStack(alignment: .leading, spacing: 10) {
+            Text("RECENT WORKFLOWS")
+              .font(.system(size: 11, weight: .bold))
+              .tracking(1.3)
+              .foregroundStyle(.secondary)
+            VStack(spacing: 8) {
+              ForEach(Array(recentWorkflows.enumerated()), id: \.offset) { _, run in
+                let status = string(run, "status", "unknown")
+                let reason = string(run, "reason")
+                let stages = run["stages"] as? [[String: Any]] ?? []
+                let calls = run["provider_calls"] as? Int ?? 0
+                let maxCalls = run["max_provider_calls"] as? Int ?? 0
+                DisclosureGroup {
+                  VStack(alignment: .leading, spacing: 6) {
+                    Text(string(run, "run_id")).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    if !reason.isEmpty { Text(reason) }
+                    ForEach(Array(stages.enumerated()), id: \.offset) { _, stage in
+                      HStack(spacing: 6) {
+                        Text(string(stage, "id", "stage").uppercased()).font(.caption2.bold())
+                        Text(string(stage, "status")).font(.caption2).foregroundStyle(.secondary)
+                        if !string(stage, "reason").isEmpty {
+                          Text(string(stage, "reason")).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                      }
+                    }
+                  }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                } label: {
+                  HStack(spacing: 12) {
+                    Text(status == "completed" ? "Complete" : status == "completed_with_dissent" ? "Dissent" : status == "paused" ? "Paused" : "Failed")
+                      .font(.caption.weight(.bold))
+                      .foregroundStyle(status.hasPrefix("completed") ? .green : status == "paused" ? .orange : .red)
+                      .frame(width: 72, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(string(run, "task", "Workflow")).font(.callout.weight(.semibold)).lineLimit(1)
+                      if !reason.isEmpty { Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    }
+                    Spacer()
+                    Text("\(calls)/\(maxCalls) calls").font(.caption).foregroundStyle(.secondary)
+                  }
+                }
+                .padding(12)
+                .outlinedSurface(radius: 10)
+              }
+            }
+          }
+        }
+
         // Recent Quorum Reviews
         if quorumOnly && !recentReceipts.isEmpty {
           VStack(alignment: .leading, spacing: 10) {
@@ -473,8 +540,8 @@ struct SuperagentsHubView: View {
       }
       .padding(28)
     }
-    .task(id: app.connected && !app.showQuorumReview) {
-      if !app.showQuorumReview { await loadHubData() }
+    .task(id: app.connected && !app.showQuorumReview && !app.showQuorumWorkflow) {
+      if !app.showQuorumReview && !app.showQuorumWorkflow { await loadHubData() }
     }
     .alert(
       "Delete Superagent?",

@@ -709,6 +709,7 @@ def run_quorum_review(
     expected_manifest_digest: str = "",
     cancel_event: Any = None,
     invoker: Invoker = invoke_native_cli,
+    serial_reviewers: bool = False,
 ) -> QuorumRunResult:
     """Run blind parallel Round 1 + optional anonymized peer Round 2 across native CLIs.
 
@@ -780,7 +781,8 @@ def run_quorum_review(
                     )
                     break
                 round_ballots: list[Ballot] = []
-                with ThreadPoolExecutor(max_workers=max(1, len(canonical_members))) as pool:
+                workers = 1 if serial_reviewers else max(1, len(canonical_members))
+                with ThreadPoolExecutor(max_workers=workers) as pool:
                     futures = {}
                     for idx, member in enumerate(canonical_members):
                         # Each reviewer gets its own isolated read-only snapshot directory.

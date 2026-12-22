@@ -185,6 +185,83 @@ final class WorkspaceSessionTests: XCTestCase {
     XCTAssertEqual(app.draft, "Keep this draft")
   }
 
+  @MainActor func testOlderThreadSendOpensTheActiveFollowUp() {
+    let app = workspace()
+    let old: [String: Any] = [
+      "id": "old", "project": "project", "kind": "task", "status": "completed",
+      "conversation_id": "same", "updated": 10,
+    ]
+    let active: [String: Any] = [
+      "id": "active", "project": "project", "kind": "task", "status": "running",
+      "conversation_id": "same", "updated": 20, "title": "Next change",
+    ]
+    app.jobs = [old, active]
+    app.connected = true
+    app.model = "fixture"
+    app.selectJob("old", conversationID: "same")
+    app.detail = old
+    app.draft = "next prompt"
+    XCTAssertFalse(app.canSubmitDraft)
+    XCTAssertEqual(app.selectedConversationActiveRun?["id"] as? String, "active")
+    app.send(continueSession: true)
+    XCTAssertEqual(app.selectedJob, "active")
+    XCTAssertEqual(app.draft, "next prompt")
+    XCTAssertTrue(app.notice.contains("newer turn"))
+  }
+
+  @MainActor func testAnsweredTurnKeepsDraftUntilCheckpointFinishes() {
+    let app = workspace()
+    let active: [String: Any] = [
+      "id": "active", "project": "project", "kind": "task", "status": "running",
+      "conversation_id": "root-active", "section": "Workspace",
+    ]
+    app.jobs = [active]
+    app.connected = true
+    app.model = "fixture"
+    app.selectJob("active", conversationID: "root-active")
+    app.detail = active.merging(["answered": true]) { _, new in new }
+    app.events = [["type": "result"]]
+    app.draft = "next prompt"
+    XCTAssertTrue(app.finishingTurn)
+    XCTAssertFalse(app.showsWorking)
+    XCTAssertFalse(app.canSubmitDraft)
+    app.send(continueSession: true)
+    XCTAssertEqual(app.draft, "next prompt")
+    XCTAssertTrue(app.notice.contains("finishing"))
+  }
+
+  @MainActor func testActiveProjectRunBlocksOtherThreadsAndNamesNewestJob() {
+    let app = workspace()
+    let older: [String: Any] = [
+      "id": "older", "project": "project", "kind": "task", "status": "running",
+      "conversation_id": "other", "updated": 10, "title": "Older",
+    ]
+    let newer: [String: Any] = [
+      "id": "newer", "project": "project", "kind": "task", "status": "running",
+      "conversation_id": "other", "updated": 20, "title": "Newer",
+    ]
+    let local: [String: Any] = [
+      "id": "local", "project": "project", "kind": "local", "status": "running",
+      "conversation_id": "other", "updated": 30,
+    ]
+    let otherProject: [String: Any] = [
+      "id": "elsewhere", "project": "other", "kind": "task", "status": "running",
+      "conversation_id": "other", "updated": 40,
+    ]
+    XCTAssertEqual(activeProjectRunRow(in: [older, newer, local, otherProject], projectID: "project")?["id"] as? String, "newer")
+    XCTAssertEqual(activeProjectRunRow(in: [older, newer], projectID: "project", excluding: "newer")?["id"] as? String, "older")
+    XCTAssertNil(activeProjectRunRow(in: [newer], projectID: "project", excluding: "newer"))
+    app.jobs = [older, newer]
+    app.selectJob("", conversationID: "root-b")
+    app.draft = "next prompt"
+    app.connected = true
+    app.model = "fixture"
+    XCTAssertFalse(app.canSubmitDraft)
+    app.send(continueSession: true)
+    XCTAssertEqual(app.selectedJob, "")
+    XCTAssertTrue(app.notice.contains("Newer"))
+  }
+
   @MainActor func testStartupRouteResetDoesNotPersistOrContactAnAgent() {
     let app = workspace()
     app.harness = "connection:codex"

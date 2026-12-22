@@ -107,6 +107,20 @@ def test_check_records_actual_exit_status(desktop):
     assert result["result"]["exit_code"] == 7
 
 
+def test_busy_project_start_names_the_blocking_thread(desktop):
+    service, project, _ = desktop
+    service._write(
+        "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?)",
+        ("blocking", project["id"], "task", "Fix the parser", "running", "{}", None, 1, 1),
+    )
+    with pytest.raises(ValueError, match="Fix the parser") as exc:
+        service.dispatch(
+            "tasks.start",
+            {"project": project["id"], "prompt": "next", "harness": "no-tool"},
+        )
+    assert "Worktree" in str(exc.value)
+
+
 def test_catalog_uses_real_backend_and_no_remote_discovery(desktop):
     service, project, _ = desktop
     catalog = service.dispatch("hub.list", {"project": project["id"]})

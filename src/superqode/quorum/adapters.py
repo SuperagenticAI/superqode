@@ -12,10 +12,12 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import signal
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Any, Callable, Mapping
 
 from superqode.providers.subscription_env import (
     VENDOR_API_KEY_ENVS,
@@ -60,6 +62,36 @@ NATIVE_CLI_COMMANDS: dict[str, list[str]] = {
     # Chinese Frontier Labs
     "qoder": ["qodercli", "-p", "{prompt}"],
     "qwen": ["qwen", "-p", "{prompt}", "-o", "text"],
+    "kimi": ["kimi", "-p", "{prompt}"],
+    "mcode": ["mcode", "exec", "{prompt}"],
+    "zcode": ["zcode", "-p", "{prompt}"],
+}
+
+# Writable variants used ONLY by an explicitly authorized single writer inside a
+# Quorum workflow stage. Reviewers always use the read-only templates above.
+WRITABLE_CLI_COMMANDS: dict[str, list[str]] = {
+    "antigravity": ["agy", "-p", "{prompt}", "--output-format", "text"],
+    "gemini": ["gemini", "-p", "{prompt}", "--yolo"],
+    "grok": [
+        "grok",
+        "-p",
+        "{prompt}",
+        "--output-format",
+        "plain",
+        "--permission-mode",
+        "bypassPermissions",
+    ],
+    "codex": ["codex", "exec", "--skip-git-repo-check", "--full-auto", "{prompt}"],
+    "claude": ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits"],
+    "copilot": ["copilot", "-p", "{prompt}", "--allow-all-tools", "-s"],
+    "kiro": ["kiro-cli", "chat", "--no-interactive", "{prompt}"],
+    "muse": ["muse", "exec", "{prompt}"],
+    "junie": ["junie", "{prompt}"],
+    "opencode": ["opencode", "run", "{prompt}"],
+    "amp": ["amp", "-x", "{prompt}"],
+    "droid": ["droid", "exec", "--auto", "high", "{prompt}"],
+    "qoder": ["qodercli", "-p", "{prompt}"],
+    "qwen": ["qwen", "-p", "{prompt}", "-o", "text", "--yolo"],
     "kimi": ["kimi", "-p", "{prompt}"],
     "mcode": ["mcode", "exec", "{prompt}"],
     "zcode": ["zcode", "-p", "{prompt}"],
@@ -134,6 +166,70 @@ class UnverifiedRouteError(RuntimeError):
 
 class IsolationViolationError(RuntimeError):
     """Raised when a reviewer attempts to modify files inside its isolated snapshot."""
+
+
+class InvocationCancelled(RuntimeError):
+    """Raised when an in-flight native CLI invocation is cancelled by the caller."""
+
+
+def _terminate_process_group(proc: subprocess.Popen) -> None:
+    """Terminate the CLI's whole process group (vendor CLIs spawn child workers)."""
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        proc.wait(timeout=2)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _run_cli_process(
+    argv: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    timeout_s: int,
+    cancel_event: Any,
+    label: str,
+) -> subprocess.CompletedProcess:
+    """Run a CLI subprocess that honours cancellation and wall-clock timeouts mid-flight.
+
+    The child runs in its own session so cancellation/timeout can reap the entire
+    process group instead of leaking vendor child workers.
+    """
+    proc = subprocess.Popen(
+        argv,
+        cwd=str(cwd),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + max(1, int(timeout_s))
+    while True:
+        try:
+            stdout, stderr = proc.communicate(timeout=0.2)
+            return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+        except subprocess.TimeoutExpired:
+            if cancel_event is not None and cancel_event.is_set():
+                _terminate_process_group(proc)
+                proc.communicate()
+                raise InvocationCancelled(f"{label} invocation was cancelled") from None
+            if time.monotonic() >= deadline:
+                _terminate_process_group(proc)
+                proc.communicate()
+                raise subprocess.TimeoutExpired(argv, timeout_s) from None
 
 
 @dataclass
@@ -315,6 +411,7 @@ def invoke_native_cli(
     timeout_s: int = 180,
     *,
     require_verified_route: bool = True,
+    cancel_event: Any = None,
 ) -> str:
     """Invoke an installed official coding-agent CLI strictly in subscription-only read-only mode.
 
@@ -343,13 +440,13 @@ def invoke_native_cli(
 
     before_tree = snapshot_directory_digest(cwd)
     argv = [part.replace("{prompt}", prompt) for part in template]
-    proc = subprocess.run(
+    proc = _run_cli_process(
         argv,
-        cwd=str(cwd),
+        cwd=cwd,
         env=subscription_only_env(cid),
-        capture_output=True,
-        text=True,
-        timeout=timeout_s,
+        timeout_s=timeout_s,
+        cancel_event=cancel_event,
+        label=cid,
     )
     after_tree = snapshot_directory_digest(cwd)
     if after_tree != before_tree:
@@ -360,6 +457,54 @@ def invoke_native_cli(
             f"Reviewer {cid!r} modified isolated workspace files: {', '.join(changed[:5])}"
         )
 
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()[:400]
+        raise RuntimeError(f"{cid} exited with code {proc.returncode}: {detail}")
+    return proc.stdout.strip()
+
+
+def invoke_native_cli_write(
+    member_id: str,
+    prompt: str,
+    cwd: Path,
+    timeout_s: int = 180,
+    *,
+    require_verified_route: bool = True,
+    cancel_event: Any = None,
+) -> str:
+    """Invoke one native CLI as an authorized single writer for a build stage.
+
+    - Uses the writable vendor template (never a reviewer's read-only template).
+    - Keeps the same subscription-only environment stripping and route check.
+    - Fails closed on non-zero exit or timeout. Never commits, pushes or stages Git.
+    """
+    cid = canonical_member_id(member_id)
+    template = WRITABLE_CLI_COMMANDS.get(cid)
+    if template is None:
+        raise ValueError(
+            f"Unsupported native CLI writer {member_id!r}. "
+            f"Supported: {', '.join(sorted(WRITABLE_CLI_COMMANDS))}"
+        )
+    binary = template[0]
+    if shutil.which(binary) is None:
+        raise FileNotFoundError(
+            f"CLI binary {binary!r} not found on PATH. Install and authenticate it first."
+        )
+    if require_verified_route:
+        check = verify_subscription_route(cid)
+        if not check.verified:
+            raise UnverifiedRouteError(
+                f"Builder {cid!r} route is unverified ({check.status}): {check.reason}"
+            )
+    argv = [part.replace("{prompt}", prompt) for part in template]
+    proc = _run_cli_process(
+        argv,
+        cwd=cwd,
+        env=subscription_only_env(cid),
+        timeout_s=timeout_s,
+        cancel_event=cancel_event,
+        label=cid,
+    )
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()[:400]
         raise RuntimeError(f"{cid} exited with code {proc.returncode}: {detail}")

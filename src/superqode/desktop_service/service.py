@@ -658,17 +658,26 @@ class DesktopService:
                 if json.loads(old["request"]).get("command_id") == key:
                     return {"id": old["id"]}
             # A stopped process may still be reaping; keep its project writer lease.
-            if any(
-                row["id"] in self.processes
-                for row in self._all("SELECT id FROM jobs WHERE project=?", (project_id,))
-            ):
-                raise ValueError("Finish or stop the active project run before starting another")
-            # A single workspace writer prevents simultaneous experiments and edits.
-            if self._all(
-                "SELECT id FROM jobs WHERE project=? AND status IN ('running','needs_approval','queued','cancelling')",
-                (project_id,),
-            ):
-                raise ValueError("Finish or stop the active project run before starting another")
+            active = next(
+                (
+                    row
+                    for row in self._all(
+                        "SELECT id,title,status FROM jobs WHERE project=? ORDER BY updated DESC",
+                        (project_id,),
+                    )
+                    if row["id"] in self.processes
+                    or row["status"] in {"running", "needs_approval", "queued", "cancelling"}
+                ),
+                None,
+            )
+            if active:
+                title = " ".join(str(active.get("title") or "").split())
+                label = title[:80] + ("…" if len(title) > 80 else "")
+                suffix = f': "{label}"' if label else ""
+                raise ValueError(
+                    f"Another thread is still working in this project{suffix}. "
+                    "Open it to wait or stop it, or use Worktree for parallel work."
+                )
             if len(self.processes) >= 4:
                 raise ValueError("Four runs are already active")
             if kind == "factory":

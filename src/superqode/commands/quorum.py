@@ -24,11 +24,17 @@ from superqode.quorum import (
     author_blind_tests,
     detect_native_clis,
     load_quorum_spec,
+    list_workflow_runs,
+    load_workflow_config,
+    load_workflow_run,
     render_starter_quorum_yaml,
+    render_starter_workflow_yaml,
     run_doctor,
     run_quorum_review,
     run_quorum_verify,
+    run_workflow,
     scaffold_qa_stack,
+    workflow_config_from_dict,
 )
 
 
@@ -220,6 +226,130 @@ def quorum_status_cmd(run_id: str | None) -> None:
         raise click.ClickException(f"Run state not found: {run_id}")
 
     data = json.loads(target.read_text(encoding="utf-8"))
+    click.echo(json.dumps(data, indent=2))
+
+
+@quorum.group("workflow")
+def workflow_group() -> None:
+    """Automated multi-stage agent workflow (plan -> build -> verify -> release)."""
+
+
+@workflow_group.command("init")
+@click.option("--builder", default="codex", show_default=True, help="Single authorized writer CLI.")
+@click.option(
+    "--reviewers", default="antigravity", show_default=True, help="Comma-separated reviewer CLIs."
+)
+@click.option(
+    "--include-release",
+    is_flag=True,
+    help="Include a release consensus stage (requires at least two reviewers).",
+)
+@click.option("--force", is_flag=True, help="Overwrite an existing workflow config.")
+def workflow_init_cmd(builder: str, reviewers: str, include_release: bool, force: bool) -> None:
+    """Write a starter .superqode/workflow.yaml."""
+    root = Path.cwd()
+    sq_dir = root / ".superqode"
+    sq_dir.mkdir(parents=True, exist_ok=True)
+    path = sq_dir / "workflow.yaml"
+    if path.exists() and not force:
+        click.echo(f"Kept existing {path} (use --force to overwrite)")
+        return
+    reviewer_list = [part.strip() for part in reviewers.split(",") if part.strip()]
+    try:
+        content = render_starter_workflow_yaml(
+            builder=builder,
+            reviewers=reviewer_list,
+            include_release=include_release,
+        )
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    path.write_text(content, encoding="utf-8")
+    click.echo(f"Wrote {path}")
+
+
+@workflow_group.command("run")
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(path_type=Path),
+    default=Path(".superqode/workflow.yaml"),
+    show_default=True,
+    help="Path to the workflow YAML config.",
+)
+@click.option("--task", required=True, help="Task for the automated workflow.")
+def workflow_run_cmd(config_path: Path, task: str) -> None:
+    """Run a full automated workflow and print its receipt state."""
+    root = Path.cwd()
+    cfg_file = config_path if config_path.is_absolute() else (root / config_path)
+    if not cfg_file.exists():
+        raise click.ClickException(
+            f"Workflow config not found at {cfg_file}. Run `sq quorum workflow init` first."
+        )
+    try:
+        cfg = load_workflow_config(cfg_file)
+        state = run_workflow(root, cfg, task)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    _echo_workflow_state(state)
+
+
+def _echo_workflow_state(state: dict) -> None:
+    click.echo(
+        f"Workflow {state['run_id']}: {state['status']} "
+        f"({state.get('provider_calls', 0)}/{state.get('max_provider_calls', 0)} provider calls)"
+    )
+    for stage in state.get("stages") or []:
+        click.echo(
+            f"  - {stage.get('id')}: {stage.get('status')} "
+            f"({stage.get('resolution') or 'unresolved'}) {stage.get('reason') or ''}"
+        )
+    if state["status"] not in {"completed", "completed_with_dissent"}:
+        raise SystemExit(1)
+
+
+@workflow_group.command("resume")
+@click.argument("run_id")
+def workflow_resume_cmd(run_id: str) -> None:
+    """Resume a paused, failed, or interrupted workflow from its first non-completed stage.
+
+    Uses the exact config and task persisted with the run; completed stages are
+    never re-executed. The run must be paused, failed, or interrupted (a stale
+    ``running`` state left behind by a crashed engine).
+    """
+    root = Path.cwd()
+    data = load_workflow_run(root, run_id)
+    if data is None:
+        raise click.ClickException(f"Workflow run not found: {run_id}")
+    try:
+        cfg = workflow_config_from_dict(data.get("config") or {})
+        state = run_workflow(root, cfg, str(data.get("task") or ""), run_id=run_id, resume=True)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    _echo_workflow_state(state)
+
+
+@workflow_group.command("list")
+@click.option("--limit", default=20, show_default=True, type=int)
+def workflow_list_cmd(limit: int) -> None:
+    """List workflow runs for this repository."""
+    items = list_workflow_runs(Path.cwd(), limit=limit)
+    if not items:
+        click.echo("No Quorum workflow runs recorded in this repository yet.")
+        return
+    for item in items:
+        click.echo(
+            f"{item['run_id']}  {item['status']:24s} {item['provider_calls']}/"
+            f"{item['max_provider_calls']} calls  {item['task'][:80]}"
+        )
+
+
+@workflow_group.command("status")
+@click.argument("run_id")
+def workflow_status_cmd(run_id: str) -> None:
+    """Print full state for a workflow run."""
+    data = load_workflow_run(Path.cwd(), run_id)
+    if data is None:
+        raise click.ClickException(f"Workflow run not found: {run_id}")
     click.echo(json.dumps(data, indent=2))
 
 
