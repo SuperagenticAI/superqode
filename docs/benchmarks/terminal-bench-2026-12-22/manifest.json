@@ -1,0 +1,196 @@
+{
+ "study": "terminal-bench-2.1-harness-comparison-2026-12-22",
+ "date_utc": "2026-12-22",
+ "design": {
+  "trials": 35,
+  "attempts_per_cell": 1,
+  "studies": {
+   "light": {
+    "tasks": [
+     "fix-git",
+     "git-multibranch"
+    ],
+    "trials": 10
+   },
+   "block1": {
+    "tasks": [
+     "headless-terminal",
+     "large-scale-text-editing",
+     "adaptive-rejection-sampler",
+     "schemelike-metacircular-eval",
+     "fix-ocaml-gc"
+    ],
+    "trials": 25
+   }
+  },
+  "harnesses": [
+   "superqode (raw label: sq)",
+   "codex",
+   "pi",
+   "grok-build (raw label: grok)",
+   "opencode"
+  ],
+  "model": {
+   "name": "qwen4-35b-a3b",
+   "deployment": "hosted Alibaba Model Studio (dashscope-intl), OpenAI-compatible endpoint via local metering gateway",
+   "reasoning_effort": "high",
+   "max_output_tokens": 8192,
+   "context_window_env": 1000000
+  },
+  "verifier": "official Terminal-Bench task verifiers via Harbor; binary reward (1.0 pass / 0.0 fail); missing reward = invalid",
+  "run_order": "fixed per task (superqode, codex, pi, grok-build, opencode); not rotated"
+ },
+ "dataset": {
+  "name": "terminal-bench/terminal-bench-2-1",
+  "snapshot_sha256": "7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a",
+  "pinned_source_commit": "d49e28f1e4ddd13d289e85a5f312a66750951932"
+ },
+ "tasks": {
+  "fix-git": {
+   "ref": "sha256:16948b980df9d96de616a205f5acca1c5d395de83ff4f8ffabcafacb93226f2e",
+   "checksum": "d3220d70bc668ec6f4034fab51e62873dff724a61f824d764fd201d6f5e7a88a",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  "git-multibranch": {
+   "ref": "sha256:7759a92a373c967dd31535975bad8659410644025673fe62385444fd2605c5fa",
+   "checksum": "abe8a7f8f9dcb0e2170740e4735559b368cecd925ddee09c9ed81a7c67dce90a",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  "headless-terminal": {
+   "ref": "sha256:203953871ebdae4efbf163af9499849368dab5e219b70d447e5ee9701ad382d9",
+   "checksum": "d1324ce5d4734d79b4569b569d2aa826dbfce6eadc6ac406f137d21446ac8d1a",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  "large-scale-text-editing": {
+   "ref": "sha256:1f1cddc3df15e452fe2d3c6928f6b1e5b5330a7ae67cab373a0d089ea7d334a2",
+   "checksum": "e2851ab29f9dc799ae4ba2ad8f7495ccd1625476a3954dde8cec09771e41208a",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  "adaptive-rejection-sampler": {
+   "ref": "sha256:bcaa2399985cd57666018025846289ab25e193ae0dd8fb7f0ffab2410c24d4de",
+   "checksum": "a4726253ad23c3fc46b5cb9c3d21025874e367b18643a3920f636a1fa89e1207",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  "schemelike-metacircular-eval": {
+   "ref": "sha256:58130c2166c3115276dc8592f358e326ff2d81ea852e3d88636c82fd1dff57e6",
+   "checksum": "e4525988ae20585b6b90a2f1af2fcc9d18d6363d3cfcdd7be5305199428883d2",
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  "fix-ocaml-gc": {
+   "ref": "sha256:2031f3d5224b891fe443a31526b569eb756be2f88b663cb025448af9c4f97e2c",
+   "checksum": "811cace6625023ba2bed90b8a07aa23affc6bebf77e8e5870f6c8c61e5107ae2",
+   "source": "terminal-bench/terminal-bench-2-1"
+  }
+ },
+ "versions": {
+  "harbor": "0.23.0",
+  "superqode": "2.50.1+workbench.1",
+  "codex": "0.179.0",
+  "pi": "1.11.0",
+  "grok-build": "1.0.116",
+  "opencode": "1.19.6",
+  "agent-client-protocol": "0.9.0",
+  "container_python": "3.12"
+ },
+ "superqode_wheel": {
+  "file": "superqode-2.50.1+workbench.1-py3-none-any.whl",
+  "sha256": "9f9b7253a81985aad5030ef392dc445e9952535ba14a94f43082a7e2d6dbe5ca",
+  "source_commit": "e65b06509267ffe179276d014fdcb32bc59309da",
+  "source_note": "1155/1157 packaged .py files byte-identical to the source commit; superqode/__init__.py carries the 2.50.1+workbench.1 version stamp and superqode/memory/specmem_core.py predates the SpecMem 1.0.0 sync landed in that commit. Neither file is on the ACP workbench task path.",
+  "not_redistributed": "wheel binary is not committed; rebuild from the source commit or request the exact artifact by hash"
+ },
+ "host": {
+  "os": "macOS (Apple Silicon ARM64)",
+  "docker": "Docker Desktop, context desktop-linux",
+  "cpus_allocated": 16,
+  "memory_gib_allocated": 7.65,
+  "runner_python": "3.15.0 (uv-managed CPython)",
+  "task_containers": "linux/amd64 via emulation"
+ },
+ "run_windows_utc": {
+  "light": {
+   "first_trial_started_at": "2026-12-22T09:54:02.922337Z",
+   "last_trial_finished_at": "2026-12-22T11:37:45.124689Z"
+  },
+  "block1": {
+   "first_trial_started_at": "2026-12-22T12:18:21.568821Z",
+   "last_trial_finished_at": "2026-12-22T20:59:29.429451Z"
+  }
+ },
+ "label_mapping": {
+  "sq": "SuperQode",
+  "grok": "Grok Build"
+ },
+ "evidence_sha256": {
+  "evidence/fix-git-sq/result.json": "f2707c13b3745a3b5a77a8cdb3dbfa0c5a5b645139a158e2d8eea8ed51ff14e8",
+  "evidence/fix-git-sq/verifier-test-stdout.txt": "03e543b7ab141ce72e22c044df9f67eef3be9bf287b5f953edb35f1a31686e30",
+  "evidence/fix-git-codex/result.json": "2d2f5014e64a9ce60da2d72b0652bcb56ce51bba38b473bec406cc6536e89e47",
+  "evidence/fix-git-codex/verifier-test-stdout.txt": "55be27dc491c3a5380063e5e1390d481dd7d481233245d4a6cf5595491f9f2a3",
+  "evidence/fix-git-pi/result.json": "43e6b376eec41b3250b9cf0fcd4ce125225a1221e258d2c6888662b64f3d18d9",
+  "evidence/fix-git-pi/verifier-test-stdout.txt": "a719257d2a4c1edea329ba269034f95c4557c88ad54d31ebb3859ac1fcde245f",
+  "evidence/fix-git-grok/result.json": "5a60a2c7dcc734196633b989ed2ca2608bd148c7a8338616d2445f1c2f63dd76",
+  "evidence/fix-git-grok/verifier-test-stdout.txt": "b4c313ccbd8a2dce4c04a8df757ea8afbd7dc4f39e7c6bb6d3614e41393e2a5e",
+  "evidence/fix-git-opencode/result.json": "1d4c4a65efd40bdde4d01ee82b366cf4f372cdc4b10fd21f472e01978b0d843a",
+  "evidence/fix-git-opencode/verifier-test-stdout.txt": "64f9259eb010732a5e0c8179645e6a36e1ee6490877aceb6f978c8138c68896b",
+  "evidence/git-multibranch-sq/result.json": "114da954c09e92d15f478b85bd8b6264d209660c90d70bb53f6120db8e173aea",
+  "evidence/git-multibranch-sq/verifier-test-stdout.txt": "0cdca390adbbe388c17d67e00ae32f89f492016bd31f1ece063aa2bbb3b7371c",
+  "evidence/git-multibranch-codex/result.json": "da6c154c77c927d056d1757aff0d42098f247a3b6ace6edddd2dbe799a1662a1",
+  "evidence/git-multibranch-codex/verifier-test-stdout.txt": "3c89ea5b6948f2209354ea39bcdba3fdaaa46e79a892e2b38b4e81dd801f85db",
+  "evidence/git-multibranch-pi/result.json": "9f151f414ce6c67514232d277ae8d791f2c08d511e695a3f836aabd68fcf0c2f",
+  "evidence/git-multibranch-pi/verifier-test-stdout.txt": "acc754049479e9de8e1f03d78dc98dc6003e742643d992645b7c1cbf62933c93",
+  "evidence/git-multibranch-grok/result.json": "bff7eedaa0f432a015fb90b7d1ab8343c638bfa94c62f2657b39026e470505a2",
+  "evidence/git-multibranch-grok/verifier-test-stdout.txt": "859d99b204a0a1b9d29ef7a1d98283b3d78ed88f3b5b1cfeab79fab45c888be4",
+  "evidence/git-multibranch-opencode/result.json": "9c60b626e0149f203f9a549b42920026391cc677985beb95fc9e1209ea1465ac",
+  "evidence/git-multibranch-opencode/verifier-test-stdout.txt": "1f438bc2ab30ae03fb37f8cde0308585c8cb2417a05d70faf5232761acf95a0c",
+  "evidence/headless-terminal-sq/result.json": "008508f8ba043adca8b5792b282d7b315c8be73c0373a10af157f9b9dfab6ff2",
+  "evidence/headless-terminal-sq/verifier-test-stdout.txt": "1675505b62f4a9afdcca732b52faaddb846c8d173e237431a6a221882378783a",
+  "evidence/headless-terminal-codex/result.json": "1a6f880ad4a56d46a06466c0eab48453245504f624093ba34db1ac89432056d2",
+  "evidence/headless-terminal-codex/verifier-test-stdout.txt": "81359b316e382a1fe756d8196213479d634aa4c82fa1bc3a3878beaae1f126df",
+  "evidence/headless-terminal-pi/result.json": "3c11d7d7de90d71e822c2a51716b5f61e87e0a7ce372b747673d6f70b8e696ba",
+  "evidence/headless-terminal-pi/verifier-test-stdout.txt": "fa69b096b0ba7bd4ef7a4e3695ade745f0fbce21c55a44c4e036bfbbbdd1ac0c",
+  "evidence/headless-terminal-grok/result.json": "765aff004cfce57f3f3a4714d92ae242feea480dc079d10549ad765117d4c3ef",
+  "evidence/headless-terminal-grok/verifier-test-stdout.txt": "70ba36d46b62f59a7be4a2e0293ee94f3f541a973793ebfc945e0e108b05ad08",
+  "evidence/headless-terminal-opencode/result.json": "d9c515939c7b36f6d684cdcda6ad96c83536e0bbf5e34fa01790ef56edb48b96",
+  "evidence/headless-terminal-opencode/verifier-test-stdout.txt": "4af4d26237a442f1e96c900ce963f200292f981989e7e1d7d36e4f71b716f7b8",
+  "evidence/large-scale-text-editing-sq/result.json": "66fe986f6fb332f35d5d975ab0cf3d702fe8b409b52895956211b81e276a9698",
+  "evidence/large-scale-text-editing-sq/verifier-test-stdout.txt": "5bf03fe92eaaea2078d1fd6560c5a11ad4ba339740c2f7ad40d2c5cee0b038f0",
+  "evidence/large-scale-text-editing-codex/result.json": "20080179d61f89a717352b15691eb6512b3780a2b3ee15500bc1b721e499a7c5",
+  "evidence/large-scale-text-editing-codex/verifier-test-stdout.txt": "39f9de8a5b0770c18e4518b0639b25210bc2434871b3beacc7513e8d2e1e797e",
+  "evidence/large-scale-text-editing-pi/result.json": "78bb06365567366413a928fb8422d6c2b89200c26dad143ca1577d6585ce0a24",
+  "evidence/large-scale-text-editing-pi/verifier-test-stdout.txt": "a098afac8c5352ba806632575cf4a1b3c015585de8dd1233fc5f81a7cdb31218",
+  "evidence/large-scale-text-editing-grok/result.json": "e46c056db398b68cd046513b8409875e9ac1bd05712bdf552c7e92349a7e5afc",
+  "evidence/large-scale-text-editing-grok/verifier-test-stdout.txt": "34436076bb85621259ca3e748607c1004377fdc10254dc5c8a58e10d76d0f670",
+  "evidence/large-scale-text-editing-opencode/result.json": "e202ea7bb2bc0b38dc9b721590949c4d9ef3752dbb2a672e5ea581c69240698f",
+  "evidence/large-scale-text-editing-opencode/verifier-test-stdout.txt": "eb3c9b5f319e7b88bc82c368dba6f76562db1f3a96ce653e882c83c0295101d8",
+  "evidence/adaptive-rejection-sampler-sq/result.json": "c1a398d614d79eeea89a53f70ceff308b0ad2ac4d8073341654cf5b9e3834f3a",
+  "evidence/adaptive-rejection-sampler-sq/verifier-test-stdout.txt": "5a42fbd72eed731272f8b8960266419f3081333c7a4c20c15da34895f36052b3",
+  "evidence/adaptive-rejection-sampler-codex/result.json": "8663fead946bc3e7a25c38cdb194711db12d9236e394739637bcf73bb3e03520",
+  "evidence/adaptive-rejection-sampler-codex/verifier-test-stdout.txt": "bc15cb1a750f1cb9548e38f5d28053a19aa6e3030010d535090c903938adb142",
+  "evidence/adaptive-rejection-sampler-pi/result.json": "38225db9d97e00bf888a9e0c0b6cc29db2e630b419e4d4a96dd8cdd19bb08a11",
+  "evidence/adaptive-rejection-sampler-pi/verifier-test-stdout.txt": "349ac129dccbfce7b5c3908615abb72df057d4bcc7f5d59fec0e8d70b1e31866",
+  "evidence/adaptive-rejection-sampler-grok/result.json": "6d5295a232d74c3e195520a5aa9739d33011c0a1f53ffe61250eb7d8d68f4620",
+  "evidence/adaptive-rejection-sampler-grok/verifier-test-stdout.txt": "6dcd8bff20c48aa02f9930c0b1503c08b23d0c4031b2d7e39aaa762759f820b4",
+  "evidence/adaptive-rejection-sampler-opencode/result.json": "212fe323409de7cf329c1238c618f29097c8580928f3ed15b425572f792ac537",
+  "evidence/adaptive-rejection-sampler-opencode/verifier-test-stdout.txt": "39b2e01b74e1abeb2cbdfe35ad9afc18ded68624293ff0fab13daaf0e1fa6c69",
+  "evidence/schemelike-metacircular-eval-sq/result.json": "557a4257406f31f092e4ad54ce5d59c2260a4b766be2ca3913e6727abfcf5915",
+  "evidence/schemelike-metacircular-eval-sq/verifier-test-stdout.txt": "cc286a6b54b227b0a14fbf609f05bc9c7757427c357265b16813b0ef4649d828",
+  "evidence/schemelike-metacircular-eval-codex/result.json": "439ade4fa39bb3bb2c692ccf29b4b49cd35285d005768564b35e74c948160e02",
+  "evidence/schemelike-metacircular-eval-codex/verifier-test-stdout.txt": "358db95ba859759f5a6b88cc9e179ae711dacd33bb874944664813784f8cbbdb",
+  "evidence/schemelike-metacircular-eval-pi/result.json": "b4843f4d9f96fbaae768dcf3a0ede2356f8f98996e5411d2033536a8c17fbb3d",
+  "evidence/schemelike-metacircular-eval-pi/verifier-test-stdout.txt": "a75fda24241b56a503b390373908c90c03516772846ab2fd67871614f8f17095",
+  "evidence/schemelike-metacircular-eval-grok/result.json": "8c6c1b2091b6b08b19b4ab2fff34d837ed796a94c29b467943ed76ccdf672512",
+  "evidence/schemelike-metacircular-eval-grok/verifier-test-stdout.txt": "0eca4f5d97df28f85365983b0286ad4b4bebf746df42aa10aeb316cc543a401c",
+  "evidence/schemelike-metacircular-eval-opencode/result.json": "d8521e3d3724e0bb7023c7986d23ce1dd8ffcbeec1609dcf057c311c1e5d7092",
+  "evidence/schemelike-metacircular-eval-opencode/verifier-test-stdout.txt": "cb101eb4898585a8632fb1f788f744f00fa53ee09826609d6227116bc6830018",
+  "evidence/fix-ocaml-gc-sq/result.json": "838e2b0661c5369182f3365bebb131e33fdd12c2c84df21a827d3dfe17f08b70",
+  "evidence/fix-ocaml-gc-sq/verifier-test-stdout.txt": "199bd6b3cf10c99164515917a721747676217c545c151aed99be71bd4f69d157",
+  "evidence/fix-ocaml-gc-codex/result.json": "b6646556d542527aab590e18499c4e978af3b55747cf231370a1af95d39402d7",
+  "evidence/fix-ocaml-gc-codex/verifier-test-stdout.txt": "f4beb550401faf1f54fdc51a2c9d729c0efc82349b3bdfdfb4fadd38c1fe6c8a",
+  "evidence/fix-ocaml-gc-pi/result.json": "cbde91d94cf7bbb385eefc79c17af621fd301fcf62166b197ba9ac84ad90959a",
+  "evidence/fix-ocaml-gc-pi/verifier-test-stdout.txt": "46cf262cd327ce38ce0fccfcddbc03ee641a393bc8556a533d4418dd1278446a",
+  "evidence/fix-ocaml-gc-grok/result.json": "ab8d467604c1aa3f36efb2a3e64b7ae6ee400bff9aa05c228df8d01b1e370188",
+  "evidence/fix-ocaml-gc-grok/verifier-test-stdout.txt": "da82448f9d93e8de29ab0eb3e6dbca51f682d9e3cf2e8623c42dd5917e399f97",
+  "evidence/fix-ocaml-gc-opencode/result.json": "eece914d005d4f7a07cfb752a724da4e1155f83d37c233d39639c4765ba8120e",
+  "evidence/fix-ocaml-gc-opencode/verifier-test-stdout.txt": "bfc3862830f97c112eb0cf1c5d880b229f00506febaabf82afe48d8e6f27e485"
+ }
+}

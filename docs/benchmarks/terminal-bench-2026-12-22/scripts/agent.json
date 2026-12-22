@@ -1,0 +1,12 @@
+{
+  "id": "superqode",
+  "name": "SuperQode",
+  "version": "2.50.1+workbench.1",
+  "description": "SuperQode Workbench ACP agent for the local lightweight comparison.",
+  "distribution": {
+    "local": {
+      "cmd": "/opt/sq/run-acp.sh",
+      "args": ["serve", "acp"]
+    }
+  }
+}

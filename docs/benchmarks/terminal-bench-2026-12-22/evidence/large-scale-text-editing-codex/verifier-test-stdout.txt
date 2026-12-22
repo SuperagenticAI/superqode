@@ -1,0 +1,94 @@
+Hit:1 http://deb.debian.org/debian bookworm InRelease
+Hit:2 http://deb.debian.org/debian bookworm-updates InRelease
+Hit:3 http://deb.debian.org/debian-security bookworm-security InRelease
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+curl is already the newest version (7.88.1-10+deb12u15).
+0 upgraded, 0 newly installed, 0 to remove and 36 not upgraded.
+downloading uv 0.9.5 x86_64-unknown-linux-gnu
+no checksums to verify
+installing to /root/.local/bin
+  uv
+  uvx
+everything's installed!
+
+To add $HOME/.local/bin to your PATH, either restart your shell or run:
+
+    source $HOME/.local/bin/env (sh, bash, zsh)
+    source $HOME/.local/bin/env.fish (fish)
+Downloading pygments (1.2MiB)
+ Downloading pygments
+Installed 6 packages in 29ms
+============================= test session starts ==============================
+platform linux -- Python 3.13.7, pytest-8.4.1, pluggy-1.7.0
+rootdir: /tests
+plugins: json-ctrf-0.3.5
+collected 5 items
+
+../tests/test_outputs.py .F.F.                                           [100%]
+
+=================================== FAILURES ===================================
+________________________ test_apply_macros_well_formed _________________________
+
+    def test_apply_macros_well_formed():
+        """
+        Ensure the Vim macros script is well-formed and includes required commands and
+        only valid commands.
+        """
+        text = APPLY_SCRIPT.read_text(encoding="utf-8", errors="ignore")
+        # Parse the script content
+        lines = [
+            line.strip()
+            for line in text.split("\n")
+            if line.strip() and not line.strip().startswith('"')
+        ]
+        # Any use of :%normal! must be exactly with @a/@b/@c
+        other_normals = re.findall(r"^\s*:%normal!\s+(\S+)", text, re.MULTILINE)
+        assert all(tok in ("@a", "@b", "@c") for tok in other_normals), (
+            f"Only @a/@b/@c may be used with :%normal!, found: {other_normals}"
+        )
+        # Check for required components
+        has_exit = any(line in (":wq", ":x") for line in lines)
+        # Check for setreg calls for all three registers (flexible quote matching)
+        setreg_a = any(re.search(r"call setreg\(['\"]a['\"],", line) for line in lines)
+        setreg_b = any(re.search(r"call setreg\(['\"]b['\"],", line) for line in lines)
+        setreg_c = any(re.search(r"call setreg\(['\"]c['\"],", line) for line in lines)
+        # Check for macro execution calls for all three registers
+        exec_a = any(":%normal! @a" in line for line in lines)
+        exec_b = any(":%normal! @b" in line for line in lines)
+        exec_c = any(":%normal! @c" in line for line in lines)
+        # Validate required components
+>       assert has_exit, "Missing :wq or :x"
+E       AssertionError: Missing :wq or :x
+E       assert False
+
+/tests/test_outputs.py:156: AssertionError
+__________________________ test_input_equiv_expected ___________________________
+
+    def test_input_equiv_expected():
+        """
+        Compare input.csv and expected.csv (large files) via SHA-256 to avoid loading both
+        entirely into memory multiple times. Ensures byte-for-byte match.
+        """
+        assert INPUT.exists(), f"Missing transformed file: {INPUT}"
+        assert EXPECTED.exists(), f"Missing expected file: {EXPECTED}"
+        got_hash = _sha256(INPUT)
+        exp_hash = _sha256(EXPECTED)
+>       assert got_hash == exp_hash, "Transformed file does not match expected."
+E       AssertionError: Transformed file does not match expected.
+E       assert '8b2a3bc40c9c...b1364d17b6b30' == '833cb9527dad...6eb2935f41f97'
+E
+E         - 833cb9527dad306efe9f8f870497f6f519e3978e9c27f093bc56eb2935f41f97
+E         + 8b2a3bc40c9c59e538d0d8b270761d5a8261a0d64e316942723b1364d17b6b30
+
+/tests/test_outputs.py:191: AssertionError
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED ../tests/test_outputs.py::test_apply_macros_exists
+PASSED ../tests/test_outputs.py::test_apply_macros_runs
+PASSED ../tests/test_outputs.py::test_macros_nonempty_and_efficient
+FAILED ../tests/test_outputs.py::test_apply_macros_well_formed - AssertionErr...
+FAILED ../tests/test_outputs.py::test_input_equiv_expected - AssertionError: ...
+=================== 2 failed, 3 passed in 311.79s (0:05:11) ====================

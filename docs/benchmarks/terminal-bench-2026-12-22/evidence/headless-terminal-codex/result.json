@@ -1,0 +1,135 @@
+{
+ "id": "27a2ed94-a70a-4cc9-80a6-a7a3fe835632",
+ "task_name": "terminal-bench/headless-terminal",
+ "trial_name": "headless-terminal__iFQTzw6",
+ "trial_uri": "file://<run-root>/jobs/headless-terminal-codex/headless-terminal__iFQTzw6",
+ "task_id": {
+  "org": "terminal-bench",
+  "name": "headless-terminal",
+  "ref": "sha256:203953871ebdae4efbf163af9499849368dab5e219b70d447e5ee9701ad382d9"
+ },
+ "source": "terminal-bench/terminal-bench-2-1",
+ "task_checksum": "d1324ce5d4734d79b4569b569d2aa826dbfce6eadc6ac406f137d21446ac8d1a",
+ "config": {
+  "task": {
+   "path": null,
+   "git_url": null,
+   "git_commit_id": null,
+   "name": "terminal-bench/headless-terminal",
+   "ref": "sha256:203953871ebdae4efbf163af9499849368dab5e219b70d447e5ee9701ad382d9",
+   "overwrite": false,
+   "download_dir": null,
+   "source": "terminal-bench/terminal-bench-2-1"
+  },
+  "trial_name": "headless-terminal__iFQTzw6",
+  "trials_dir": "<run-root>/jobs/headless-terminal-codex",
+  "install_only": false,
+  "timeout_multiplier": 1.0,
+  "agent_timeout_multiplier": null,
+  "verifier_timeout_multiplier": null,
+  "agent_setup_timeout_multiplier": 3.0,
+  "environment_build_timeout_multiplier": null,
+  "agent": {
+   "name": "codex",
+   "import_path": null,
+   "model_name": "openai/qwen4-35b-a3b",
+   "n_concurrent": null,
+   "concurrency_group": null,
+   "skills": [],
+   "override_timeout_sec": null,
+   "override_setup_timeout_sec": null,
+   "max_timeout_sec": null,
+   "resume_trajectory": false,
+   "load_trajectory": null,
+   "extra_allowed_hosts": [
+    "host.docker.internal"
+   ],
+   "kwargs": {
+    "reasoning_effort": "high",
+    "web_search": "disabled"
+   },
+   "env": {
+    "OPENAI_API_KEY": "<redacted>",
+    "OPENAI_BASE_URL": "<redacted>"
+   },
+   "mcp_servers": []
+  },
+  "user_agent": null,
+  "environment": {
+   "type": "docker",
+   "import_path": null,
+   "force_build": false,
+   "delete": true,
+   "cpu_enforcement_policy": "auto",
+   "memory_enforcement_policy": "auto",
+   "override_cpus": null,
+   "override_memory_mb": null,
+   "override_storage_mb": null,
+   "override_gpus": null,
+   "override_tpu": null,
+   "mounts": null,
+   "extra_docker_compose": [],
+   "kwargs": {},
+   "extra_allowed_hosts": []
+  },
+  "verifier": {
+   "override_timeout_sec": null,
+   "max_timeout_sec": null,
+   "disable": false
+  },
+  "artifacts": [],
+  "extra_instruction_paths": [],
+  "extra_instructions": [],
+  "job_id": "71df15f4-8b76-4308-aef5-c373d0e1345f",
+  "source_trial": null
+ },
+ "agent_info": {
+  "name": "codex",
+  "version": "0.179.0",
+  "model_info": {
+   "name": "qwen4-35b-a3b",
+   "provider": "openai"
+  }
+ },
+ "agent_result": {
+  "n_input_tokens": 790529,
+  "n_cache_tokens": 743424,
+  "n_output_tokens": 29277,
+  "model_usage": {
+   "openai/qwen4-35b-a3b": {
+    "n_input_tokens": 790529,
+    "n_cache_tokens": 743424,
+    "n_output_tokens": 29277,
+    "cost_usd": null
+   }
+  },
+  "rollout_details": null,
+  "metadata": null
+ },
+ "verifier_result": {
+  "rewards": {
+   "reward": 1.0
+  }
+ },
+ "verifier_environment_mode": "shared",
+ "exception_info": null,
+ "started_at": "2026-12-22T12:25:23.073586Z",
+ "finished_at": "2026-12-22T12:39:14.752275Z",
+ "environment_setup": {
+  "started_at": "2026-12-22T12:25:23.098115Z",
+  "finished_at": "2026-12-22T12:25:24.137895Z"
+ },
+ "agent_setup": {
+  "started_at": "2026-12-22T12:25:24.137995Z",
+  "finished_at": "2026-12-22T12:29:22.580735Z"
+ },
+ "agent_execution": {
+  "started_at": "2026-12-22T12:29:22.580929Z",
+  "finished_at": "2026-12-22T12:38:11.123397Z"
+ },
+ "verifier": {
+  "started_at": "2026-12-22T12:38:12.692946Z",
+  "finished_at": "2026-12-22T12:39:03.560667Z"
+ },
+ "step_results": null
+}
