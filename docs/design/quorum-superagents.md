@@ -2,7 +2,7 @@
 
 **Final implementation plan after Codex and Antigravity review · Conditional go**
 
-Start Q0. Ship Q1 only after B1–B5 pass and one real subscription-backed pair is demonstrated. Q1 performs a manual review on Mac. Automatic edits start in Q2 under separate authorization. This document supersedes the earlier review briefs and simulator where they differ. It describes planned behavior, not implemented features.
+Start Q0. Ship Q1 only after B1-B5 pass and one real subscription-backed pair is demonstrated. Q1 performs a manual review on Mac. Automatic edits start in Q2 under separate authorization. This document supersedes the earlier review briefs and simulator where they differ. It describes planned behavior, not implemented features.
 
 Reviewed against the SuperQode working tree at 5b0f1d32 and SuperGauge at c9778d4. Existing sessions, non-Quorum Factory workflows, memory providers and release requirements remain intact.
 
@@ -40,7 +40,7 @@ Validate the requested panel, unique canonical identities, roles, supported poli
 
 Every automated path, including CLI exit status and Factory, must use the same strict decision. No policy, including majority, can override a blocker, REJECT or explicit REQUEST_CHANGES. Optional suggestions belong on APPROVE. Update the old low-severity REQUEST_CHANGES expectation and document this compatibility change. Existing terminal entry points stay available.
 
-**Exit tests** — All timeouts, malformed JSON, invalid severity, duplicate aliases, missing reviewer, nonzero exit with valid JSON, two approvals plus a high blocker, and an explicit change request without high severity must all prevent advancement. Include clean approval, approval with advisory notes and an empty panel as controls.
+**Exit tests**: All timeouts, malformed JSON, invalid severity, duplicate aliases, missing reviewer, nonzero exit with valid JSON, two approvals plus a high blocker, and an explicit change request without high severity must all prevent advancement. Include clean approval, approval with advisory notes and an empty panel as controls.
 
 ### B2 · Prove subscription routing and isolation
 
@@ -48,7 +48,7 @@ Reuse providers/subscription_env.py and its child environment cleanup, retaining
 
 Target Antigravity builder and Codex reviewer first. Qualify the reverse direction separately, then Grok. Treat vendor read-only or planning switches as additional controls. Check support against installed versions. Run each reviewer in an isolated read-only snapshot with separate scratch output, no shared Git metadata, writable original checkout, release credentials, sibling projects, private memories or protected test access. Prevent inherited tools and prior sessions from bypassing these restrictions. Reject unexpected writes or missing isolation. Use workspace delta checks as detection in addition to enforced boundaries.
 
-**Exit tests** — Stub processes receive no diversion variables, including CODEX_API_KEY, OPENAI_BASE_URL and GROK_CODE_XAI_API_KEY. An unverified route gets no code. Attempts to modify a snapshot or original file cannot change the user's tree. Before launch, document one end-to-end pair on a disposable repo using verified subscription routes, approved test accounts and an isolated reviewer. No current pairing is presumed qualified.
+**Exit tests**: Stub processes receive no diversion variables, including CODEX_API_KEY, OPENAI_BASE_URL and GROK_CODE_XAI_API_KEY. An unverified route gets no code. Attempts to modify a snapshot or original file cannot change the user's tree. Before launch, document one end-to-end pair on a disposable repo using verified subscription routes, approved test accounts and an isolated reviewer. No current pairing is presumed qualified.
 
 ### B3 · Freeze the right change and persist evidence outside the repo
 
@@ -58,7 +58,7 @@ Identify the baseline explicitly. Include tracked edits, intended authorized new
 
 Persist a versioned receipt at `<state_root>/quorum/<repo_id>/<run_id>/`. Bind repository, conversation, phase, base, candidate manifest digest, policy and rubric digests, panel, attempt ID, execution state, ballots, evidence references, findings and disposition. Criteria are optional in Pair and required in Panel. Keep initial and revised votes separate. Preserve stable finding IDs and closure evidence. Keep raw transcripts out of shared memory. Make CLI status and reports resolve the new location and retain read access to legacy runs.
 
-**Exit tests** — Exercise a 40 KB change with a defect at the end, a new untracked file, ignored secret, deletion, rename, unrelated edit and concurrent mutation. No review artifacts appear in git status. Reject stale or late results after cancellation, restart, candidate change or panel change. No repeated provider call on restart without authorization.
+**Exit tests**: Exercise a 40 KB change with a defect at the end, a new untracked file, ignored secret, deletion, rename, unrelated edit and concurrent mutation. No review artifacts appear in git status. Reject stale or late results after cancellation, restart, candidate change or panel change. No repeated provider call on restart without authorization.
 
 ### B4 · Adapt to Factory without spending a repair on failure
 
@@ -73,7 +73,7 @@ Implement one Quorum reviewer behind the existing typed review stage. The adapte
 
 An absent payload currently yields a generic error. Do not assume it provides resumability. Test retry of the same review on the same immutable candidate without rerunning the builder. If necessary, add a narrow runner translation for the pause before considering any new workflow state.
 
-**Exit tests** — Approved with advisory notes passes contracts.check_value. Timeout on review-r1 never starts implement-r2 or consumes a repair. A valid defect starts exactly one authorized repair in a test workflow. The CLI, app and Factory agree on the same receipt.
+**Exit tests**: Approved with advisory notes passes contracts.check_value. Timeout on review-r1 never starts implement-r2 or consumes a repair. A valid defect starts exactly one authorized repair in a test workflow. The CLI, app and Factory agree on the same receipt.
 
 ### B5 · Preserve SuperGauge assurance
 
@@ -81,13 +81,13 @@ Keep uncalibrated Quorum evidence in a linked receipt. Map identified reviewer d
 
 For the new path, emit assurance.quorum_review only with the required pinned judge identity, model and genuine blind human calibration. If the selected profile requires evidence that is missing, hold. Never remove a mandatory measure or lower the configured level. Reviewer agreement is not human_agreement_kappa. Define panel calibration before claiming it.
 
-**Exit tests** — Compare an otherwise eligible L3 fixture before and after linking an uncalibrated receipt. No missing-judge failure or assurance downgrade merely from the link. A judged measure without required calibration still fails L3. A required missing measure holds. Unanimous votes cannot override a failed check, changed artifact or missing human authorization.
+**Exit tests**: Compare an otherwise eligible L3 fixture before and after linking an uncalibrated receipt. No missing-judge failure or assurance downgrade merely from the link. A judged measure without required calibration still fails L3. A required missing measure holds. Unanimous votes cannot override a failed check, changed artifact or missing human authorization.
 
 ## Delivery milestones
 
 | Phase | Scope | Acceptance boundary |
 | --- | --- | --- |
-| Q0 | B1–B5, shared receipt, adapter and regression fixtures | All five gates pass independently. Document tested subscription routes and remaining unavailable seats. |
+| Q0 | B1-B5, shared receipt, adapter and regression fixtures | All five gates pass independently. Document tested subscription routes and remaining unavailable seats. |
 | Q1 | Mac Pair, one manual Build review against a frozen candidate | Catch a known defect and accept a clean control. No edits, unsolicited provider calls, peer debate or percentage scoring. Test cancellation, restart, thread switching and stale results. |
 | Q2 | Opt-in automatic repair using the existing Factory revision loop | At most two implementation attempts including the original. One authorized writer, one repair and one independent re-review. No nested retries. A second unresolved dispute goes to the user. |
 | Q3 | Panel, Plan/Build/QA/Release choices, Save as Factory | Blind first ballots, one bounded anonymized challenge when needed, independent retest and visible unresolved dissent. Preview and validate generated config. Preserve custom graphs, human gates and existing approvals. |
@@ -107,7 +107,7 @@ B6 is deferred only for richer runner instrumentation. Starting in Q0, insuffici
 - Whole-review approval is explicit approvals divided by expected reviewers. Every reviewer must approve for automatic advancement. Suggestions may remain advisory.
 - A strict opt-in Release panel requires two independent approvals and 100% support to record no objection. Protected verification, the exact release artifact and human authorization still govern delivery.
 
-Example — Nine Met votes and one Blocker across five criteria give 90% support and 80% agreement. Stop. Eight Met votes and two optional concerns also stop if any reviewer requests changes. A score displayed as 80% after rounding never overrides the exact comparison.
+Example: Nine Met votes and one Blocker across five criteria give 90% support and 80% agreement. Stop. Eight Met votes and two optional concerns also stop if any reviewer requests changes. A score displayed as 80% after rounding never overrides the exact comparison.
 
 ## What happens during debate
 

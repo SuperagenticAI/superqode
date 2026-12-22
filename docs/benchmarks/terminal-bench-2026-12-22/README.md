@@ -63,7 +63,7 @@ cp superqode-2.50.1+workbench.1-py3-none-any.whl .
    key): `openssl rand -hex 24 > gateway.token`
 2. **Provider key file**: point `SQ_BENCH_KEY_FILE` at your host-only key file
    (default `/tmp/model.txt`).
-3. **Spend enforcement (optional but recommended)** — the published gateway
+3. **Spend enforcement (optional but recommended)** - the published gateway
    reads dollar rates and caps from the environment; nothing is hardcoded:
 
    ```bash
@@ -114,7 +114,7 @@ runner exit codes.
   you want a stronger design; disclose whichever you use.
 - One attempt per cell is weak evidence. Repeat cells before claiming small
   margins.
-- A wrapper exit code of zero does **not** establish a passing test — always
+- A wrapper exit code of zero does **not** establish a passing test - always
   grade from the verifier reward, and treat missing rewards as invalid.
 - Keep credentials out of logs and artifacts. The published evidence was
   scrubbed of the gateway token, provider key fields and local absolute paths;

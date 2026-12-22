@@ -5,7 +5,7 @@ Product proposal • Design review • No implementation changes
 
 **The first release should make an ordinary session feel continuous.** Start a task anywhere on the Mac, walk away, and open the same work on iPhone at the right message. Then give people one way to turn a useful conversation into a lasting engineering relationship. Choose **Create Superagent from Session**. Tomorrow, open that name and ask “What still needs fixing?” without finding yesterday’s thread.
 
-Keep the wordmark, purple–pink–orange gradient, native controls, sidebar, composer, thread tabs, review and terminal. Spend the design effort on defaults, reading position and fewer decisions. No new home dashboard.
+Keep the wordmark, purple-pink-orange gradient, native controls, sidebar, composer, thread tabs, review and terminal. Spend the design effort on defaults, reading position and fewer decisions. No new home dashboard.
 
 ### What changes for the user
 
@@ -96,7 +96,7 @@ List actual additional capabilities such as replies, stopping work and approvals
  Connected · All sessions · Updated just now
    Apple Watch · via iPhone · Updated 2m ago
  ──────────────────────────────────────────────
- iPad Pro — Engineering                     •••
+ iPad Pro - Engineering                     •••
  Last seen yesterday · Selected projects
 ```
 
@@ -283,12 +283,12 @@ Still want a fresh start? New Session is right where you left it.
 
 | Time | Show |
 |---|---|
-| 0–10 s | A crowded session search. Open yesterday’s checkout fix and choose Create Superagent. Name it Atlas. |
-| 10–23 s | Reopen Atlas the next day. Ask “What’s left?” Tap the cited failing test. |
-| 23–36 s | Ask Iris in payments about the retry field. Expand the answer and open its source. |
-| 36–48 s | Change CLI for the next turn. Review the short handoff and run the fix. |
-| 48–60 s | Generate a retry-screen preview with a supported connection. Save it directly from the message. |
-| 60–70 s | Watch shows tests complete. Open on iPhone at the latest response and review the diff. |
-| 70–75 s | Return to Mac. Show Atlas and New Session side by side. End on “Give your repo a memory.” |
+| 0-10 s | A crowded session search. Open yesterday’s checkout fix and choose Create Superagent. Name it Atlas. |
+| 10-23 s | Reopen Atlas the next day. Ask “What’s left?” Tap the cited failing test. |
+| 23-36 s | Ask Iris in payments about the retry field. Expand the answer and open its source. |
+| 36-48 s | Change CLI for the next turn. Review the short handoff and run the fix. |
+| 48-60 s | Generate a retry-screen preview with a supported connection. Save it directly from the message. |
+| 60-70 s | Watch shows tests complete. Open on iPhone at the latest response and review the diff. |
+| 70-75 s | Return to Mac. Show Atlas and New Session side by side. End on “Give your repo a memory.” |
 
-**First design prototype to validate** — an existing user pairs from the Mac sidebar, starts a session outside the home folder, resumes it on iPhone, then turns a Git conversation into Atlas. If any step needs a trip to Settings or an explanation of project profiles, revise the flow before building the larger feature set.
+**First design prototype to validate**: an existing user pairs from the Mac sidebar, starts a session outside the home folder, resumes it on iPhone, then turns a Git conversation into Atlas. If any step needs a trip to Settings or an explanation of project profiles, revise the flow before building the larger feature set.

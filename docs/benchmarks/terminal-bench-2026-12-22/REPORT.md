@@ -1,4 +1,4 @@
-# Terminal-Bench 2.1 harness comparison — 22 December 2026
+# Terminal-Bench 2.1 harness comparison: 22 December 2026
 
 **35 trials · 7 tasks · 5 harnesses · 1 attempt per cell · identical hosted model**
 
@@ -8,8 +8,8 @@ deployment** with matched inference settings on seven pinned Terminal-Bench 2.1
 tasks, graded by the official task verifiers through Harbor 0.23.0.
 
 The unit of comparison is the **harness with its native prompt and tools**.
-The SuperQode entry is specifically **SuperQode WorkBench** — the WorkBench ACP
-harness (`SUPERQODE_ACP_SPEC=template:workbench`, engine `2.50.1+workbench.1`) —
+The SuperQode entry is specifically **SuperQode WorkBench**, the WorkBench ACP
+harness (`SUPERQODE_ACP_SPEC=template:workbench`, engine `2.50.1+workbench.1`),
 not the SuperQode CLI, TUI, RLM, or any other SuperQode harness.
 "Codex" here means the Codex CLI driving Qwen, not OpenAI's flagship models.
 Nothing here establishes how the products compare with their own default models.
@@ -35,14 +35,14 @@ combined column is a headline pass rate only, not a per-task comparison.
 `reward 1.0` = pass, `0.0` = fail. **Invalid** means no verifier reward was
 produced (agent timeout); it is not counted as a pass or a fail.
 
-### Light study — 10/10 pass
+### Light study: 10/10 pass
 
 | Task | SuperQode WorkBench | Codex | Pi | Grok Build | OpenCode |
 |---|---|---|---|---|---|
 | fix-git | pass | pass | pass | pass | pass |
 | git-multibranch | pass | pass | pass | pass | pass |
 
-### Main study — 4 pass, 20 fail, 1 invalid
+### Main study: 4 pass, 20 fail, 1 invalid
 
 | Task | SuperQode WorkBench | Codex | Pi | Grok Build | OpenCode |
 |---|---|---|---|---|---|
@@ -82,7 +82,7 @@ disclosed in the raw `result.json` (`exception_info`).
 - **Environment**: macOS on Apple Silicon, Docker Desktop (16 CPUs, ~7.65 GiB
   allocated), linux/amd64 task containers via emulation, disposable
   unprivileged trials, official verifiers, binary rewards.
-- **Run windows (UTC)**: light study 09:54–11:37; main study 12:18–20:59.
+- **Run windows (UTC)**: light study 09:54-11:37; main study 12:18-20:59.
 - **Order**: fixed per task (SuperQode WorkBench, Codex, Pi, Grok Build, OpenCode).
 
 ## Deviations and incidents (disclosed)
@@ -116,11 +116,11 @@ disclosed in the raw `result.json` (`exception_info`).
 
 ## Reading the raw evidence
 
-- `results-light.csv`, `results-block1.csv` — one row per trial:
+- `results-light.csv`, `results-block1.csv` - one row per trial:
   `trial,task,agent,outcome,reward,seconds,harbor_rc,result`.
-- `evidence/<trial>/result.json` — Harbor's structured record: task hash,
+- `evidence/<trial>/result.json` - Harbor's structured record: task hash,
   config, agent version, token usage, verifier reward, exceptions, timestamps.
-- `evidence/<trial>/verifier-test-stdout.txt` — the official verifier's test
+- `evidence/<trial>/verifier-test-stdout.txt` - the official verifier's test
   output for that trial.
 - Raw files use the legacy short labels `sq` (= SuperQode WorkBench) and `grok`
   (= Grok Build); the mapping is pinned in `manifest.json`. The raw

@@ -2,7 +2,7 @@
 
 Research snapshot, 20 December 2026 · [Integration design and release gates](specmem-superagents.md)
 
-**Decision.** Make SpecMem the default local memory for new Superagents. Keep it independently installable. Build around a question a developer can verify — *does the lesson from the last fix still apply to this checkout?* Launch against that standard. No independent ranking, performance measurements or product trials are claimed here.
+**Decision.** Make SpecMem the default local memory for new Superagents. Keep it independently installable. Build around a question a developer can verify - *does the lesson from the last fix still apply to this checkout?* Launch against that standard. No independent ranking, performance measurements or product trials are claimed here.
 
 This review compares public documentation, source, vendor experiments and research papers with the two local repositories. It covers direct competitors, built-in memory, reusable engines, and adjacent code and workflow tools. Proprietary internals, private deployments and every new fork cannot be exhaustively verified. Entries below distinguish documented behavior from proposed design. There is no honest universal score combining these systems.
 

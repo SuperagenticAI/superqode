@@ -30,8 +30,16 @@ PROHIBITED_FORMULAIC_PHRASES = {
 
 
 def iter_public_files() -> list[Path]:
-    """Return public documentation and product metadata files."""
-    docs = sorted((ROOT / "docs").rglob("*.md"))
+    """Return public documentation and product metadata files.
+
+    Hidden directories (for example vendored SwiftPM ``.build`` checkouts)
+    hold third-party sources, not public documentation, and are skipped.
+    """
+    docs = sorted(
+        path
+        for path in (ROOT / "docs").rglob("*.md")
+        if not any(part.startswith(".") for part in path.relative_to(ROOT).parts)
+    )
     return [*PUBLIC_FILES, *docs]
 
 
