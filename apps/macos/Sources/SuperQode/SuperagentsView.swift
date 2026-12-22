@@ -309,8 +309,8 @@ struct SuperagentsHubView: View {
                 VStack(alignment: .leading, spacing: 12) {
                   HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 3) {
-                      HStack(spacing: 7) {
-                        feature.badge(28)
+                      HStack(spacing: 9) {
+                        SuperagentAvatar.badge(for: agent, size: 32)
                         Text(name).font(.headline)
                         if isActive {
                           Text("Active")
@@ -543,9 +543,9 @@ struct SuperagentsSidebarSection: View {
             HStack(spacing: 6) {
               Button { app.selectSuperagent(agent, session: app.recentAgentSessions(agent).first) } label: {
                 HStack(spacing: 7) {
-                  Circle()
-                    .fill(selected ? Color.qAccent : (memEnabled ? Color.green.opacity(0.75) : Color.secondary.opacity(0.4)))
-                    .frame(width: 7, height: 7)
+                  Text(SuperagentAvatar.emoji(for: agent))
+                    .font(.system(size: 14))
+                    .frame(width: 20, height: 20)
                   VStack(alignment: .leading, spacing: 1) {
                     Text(name).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1)
                     Text(memEnabled ? "\(repoName) · \(memCount) memories" : "\(repoName) · Memory off")
@@ -590,7 +590,8 @@ struct SuperagentActiveBanner: View {
       let memEnabled = agent["memory_enabled"] as? Bool == true
       let memCount = agent["memory_count"] as? Int ?? 0
       HStack(spacing: 8) {
-        Circle().fill(Color.qAccent).frame(width: 7, height: 7)
+        Text(SuperagentAvatar.emoji(for: agent))
+          .font(.system(size: 14))
         Text("\(name) · \(repoName)")
           .font(.system(size: 11.5, weight: .semibold))
           .lineLimit(1)
@@ -723,11 +724,69 @@ struct SuperagentMemoryDisclosureView: View {
   }
 }
 
+/// Per-Superagent emoji avatar storage with deterministic fallback for existing agents.
+enum SuperagentAvatar {
+  static let palette: [String] = [
+    "🤖", "🧠", "⚡", "🛸", "🦉", "🦊", "🐙", "🐉",
+    "🔭", "🛠️", "🧬", "🛰️", "🧪", "🧭", "🛡️", "🚀",
+  ]
+
+  private static let storageKey = "superqode.superagent.avatars.v1"
+
+  static func emoji(for agent: [String: Any]) -> String {
+    let id = string(agent, "id")
+    let name = string(agent, "name", "Superagent")
+    return emoji(id: id, fallbackSeed: name)
+  }
+
+  static func emoji(id: String, fallbackSeed: String = "") -> String {
+    let map = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+    if !id.isEmpty, let saved = map[id], !saved.isEmpty {
+      return saved
+    }
+    let seed = id.isEmpty ? fallbackSeed : id
+    let hash = seed.unicodeScalars.reduce(5381) { (($0 << 5) &+ $0) &+ Int($1.value) }
+    return palette[abs(hash) % palette.count]
+  }
+
+  static func set(_ emoji: String, for id: String) {
+    guard !id.isEmpty, !emoji.isEmpty else { return }
+    var map = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+    map[id] = emoji
+    UserDefaults.standard.set(map, forKey: storageKey)
+  }
+
+  static func random() -> String {
+    palette.randomElement() ?? "🤖"
+  }
+
+  @ViewBuilder
+  static func badge(for agent: [String: Any], size: CGFloat = 32) -> some View {
+    badge(emoji: emoji(for: agent), size: size)
+  }
+
+  @ViewBuilder
+  static func badge(emoji: String, size: CGFloat = 32) -> some View {
+    ZStack {
+      RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+        .fill(Color.primary.opacity(0.06))
+        .overlay(
+          RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+        )
+      Text(emoji)
+        .font(.system(size: size * 0.56))
+    }
+    .frame(width: size, height: size)
+  }
+}
+
 /// Sheet to create a Git-backed Superagent from the current repo or an existing session.
 struct CreateSuperagentSheet: View {
   @EnvironmentObject var app: Workspace
   @State private var name = ""
   @State private var role = ""
+  @State private var selectedEmoji = SuperagentAvatar.random()
   @State private var error = ""
   @State private var saving = false
 
@@ -736,13 +795,48 @@ struct CreateSuperagentSheet: View {
     return base.isEmpty ? "Atlas" : base
   }
 
+  private let emojiColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 8)
+
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text(app.createSuperagentSessionID.isEmpty ? "New Superagent" : "Create Superagent from Session")
-        .font(.title3.bold())
-      Text("This agent keeps its sessions and memory together for this Git repository.")
-        .font(.callout)
-        .foregroundStyle(.secondary)
+      HStack(spacing: 12) {
+        SuperagentAvatar.badge(emoji: selectedEmoji, size: 44)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(app.createSuperagentSessionID.isEmpty ? "New Superagent" : "Create Superagent from Session")
+            .font(.title3.bold())
+          Text("This agent keeps its sessions and memory together for this Git repository.")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
+      }
+      VStack(alignment: .leading, spacing: 6) {
+        Text("Avatar")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+        LazyVGrid(columns: emojiColumns, spacing: 8) {
+          ForEach(SuperagentAvatar.palette, id: \.self) { emoji in
+            let isSelected = selectedEmoji == emoji
+            Button {
+              selectedEmoji = emoji
+            } label: {
+              Text(emoji)
+                .font(.system(size: 18))
+                .frame(maxWidth: .infinity)
+                .frame(height: 34)
+                .background(
+                  isSelected ? Color.qAccent.opacity(0.16) : Color.primary.opacity(0.04),
+                  in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay(
+                  RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isSelected ? Color.qAccent : Color.primary.opacity(0.1), lineWidth: isSelected ? 1.5 : 1)
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Avatar \(emoji)")
+          }
+        }
+      }
       TextField("Name (e.g. \(suggestedName))", text: $name)
         .textFieldStyle(.roundedBorder)
       TextField("Optional role (e.g. Checkout & payments engineer)", text: $role)
@@ -767,15 +861,17 @@ struct CreateSuperagentSheet: View {
       }
     }
     .padding(20)
-    .frame(width: 440)
+    .frame(width: 460)
     .onAppear {
       if name.isEmpty { name = suggestedName }
+      selectedEmoji = SuperagentAvatar.random()
     }
   }
 
   private func create() {
     saving = true
     error = ""
+    let chosenEmoji = selectedEmoji
     Task {
       defer { saving = false }
       do {
@@ -788,6 +884,10 @@ struct CreateSuperagentSheet: View {
           params["session_id"] = app.createSuperagentSessionID
         }
         let created = try await app.engine.call("superagents.create", params) as? [String: Any] ?? [:]
+        let createdID = string(created, "id")
+        if !createdID.isEmpty {
+          SuperagentAvatar.set(chosenEmoji, for: createdID)
+        }
         await app.refreshSuperagents()
         app.showCreateSuperagent = false
         if app.createSuperagentSessionID.isEmpty {
@@ -795,7 +895,7 @@ struct CreateSuperagentSheet: View {
         } else {
           app.section = "Superagents"
         }
-        app.notice = "Created Superagent \(string(created, "name", name)) with local memory."
+        app.notice = "Created Superagent \(chosenEmoji) \(string(created, "name", name)) with local memory."
       } catch {
         self.error = error.localizedDescription
       }
