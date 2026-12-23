@@ -5,6 +5,13 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.50.4] - 2026-12-23
+
+- **Superagent avatars sync across devices**. The chosen bot mark is now stored with the Superagent itself: the desktop service gains a validated `avatar` column (with migration for existing databases) returned in listings, macOS publishes the chosen avatar at creation and backfills choices made by earlier builds on the next refresh, and the iPhone reads the same value in the Superagents list and memory sheet. Both devices now show the same face; agents without an explicit choice keep the shared deterministic fallback.
+- **iOS feature-parity audit completeness**. The parity inventory now documents the Superagents and Quorum sections (phone: browse and memory management; Mac: creation, consolidation, consultation, and review runs), restoring a passing audit.
+- **macOS public beta `0.8.50 (build 127)` → `0.8.51 (build 128)`** bundles the avatar-sync engine (stamped `2.50.3`, code-identical to `2.50.4`). Publication is manual.
+- **iOS/watchOS companion `0.2.4 (build 16)` → `0.2.4 (build 17)`** reads the synced avatar. Uploaded to the App Store for TestFlight verification.
+
 ## [2.50.3] - 2026-12-23
 
 - **macOS public beta `0.8.49 (build 126)` → `0.8.50 (build 127)`** bundles Python engine `2.50.3`:
