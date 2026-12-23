@@ -46,9 +46,10 @@ private struct RepositoryBadge: View {
 
   /// Same djb2 hash as macOS RobotAvatars so a Superagent keeps the same face
   /// on every device when no explicit avatar was chosen on the Mac. An avatar
-  /// synced from the service ("robot-07") always wins.
+  /// synced from the service ("robot-07") always wins. The hash stays over the
+  /// original 20 faces; robot-21 (terminal prompt) is picker opt-in only.
   private static func avatarAsset(seed: String, explicit: String = "") -> String {
-    if explicit.hasPrefix("robot-"), let n = Int(explicit.dropFirst(6)), (1...20).contains(n) {
+    if explicit.hasPrefix("robot-"), let n = Int(explicit.dropFirst(6)), (1...21).contains(n) {
       return String(format: "Avatar-robot-%02d", n)
     }
     let hash = seed.unicodeScalars.reduce(5381) { (($0 << 5) &+ $0) &+ Int($1.value) }

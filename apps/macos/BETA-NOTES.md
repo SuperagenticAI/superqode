@@ -1,5 +1,11 @@
 # SuperQode for macOS public beta
 
+## 0.8.52 (build 129)
+
+This version bundles Python engine 2.50.4. Publication is manual.
+
+- **New terminal-prompt Superagent avatar**. A 21st bot mark joins the picker: a chunky `>` chevron with an inked cursor block on a deep terminal-green tile, in the same filled-block style as the rest of the family. Existing Superagents keep their faces — the deterministic hash still covers the original 20 — and the new mark syncs to iPhone (iOS 0.2.5, build 18).
+
 ## 0.8.51 (build 128)
 
 This version bundles Python engine 2.50.3. Publication is manual.

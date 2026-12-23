@@ -3,12 +3,13 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
-// Generates the 20 bundled Superagent bot avatars. Minimal "bot dot" marks in
-// the flavour of Grok / OpenAI agent glyphs: flat single-weight geometry on a
-// deep slate tile, one restrained brand accent per mark. No cartoon faces,
-// antennae or mouths. Accents come from the SuperQode brand family
-// (purple #7C1FE8, pink #E9198C, orange #FFA400) plus cool companions.
-// Ids stay "robot-01"..."robot-20" so existing agents keep their face.
+// Generates the 21 bundled Superagent bot avatars. Filled-block marks: a solid
+// brand-accent tile carrying chunky soft-white blocks with exactly one deep-ink
+// block per mark. No strokes, no thin lines — every shape is a filled rounded
+// block so the set stays legible at 20 pt. Accents come from the SuperQode
+// brand family (purple #7C1FE8, pink #E9198C, orange #FFA400) plus companions.
+// Ids stay "robot-01"..."robot-21" so existing agents keep their face;
+// robot-21 is the terminal-prompt coding mark (picker opt-in only).
 //
 // Usage: xcrun swift scripts/make-robot-avatars.swift <macos-app-dir> <ios-assets-dir>
 
@@ -54,11 +55,13 @@ let accents: [Accent] = [
   Accent(name: "steel", r: 0.560, g: 0.640, b: 0.800),
   Accent(name: "peach", r: 0.960, g: 0.660, b: 0.480),
   Accent(name: "green", r: 0.320, g: 0.740, b: 0.440),
+  Accent(name: "terminal", r: 0.043, g: 0.545, b: 0.325),
 ]
 
 let size = 512
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
-let ink = CGColor(srgbRed: 0.949, green: 0.953, blue: 0.973, alpha: 1)  // soft white
+let ink = CGColor(srgbRed: 0.972, green: 0.976, blue: 0.990, alpha: 1)  // soft white blocks
+let dark = CGColor(srgbRed: 0.086, green: 0.094, blue: 0.133, alpha: 1)  // deep-ink block
 
 func roundedRect(_ ctx: CGContext, _ rect: CGRect, _ radius: CGFloat) {
   ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
@@ -81,6 +84,15 @@ func strokeRounded(_ ctx: CGContext, _ rect: CGRect, _ radius: CGFloat, _ color:
   ctx.restoreGState()
 }
 
+/// A filled rounded bar rotated around its own center (for diagonal marks).
+func fillRotatedBar(_ ctx: CGContext, center: CGPoint, width: CGFloat, height: CGFloat, angle: CGFloat, color: CGColor) {
+  ctx.saveGState()
+  ctx.translateBy(x: center.x, y: center.y)
+  ctx.rotate(by: angle)
+  fillRounded(ctx, CGRect(x: -width / 2, y: -height / 2, width: width, height: height), width / 2, color)
+  ctx.restoreGState()
+}
+
 func fillCircle(_ ctx: CGContext, _ center: CGPoint, _ radius: CGFloat, _ color: CGColor) {
   ctx.saveGState()
   ctx.setFillColor(color)
@@ -88,142 +100,113 @@ func fillCircle(_ ctx: CGContext, _ center: CGPoint, _ radius: CGFloat, _ color:
   ctx.restoreGState()
 }
 
-func strokeCircle(_ ctx: CGContext, _ center: CGPoint, _ radius: CGFloat, _ color: CGColor, _ width: CGFloat) {
-  ctx.saveGState()
-  ctx.setStrokeColor(color)
-  ctx.setLineWidth(width)
-  ctx.strokeEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-  ctx.restoreGState()
-}
 
-func strokeLine(_ ctx: CGContext, _ a: CGPoint, _ b: CGPoint, _ color: CGColor, _ width: CGFloat) {
-  ctx.saveGState()
-  ctx.setStrokeColor(color)
-  ctx.setLineWidth(width)
-  ctx.setLineCap(.round)
-  ctx.move(to: a)
-  ctx.addLine(to: b)
-  ctx.strokePath()
-  ctx.restoreGState()
-}
 
-/// One flat bot mark. All geometry is single-weight, centered on (256, 256),
-/// with exactly one accent element so the set reads as a family.
+/// One filled-block bot mark. Every shape is a filled rounded block centered
+/// on (256, 256); soft white carries the form and exactly one deep-ink block
+/// gives each mark its spark, so the set reads as a family.
 func drawMark(_ ctx: CGContext, index: Int, accent: Accent) {
   let c = CGPoint(x: 256, y: 256)
-  let w: CGFloat = 22  // unified stroke weight
 
   switch index {
-  case 0:  // twin dots + status dot
-    fillCircle(ctx, CGPoint(x: c.x - 62, y: c.y), 30, ink)
-    fillCircle(ctx, CGPoint(x: c.x + 62, y: c.y), 30, ink)
-    fillCircle(ctx, CGPoint(x: c.x, y: c.y + 86), 11, accent.color)
-  case 1:  // capsule eyes, right one lit
-    fillRounded(ctx, CGRect(x: c.x - 80, y: c.y - 44, width: 36, height: 88), 18, ink)
-    fillRounded(ctx, CGRect(x: c.x + 44, y: c.y - 44, width: 36, height: 88), 18, accent.color)
-  case 2:  // visor bar with lit segment
-    fillRounded(ctx, CGRect(x: c.x - 110, y: c.y - 18, width: 220, height: 36), 18, ink)
-    fillRounded(ctx, CGRect(x: c.x + 46, y: c.y - 18, width: 64, height: 36), 18, accent.color)
-  case 3:  // split visor, accent dot in the gap
-    fillRounded(ctx, CGRect(x: c.x - 110, y: c.y - 18, width: 88, height: 36), 18, ink)
-    fillRounded(ctx, CGRect(x: c.x + 22, y: c.y - 18, width: 88, height: 36), 18, ink)
-    fillCircle(ctx, c, 12, accent.color)
-  case 4:  // pixel pair, right one lit
-    fillRounded(ctx, CGRect(x: c.x - 90, y: c.y - 28, width: 56, height: 56), 14, ink)
-    fillRounded(ctx, CGRect(x: c.x + 34, y: c.y - 28, width: 56, height: 56), 14, accent.color)
-  case 5:  // orbit ring, accent core
-    strokeCircle(ctx, c, 78, ink, w)
-    fillCircle(ctx, c, 24, accent.color)
-  case 6:  // twin rings, left one lit
-    strokeCircle(ctx, CGPoint(x: c.x - 62, y: c.y), 34, accent.color, 18)
-    strokeCircle(ctx, CGPoint(x: c.x + 62, y: c.y), 34, ink, 18)
-  case 7:  // diagonal slash pair (Grok flavour)
-    strokeLine(ctx, CGPoint(x: c.x - 78, y: c.y + 56), CGPoint(x: c.x - 22, y: c.y - 56), ink, w + 4)
-    strokeLine(ctx, CGPoint(x: c.x + 22, y: c.y + 56), CGPoint(x: c.x + 78, y: c.y - 56), accent.color, w + 4)
-  case 8:  // arc + accent dot
+  case 0:  // twin block eyes + status block
+    fillRounded(ctx, CGRect(x: c.x - 98, y: c.y - 56, width: 78, height: 78), 22, ink)
+    fillRounded(ctx, CGRect(x: c.x + 20, y: c.y - 56, width: 78, height: 78), 22, ink)
+    fillRounded(ctx, CGRect(x: c.x - 16, y: c.y + 58, width: 32, height: 32), 9, dark)
+  case 1:  // tall capsule pair, right one inked
+    fillRounded(ctx, CGRect(x: c.x - 74, y: c.y - 58, width: 46, height: 116), 23, ink)
+    fillRounded(ctx, CGRect(x: c.x + 28, y: c.y - 58, width: 46, height: 116), 23, dark)
+  case 2:  // visor bar with inked segment
+    fillRounded(ctx, CGRect(x: c.x - 114, y: c.y - 28, width: 228, height: 56), 28, ink)
+    fillRounded(ctx, CGRect(x: c.x + 46, y: c.y - 28, width: 68, height: 56), 28, dark)
+  case 3:  // split visor, inked pixel in the gap
+    fillRounded(ctx, CGRect(x: c.x - 114, y: c.y - 28, width: 96, height: 56), 24, ink)
+    fillRounded(ctx, CGRect(x: c.x + 18, y: c.y - 28, width: 96, height: 56), 24, ink)
+    fillRounded(ctx, CGRect(x: c.x - 14, y: c.y - 14, width: 28, height: 28), 8, dark)
+  case 4:  // pixel pair, right one inked
+    fillRounded(ctx, CGRect(x: c.x - 96, y: c.y - 36, width: 72, height: 72), 20, ink)
+    fillRounded(ctx, CGRect(x: c.x + 24, y: c.y - 36, width: 72, height: 72), 20, dark)
+  case 5:  // block frame, inked core
+    fillRounded(ctx, CGRect(x: c.x - 88, y: c.y - 88, width: 176, height: 176), 48, ink)
+    fillRounded(ctx, CGRect(x: c.x - 58, y: c.y - 58, width: 116, height: 116), 32, accent.color)
+    fillRounded(ctx, CGRect(x: c.x - 28, y: c.y - 28, width: 56, height: 56), 16, dark)
+  case 6:  // twin blocks, left one inked
+    fillRounded(ctx, CGRect(x: c.x - 100, y: c.y - 38, width: 76, height: 76), 22, dark)
+    fillRounded(ctx, CGRect(x: c.x + 24, y: c.y - 38, width: 76, height: 76), 22, ink)
+  case 7:  // diagonal block slash pair
+    fillRotatedBar(ctx, center: CGPoint(x: c.x - 52, y: c.y), width: 38, height: 156, angle: 0.36, color: ink)
+    fillRotatedBar(ctx, center: CGPoint(x: c.x + 52, y: c.y), width: 38, height: 156, angle: 0.36, color: dark)
+  case 8:  // half-disc sunrise + inked pixel
     ctx.saveGState()
-    ctx.setStrokeColor(ink)
-    ctx.setLineWidth(w)
-    ctx.setLineCap(.round)
-    ctx.addArc(center: CGPoint(x: c.x, y: c.y + 18), radius: 74, startAngle: .pi, endAngle: 2 * .pi, clockwise: false)
-    ctx.strokePath()
-    ctx.restoreGState()
-    fillCircle(ctx, CGPoint(x: c.x, y: c.y + 18), 24, accent.color)
-  case 9:  // ellipsis, middle lit
-    fillCircle(ctx, CGPoint(x: c.x - 72, y: c.y), 20, ink)
-    fillCircle(ctx, c, 20, accent.color)
-    fillCircle(ctx, CGPoint(x: c.x + 72, y: c.y), 20, ink)
-  case 10:  // logo-frame echo: rounded frame + accent eyes
-    strokeRounded(ctx, CGRect(x: c.x - 100, y: c.y - 78, width: 200, height: 156), 40, ink, 18)
-    fillCircle(ctx, CGPoint(x: c.x - 42, y: c.y), 18, accent.color)
-    fillCircle(ctx, CGPoint(x: c.x + 42, y: c.y), 18, accent.color)
-  case 11:  // scan line + accent cursor dot
-    strokeLine(ctx, CGPoint(x: c.x - 108, y: c.y - 34), CGPoint(x: c.x + 108, y: c.y - 34), ink, 16)
-    fillCircle(ctx, CGPoint(x: c.x + 40, y: c.y + 40), 24, accent.color)
-  case 12:  // offset dots (asymmetric, calm)
-    fillCircle(ctx, CGPoint(x: c.x - 60, y: c.y - 26), 27, ink)
-    fillCircle(ctx, CGPoint(x: c.x + 60, y: c.y + 26), 27, accent.color)
-  case 13:  // plus with accent core
-    fillRounded(ctx, CGRect(x: c.x - 52, y: c.y - 11, width: 104, height: 22), 11, ink)
-    fillRounded(ctx, CGRect(x: c.x - 11, y: c.y - 52, width: 22, height: 104), 11, ink)
-    fillCircle(ctx, c, 15, accent.color)
-  case 14:  // inward chevrons + accent dot
-    for side in [-1.0, 1.0] {
-      let x = c.x + side * 78
-      ctx.saveGState()
-      ctx.setStrokeColor(ink)
-      ctx.setLineWidth(20)
-      ctx.setLineCap(.round)
-      ctx.setLineJoin(.round)
-      ctx.move(to: CGPoint(x: x - side * 26, y: c.y - 44))
-      ctx.addLine(to: CGPoint(x: x + side * 10, y: c.y))
-      ctx.addLine(to: CGPoint(x: x - side * 26, y: c.y + 44))
-      ctx.strokePath()
-      ctx.restoreGState()
-    }
-    fillCircle(ctx, c, 16, accent.color)
-  case 15:  // quad grid, one cell lit
-    for (dx, dy) in [(-42.0, -42.0), (42.0, -42.0), (-42.0, 42.0), (42.0, 42.0)] {
-      let lit = dx > 0 && dy < 0
-      fillRounded(ctx, CGRect(x: c.x + dx - 22, y: c.y + dy - 22, width: 44, height: 44), 12,
-        lit ? accent.color : ink)
-    }
-  case 16:  // planet: white core, accent orbit
-    fillCircle(ctx, c, 34, ink)
-    strokeCircle(ctx, c, 76, accent.color, 16)
-  case 17:  // half-lit circle
-    fillCircle(ctx, c, 58, ink)
-    ctx.saveGState()
-    ctx.addRect(CGRect(x: c.x, y: c.y - 60, width: 62, height: 120))
+    ctx.addRect(CGRect(x: c.x - 90, y: c.y - 90, width: 180, height: 90))
     ctx.clip()
-    fillCircle(ctx, c, 58, accent.color)
+    fillCircle(ctx, c, 82, ink)
     ctx.restoreGState()
-  case 18:  // brackets + accent dot
-    for side in [-1.0, 1.0] {
-      let x = c.x + side * 84
-      ctx.saveGState()
-      ctx.setStrokeColor(ink)
-      ctx.setLineWidth(20)
-      ctx.setLineCap(.round)
-      ctx.setLineJoin(.round)
-      ctx.move(to: CGPoint(x: x + side * 22, y: c.y - 58))
-      ctx.addLine(to: CGPoint(x: x, y: c.y - 58))
-      ctx.addLine(to: CGPoint(x: x, y: c.y + 58))
-      ctx.addLine(to: CGPoint(x: x + side * 22, y: c.y + 58))
-      ctx.strokePath()
-      ctx.restoreGState()
+    fillRounded(ctx, CGRect(x: c.x - 19, y: c.y + 26, width: 38, height: 38), 11, dark)
+  case 9:  // block ellipsis, middle inked
+    fillRounded(ctx, CGRect(x: c.x - 98, y: c.y - 25, width: 50, height: 50), 15, ink)
+    fillRounded(ctx, CGRect(x: c.x - 25, y: c.y - 25, width: 50, height: 50), 15, dark)
+    fillRounded(ctx, CGRect(x: c.x + 48, y: c.y - 25, width: 50, height: 50), 15, ink)
+  case 10:  // logo-frame echo: block frame + inked eyes
+    fillRounded(ctx, CGRect(x: c.x - 102, y: c.y - 80, width: 204, height: 160), 44, ink)
+    fillRounded(ctx, CGRect(x: c.x - 76, y: c.y - 54, width: 152, height: 108), 30, accent.color)
+    fillRounded(ctx, CGRect(x: c.x - 58, y: c.y - 20, width: 40, height: 40), 12, dark)
+    fillRounded(ctx, CGRect(x: c.x + 18, y: c.y - 20, width: 40, height: 40), 12, dark)
+  case 11:  // scan bars + inked cursor block
+    fillRounded(ctx, CGRect(x: c.x - 100, y: c.y - 66, width: 200, height: 38), 19, ink)
+    fillRounded(ctx, CGRect(x: c.x - 100, y: c.y - 8, width: 126, height: 38), 19, ink)
+    fillRounded(ctx, CGRect(x: c.x + 52, y: c.y - 10, width: 44, height: 44), 13, dark)
+  case 12:  // offset blocks (asymmetric, calm)
+    fillRounded(ctx, CGRect(x: c.x - 94, y: c.y - 72, width: 66, height: 66), 19, ink)
+    fillRounded(ctx, CGRect(x: c.x + 28, y: c.y + 6, width: 66, height: 66), 19, dark)
+  case 13:  // block plus, inked core
+    fillRounded(ctx, CGRect(x: c.x - 76, y: c.y - 23, width: 152, height: 46), 20, ink)
+    fillRounded(ctx, CGRect(x: c.x - 23, y: c.y - 76, width: 46, height: 152), 20, ink)
+    fillRounded(ctx, CGRect(x: c.x - 18, y: c.y - 18, width: 36, height: 36), 10, dark)
+  case 14:  // corner-pixel block
+    fillRounded(ctx, CGRect(x: c.x - 76, y: c.y - 62, width: 152, height: 152), 38, ink)
+    fillRounded(ctx, CGRect(x: c.x + 34, y: c.y - 92, width: 58, height: 58), 17, dark)
+  case 15:  // quad grid, one cell inked
+    for (dx, dy) in [(-46.0, -46.0), (46.0, -46.0), (-46.0, 46.0), (46.0, 46.0)] {
+      let lit = dx > 0 && dy < 0
+      fillRounded(ctx, CGRect(x: c.x + dx - 33, y: c.y + dy - 33, width: 66, height: 66), 18,
+        lit ? dark : ink)
     }
-    fillCircle(ctx, c, 19, accent.color)
-  default:  // signal bars, tallest lit
-    let bars: [(CGFloat, CGFloat)] = [(-66, 48), (0, 82), (66, 116)]
+  case 16:  // block planet: white ring, inked core
+    fillCircle(ctx, c, 86, ink)
+    fillCircle(ctx, c, 54, accent.color)
+    fillCircle(ctx, c, 26, dark)
+  case 17:  // half-inked block
+    fillRounded(ctx, CGRect(x: c.x - 76, y: c.y - 76, width: 152, height: 152), 38, ink)
+    ctx.saveGState()
+    ctx.addRect(CGRect(x: c.x, y: c.y - 80, width: 84, height: 160))
+    ctx.clip()
+    fillRounded(ctx, CGRect(x: c.x - 76, y: c.y - 76, width: 152, height: 152), 38, dark)
+    ctx.restoreGState()
+  case 18:  // block brackets + inked pixel
+    for side in [-1.0, 1.0] {
+      let x = c.x + side * 96
+      let vx = side < 0 ? x : x - 30
+      fillRounded(ctx, CGRect(x: vx, y: c.y - 72, width: 30, height: 144), 14, ink)
+      let sx = side < 0 ? x : x - 56
+      fillRounded(ctx, CGRect(x: sx, y: c.y - 72, width: 56, height: 30), 14, ink)
+      fillRounded(ctx, CGRect(x: sx, y: c.y + 42, width: 56, height: 30), 14, ink)
+    }
+    fillRounded(ctx, CGRect(x: c.x - 19, y: c.y - 19, width: 38, height: 38), 11, dark)
+  case 20:  // terminal prompt: filled chevron + inked cursor block
+    fillRotatedBar(ctx, center: CGPoint(x: c.x - 20, y: c.y + 42), width: 42, height: 150, angle: 0.98, color: ink)
+    fillRotatedBar(ctx, center: CGPoint(x: c.x - 20, y: c.y - 42), width: 42, height: 150, angle: -0.98, color: ink)
+    fillRounded(ctx, CGRect(x: c.x + 36, y: c.y - 84, width: 72, height: 34), 10, dark)
+  default:  // signal blocks, tallest inked
+    let bars: [(CGFloat, CGFloat)] = [(-70, 74), (0, 114), (70, 154)]
     for (i, bar) in bars.enumerated() {
-      fillRounded(ctx, CGRect(x: c.x + bar.0 - 13, y: c.y + 58 - bar.1, width: 26, height: bar.1), 13,
-        i == 2 ? accent.color : ink)
+      fillRounded(ctx, CGRect(x: c.x + bar.0 - 21, y: c.y + 77 - bar.1, width: 42, height: bar.1), 20,
+        i == 2 ? dark : ink)
     }
   }
 }
 
-/// Draws one avatar tile: deep slate, faint accent bloom, flat bot mark.
+/// Draws one avatar tile: a solid brand-accent block carrying the filled mark.
 func render(index: Int, accent: Accent) -> CGImage {
   let ctx = CGContext(
     data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
@@ -237,25 +220,12 @@ func render(index: Int, accent: Accent) -> CGImage {
   let tile = CGRect(x: 0, y: 0, width: s, height: s)
   let radius = s * 0.22
 
-  // Deep slate base.
-  ctx.saveGState()
-  roundedRect(ctx, tile, radius)
-  ctx.clip()
-  let base = CGGradient(colorsSpace: space, colors: [
-    CGColor(srgbRed: 0.102, green: 0.110, blue: 0.157, alpha: 1),
-    CGColor(srgbRed: 0.047, green: 0.051, blue: 0.086, alpha: 1),
-  ] as CFArray, locations: [0, 1])!
-  ctx.drawLinearGradient(base, start: CGPoint(x: s / 2, y: 0), end: CGPoint(x: s / 2, y: s), options: [])
+  // Solid accent tile — flat filled block, no gradient wash.
+  fillRounded(ctx, tile, radius, accent.color)
 
-  // Faint accent bloom in the lower-right corner; keeps the tile calm.
-  let bloom = CGGradient(colorsSpace: space, colors: [accent.alpha(0.16), accent.alpha(0.0)] as CFArray, locations: [0, 1])!
-  ctx.drawRadialGradient(bloom, startCenter: CGPoint(x: s * 0.82, y: s * 0.92), startRadius: 0,
-    endCenter: CGPoint(x: s * 0.82, y: s * 0.92), endRadius: s * 0.75, options: [])
-  ctx.restoreGState()
-
-  // Hairline border.
+  // Hairline border keeps the tile crisp on light and dark backgrounds.
   strokeRounded(ctx, CGRect(x: 2, y: 2, width: s - 4, height: s - 4), radius,
-    CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.07), 3)
+    CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14), 3)
 
   drawMark(ctx, index: index, accent: accent)
   return ctx.makeImage()!
@@ -267,7 +237,7 @@ func writePNG(_ image: CGImage, to url: URL) throws {
   guard CGImageDestinationFinalize(dest) else { throw NSError(domain: "avatars", code: 1) }
 }
 
-for index in 0..<20 {
+for index in 0..<21 {
   let id = String(format: "robot-%02d", index + 1)
   let image = render(index: index, accent: accents[index])
   try writePNG(image, to: outDir.appendingPathComponent("\(id).png"))
@@ -293,4 +263,4 @@ for index in 0..<20 {
   }
   print("rendered \(id) (\(accents[index].name))")
 }
-print("done: 20 bot avatars")
+print("done: 21 bot avatars")

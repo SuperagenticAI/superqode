@@ -1,12 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// Bundled Superagent bot artwork. Twenty minimal bot-dot marks ship as app
-/// resources (scripts/make-robot-avatars.swift): flat single-weight geometry
-/// with one SuperQode brand accent each, in the flavour of Grok / OpenAI agent
-/// glyphs. Drawn marks, not Apple emoji, so they render identically everywhere.
+/// Bundled Superagent bot artwork. Twenty-one filled-block marks ship as app
+/// resources (scripts/make-robot-avatars.swift): a solid SuperQode brand-accent
+/// tile carrying chunky soft-white blocks with one deep-ink block per mark.
+/// Drawn marks, not Apple emoji, so they render identically everywhere.
 enum RobotAvatars {
-  static let ids: [String] = (1...20).map { String(format: "robot-%02d", $0) }
+  static let ids: [String] = (1...21).map { String(format: "robot-%02d", $0) }
 
   private static var cache: [String: NSImage] = [:]
 
@@ -28,9 +28,11 @@ enum RobotAvatars {
 
   /// Deterministic avatar for agents without an explicit choice. The same djb2
   /// hash is used on iOS so a Superagent keeps the same face across devices.
+  /// The hash stays over the original 20 faces so existing agents keep their
+  /// avatar; robot-21 (terminal prompt) is reached via the picker or random().
   static func deterministicID(seed: String) -> String {
     let hash = seed.unicodeScalars.reduce(5381) { (($0 << 5) &+ $0) &+ Int($1.value) }
-    return ids[abs(hash) % ids.count]
+    return ids[abs(hash) % 20]
   }
 
   /// Avatar tile used in lists, banners and pickers.
