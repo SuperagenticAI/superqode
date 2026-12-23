@@ -85,6 +85,8 @@ struct SessionsScreen: View {
   @State private var viewMode = "sessions"
   @State private var inspectedSuperagent: RemoteRecord?
   @State private var composing: RemoteRecord?
+  @State private var creatingSuperagent = false
+  @State private var composingAgent: RemoteRecord?
   @State private var drafts = false
   @State private var settings = false
 
@@ -180,11 +182,27 @@ struct SessionsScreen: View {
         }
       } else if viewMode == "superagents" {
         let agents = filteredSuperagents
+        if canManageSuperagents {
+          Section {
+            Button {
+              creatingSuperagent = true
+            } label: {
+              Label("New Superagent", systemImage: "plus").font(.headline)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+            }
+            .disabled(!store.canMutate)
+            .accessibilityIdentifier("superagents.new")
+          } footer: {
+            Text("Creates a persistent helper for a shared Git repository on your Mac. Your code never leaves the Mac.")
+          }.listRowBackground(CompanionTheme.panel)
+        }
         if agents.isEmpty {
           ContentUnavailableView(
             store.superagents.isEmpty ? "No Superagents yet" : "No matching Superagents",
             systemImage: "sparkles.rectangle.stack",
-            description: Text(store.superagents.isEmpty ? "Open Superagents on your Mac and create one for a shared repository." : "Try clearing the search or project filter.")
+            description: Text(store.superagents.isEmpty
+              ? (canManageSuperagents ? "Tap New Superagent to create one for a shared Git repository." : "Open Superagents on your Mac and create one for a shared repository.")
+              : "Try clearing the search or project filter.")
           )
         } else {
           Section("Repository Superagents") {
@@ -233,7 +251,20 @@ struct SessionsScreen: View {
     .onChange(of: store.projects) { _, items in if !items.contains(where: { $0.id == project }) { project = "" } }
     .onChange(of: viewMode) { _, _ in query = "" }
     .sheet(item: $inspectedSuperagent) { agent in
-      NavigationStack { CompanionSuperagentMemorySheet(agent: agent) }
+      NavigationStack {
+        CompanionSuperagentMemorySheet(agent: agent) { chosen in
+          inspectedSuperagent = nil
+          composingAgent = chosen
+        }
+      }
+    }
+    .sheet(isPresented: $creatingSuperagent) {
+      NavigationStack { CompanionSuperagentEditor(initialProject: project) }
+    }
+    .sheet(item: $composingAgent) { agent in
+      NavigationStack {
+        ComposeTaskScreen(project: agent.text("project_id"), superagentID: agent.id)
+      }
     }
     .sheet(item: $composing) { item in NavigationStack { ComposeTaskScreen(project: item.id) } }
     .sheet(isPresented: $drafts, onDismiss: { store.watchDraftID = nil }) { NavigationStack { DraftsScreen() } }
@@ -256,6 +287,12 @@ struct SessionsScreen: View {
   private var newLabel: some View {
     Label("New session", systemImage: "square.and.pencil").font(.headline)
       .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+  }
+
+  /// Management needs the tasks grant and a Mac new enough to expose the capability.
+  private var canManageSuperagents: Bool {
+    store.permissions.contains("tasks") && store.features.flag("superagents_manage")
+      && !store.toolProjects.isEmpty
   }
 
   private func sessionRow(_ job: RemoteRecord) -> some View {
@@ -331,6 +368,7 @@ private struct CompanionMemoryEntry: Identifiable, Equatable {
 
 private struct CompanionSuperagentMemorySheet: View {
   let agent: RemoteRecord
+  var onNewSession: (RemoteRecord) -> Void = { _ in }
   @EnvironmentObject private var store: CompanionStore
   @Environment(\.dismiss) private var dismiss
   @State private var items: [CompanionMemoryEntry] = []
@@ -342,6 +380,14 @@ private struct CompanionSuperagentMemorySheet: View {
   @State private var editDraft = ""
   @State private var editReason = ""
   @State private var pendingForget: CompanionMemoryEntry?
+  @State private var editingAgent = false
+  @State private var confirmingDelete = false
+
+  /// Always render the freshest roster copy so edits made here show immediately.
+  private var current: RemoteRecord { store.superagents.first { $0.id == agent.id } ?? agent }
+  private var canManage: Bool {
+    store.canMutate && store.permissions.contains("tasks") && store.features.flag("superagents_manage")
+  }
 
   var body: some View {
     List {
@@ -349,19 +395,48 @@ private struct CompanionSuperagentMemorySheet: View {
         HStack(spacing: 12) {
           RepositoryBadge(agentID: agent.id, avatar: agent.text("avatar"))
           VStack(alignment: .leading, spacing: 4) {
-            Text(agent.text("name", "Superagent")).font(.headline)
-            if !agent.text("role").isEmpty {
-              Text(agent.text("role")).font(.subheadline).foregroundStyle(.secondary)
+            Text(current.text("name", "Superagent")).font(.headline)
+            if !current.text("role").isEmpty {
+              Text(current.text("role")).font(.subheadline).foregroundStyle(.secondary)
             }
-            Text(agent.flag("memory_enabled")
+            Text(current.flag("memory_enabled")
               ? "SpecMem · \(items.count) active memories"
               : "Memory is turned off for this Superagent")
               .font(.caption)
               .foregroundStyle(.secondary)
+            if current.text("status") == "paused" {
+              Text("Paused — resume before starting work").font(.caption).foregroundStyle(CompanionTheme.warning)
+            }
           }
         }
         .padding(.vertical, 2)
       }.listRowBackground(CompanionTheme.panel)
+
+      if canManage {
+        Section {
+          Button {
+            onNewSession(current)
+          } label: {
+            Label("Start New Session", systemImage: "square.and.pencil")
+          }
+          .disabled(current.text("status") != "active" && !current.text("status").isEmpty)
+          .accessibilityIdentifier("superagent.newsession")
+          Button {
+            editingAgent = true
+          } label: {
+            Label("Edit Superagent", systemImage: "pencil")
+          }
+          .accessibilityIdentifier("superagent.edit")
+          if store.permissions.contains("approve") {
+            Button(role: .destructive) {
+              confirmingDelete = true
+            } label: {
+              Label("Delete Superagent", systemImage: "trash")
+            }
+            .accessibilityIdentifier("superagent.delete")
+          }
+        }.listRowBackground(CompanionTheme.panel)
+      }
 
       if !error.isEmpty {
         Section {
@@ -440,6 +515,26 @@ private struct CompanionSuperagentMemorySheet: View {
           }
         }
       }
+    }
+    .sheet(isPresented: $editingAgent) {
+      NavigationStack { CompanionSuperagentEditor(agent: current) }
+    }
+    .confirmationDialog(
+      "Delete this Superagent?",
+      isPresented: $confirmingDelete,
+      titleVisibility: .visible
+    ) {
+      Button("Delete and Clear Memories", role: .destructive) {
+        Task {
+          busy = true
+          let ok = await store.deleteSuperagent(id: agent.id, clearMemory: true)
+          busy = false
+          if ok { dismiss() } else { error = "Could not delete this Superagent on the Mac." }
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("This removes the Superagent and its memories on your Mac. Your Git repository and code files are not touched.")
     }
     .confirmationDialog(
       "Forget this memory?",
@@ -590,6 +685,123 @@ private struct CompanionSuperagentMemorySheet: View {
       )
       await loadMemories()
       await store.refreshActivity()
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+}
+
+/// Create or edit a repository Superagent on the paired Mac. Provider switching
+/// and CLI memory policy stay on the Mac; this covers identity, memory and status.
+private struct CompanionSuperagentEditor: View {
+  var agent: RemoteRecord? = nil
+  var initialProject: String = ""
+  @EnvironmentObject private var store: CompanionStore
+  @Environment(\.dismiss) private var dismiss
+  @State private var name: String
+  @State private var role: String
+  @State private var projectID: String
+  @State private var memoryEnabled: Bool
+  @State private var status: String
+  @State private var busy = false
+  @State private var error = ""
+
+  init(agent: RemoteRecord? = nil, initialProject: String = "") {
+    self.agent = agent
+    self.initialProject = initialProject
+    _name = State(initialValue: agent?.text("name") ?? "")
+    _role = State(initialValue: agent?.text("role") ?? "")
+    _projectID = State(initialValue: agent?.text("project_id") ?? initialProject)
+    _memoryEnabled = State(initialValue: agent?.flag("memory_enabled") ?? true)
+    _status = State(initialValue: agent?.text("status", "active") ?? "active")
+  }
+
+  private var choices: [RemoteRecord] { store.toolProjects }
+  private var canSave: Bool {
+    !busy && store.canMutate && store.permissions.contains("tasks")
+      && (agent != nil || !projectID.isEmpty)
+  }
+
+  var body: some View {
+    Form {
+      if agent == nil {
+        Section {
+          Picker("Project", selection: $projectID) {
+            Text("Choose…").tag("")
+            ForEach(choices) { Text(store.projectLabel($0.id)).tag($0.id) }
+          }
+        } header: {
+          Text("Repository")
+        } footer: {
+          Text("Superagents need a Git repository shared with this \(CompanionDevice.name). Non-Git folders continue as ordinary sessions.")
+        }
+      } else {
+        Section("Repository") {
+          Text(store.projectLabel(projectID)).foregroundStyle(.secondary)
+        }
+      }
+      Section("Identity") {
+        TextField("Name (optional)", text: $name)
+          .accessibilityIdentifier("superagent.name")
+        TextField("Role, e.g. Checkout specialist", text: $role)
+          .accessibilityIdentifier("superagent.role")
+      }
+      Section {
+        Toggle("SpecMem memory", isOn: $memoryEnabled)
+      } footer: {
+        Text("Remembers verified checks and notes for this repository. You can correct or forget anything later.")
+      }
+      if agent != nil {
+        Section("Status") {
+          Picker("Status", selection: $status) {
+            Text("Active").tag("active")
+            Text("Paused").tag("paused")
+            Text("Archived").tag("archived")
+          }.pickerStyle(.segmented)
+        }
+      }
+      if !error.isEmpty {
+        Section {
+          Text(error).font(.caption).foregroundStyle(CompanionTheme.warning).textSelection(.enabled)
+        }
+      }
+    }
+    .navigationTitle(agent == nil ? "New Superagent" : "Edit Superagent")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .cancellationAction) {
+        Button("Cancel") { dismiss() }.disabled(busy)
+      }
+      ToolbarItem(placement: .confirmationAction) {
+        Button(agent == nil ? "Create" : "Save") { Task { await save() } }
+          .disabled(!canSave)
+          .accessibilityIdentifier("superagent.save")
+      }
+    }
+    .onAppear {
+      if projectID.isEmpty { projectID = choices.first?.id ?? "" }
+    }
+  }
+
+  private func save() async {
+    busy = true
+    error = ""
+    defer { busy = false }
+    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedRole = role.trimmingCharacters(in: .whitespacesAndNewlines)
+    do {
+      if let agent {
+        _ = try await store.updateSuperagent(id: agent.id, fields: [
+          "name": .string(trimmedName.isEmpty ? agent.text("name", "Superagent") : trimmedName),
+          "role": .string(trimmedRole),
+          "memory_enabled": .bool(memoryEnabled),
+          "status": .string(status),
+        ])
+      } else {
+        _ = try await store.createSuperagent(
+          project: projectID, name: trimmedName, role: trimmedRole, memoryEnabled: memoryEnabled)
+      }
+      dismiss()
     } catch {
       self.error = error.localizedDescription
     }

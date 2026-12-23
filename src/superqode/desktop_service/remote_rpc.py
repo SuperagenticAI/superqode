@@ -100,6 +100,16 @@ WRITES = {
             "private_task",
         },
     ),
+    "superagents.create": (
+        "tasks",
+        {"project", "session_id", "name", "role", "memory_enabled", "avatar"},
+    ),
+    "superagents.update": (
+        "tasks",
+        {"id", "agent_id", "name", "role", "avatar", "status", "memory_enabled"},
+    ),
+    # Deleting an identity is destructive; require the approval-grade grant.
+    "superagents.delete": ("approve", {"id", "agent_id", "clear_memory"}),
     "superagents.memory.correct": (
         "tasks",
         {"id", "agent_id", "memory_id", "expected_revision", "content", "text", "reason"},
@@ -256,6 +266,7 @@ def dispatch(access, device, method, params, key):
                 "factory_cancel": True,
                 "superagents": True,
                 "superagents_consult": True,
+                "superagents_manage": True,
                 "remote_enabled": bool(access.config.get("enabled")),
                 "route": {
                     "mode": "private_tailnet" if access.config.get("enabled") else "off",

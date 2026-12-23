@@ -67,6 +67,7 @@ enum ExploreWorkspace {
         "review_stage": .bool(true),
         "turn_changes": .bool(true),
         "factory_gates": .bool(true),
+        "superagents_manage": .bool(true),
         "project_inspection": .array(["review", "checkpoints", "queue", "workorders", "factory"].map(JSONValue.string)),
       ]),
     ])

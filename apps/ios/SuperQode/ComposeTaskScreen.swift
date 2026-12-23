@@ -39,6 +39,7 @@ private struct StagedAttachment: Identifiable, Equatable {
 struct ComposeTaskScreen: View {
   let project: String
   var parent: String? = nil
+  var superagentID: String? = nil
   var onSubmitted: () -> Void = {}
   @EnvironmentObject private var store: CompanionStore
   @Environment(\.dismiss) private var dismiss
@@ -69,14 +70,15 @@ struct ComposeTaskScreen: View {
   @State private var showFileImporter = false
   @State private var stagedAttachments: [StagedAttachment] = []
   @FocusState private var editing: Bool
-  init(project: String, parent: String? = nil, restored: LocalDraft? = nil, enqueue: Bool = false, onSubmitted: @escaping () -> Void = {}) {
+  init(project: String, parent: String? = nil, restored: LocalDraft? = nil, enqueue: Bool = false, superagentID: String? = nil, onSubmitted: @escaping () -> Void = {}) {
     self.project = project
     self.parent = parent
+    self.superagentID = superagentID
     self.onSubmitted = onSubmitted
     let initialProject = restored?.project ?? project
     _activeProject = State(initialValue: initialProject)
     var initial = restored ?? LocalDraft(project: initialProject, parent: parent)
-    if restored == nil { initial.enqueue = enqueue }
+    if restored == nil { initial.enqueue = enqueue; initial.superagentID = superagentID }
     _draft = State(initialValue: initial)
   }
   private var profiles: [RemoteRecord] { store.profiles.filter { $0.text("project") == activeProject } }
@@ -114,6 +116,9 @@ struct ComposeTaskScreen: View {
             .font(.headline).lineLimit(2)
         }
         connectionCard
+        if let agentID = draft.superagentID, !agentID.isEmpty {
+          superagentBindingCard(agentID)
+        }
         let attachmentCount = (draft.contextFiles?.count ?? 0) + (draft.images?.count ?? 0) + stagedAttachments.count
         DisclosureGroup("Attachments (files, PDF, audio, video, images) · \(attachmentCount)", isExpanded: $showingAttachments) {
           multimodalAttachmentsCard
@@ -410,6 +415,31 @@ struct ComposeTaskScreen: View {
       }.pickerStyle(.segmented).disabled(frozen || submitting)
         .accessibilityIdentifier("composer.mode")
     }
+  }
+
+  /// Shows which repository Superagent will receive this task and its memory.
+  private func superagentBindingCard(_ agentID: String) -> some View {
+    let agent = store.superagents.first { $0.id == agentID }
+    return HStack(spacing: 8) {
+      Image(systemName: "sparkles")
+        .foregroundStyle(CompanionTheme.accent)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(agent?.text("name", "Superagent") ?? "Superagent")
+          .font(.subheadline.weight(.semibold)).lineLimit(1)
+        Text(agent?.flag("memory_enabled") == true ? "Memory applies to this task" : "Memory is off")
+          .font(.caption2).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 0)
+      if !frozen && !submitting {
+        Button("Plain session") { draft.superagentID = nil }
+          .font(.caption)
+          .buttonStyle(.borderless)
+          .accessibilityHint("Starts an ordinary session without Superagent memory")
+      }
+    }
+    .padding(.horizontal, 12).padding(.vertical, 8)
+    .background(CompanionTheme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+    .accessibilityIdentifier("composer.superagent")
   }
 
   private var multimodalAttachmentsCard: some View {
@@ -789,6 +819,7 @@ struct ComposeTaskScreen: View {
     if draft.attempt == nil {
       var params: [String: JSONValue] = ["profile": .string(draft.profile), "prompt": .string(draft.prompt), "interaction_mode": .string(draft.mode)]
       if let parent = draft.parent { params["parent_id"] = .string(parent) }
+      if let agentID = draft.superagentID, !agentID.isEmpty { params["superagent_id"] = .string(agentID) }
       if let paths = draft.contextFiles, !paths.isEmpty { params["context_files"] = .array(paths.map(JSONValue.string)) }
       do {
         for index in (draft.images ?? []).indices {

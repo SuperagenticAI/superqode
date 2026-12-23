@@ -356,6 +356,60 @@ enum MacConnectionPhase: Equatable {
     }
   }
 
+  /// Re-read the roster after a management action and push the Watch snapshot.
+  func refreshSuperagents() async {
+    guard let api, reachable, !isPreview else { return }
+    let request = generation
+    let next = await fetchSuperagents(using: api)
+    guard request == generation, reachable else { return }
+    if superagents != next { superagents = next }
+    WatchBridge.shared.publish(force: true)
+  }
+
+  /// Create a repository Superagent on the paired Mac (shared Git projects only).
+  func createSuperagent(project: String, name: String, role: String, memoryEnabled: Bool, sessionID: String? = nil) async throws -> RemoteRecord {
+    guard let api, canMutate, permissions.contains("tasks") else {
+      throw CompanionError("Connect to your Mac with task permission to create a Superagent.")
+    }
+    var params: [String: JSONValue] = [
+      "name": .string(name), "role": .string(role), "memory_enabled": .bool(memoryEnabled),
+    ]
+    if let sessionID, !sessionID.isEmpty {
+      params["session_id"] = .string(sessionID)
+    } else {
+      params["project"] = .string(project)
+    }
+    let result = try await api.rpc("superagents.create", params, key: "sa-create-" + UUID().uuidString).object
+    await refreshSuperagents()
+    return RemoteRecord(raw: result)
+  }
+
+  /// Rename, re-role, toggle memory or pause/resume/archive. Provider switching stays on the Mac.
+  func updateSuperagent(id: String, fields: [String: JSONValue]) async throws -> RemoteRecord {
+    guard let api, canMutate, permissions.contains("tasks") else {
+      throw CompanionError("Connect to your Mac with task permission to edit this Superagent.")
+    }
+    var params = fields
+    params["agent_id"] = .string(id)
+    let result = try await api.rpc("superagents.update", params, key: "sa-update-" + UUID().uuidString).object
+    await refreshSuperagents()
+    return RemoteRecord(raw: result)
+  }
+
+  /// Delete the identity (never the Git repository). Requires the approval-grade grant.
+  func deleteSuperagent(id: String, clearMemory: Bool) async -> Bool {
+    guard let api, canMutate, permissions.contains("approve") else { return false }
+    do {
+      _ = try await api.rpc("superagents.delete", [
+        "agent_id": .string(id), "clear_memory": .bool(clearMemory),
+      ], key: "sa-delete-" + UUID().uuidString)
+      await refreshSuperagents()
+      return true
+    } catch {
+      return false
+    }
+  }
+
   // Limit Watch refresh to four authorized repositories, prioritizing recent work.
   var watchReviewProjects: [String] {
     let grants = Set(profiles.map { $0.text("project") }).intersection(projects.map(\.id))

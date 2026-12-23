@@ -1094,3 +1094,190 @@ def test_superagent_avatar_sync_validation_and_legacy_migration(tmp_path):
         assert rows and all(row["avatar"] == "" for row in rows)
     finally:
         reopened.close()
+
+
+def test_companion_create_update_delete_superagents_with_scope_and_permission_gates(tmp_path):
+    """iPhone management: create/update under tasks, delete under approve, scoped to shared projects."""
+    from superqode.desktop_service import remote_rpc
+
+    repo_a = _init_git_repo(tmp_path / "repo_a")
+    repo_b = _init_git_repo(tmp_path / "repo_b")
+    service = DesktopService(tmp_path / "state")
+    try:
+        proj_a = service.dispatch("projects.open", {"path": str(repo_a)})["id"]
+        proj_b = service.dispatch("projects.open", {"path": str(repo_b)})["id"]
+        access = service.companion
+        access.config["enabled"] = True
+
+        def save_profile(project: str, name: str):
+            return access.handle(
+                "remote.profiles.save",
+                {
+                    "project": project,
+                    "name": name,
+                    "harness": "core",
+                    "provider": "openai",
+                    "model": "gpt-4o-mini",
+                    "local_only": False,
+                },
+            )
+
+        prof_a = save_profile(proj_a, "Repo A")
+        prof_b = save_profile(proj_b, "Repo B")
+
+        def register_device(dev_id: str, profile_id: str, permissions: list[str]):
+            service._write(
+                "INSERT INTO companion_devices(id,name,token_hash,profiles,permissions,created,expires,revoked,principal) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    dev_id,
+                    dev_id,
+                    "hash_" + dev_id,
+                    json.dumps([profile_id]),
+                    json.dumps(permissions),
+                    1.0,
+                    9_999_999_999.0,
+                    None,
+                    "user@example.com",
+                ),
+            )
+            return service._all("SELECT * FROM companion_devices WHERE id=?", (dev_id,))[0]
+
+        phone_a = register_device("phone_a", prof_a["id"], ["read", "tasks", "approve"])
+        phone_b = register_device("phone_b", prof_b["id"], ["read", "tasks", "approve"])
+        phone_ro = register_device("phone_ro", prof_a["id"], ["read", "tasks"])
+
+        # Create on a shared Git project; companion serialization hides desktop paths.
+        created = remote_rpc.dispatch(
+            access,
+            phone_a,
+            "superagents.create",
+            {"project": proj_a, "name": "Atlas", "role": "Checkout specialist"},
+            "idem-create-1",
+        )
+        assert created["project_id"] == proj_a and created["name"] == "Atlas"
+        assert created["memory_enabled"] is True
+        assert "repo_path" not in created and "sessions" not in created
+        # Idempotent replay returns the cached receipt.
+        assert (
+            remote_rpc.dispatch(
+                access,
+                phone_a,
+                "superagents.create",
+                {"project": proj_a, "name": "Atlas", "role": "Checkout specialist"},
+                "idem-create-1",
+            )
+            == created
+        )
+
+        service.dispatch(
+            "superagents.memory.remember",
+            {"agent_id": created["id"], "content": "retry_after rule for checkout."},
+        )
+
+        # Unshared projects and foreign devices are denied before any row is written.
+        with pytest.raises(PermissionError):
+            remote_rpc.dispatch(
+                access, phone_a, "superagents.create", {"project": proj_b}, "idem-create-2"
+            )
+        with pytest.raises(PermissionError):
+            remote_rpc.dispatch(
+                access, phone_b, "superagents.create", {"project": proj_a}, "idem-create-3"
+            )
+        assert len(service.dispatch("superagents.list", {})) == 1
+
+        # Create from a shared session inherits its project; foreign sessions are denied.
+        service._write(
+            "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                "sess_remote_1",
+                proj_a,
+                "task",
+                "Fix checkout timeout",
+                "completed",
+                json.dumps({"harness": "connection:codex", "provider": "agent", "model": ""}),
+                json.dumps({"ok": True}),
+                1.0,
+                2.0,
+            ),
+        )
+        from_session = remote_rpc.dispatch(
+            access,
+            phone_a,
+            "superagents.create",
+            {"session_id": "sess_remote_1", "name": "Retry Bot"},
+            "idem-create-4",
+        )
+        assert from_session["project_id"] == proj_a
+        assert from_session["preferred_harness"] == "connection:codex"
+        with pytest.raises(PermissionError):
+            remote_rpc.dispatch(
+                access,
+                phone_b,
+                "superagents.create",
+                {"session_id": "sess_remote_1"},
+                "idem-create-5",
+            )
+
+        # Update rename + memory toggle + pause; provider switching stays off the companion API.
+        updated = remote_rpc.dispatch(
+            access,
+            phone_a,
+            "superagents.update",
+            {"agent_id": created["id"], "name": "Atlas Prime", "memory_enabled": False},
+            "idem-update-1",
+        )
+        assert updated["name"] == "Atlas Prime" and updated["memory_enabled"] is False
+        assert "repo_path" not in updated and "sessions" not in updated
+        with pytest.raises(ValueError):
+            remote_rpc.dispatch(
+                access,
+                phone_a,
+                "superagents.update",
+                {"agent_id": created["id"], "memory_provider": "off"},
+                "idem-update-2",
+            )
+        with pytest.raises(PermissionError):
+            remote_rpc.dispatch(
+                access,
+                phone_b,
+                "superagents.update",
+                {"agent_id": created["id"], "name": "Hijacked"},
+                "idem-update-3",
+            )
+        paused = remote_rpc.dispatch(
+            access,
+            phone_a,
+            "superagents.update",
+            {"agent_id": created["id"], "status": "paused"},
+            "idem-update-4",
+        )
+        assert paused["status"] == "paused"
+
+        # Delete needs the approval-grade grant; tasks-only devices are denied.
+        with pytest.raises(PermissionError):
+            remote_rpc.dispatch(
+                access,
+                phone_ro,
+                "superagents.delete",
+                {"agent_id": created["id"]},
+                "idem-delete-ro",
+            )
+        deleted = remote_rpc.dispatch(
+            access,
+            phone_a,
+            "superagents.delete",
+            {"agent_id": created["id"], "clear_memory": True},
+            "idem-delete-1",
+        )
+        assert deleted["deleted"] is True and deleted["cleared_memories"] >= 1
+        # The Git repository itself is never touched.
+        assert (repo_a / ".git").exists()
+        remaining = remote_rpc.dispatch(access, phone_a, "superagents.list", {}, None)
+        assert [a["id"] for a in remaining] == [from_session["id"]]
+
+        # Catalog advertises the management capability for versioned clients.
+        catalog = remote_rpc.dispatch(access, phone_a, "companion.catalog", {}, None)
+        assert catalog["features"]["superagents_manage"] is True
+    finally:
+        service.close()

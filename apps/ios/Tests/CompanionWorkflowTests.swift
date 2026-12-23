@@ -64,6 +64,29 @@ private actor WorkflowTransport: CompanionTransport {
         "project_id": .string(ExploreWorkspace.project), "memory_enabled": .bool(true),
         "memory_count": .number(4)])])
     }
+    if method == "superagents.create" {
+      guard params.text("project") == ExploreWorkspace.project, key?.hasPrefix("sa-create-") == true else {
+        throw CompanionError("Wrong create target")
+      }
+      return .object(["id": .string("nova"), "name": .string(params.text("name", "Superagent")),
+        "project_id": .string(params.text("project")), "memory_enabled": .bool(params.flag("memory_enabled")),
+        "status": .string("active")])
+    }
+    if method == "superagents.update" {
+      guard params.text("agent_id") == "atlas", key?.hasPrefix("sa-update-") == true,
+        params["memory_provider"] == nil, params["harness"] == nil else {
+        throw CompanionError("Wrong update target")
+      }
+      return .object(["id": .string("atlas"), "name": .string(params.text("name", "Atlas")),
+        "project_id": .string(ExploreWorkspace.project), "memory_enabled": .bool(params.flag("memory_enabled")),
+        "status": .string(params.text("status", "active"))])
+    }
+    if method == "superagents.delete" {
+      guard params.text("agent_id") == "atlas", key?.hasPrefix("sa-delete-") == true else {
+        throw CompanionError("Wrong delete target")
+      }
+      return .object(["deleted": .bool(true), "id": .string("atlas")])
+    }
     if method == "quorum.list" {
       guard params.text("project") == ExploreWorkspace.project else { throw CompanionError("Unexpected project") }
       return .object(["items": .array([.object(["run_id": .string("check"),
@@ -324,6 +347,40 @@ final class CompanionWorkflowTests: XCTestCase {
     await store.refreshActivity()
     XCTAssertTrue(store.watchQuorumRows.isEmpty)
     XCTAssertTrue(store.watchSuperagentRows.isEmpty)
+  }
+
+  @MainActor func testSuperagentManagementSendsScopedRequestsAndKeepsDraftBinding() async throws {
+    let api = WorkflowTransport()
+    let store = CompanionStore(vault: MemoryVault(credential), makeTransport: { _, _ in api })
+    await store.restore()
+    XCTAssertTrue(store.superagents.contains { $0.id == "atlas" })
+    let created = try await store.createSuperagent(
+      project: ExploreWorkspace.project, name: "Nova", role: "Reviewer", memoryEnabled: true)
+    XCTAssertEqual(created.id, "nova")
+    XCTAssertEqual(created.text("project_id"), ExploreWorkspace.project)
+    let updated = try await store.updateSuperagent(id: "atlas", fields: [
+      "name": .string("Atlas Prime"), "memory_enabled": .bool(false), "status": .string("paused"),
+    ])
+    XCTAssertEqual(updated.text("name"), "Atlas Prime")
+    XCTAssertEqual(updated.text("status"), "paused")
+    XCTAssertTrue(store.permissions.contains("approve"))
+    let deleted = await store.deleteSuperagent(id: "atlas", clearMemory: true)
+    XCTAssertTrue(deleted)
+    // A composer draft keeps its Superagent binding across relaunch.
+    var draft = LocalDraft(project: ExploreWorkspace.project)
+    draft.prompt = "Run the regression checks"
+    draft.superagentID = "atlas"
+    let restored = try JSONDecoder().decode(LocalDraft.self, from: JSONEncoder().encode(draft))
+    XCTAssertEqual(restored.superagentID, "atlas")
+    // Legacy drafts without the field still decode.
+    var legacyJSON = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: JSONEncoder().encode(LocalDraft(project: "p"))) as? [String: Any])
+    legacyJSON.removeValue(forKey: "superagentID")
+    let legacy = try JSONDecoder().decode(
+      LocalDraft.self, from: JSONSerialization.data(withJSONObject: legacyJSON))
+    XCTAssertNil(legacy.superagentID)
+    await store.disconnect()
+    XCTAssertTrue(store.superagents.isEmpty)
   }
 
   @MainActor func testWatchReadsAllPagesAndDraftsBeyondSnapshot() async throws {

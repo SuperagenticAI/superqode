@@ -51,15 +51,19 @@ import WatchKit
           if !link.superagents.isEmpty {
             Section("🤖 Superagents") {
               ForEach(link.superagents, id: \.self) { agent in
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(agent["name"] ?? "Superagent")
-                    .font(.footnote.weight(.semibold)).lineLimit(2)
-                  if agent["project"] != agent["name"] {
-                    Text(agent["project"] ?? "").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                NavigationLink {
+                  SuperagentWatchDetail(agent: agent)
+                } label: {
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(agent["name"] ?? "Superagent")
+                      .font(.footnote.weight(.semibold)).lineLimit(2)
+                    if agent["project"] != agent["name"] {
+                      Text(agent["project"] ?? "").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Label(agent["memories"] ?? "", systemImage: "brain")
+                      .font(.caption2).foregroundStyle(LinearGradient(colors: [.purple, .pink],
+                        startPoint: .leading, endPoint: .trailing))
                   }
-                  Label(agent["memories"] ?? "", systemImage: "brain")
-                    .font(.caption2).foregroundStyle(LinearGradient(colors: [.purple, .pink],
-                      startPoint: .leading, endPoint: .trailing))
                 }
               }
             }
@@ -207,6 +211,27 @@ private func statusColor(_ status: String) -> Color {
   case "needs_approval", "needs_review": return .orange
   case "failed", "error": return .red
   default: return .secondary
+  }
+}
+
+/// Glanceable agent status. Memory bodies never reach the Watch; management
+/// and conversations stay on iPhone per the SpecMem design rules.
+private struct SuperagentWatchDetail: View {
+  let agent: [String: String]
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 8) {
+        Text(agent["name"] ?? "Superagent").font(.headline)
+        Text(agent["project"] ?? "").font(.caption2).foregroundStyle(.secondary)
+        Label(agent["memories"] ?? "", systemImage: "brain")
+          .font(.caption2).foregroundStyle(LinearGradient(colors: [.purple, .pink],
+            startPoint: .leading, endPoint: .trailing))
+        Text("Open Superagents on iPhone to start a session, edit memory, or manage this agent.")
+          .font(.caption2).foregroundStyle(.secondary)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .navigationTitle("Superagent")
   }
 }
 

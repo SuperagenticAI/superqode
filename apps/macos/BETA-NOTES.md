@@ -1,5 +1,13 @@
 # SuperQode for macOS public beta
 
+## 0.8.53 (build 130)
+
+This version bundles Python engine 2.50.4. Publication is manual.
+
+- **Manage Superagents from iPhone** (iOS 0.2.6, build 19). Paired iPhones can now create Superagents in shared Git repositories, rename them, edit role/memory/status, and delete them (delete requires the approval-grade device grant). New sessions started from the phone can bind to a Superagent, and Watch rows open a glanceable detail with handoff to iPhone.
+- Security model unchanged: companion writes stay inside the device's shared-project grants, responses never expose repository paths or session internals, and every write keeps idempotency keys, audit logging, and revocation checks. Non-Git folders get a clean "continue as a session" error — never a silent `git init`.
+- Older Macs degrade gracefully: the new iOS buttons hide unless the Mac advertises the `superagents_manage` capability.
+
 ## 0.8.52 (build 129)
 
 This version bundles Python engine 2.50.4. Publication is manual.

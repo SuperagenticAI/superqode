@@ -1555,6 +1555,23 @@ class SuperagentService:
         if allowed_projects is not None:
             if action == "list":
                 return self.list(params, allowed_projects=allowed_projects)
+            if action == "create":
+                # Creation has no agent ID yet: authorize the target project (or the
+                # project of the source session) against this device's shared grants.
+                project_id = str(params.get("project") or "").strip()
+                session_id = str(params.get("session_id") or "").strip()
+                if session_id:
+                    try:
+                        _, session_project = self._resolve_root_conversation(session_id)
+                    except Exception:
+                        raise PermissionError("Session is not authorized for this device") from None
+                    if project_id and project_id != session_project:
+                        raise PermissionError("Superagent is not authorized for this device")
+                    project_id = session_project
+                if not project_id or project_id not in allowed_projects:
+                    raise PermissionError("Superagent is not authorized for this device")
+                created = self.create(params)
+                return self.get({"id": created["id"]}, companion=True)
             # Resolve ONE canonical target ID (rejecting conflicting aliases) before authorization.
             agent_id = _resolve_canonical_agent_id(params, allow_target=(action == "consult"))
             if not agent_id:
@@ -1585,7 +1602,10 @@ class SuperagentService:
         if action == "list":
             return self.list(params, allowed_projects=allowed_projects)
         if action == "update":
-            return self.update(params)
+            updated = self.update(params)
+            if companion:
+                return self.get({"id": updated["id"]}, companion=True)
+            return updated
         if action == "delete":
             return self.delete(params)
         if action == "memory.remember":
