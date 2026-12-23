@@ -37,6 +37,17 @@ from superqode.memory.specmem_core import (
 
 _MEMORY_PROVIDERS = {"specmem", "local", "off"}
 _NATIVE_MEMORY_MODES = {"inherit", "on", "off"}
+_AVATAR_IDS = frozenset(f"robot-{i:02d}" for i in range(1, 21))
+
+
+def _normalize_avatar(raw: Any) -> str:
+    """Validate a bundled bot-mark avatar id; empty means deterministic fallback."""
+    avatar = str(raw or "").strip()
+    if avatar and avatar not in _AVATAR_IDS:
+        raise ValueError("avatar must be a bundled bot mark (robot-01 … robot-20) or empty")
+    return avatar
+
+
 _DIRECT_CHECK_RUNNERS = frozenset(
     {
         "pytest",
@@ -271,6 +282,7 @@ def ensure_tables(db) -> None:
             memory_provider TEXT NOT NULL DEFAULT 'specmem',
             memory_enabled INTEGER NOT NULL DEFAULT 1,
             native_cli_memory TEXT NOT NULL DEFAULT 'inherit',
+            avatar TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'active',
             created REAL NOT NULL,
             updated REAL NOT NULL,
@@ -300,6 +312,9 @@ def ensure_tables(db) -> None:
             ON superagent_turn_memory(agent_id, created);
         """
     )
+    cols = {row[1] for row in db.execute("PRAGMA table_info(superagents)").fetchall()}
+    if "avatar" not in cols:
+        db.execute("ALTER TABLE superagents ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
 
 
 def _run_git(
@@ -584,6 +599,7 @@ class SuperagentService:
             "memory_provider": str(row["memory_provider"] or "specmem"),
             "memory_enabled": bool(row["memory_enabled"]),
             "native_cli_memory": str(row["native_cli_memory"] or "inherit"),
+            "avatar": str(row["avatar"] or ""),
             "status": str(row["status"] or "active"),
             "created": float(row["created"]),
             "updated": float(row["updated"]),
@@ -646,6 +662,7 @@ class SuperagentService:
         native_cli_memory = str(params.get("native_cli_memory") or "inherit").strip().lower()
         if native_cli_memory not in _NATIVE_MEMORY_MODES:
             raise ValueError("native_cli_memory must be inherit, on, or off")
+        avatar = _normalize_avatar(params.get("avatar"))
 
         role = str(params.get("role") or "").strip()[:240]
         preferred_harness = str(
@@ -676,8 +693,8 @@ class SuperagentService:
                     id, name, repo_id, project_id, repo_path, role,
                     preferred_harness, preferred_provider, preferred_model,
                     memory_provider, memory_enabled, native_cli_memory,
-                    status, created, updated
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+                    avatar, status, created, updated
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
                 """,
                 (
                     agent_id,
@@ -692,6 +709,7 @@ class SuperagentService:
                     memory_provider,
                     1 if memory_enabled else 0,
                     native_cli_memory,
+                    avatar,
                     now,
                     now,
                 ),
@@ -803,6 +821,9 @@ class SuperagentService:
         )
         if native_cli_memory not in _NATIVE_MEMORY_MODES:
             raise ValueError("native_cli_memory must be inherit, on, or off")
+        avatar = (
+            _normalize_avatar(params["avatar"]) if "avatar" in params else str(row["avatar"] or "")
+        )
         status = str(params.get("status") if "status" in params else row["status"]).strip().lower()
         if status not in {"active", "paused", "archived"}:
             raise ValueError("status must be active, paused, or archived")
@@ -812,7 +833,7 @@ class SuperagentService:
                 """
                 UPDATE superagents
                 SET name=?, role=?, preferred_harness=?, preferred_provider=?, preferred_model=?,
-                    memory_provider=?, memory_enabled=?, native_cli_memory=?, status=?, updated=?
+                    memory_provider=?, memory_enabled=?, native_cli_memory=?, avatar=?, status=?, updated=?
                 WHERE id=?
                 """,
                 (
@@ -824,6 +845,7 @@ class SuperagentService:
                     memory_provider,
                     1 if memory_enabled else 0,
                     native_cli_memory,
+                    avatar,
                     status,
                     time.time(),
                     row["id"],

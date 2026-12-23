@@ -14,6 +14,19 @@
     "parity": "partial"
   },
   {
+    "id": "superagents",
+    "title": "Repository Superagents",
+    "group": "Daily development",
+    "status": "On device",
+    "detail": "Browse repository Superagents with the same bot avatars as the Mac, search and filter by project, and inspect SpecMem memory: applicability labels, correction with a reason, and forget with anti-resurrection. Creation, consolidation, promotion and cross-repo consultation stay on the Mac.",
+    "mac_sections": [
+      "Superagents"
+    ],
+    "mac_tools": [],
+    "macRoute": "Superagents",
+    "parity": "partial"
+  },
+  {
     "id": "threads",
     "title": "Conversation library",
     "group": "Daily development",
@@ -491,6 +504,19 @@
     "mac_tools": [],
     "macRoute": "Recursive agents",
     "parity": "mac_only"
+  },
+  {
+    "id": "quorum",
+    "title": "Quorum review receipts",
+    "group": "Harness quality",
+    "status": "Read on device",
+    "detail": "View independent Pair and Panel review receipts per project, including verdict, reviewers, reason and stale markers, and delete receipts. Starting reviews, bounded auto-repair and recheck run on the Mac.",
+    "mac_sections": [
+      "Quorum"
+    ],
+    "mac_tools": [],
+    "macRoute": "Quorum",
+    "parity": "partial"
   },
   {
     "id": "a2a",

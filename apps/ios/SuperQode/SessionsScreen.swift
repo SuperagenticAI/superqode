@@ -42,10 +42,15 @@ private struct OpenSession: Hashable {
 private struct RepositoryBadge: View {
   var quorum = false
   var agentID = ""
+  var avatar = ""
 
   /// Same djb2 hash as macOS RobotAvatars so a Superagent keeps the same face
-  /// on every device when no explicit avatar was chosen on the Mac.
-  private static func avatarAsset(seed: String) -> String {
+  /// on every device when no explicit avatar was chosen on the Mac. An avatar
+  /// synced from the service ("robot-07") always wins.
+  private static func avatarAsset(seed: String, explicit: String = "") -> String {
+    if explicit.hasPrefix("robot-"), let n = Int(explicit.dropFirst(6)), (1...20).contains(n) {
+      return String(format: "Avatar-robot-%02d", n)
+    }
     let hash = seed.unicodeScalars.reduce(5381) { (($0 << 5) &+ $0) &+ Int($1.value) }
     return String(format: "Avatar-robot-%02d", abs(hash) % 20 + 1)
   }
@@ -61,7 +66,7 @@ private struct RepositoryBadge: View {
                                      startPoint: .topLeading, endPoint: .bottomTrailing)
                         .opacity(0.22), in: RoundedRectangle(cornerRadius: 11))
       } else {
-        Image(Self.avatarAsset(seed: agentID))
+        Image(Self.avatarAsset(seed: agentID, explicit: avatar))
           .resizable().scaledToFit()
           .frame(width: 38, height: 38)
           .clipShape(RoundedRectangle(cornerRadius: 11))
@@ -278,7 +283,7 @@ struct SessionsScreen: View {
       inspectedSuperagent = agent
     } label: {
       HStack(spacing: 12) {
-        RepositoryBadge(agentID: agent.id)
+        RepositoryBadge(agentID: agent.id, avatar: agent.text("avatar"))
         VStack(alignment: .leading, spacing: 3) {
           Text(agent.text("name", "Superagent"))
             .font(.headline)
@@ -340,16 +345,19 @@ private struct CompanionSuperagentMemorySheet: View {
   var body: some View {
     List {
       Section {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(agent.text("name", "Superagent")).font(.headline)
-          if !agent.text("role").isEmpty {
-            Text(agent.text("role")).font(.subheadline).foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+          RepositoryBadge(agentID: agent.id, avatar: agent.text("avatar"))
+          VStack(alignment: .leading, spacing: 4) {
+            Text(agent.text("name", "Superagent")).font(.headline)
+            if !agent.text("role").isEmpty {
+              Text(agent.text("role")).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Text(agent.flag("memory_enabled")
+              ? "SpecMem · \(items.count) active memories"
+              : "Memory is turned off for this Superagent")
+              .font(.caption)
+              .foregroundStyle(.secondary)
           }
-          Text(agent.flag("memory_enabled")
-            ? "SpecMem · \(items.count) active memories"
-            : "Memory is turned off for this Superagent")
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
       }.listRowBackground(CompanionTheme.panel)

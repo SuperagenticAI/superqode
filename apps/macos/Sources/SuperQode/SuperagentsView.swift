@@ -9,7 +9,16 @@ import SwiftUI
 
   func refreshSuperagents() async {
     guard connected else { superagents = []; return }
-    if let rows = try? await engine.call("superagents.list", ["include_sessions": true]) as? [[String: Any]] {
+    if var rows = try? await engine.call("superagents.list", ["include_sessions": true]) as? [[String: Any]] {
+      // One-time backfill: publish avatar choices stored locally by older
+      // builds so the iPhone shows the same face without a local lookup.
+      for (index, row) in rows.enumerated() {
+        let id = string(row, "id")
+        guard string(row, "avatar").isEmpty,
+              let choice = SuperagentAvatar.localChoice(for: id) else { continue }
+        let updated = try? await engine.call("superagents.update", ["id": id, "avatar": choice])
+        if updated != nil { rows[index]["avatar"] = choice }
+      }
       superagents = rows
       if !activeSuperagentID.isEmpty && !rows.contains(where: { string($0, "id") == activeSuperagentID }) {
         activeSuperagentID = ""
@@ -886,7 +895,19 @@ enum SuperagentAvatar {
   static func avatarID(for agent: [String: Any]) -> String {
     let id = string(agent, "id")
     let name = string(agent, "name", "Superagent")
+    // Synced choice from the service wins so every device shows the same face.
+    let synced = string(agent, "avatar")
+    if RobotAvatars.ids.contains(synced) { return synced }
     return avatarID(id: id, fallbackSeed: name)
+  }
+
+  /// Locally stored choice from builds before avatar sync, resolved to a bot mark.
+  static func localChoice(for id: String) -> String? {
+    guard !id.isEmpty else { return nil }
+    let map = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+    guard let saved = map[id], !saved.isEmpty else { return nil }
+    if RobotAvatars.ids.contains(saved) { return saved }
+    return RobotAvatars.deterministicID(seed: saved)
   }
 
   static func avatarID(id: String, fallbackSeed: String = "") -> String {
@@ -1130,6 +1151,7 @@ struct CreateSuperagentSheet: View {
           "project": app.projectID,
           "name": name.trimmingCharacters(in: .whitespacesAndNewlines),
           "role": role.trimmingCharacters(in: .whitespacesAndNewlines),
+          "avatar": chosenAvatar,
         ]
         if !app.createSuperagentSessionID.isEmpty {
           params["session_id"] = app.createSuperagentSessionID

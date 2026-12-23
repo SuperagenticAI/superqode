@@ -1047,3 +1047,50 @@ def test_specmem_consolidation_deduplication_synthesis_and_anti_resurrection(tmp
         assert blocked.get("skipped_suppressed") is True
     finally:
         service.close()
+
+
+def test_superagent_avatar_sync_validation_and_legacy_migration(tmp_path):
+    """Avatar choice is stored service-side so Mac and iPhone show the same face."""
+    import sqlite3
+
+    git_repo = _init_git_repo(tmp_path / "storefront")
+    state = tmp_path / "state"
+    service = DesktopService(state)
+    try:
+        proj = service.dispatch("projects.open", {"path": str(git_repo)})["id"]
+        agent = service.dispatch(
+            "superagents.create",
+            {"project": proj, "name": "Atlas", "avatar": "robot-07"},
+        )
+        assert agent["avatar"] == "robot-07"
+        listed = service.dispatch("superagents.list", {})
+        assert next(a for a in listed if a["id"] == agent["id"])["avatar"] == "robot-07"
+
+        updated = service.dispatch("superagents.update", {"id": agent["id"], "avatar": "robot-12"})
+        assert updated["avatar"] == "robot-12"
+        # Updates without an avatar key preserve the stored choice.
+        renamed = service.dispatch("superagents.update", {"id": agent["id"], "name": "Atlas II"})
+        assert renamed["avatar"] == "robot-12"
+        with pytest.raises(ValueError, match="avatar"):
+            service.dispatch("superagents.update", {"id": agent["id"], "avatar": "robot-99"})
+        with pytest.raises(ValueError, match="avatar"):
+            service.dispatch("superagents.create", {"project": proj, "avatar": "not-a-mark"})
+        # Empty avatar means each device uses the deterministic fallback.
+        cleared = service.dispatch("superagents.update", {"id": agent["id"], "avatar": ""})
+        assert cleared["avatar"] == ""
+    finally:
+        service.close()
+
+    # A database written before avatar sync gains the column on next open.
+    db = sqlite3.connect(state / "desktop.sqlite")
+    try:
+        db.execute("ALTER TABLE superagents DROP COLUMN avatar")
+        db.commit()
+    finally:
+        db.close()
+    reopened = DesktopService(state)
+    try:
+        rows = reopened.dispatch("superagents.list", {})
+        assert rows and all(row["avatar"] == "" for row in rows)
+    finally:
+        reopened.close()

@@ -2,7 +2,7 @@
 
 Generated from `SuperQode/FeatureParity.json`. The iOS app lists only the Available and Partial entries, on its What you can do on iPhone screen.
 
-The inventory accounts for all 23 Mac navigation areas and 24 typed Tools categories. This is inventory coverage, not a claim of complete mobile functionality.
+The inventory accounts for all 25 Mac navigation areas and 24 typed Tools categories. This is inventory coverage, not a claim of complete mobile functionality.
 
 ## Finding
 
@@ -17,6 +17,7 @@ Sessions, Factories and Activity are the main tabs. The project browser includes
 | Workflow | Phone parity | Current behavior and gaps | Mac entry point |
 | --- | --- | --- | --- |
 | Coding and planning | Partial | Fresh conversations, explicit shared connections, supported Code/Plan/Direct Chat, live agent plan checklists, timing and reported token usage, one-tap private copy, per-turn changed files with guarded undo, protected drafts and recovery of interrupted submissions. Native mobile tasks use Full. Ask and Auto-edit remain explicit Mac choices. | Threads workspace → composer |
+| Repository Superagents | Partial | Browse repository Superagents with the same bot avatars as the Mac, search and filter by project, and inspect SpecMem memory: applicability labels, correction with a reason, and forget with anti-resurrection. Creation, consolidation, promotion and cross-repo consultation stay on the Mac. | Superagents |
 | Conversation library | Available | Search, paginate, rename, pin, archive and continue recorded project conversations. | Threads workspace |
 | Contextual review | Available | Review uncommitted, branch or completed-turn changes. Prepare line-bound feedback. Staging requires a separate permission approved on the Mac. | Features → Review |
 | Project files | Available | Read highlighted project source, create files and save edits against the exact loaded revision with a separately approved editing grant. Conflicting saves can be compared with current Mac content before an explicit new save. | Features → Files |
@@ -40,6 +41,7 @@ Sessions, Factories and Activity are the main tabs. The project browser includes
 | Agent factory and Creator Mode | Mac preview | Author, inspect, save and enable reviewed agent drafts on the Mac. Experimental Creator/Super Agent interfaces are not finished mobile features. | Super Agent / Tools → Agent factory |
 | Factory Studio & SuperGauge | Partial | Monitor trials in Factories. Start trials from revisions authorized for this device on the Mac. Review SuperGauge results and approve workflow gates with permission. Authoring and release signing stay on the Mac. | Factory Studio |
 | Recursive agents | Mac only | Inspect recursive agent trees, child runs and RLM budgets in the Mac workspace. | Recursive agents |
+| Quorum review receipts | Partial | View independent Pair and Panel review receipts per project, including verdict, reviewers, reason and stale markers, and delete receipts. Starting reviews, bounded auto-repair and recheck run on the Mac. | Quorum |
 
 ### Execution and recovery
 

@@ -1,5 +1,11 @@
 # SuperQode for macOS public beta
 
+## 0.8.51 (build 128)
+
+This version bundles Python engine 2.50.3. Publication is manual.
+
+- **Superagent avatars sync across devices**. The chosen bot mark is now stored with the Superagent itself, so the iPhone shows the same face as the Mac. Choices made by earlier builds are published automatically on the next refresh; agents without an explicit choice keep the shared deterministic face.
+
 ## 0.8.50 (build 127)
 
 This version bundles Python engine 2.50.3. Publication is manual.
