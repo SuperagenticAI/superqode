@@ -1,5 +1,16 @@
 # SuperQode for macOS public beta
 
+## 0.8.50 (build 127)
+
+This version bundles Python engine 2.50.3. Publication is manual.
+
+- **Redesigned Superagent avatars**. The 20 robot faces are now minimal brand bot marks — flat geometric glyphs (dots, visors, orbits, brackets, signal bars) in the SuperQode purple/pink/orange family instead of cartoon faces. Existing Superagents keep their deterministic faces, matched on iOS.
+- **Branded Superagent creation**. The create sheet shows a pulsing brand-gradient birth orb with a live name/role preview, brand-tinted surfaces and picker rings, and a SuperQode-purple Create action.
+- **Quorum visibility & control**. Live progress polling in the review/workflow sheets, explicit failure reasons, running workflows no longer labeled "Failed", and delete for reviews/workflows with worktree cleanup and in-flight delete protection. Quorum is marked experimental in the hub and both run sheets.
+- **Honest CLI wrapper errors**. Quota-exhausted, not-signed-in, and rate-limit CLI failures produce actionable messages; the workflow sheet lists unavailable CLIs with reasons and disables Run when none are installed.
+- **Brand mark everywhere**. SuperQode's own harnesses (Core, WorkBench, RLM, Silicon, …) wear the brand mark instead of generic glyphs, including recorded routes with empty icon keys.
+- **Top-bar visibility**. New harness + model connection pill and paired-device count (iPhone/Watch) in the toolbar.
+
 ## 0.8.46 (build 123)
 
 This version bundles Python engine 2.50.1. Publication is manual.

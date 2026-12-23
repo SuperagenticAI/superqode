@@ -2,6 +2,11 @@ import AppKit
 import SwiftUI
 
 struct HarnessIdentity: Identifiable, Equatable {
+  /// SuperQode's own harnesses wear the brand mark, never a generic glyph.
+  /// Keep in sync with SUPERQODE_HARNESSES in desktop_service/identities.py.
+  static let superqodeHarnesses: Set<String> = [
+    "core", "pipy", "codegem", "systemone", "workbench", "superqode", "rlm", "no-tool", "silicon",
+  ]
   let id: String
   let name: String
   let iconKey: String
@@ -25,9 +30,14 @@ struct HarnessIdentity: Identifiable, Equatable {
     let runtimes = ["codex-cli": "codex", "codex-sdk": "codex", "claude-agent-sdk": "claude", "claude-code": "claude", "copilot-sdk": "copilot", "gemini-cli": "gemini", "grok-cli": "grok", "factory": "factory-droid", "droid": "factory-droid", "opencode": "opencode", "antigravity-cli": "antigravity", "antigravity-sdk": "antigravity", "antigravity-managed": "antigravity"]
     let reference = ["acp:", "connection:", "attach:", "vendor-key:"].first { referenceID.hasPrefix($0) }
       .map { String(referenceID.dropFirst($0.count)) } ?? referenceID
-    let fallback = runtimes[runtime] ?? runtimes[reference] ?? (["core", "pipy", "codegem", "systemone"].contains(referenceID) ? "superqode" : reference)
-    iconKey = string(row, "icon_key", string(row, "agent_id",
-      string(row, "subscription_vendor", fallback)))
+    let fallback = runtimes[runtime] ?? runtimes[reference] ?? (Self.superqodeHarnesses.contains(referenceID) ? "superqode" : reference)
+    // Recorded routes can carry an empty icon_key (e.g. workbench turns saved
+    // before the engine tagged them). Treat empty fields as missing so the
+    // route fallback still applies and the brand mark wins over the cpu glyph.
+    let explicit = [string(row, "icon_key"), string(row, "agent_id"), string(row, "subscription_vendor")]
+      .first { !$0.isEmpty }
+    let resolved = explicit ?? fallback
+    iconKey = Self.superqodeHarnesses.contains(resolved) ? "superqode" : resolved
     let provider = string(row, "provider")
     appleDevice = referenceID == "apple-local" || reference == "apple-local"
       || iconKey == "apple-local" || iconKey == "apple-device" || provider == "apple-foundation"

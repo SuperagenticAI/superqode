@@ -5,14 +5,17 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.50.3] - 2026-12-23
 
-- **macOS public beta `0.8.49 (build 126)` → `0.8.50 (build 127)`**:
+- **macOS public beta `0.8.49 (build 126)` → `0.8.50 (build 127)`** bundles Python engine `2.50.3`:
   - **Quorum visibility & control**: live progress polling in the review/workflow sheets (`quorum.status` / `quorum.workflow.status`), explicit failure reasons instead of silent failures, running workflows no longer labeled "Failed", and delete for reviews/workflows (macOS + iOS swipe-to-delete) with worktree cleanup and in-flight delete protection.
   - **Quorum marked experimental**: badge + warning banner in the hub, both run sheets, and the iOS Quorum tab.
   - **Honest CLI wrapper errors**: quota-exhausted, not-signed-in, and rate-limit CLI failures now produce actionable messages; workflow sheet lists unavailable CLIs with reasons and disables Run when none are installed.
-  - **20 custom robot avatars** for Superagents (macOS picker + iOS parity, deterministic cross-device faces), SuperQode brand mark replaces the generic gear icon in threads/harness badges.
+  - **Redesigned Superagent avatars**: the 20 robot faces are now minimal brand bot marks in the Grok/OpenAI agent-glyph style — flat single-weight geometry (dots, visors, orbits, brackets, signal bars) in the SuperQode purple/pink/orange family, no cartoon faces. Deterministic ids unchanged, so existing Superagents keep their faces on macOS and iOS.
+  - **Branded Superagent creation**: the create sheet gains a pulsing brand-gradient birth orb with live name/role preview, brand-tinted panel and picker rings, and a SuperQode-purple Create action (honors Reduce Motion and contrast settings).
+  - **Brand mark everywhere**: SuperQode's own harnesses (Core, WorkBench, RLM, Silicon, …) wear the brand mark instead of generic glyphs in threads/harness badges, including recorded routes with empty icon keys.
   - **Top-bar visibility**: new harness + model connection pill and paired-device count (iPhone/Watch) in the toolbar.
+- **iOS/watchOS companion `0.2.3 (build 15)` → `0.2.4 (build 16)`**: matching redesigned bot avatars and Quorum experimental labeling. Publication follows macOS beta verification.
 
 ## [2.50.2] - 2026-12-22
 

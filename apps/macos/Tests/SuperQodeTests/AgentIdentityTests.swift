@@ -47,6 +47,26 @@ final class AgentIdentityTests: XCTestCase {
     XCTAssertNil(HarnessIdentity(["id": "acp:custom-research", "name": "Codex experiment"]).assetName)
   }
 
+  func testWorkbenchThreadsWearTheSuperQodeBrandMark() {
+    // Workbench turns recorded with an empty icon_key must still show the
+    // brand mark in the sidebar, never the generic cpu glyph.
+    let recorded = HarnessIdentity(["id": "workbench", "name": "Workbench", "icon_key": ""])
+    XCTAssertEqual(recorded.assetName, "BrandMark")
+    XCTAssertEqual(recorded.name, "Workbench")
+    XCTAssertTrue(recorded.keepsBrandColours)
+    XCTAssertEqual(HarnessIdentity(["id": "workbench", "icon_key": "workbench"]).assetName, "BrandMark")
+    let row: [String: Any] = [
+      "harness": "workbench",
+      "harnesses_used": [["id": "workbench", "name": "Workbench", "icon_key": ""]],
+    ]
+    XCTAssertEqual(HarnessIdentity.used(in: row).first?.assetName, "BrandMark")
+    XCTAssertEqual(HarnessIdentity.current(in: row)?.name, "Workbench")
+    XCTAssertEqual(HarnessIdentity.used(in: ["harness": "workbench"]).first?.assetName, "BrandMark")
+    for id in ["core", "pipy", "codegem", "systemone", "rlm", "no-tool", "silicon", "superqode"] {
+      XCTAssertEqual(HarnessIdentity(["id": id]).assetName, "BrandMark", id)
+    }
+  }
+
   func testMixedHarnessHistoryKeepsDistinctRoutesAndNames() {
     let row: [String: Any] = ["harnesses_used": [
       ["id": "acp:codex", "name": "Codex", "icon_key": "codex"],

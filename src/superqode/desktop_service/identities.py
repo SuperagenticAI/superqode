@@ -12,6 +12,20 @@ RUNTIME_ICONS = {
     "gemini-cli": "gemini",
 }
 
+# SuperQode's own harnesses all wear the brand mark in the apps. Workbench is
+# the recommended default, so it must never fall back to a generic glyph.
+SUPERQODE_HARNESSES = {
+    "core",
+    "pipy",
+    "codegem",
+    "systemone",
+    "workbench",
+    "superqode",
+    "rlm",
+    "no-tool",
+    "silicon",
+}
+
 
 def request_identity(request):
     saved = request.get("_thread_harness") or {}
@@ -22,7 +36,7 @@ def request_identity(request):
     if not agent and reference.startswith(("acp:", "connection:", "attach:", "vendor-key:")):
         agent = reference.split(":", 1)[1]
     icon = REGISTRY_SHORT_NAMES.get(agent, agent) or RUNTIME_ICONS.get(runtime, "")
-    if not icon and reference in {"core", "pipy", "codegem", "systemone"}:
+    if not icon and reference in SUPERQODE_HARNESSES:
         icon = "superqode"
     provider = str(request.get("provider") or route.get("provider") or "")
     if reference == "apple-local" or provider == "apple-foundation":

@@ -63,7 +63,7 @@ enum CompanionTheme {
 
   static func harnessAsset(_ name: String) -> String? {
     let lower = name.lowercased()
-    if ["core", "no-tool", "pipy", "codegem", "systemone", "superqode"].contains(lower) { return "BrandMark" }
+    if ["core", "no-tool", "pipy", "codegem", "systemone", "superqode", "workbench", "rlm", "silicon"].contains(lower) { return "BrandMark" }
     if genericHarnessIcons { return nil }
     if let exact = BundledAgentIcons.assets[lower] { return exact }
     for key in ["qwen", "claude", "codex", "gemini", "glm", "kimi", "opencode", "copilot"] {
@@ -294,7 +294,7 @@ struct HarnessMark: View {
   var size: CGFloat = 16
   private var asset: String? {
     let key = iconKey.lowercased()
-    if key == "superqode" || ["core", "no-tool", "pipy", "codegem", "systemone"].contains(key) {
+    if key == "superqode" || ["core", "no-tool", "pipy", "codegem", "systemone", "workbench", "rlm", "silicon"].contains(key) {
       return "BrandMark"
     }
     if CompanionTheme.genericHarnessIcons { return nil }

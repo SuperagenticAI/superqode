@@ -876,7 +876,7 @@ struct SuperagentMemoryDisclosureView: View {
 }
 
 /// Per-Superagent robot avatar storage with deterministic fallback for existing agents.
-/// Choices are bundled robot artwork ids ("robot-07"), not Apple emoji. Legacy
+/// Choices are bundled bot artwork ids ("robot-07"), not Apple emoji. Legacy
 /// emoji choices migrate deterministically to a robot mark.
 enum SuperagentAvatar {
   static var palette: [String] { RobotAvatars.ids }
@@ -921,9 +921,80 @@ enum SuperagentAvatar {
   }
 }
 
+/// Branded "new agent" orb: slow gradient rings pulsing around the chosen bot
+/// mark, matching the model-warmup / Factory action orb language. Draws only
+/// inside its Canvas and honors Reduce Motion, Increased Contrast and the
+/// animated-interface preference.
+private struct SuperagentBirthOrb: View {
+  let avatarID: String
+  var size: CGFloat = 92
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.colorSchemeContrast) private var contrast
+  @AppStorage("animatedInterface") private var animated = true
+
+  private var motion: Bool { animated && !reduceMotion }
+  private var emphasized: Bool { contrast == .increased }
+
+  var body: some View {
+    ZStack {
+      if motion {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+          Canvas { context, canvasSize in
+            let time = timeline.date.timeIntervalSinceReferenceDate
+            let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
+            let maxR = min(canvasSize.width, canvasSize.height) * 0.48
+            let baseR = min(canvasSize.width, canvasSize.height) * 0.30
+            let colors: [Color] = emphasized
+              ? [.primary, .primary, .primary]
+              : [Brand.purple, Brand.pink, Brand.orange]
+            for index in 0..<3 {
+              let phase = (time / 2.6 + Double(index) / 3).truncatingRemainder(dividingBy: 1)
+              let radius = baseR + phase * (maxR - baseR)
+              var ring = Path()
+              ring.addEllipse(in: CGRect(
+                x: center.x - radius, y: center.y - radius,
+                width: radius * 2, height: radius * 2))
+              context.stroke(
+                ring,
+                with: .color(colors[index % colors.count].opacity((1 - phase) * 0.55)),
+                lineWidth: max(1.2, size * 0.02))
+            }
+            let spin = time.truncatingRemainder(dividingBy: 2.4) / 2.4
+            var arc = Path()
+            arc.addArc(
+              center: center,
+              radius: baseR + (maxR - baseR) * 0.45,
+              startAngle: .degrees(spin * 360 - 90),
+              endAngle: .degrees(spin * 360 + 76),
+              clockwise: false)
+            context.stroke(
+              arc,
+              with: .linearGradient(
+                Gradient(colors: colors),
+                startPoint: CGPoint(x: 0, y: canvasSize.height),
+                endPoint: CGPoint(x: canvasSize.width, y: 0)),
+              style: StrokeStyle(lineWidth: max(2, size * 0.035), lineCap: .round))
+          }
+        }
+      } else {
+        Circle()
+          .stroke(
+            emphasized ? AnyShapeStyle(Color.primary.opacity(0.35)) : AnyShapeStyle(Brand.gradient.opacity(0.45)),
+            lineWidth: max(2, size * 0.03))
+          .padding(size * 0.08)
+      }
+      SuperagentAvatar.badge(id: avatarID, size: size * 0.56)
+    }
+    .frame(width: size, height: size)
+    .accessibilityHidden(true)
+  }
+}
+
 /// Sheet to create a Git-backed Superagent from the current repo or an existing session.
 struct CreateSuperagentSheet: View {
   @EnvironmentObject var app: Workspace
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.colorSchemeContrast) private var contrast
   @State private var name = ""
   @State private var role = ""
   @State private var selectedAvatar = SuperagentAvatar.random()
@@ -939,16 +1010,49 @@ struct CreateSuperagentSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      HStack(spacing: 12) {
-        SuperagentAvatar.badge(id: selectedAvatar, size: 44)
-        VStack(alignment: .leading, spacing: 2) {
+      HStack(spacing: 14) {
+        SuperagentBirthOrb(avatarID: selectedAvatar)
+        VStack(alignment: .leading, spacing: 3) {
           Text(app.createSuperagentSessionID.isEmpty ? "New Superagent" : "Create Superagent from Session")
-            .font(.title3.bold())
-          Text("This agent keeps its sessions and memory together for this Git repository.")
-            .font(.callout)
+            .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
+          Text(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? suggestedName
+            : name.trimmingCharacters(in: .whitespacesAndNewlines))
+            .font(.title3.bold())
+            .foregroundStyle(contrast == .increased
+              ? AnyShapeStyle(Color.primary)
+              : AnyShapeStyle(Brand.wordmarkGradient(scheme)))
+            .lineLimit(1)
+          Text(role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Sessions and memory stay together for this Git repository."
+            : role.trimmingCharacters(in: .whitespacesAndNewlines))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
         }
+        Spacer(minLength: 0)
       }
+      .padding(14)
+      .background(
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+          .fill(Color.qPanel)
+          .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+              .fill(LinearGradient(
+                colors: [Brand.purple.opacity(0.10), Brand.pink.opacity(0.05), Brand.orange.opacity(0.07)],
+                startPoint: .topLeading, endPoint: .bottomTrailing))
+              .opacity(contrast == .increased ? 0 : 1)
+          )
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+          .strokeBorder(
+            contrast == .increased
+              ? AnyShapeStyle(Color.primary.opacity(0.4))
+              : AnyShapeStyle(Brand.gradient.opacity(0.25)),
+            lineWidth: 1)
+      )
       VStack(alignment: .leading, spacing: 6) {
         Text("Avatar")
           .font(.caption.weight(.semibold))
@@ -963,16 +1067,22 @@ struct CreateSuperagentSheet: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 48)
                 .background(
-                  isSelected ? Color.qAccent.opacity(0.16) : Color.primary.opacity(0.04),
+                  isSelected ? Brand.purple.opacity(0.12) : Color.primary.opacity(0.04),
                   in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
                 .overlay(
                   RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(isSelected ? Color.qAccent : Color.primary.opacity(0.1), lineWidth: isSelected ? 1.5 : 1)
+                    .strokeBorder(
+                      isSelected
+                        ? (contrast == .increased
+                          ? AnyShapeStyle(Color.primary)
+                          : AnyShapeStyle(Brand.gradient))
+                        : AnyShapeStyle(Color.primary.opacity(0.1)),
+                      lineWidth: isSelected ? 1.5 : 1)
                 )
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Robot avatar \(avatarID.replacingOccurrences(of: "robot-", with: ""))")
+            .accessibilityLabel("Bot avatar \(avatarID.replacingOccurrences(of: "robot-", with: ""))")
             .accessibilityAddTraits(isSelected ? [.isSelected] : [])
           }
         }
@@ -982,7 +1092,7 @@ struct CreateSuperagentSheet: View {
       TextField("Optional role (e.g. Checkout & payments engineer)", text: $role)
         .textFieldStyle(.roundedBorder)
       HStack(spacing: 6) {
-        Image(systemName: "internaldrive").foregroundStyle(Color.qAccent)
+        Image(systemName: "internaldrive").foregroundStyle(Brand.pink)
         Text("Memory stays on this Mac, outside Git.")
           .font(.caption).foregroundStyle(.secondary)
       }
@@ -996,6 +1106,7 @@ struct CreateSuperagentSheet: View {
           .keyboardShortcut(.cancelAction)
         Button("Create Superagent") { create() }
           .buttonStyle(.borderedProminent)
+          .tint(Brand.purple)
           .disabled(saving || app.projectID.isEmpty)
           .keyboardShortcut(.defaultAction)
       }

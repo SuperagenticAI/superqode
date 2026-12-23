@@ -3,10 +3,12 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
-// Generates the 20 bundled Superagent robot avatars. Flat "companion bot"
-// artwork: dark rounded tile, glowing accent eyes, antenna/ear variations.
-// These are drawn marks, not Apple emoji, so they render identically on
-// macOS, iOS and watchOS and follow the SuperQode brand flavour.
+// Generates the 20 bundled Superagent bot avatars. Minimal "bot dot" marks in
+// the flavour of Grok / OpenAI agent glyphs: flat single-weight geometry on a
+// deep slate tile, one restrained brand accent per mark. No cartoon faces,
+// antennae or mouths. Accents come from the SuperQode brand family
+// (purple #7C1FE8, pink #E9198C, orange #FFA400) plus cool companions.
+// Ids stay "robot-01"..."robot-20" so existing agents keep their face.
 //
 // Usage: xcrun swift scripts/make-robot-avatars.swift <macos-app-dir> <ios-assets-dir>
 
@@ -29,36 +31,37 @@ struct Accent {
   func alpha(_ a: CGFloat) -> CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: a) }
 }
 
-// 20 distinct accent hues, ordered around the wheel.
+// Brand-first palette: the three SuperQode hues lead, followed by refined
+// companions. Slightly deeper than neon so the marks read premium, not toy.
 let accents: [Accent] = [
-  Accent(name: "cyan", r: 0.20, g: 0.85, b: 0.95),
-  Accent(name: "mint", r: 0.30, g: 0.90, b: 0.65),
-  Accent(name: "lime", r: 0.65, g: 0.90, b: 0.30),
-  Accent(name: "gold", r: 0.98, g: 0.80, b: 0.25),
-  Accent(name: "amber", r: 0.98, g: 0.62, b: 0.20),
-  Accent(name: "coral", r: 0.98, g: 0.45, b: 0.35),
-  Accent(name: "red", r: 0.95, g: 0.30, b: 0.35),
-  Accent(name: "rose", r: 0.98, g: 0.40, b: 0.60),
-  Accent(name: "pink", r: 0.98, g: 0.55, b: 0.80),
-  Accent(name: "magenta", r: 0.90, g: 0.35, b: 0.90),
-  Accent(name: "purple", r: 0.70, g: 0.40, b: 0.98),
-  Accent(name: "violet", r: 0.55, g: 0.45, b: 0.98),
-  Accent(name: "indigo", r: 0.40, g: 0.50, b: 0.98),
-  Accent(name: "blue", r: 0.30, g: 0.62, b: 0.98),
-  Accent(name: "sky", r: 0.35, g: 0.75, b: 0.98),
-  Accent(name: "teal", r: 0.20, g: 0.80, b: 0.75),
-  Accent(name: "green", r: 0.35, g: 0.82, b: 0.45),
-  Accent(name: "ice", r: 0.65, g: 0.85, b: 0.98),
-  Accent(name: "peach", r: 0.98, g: 0.72, b: 0.55),
-  Accent(name: "steel", r: 0.62, g: 0.70, b: 0.85),
+  Accent(name: "purple", r: 0.486, g: 0.122, b: 0.910),   // Brand.purple
+  Accent(name: "pink", r: 0.914, g: 0.098, b: 0.549),     // Brand.pink
+  Accent(name: "orange", r: 1.000, g: 0.643, b: 0.000),   // Brand.orange
+  Accent(name: "violet", r: 0.545, g: 0.360, b: 0.965),
+  Accent(name: "magenta", r: 0.800, g: 0.235, b: 0.800),
+  Accent(name: "amber", r: 0.957, g: 0.686, b: 0.208),
+  Accent(name: "cyan", r: 0.180, g: 0.760, b: 0.870),
+  Accent(name: "rose", r: 0.937, g: 0.345, b: 0.545),
+  Accent(name: "ice", r: 0.580, g: 0.780, b: 0.950),
+  Accent(name: "mint", r: 0.270, g: 0.800, b: 0.600),
+  Accent(name: "indigo", r: 0.380, g: 0.420, b: 0.950),
+  Accent(name: "coral", r: 0.945, g: 0.440, b: 0.360),
+  Accent(name: "sky", r: 0.320, g: 0.660, b: 0.950),
+  Accent(name: "lilac", r: 0.680, g: 0.540, b: 0.960),
+  Accent(name: "gold", r: 0.920, g: 0.760, b: 0.280),
+  Accent(name: "teal", r: 0.180, g: 0.700, b: 0.660),
+  Accent(name: "fuchsia", r: 0.870, g: 0.280, b: 0.700),
+  Accent(name: "steel", r: 0.560, g: 0.640, b: 0.800),
+  Accent(name: "peach", r: 0.960, g: 0.660, b: 0.480),
+  Accent(name: "green", r: 0.320, g: 0.740, b: 0.440),
 ]
 
 let size = 512
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
+let ink = CGColor(srgbRed: 0.949, green: 0.953, blue: 0.973, alpha: 1)  // soft white
 
 func roundedRect(_ ctx: CGContext, _ rect: CGRect, _ radius: CGFloat) {
-  let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-  ctx.addPath(path)
+  ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
 }
 
 func fillRounded(_ ctx: CGContext, _ rect: CGRect, _ radius: CGFloat, _ color: CGColor) {
@@ -78,191 +81,183 @@ func strokeRounded(_ ctx: CGContext, _ rect: CGRect, _ radius: CGFloat, _ color:
   ctx.restoreGState()
 }
 
-func fillCircle(_ ctx: CGContext, center: CGPoint, radius: CGFloat, color: CGColor) {
+func fillCircle(_ ctx: CGContext, _ center: CGPoint, _ radius: CGFloat, _ color: CGColor) {
   ctx.saveGState()
   ctx.setFillColor(color)
   ctx.fillEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
   ctx.restoreGState()
 }
 
-func glow(_ ctx: CGContext, _ accent: Accent, blur: CGFloat, _ draw: () -> Void) {
+func strokeCircle(_ ctx: CGContext, _ center: CGPoint, _ radius: CGFloat, _ color: CGColor, _ width: CGFloat) {
   ctx.saveGState()
-  ctx.setShadow(offset: .zero, blur: blur, color: accent.alpha(0.9))
-  draw()
+  ctx.setStrokeColor(color)
+  ctx.setLineWidth(width)
+  ctx.strokeEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
   ctx.restoreGState()
 }
 
-func verticalGradient(_ ctx: CGContext, rect: CGRect, radius: CGFloat, top: CGColor, bottom: CGColor) {
+func strokeLine(_ ctx: CGContext, _ a: CGPoint, _ b: CGPoint, _ color: CGColor, _ width: CGFloat) {
   ctx.saveGState()
-  roundedRect(ctx, rect, radius)
-  ctx.clip()
-  let gradient = CGGradient(colorsSpace: space, colors: [top, bottom] as CFArray, locations: [0, 1])!
-  ctx.drawLinearGradient(gradient, start: CGPoint(x: rect.midX, y: rect.minY), end: CGPoint(x: rect.midX, y: rect.maxY), options: [])
+  ctx.setStrokeColor(color)
+  ctx.setLineWidth(width)
+  ctx.setLineCap(.round)
+  ctx.move(to: a)
+  ctx.addLine(to: b)
+  ctx.strokePath()
   ctx.restoreGState()
 }
 
-/// Draws one avatar. Coordinates are top-left origin (context is flipped).
+/// One flat bot mark. All geometry is single-weight, centered on (256, 256),
+/// with exactly one accent element so the set reads as a family.
+func drawMark(_ ctx: CGContext, index: Int, accent: Accent) {
+  let c = CGPoint(x: 256, y: 256)
+  let w: CGFloat = 22  // unified stroke weight
+
+  switch index {
+  case 0:  // twin dots + status dot
+    fillCircle(ctx, CGPoint(x: c.x - 62, y: c.y), 30, ink)
+    fillCircle(ctx, CGPoint(x: c.x + 62, y: c.y), 30, ink)
+    fillCircle(ctx, CGPoint(x: c.x, y: c.y + 86), 11, accent.color)
+  case 1:  // capsule eyes, right one lit
+    fillRounded(ctx, CGRect(x: c.x - 80, y: c.y - 44, width: 36, height: 88), 18, ink)
+    fillRounded(ctx, CGRect(x: c.x + 44, y: c.y - 44, width: 36, height: 88), 18, accent.color)
+  case 2:  // visor bar with lit segment
+    fillRounded(ctx, CGRect(x: c.x - 110, y: c.y - 18, width: 220, height: 36), 18, ink)
+    fillRounded(ctx, CGRect(x: c.x + 46, y: c.y - 18, width: 64, height: 36), 18, accent.color)
+  case 3:  // split visor, accent dot in the gap
+    fillRounded(ctx, CGRect(x: c.x - 110, y: c.y - 18, width: 88, height: 36), 18, ink)
+    fillRounded(ctx, CGRect(x: c.x + 22, y: c.y - 18, width: 88, height: 36), 18, ink)
+    fillCircle(ctx, c, 12, accent.color)
+  case 4:  // pixel pair, right one lit
+    fillRounded(ctx, CGRect(x: c.x - 90, y: c.y - 28, width: 56, height: 56), 14, ink)
+    fillRounded(ctx, CGRect(x: c.x + 34, y: c.y - 28, width: 56, height: 56), 14, accent.color)
+  case 5:  // orbit ring, accent core
+    strokeCircle(ctx, c, 78, ink, w)
+    fillCircle(ctx, c, 24, accent.color)
+  case 6:  // twin rings, left one lit
+    strokeCircle(ctx, CGPoint(x: c.x - 62, y: c.y), 34, accent.color, 18)
+    strokeCircle(ctx, CGPoint(x: c.x + 62, y: c.y), 34, ink, 18)
+  case 7:  // diagonal slash pair (Grok flavour)
+    strokeLine(ctx, CGPoint(x: c.x - 78, y: c.y + 56), CGPoint(x: c.x - 22, y: c.y - 56), ink, w + 4)
+    strokeLine(ctx, CGPoint(x: c.x + 22, y: c.y + 56), CGPoint(x: c.x + 78, y: c.y - 56), accent.color, w + 4)
+  case 8:  // arc + accent dot
+    ctx.saveGState()
+    ctx.setStrokeColor(ink)
+    ctx.setLineWidth(w)
+    ctx.setLineCap(.round)
+    ctx.addArc(center: CGPoint(x: c.x, y: c.y + 18), radius: 74, startAngle: .pi, endAngle: 2 * .pi, clockwise: false)
+    ctx.strokePath()
+    ctx.restoreGState()
+    fillCircle(ctx, CGPoint(x: c.x, y: c.y + 18), 24, accent.color)
+  case 9:  // ellipsis, middle lit
+    fillCircle(ctx, CGPoint(x: c.x - 72, y: c.y), 20, ink)
+    fillCircle(ctx, c, 20, accent.color)
+    fillCircle(ctx, CGPoint(x: c.x + 72, y: c.y), 20, ink)
+  case 10:  // logo-frame echo: rounded frame + accent eyes
+    strokeRounded(ctx, CGRect(x: c.x - 100, y: c.y - 78, width: 200, height: 156), 40, ink, 18)
+    fillCircle(ctx, CGPoint(x: c.x - 42, y: c.y), 18, accent.color)
+    fillCircle(ctx, CGPoint(x: c.x + 42, y: c.y), 18, accent.color)
+  case 11:  // scan line + accent cursor dot
+    strokeLine(ctx, CGPoint(x: c.x - 108, y: c.y - 34), CGPoint(x: c.x + 108, y: c.y - 34), ink, 16)
+    fillCircle(ctx, CGPoint(x: c.x + 40, y: c.y + 40), 24, accent.color)
+  case 12:  // offset dots (asymmetric, calm)
+    fillCircle(ctx, CGPoint(x: c.x - 60, y: c.y - 26), 27, ink)
+    fillCircle(ctx, CGPoint(x: c.x + 60, y: c.y + 26), 27, accent.color)
+  case 13:  // plus with accent core
+    fillRounded(ctx, CGRect(x: c.x - 52, y: c.y - 11, width: 104, height: 22), 11, ink)
+    fillRounded(ctx, CGRect(x: c.x - 11, y: c.y - 52, width: 22, height: 104), 11, ink)
+    fillCircle(ctx, c, 15, accent.color)
+  case 14:  // inward chevrons + accent dot
+    for side in [-1.0, 1.0] {
+      let x = c.x + side * 78
+      ctx.saveGState()
+      ctx.setStrokeColor(ink)
+      ctx.setLineWidth(20)
+      ctx.setLineCap(.round)
+      ctx.setLineJoin(.round)
+      ctx.move(to: CGPoint(x: x - side * 26, y: c.y - 44))
+      ctx.addLine(to: CGPoint(x: x + side * 10, y: c.y))
+      ctx.addLine(to: CGPoint(x: x - side * 26, y: c.y + 44))
+      ctx.strokePath()
+      ctx.restoreGState()
+    }
+    fillCircle(ctx, c, 16, accent.color)
+  case 15:  // quad grid, one cell lit
+    for (dx, dy) in [(-42.0, -42.0), (42.0, -42.0), (-42.0, 42.0), (42.0, 42.0)] {
+      let lit = dx > 0 && dy < 0
+      fillRounded(ctx, CGRect(x: c.x + dx - 22, y: c.y + dy - 22, width: 44, height: 44), 12,
+        lit ? accent.color : ink)
+    }
+  case 16:  // planet: white core, accent orbit
+    fillCircle(ctx, c, 34, ink)
+    strokeCircle(ctx, c, 76, accent.color, 16)
+  case 17:  // half-lit circle
+    fillCircle(ctx, c, 58, ink)
+    ctx.saveGState()
+    ctx.addRect(CGRect(x: c.x, y: c.y - 60, width: 62, height: 120))
+    ctx.clip()
+    fillCircle(ctx, c, 58, accent.color)
+    ctx.restoreGState()
+  case 18:  // brackets + accent dot
+    for side in [-1.0, 1.0] {
+      let x = c.x + side * 84
+      ctx.saveGState()
+      ctx.setStrokeColor(ink)
+      ctx.setLineWidth(20)
+      ctx.setLineCap(.round)
+      ctx.setLineJoin(.round)
+      ctx.move(to: CGPoint(x: x + side * 22, y: c.y - 58))
+      ctx.addLine(to: CGPoint(x: x, y: c.y - 58))
+      ctx.addLine(to: CGPoint(x: x, y: c.y + 58))
+      ctx.addLine(to: CGPoint(x: x + side * 22, y: c.y + 58))
+      ctx.strokePath()
+      ctx.restoreGState()
+    }
+    fillCircle(ctx, c, 19, accent.color)
+  default:  // signal bars, tallest lit
+    let bars: [(CGFloat, CGFloat)] = [(-66, 48), (0, 82), (66, 116)]
+    for (i, bar) in bars.enumerated() {
+      fillRounded(ctx, CGRect(x: c.x + bar.0 - 13, y: c.y + 58 - bar.1, width: 26, height: bar.1), 13,
+        i == 2 ? accent.color : ink)
+    }
+  }
+}
+
+/// Draws one avatar tile: deep slate, faint accent bloom, flat bot mark.
 func render(index: Int, accent: Accent) -> CGImage {
   let ctx = CGContext(
     data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
     space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-  // Flip to top-left coordinates.
   ctx.translateBy(x: 0, y: CGFloat(size))
   ctx.scaleBy(x: 1, y: -1)
   ctx.setAllowsAntialiasing(true)
   ctx.interpolationQuality = .high
 
   let s = CGFloat(size)
-  let style = index % 5          // head / eye architecture
-  let mouth = (index / 5) % 4    // mouth variation
-
-  // Tile background: deep slate gradient with a faint accent tint at the bottom.
   let tile = CGRect(x: 0, y: 0, width: s, height: s)
-  verticalGradient(ctx, rect: tile, radius: s * 0.22,
-    top: CGColor(srgbRed: 0.11, green: 0.13, blue: 0.19, alpha: 1),
-    bottom: CGColor(srgbRed: 0.05, green: 0.06, blue: 0.10, alpha: 1))
+  let radius = s * 0.22
+
+  // Deep slate base.
   ctx.saveGState()
-  roundedRect(ctx, tile, s * 0.22)
+  roundedRect(ctx, tile, radius)
   ctx.clip()
-  let tint = CGGradient(colorsSpace: space, colors: [accent.alpha(0.0), accent.alpha(0.14)] as CFArray, locations: [0, 1])!
-  ctx.drawLinearGradient(tint, start: CGPoint(x: s / 2, y: s * 0.45), end: CGPoint(x: s / 2, y: s), options: [])
+  let base = CGGradient(colorsSpace: space, colors: [
+    CGColor(srgbRed: 0.102, green: 0.110, blue: 0.157, alpha: 1),
+    CGColor(srgbRed: 0.047, green: 0.051, blue: 0.086, alpha: 1),
+  ] as CFArray, locations: [0, 1])!
+  ctx.drawLinearGradient(base, start: CGPoint(x: s / 2, y: 0), end: CGPoint(x: s / 2, y: s), options: [])
+
+  // Faint accent bloom in the lower-right corner; keeps the tile calm.
+  let bloom = CGGradient(colorsSpace: space, colors: [accent.alpha(0.16), accent.alpha(0.0)] as CFArray, locations: [0, 1])!
+  ctx.drawRadialGradient(bloom, startCenter: CGPoint(x: s * 0.82, y: s * 0.92), startRadius: 0,
+    endCenter: CGPoint(x: s * 0.82, y: s * 0.92), endRadius: s * 0.75, options: [])
   ctx.restoreGState()
-  strokeRounded(ctx, CGRect(x: 2, y: 2, width: s - 4, height: s - 4), s * 0.22, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.07), 3)
 
-  let headFillTop = CGColor(srgbRed: 0.19, green: 0.22, blue: 0.31, alpha: 1)
-  let headFillBottom = CGColor(srgbRed: 0.12, green: 0.14, blue: 0.21, alpha: 1)
-  let plate = CGColor(srgbRed: 0.07, green: 0.08, blue: 0.13, alpha: 1)
-  let metal = CGColor(srgbRed: 0.45, green: 0.50, blue: 0.62, alpha: 1)
+  // Hairline border.
+  strokeRounded(ctx, CGRect(x: 2, y: 2, width: s - 4, height: s - 4), radius,
+    CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.07), 3)
 
-  // Head geometry per style.
-  var head: CGRect
-  var headRadius: CGFloat
-  switch style {
-  case 0: head = CGRect(x: 126, y: 168, width: 260, height: 216); headRadius = 62
-  case 1: head = CGRect(x: 106, y: 190, width: 300, height: 180); headRadius = 82   // wide visor bot
-  case 2: head = CGRect(x: 136, y: 160, width: 240, height: 232); headRadius = 116  // round bot
-  case 3: head = CGRect(x: 132, y: 176, width: 248, height: 208); headRadius = 40   // boxy bot
-  default: head = CGRect(x: 122, y: 172, width: 268, height: 214); headRadius = 90  // soft bot
-  }
-
-  // Antenna / ears before the head so the head covers the stems.
-  ctx.setStrokeColor(metal)
-  ctx.setLineWidth(10)
-  ctx.setLineCap(.round)
-  switch style {
-  case 0, 3:
-    ctx.move(to: CGPoint(x: head.midX, y: head.minY + 8))
-    ctx.addLine(to: CGPoint(x: head.midX, y: 118))
-    ctx.strokePath()
-    glow(ctx, accent, blur: 22) { fillCircle(ctx, center: CGPoint(x: head.midX, y: 108), radius: 16, color: accent.color) }
-  case 1:
-    // Twin short antennae.
-    for dx in [-70.0, 70.0] {
-      ctx.move(to: CGPoint(x: head.midX + dx, y: head.minY + 8))
-      ctx.addLine(to: CGPoint(x: head.midX + dx, y: 148))
-      ctx.strokePath()
-      glow(ctx, accent, blur: 16) { fillCircle(ctx, center: CGPoint(x: head.midX + dx, y: 140), radius: 11, color: accent.color) }
-    }
-  case 2:
-    // Side ear bolts.
-    for side in [-1.0, 1.0] {
-      let earX = side < 0 ? head.minX - 16 : head.maxX + 16
-      fillRounded(ctx, CGRect(x: earX - 14, y: head.midY - 34, width: 28, height: 68), 12, metal)
-      fillCircle(ctx, center: CGPoint(x: earX, y: head.midY), radius: 7, color: accent.alpha(0.9))
-    }
-    ctx.move(to: CGPoint(x: head.midX, y: head.minY + 6))
-    ctx.addLine(to: CGPoint(x: head.midX, y: 126))
-    ctx.strokePath()
-    glow(ctx, accent, blur: 18) { fillCircle(ctx, center: CGPoint(x: head.midX, y: 116), radius: 13, color: accent.color) }
-  default:
-    // Soft bot: single curved antenna with a ring.
-    ctx.move(to: CGPoint(x: head.midX, y: head.minY + 8))
-    ctx.addQuadCurve(to: CGPoint(x: head.midX + 44, y: 122), control: CGPoint(x: head.midX + 4, y: 132))
-    ctx.strokePath()
-    glow(ctx, accent, blur: 20) {
-      ctx.setStrokeColor(accent.color)
-      ctx.setLineWidth(9)
-      ctx.strokeEllipse(in: CGRect(x: head.midX + 30, y: 100, width: 30, height: 30))
-    }
-  }
-
-  // Head shell.
-  verticalGradient(ctx, rect: head, radius: headRadius, top: headFillTop, bottom: headFillBottom)
-  strokeRounded(ctx, head, headRadius, accent.alpha(0.55), 6)
-
-  // Face plate.
-  let plateRect = head.insetBy(dx: 26, dy: 30)
-  fillRounded(ctx, plateRect, max(18, headRadius - 26), plate)
-
-  // Eyes.
-  let eyeY = plateRect.midY - 12
-  glow(ctx, accent, blur: 26) {
-    switch style {
-    case 0:
-      fillCircle(ctx, center: CGPoint(x: plateRect.midX - 52, y: eyeY), radius: 24, color: accent.color)
-      fillCircle(ctx, center: CGPoint(x: plateRect.midX + 52, y: eyeY), radius: 24, color: accent.color)
-    case 1:
-      // Single visor bar.
-      fillRounded(ctx, CGRect(x: plateRect.minX + 22, y: eyeY - 16, width: plateRect.width - 44, height: 32), 16, accent.color)
-    case 2:
-      // Tall friendly eyes.
-      fillRounded(ctx, CGRect(x: plateRect.midX - 70, y: eyeY - 28, width: 36, height: 56), 18, accent.color)
-      fillRounded(ctx, CGRect(x: plateRect.midX + 34, y: eyeY - 28, width: 36, height: 56), 18, accent.color)
-    case 3:
-      // Square pixel eyes.
-      fillRounded(ctx, CGRect(x: plateRect.midX - 68, y: eyeY - 22, width: 44, height: 44), 10, accent.color)
-      fillRounded(ctx, CGRect(x: plateRect.midX + 24, y: eyeY - 22, width: 44, height: 44), 10, accent.color)
-    default:
-      // Happy arc eyes.
-      ctx.setStrokeColor(accent.color)
-      ctx.setLineWidth(14)
-      ctx.setLineCap(.round)
-      for dx in [-52.0, 52.0] {
-        ctx.addArc(center: CGPoint(x: plateRect.midX + dx, y: eyeY + 10), radius: 24,
-          startAngle: .pi * 1.15, endAngle: .pi * 1.85, clockwise: false)
-        ctx.strokePath()
-      }
-    }
-  }
-  // Eye highlights (skip the visor).
-  if style != 1 {
-    ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.85))
-    let dots: [CGPoint]
-    switch style {
-    case 0: dots = [CGPoint(x: plateRect.midX - 58, y: eyeY - 8), CGPoint(x: plateRect.midX + 46, y: eyeY - 8)]
-    case 2: dots = [CGPoint(x: plateRect.midX - 60, y: eyeY - 16), CGPoint(x: plateRect.midX + 44, y: eyeY - 16)]
-    case 3: dots = [CGPoint(x: plateRect.midX - 58, y: eyeY - 12), CGPoint(x: plateRect.midX + 34, y: eyeY - 12)]
-    default: dots = []
-    }
-    for p in dots { ctx.fillEllipse(in: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)) }
-  }
-
-  // Mouth.
-  let mouthY = plateRect.maxY - 34
-  ctx.setStrokeColor(accent.alpha(0.85))
-  ctx.setFillColor(accent.alpha(0.85))
-  ctx.setLineWidth(9)
-  ctx.setLineCap(.round)
-  switch mouth {
-  case 0:
-    ctx.move(to: CGPoint(x: plateRect.midX - 30, y: mouthY))
-    ctx.addLine(to: CGPoint(x: plateRect.midX + 30, y: mouthY))
-    ctx.strokePath()
-  case 1:
-    ctx.addArc(center: CGPoint(x: plateRect.midX, y: mouthY - 12), radius: 24,
-      startAngle: .pi * 0.15, endAngle: .pi * 0.85, clockwise: false)
-    ctx.strokePath()
-  case 2:
-    for dx in [-26.0, 0.0, 26.0] {
-      ctx.fillEllipse(in: CGRect(x: plateRect.midX + dx - 6, y: mouthY - 6, width: 12, height: 12))
-    }
-  default:
-    fillRounded(ctx, CGRect(x: plateRect.midX - 22, y: mouthY - 10, width: 44, height: 20), 8, accent.alpha(0.85))
-  }
-
-  // Chin status light.
-  fillCircle(ctx, center: CGPoint(x: head.midX, y: head.maxY + 26), radius: 7, color: accent.alpha(0.7))
-
+  drawMark(ctx, index: index, accent: accent)
   return ctx.makeImage()!
 }
 
@@ -294,8 +289,8 @@ for index in 0..<20 {
       }
     }
     """
-    try contents.write(to: imageset.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
+    try (contents + "\n").write(to: imageset.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
   }
   print("rendered \(id) (\(accents[index].name))")
 }
-print("done: 20 robot avatars")
+print("done: 20 bot avatars")

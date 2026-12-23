@@ -277,6 +277,34 @@ def test_apple_foundation_chat_keeps_the_device_mark_on_its_harness(desktop):
     assert development["harnesses_used"][0]["icon_key"] == "apple-device"
 
 
+def test_workbench_threads_wear_the_superqode_brand_mark(desktop):
+    service, project, _ = desktop
+    task(
+        service,
+        project["id"],
+        "workbench-turn",
+        title="Workbench session",
+        harness="workbench",
+        route={"name": "Workbench"},
+    )
+    row = service.dispatch(
+        "threads.list", {"project": project["id"], "query": "Workbench session"}
+    )["items"][0]
+    assert row["harnesses_used"] == [
+        {"id": "workbench", "name": "Workbench", "icon_key": "superqode"}
+    ]
+    # Every SuperQode-native harness keeps the brand mark, not a generic glyph.
+    from superqode.desktop_service.identities import SUPERQODE_HARNESSES, request_identity
+
+    for harness in sorted(SUPERQODE_HARNESSES):
+        assert request_identity({"harness": harness})["icon_key"] == "superqode", harness
+    # Apple on-device routes still win over the brand mark.
+    assert (
+        request_identity({"harness": "silicon", "provider": "apple-foundation"})["icon_key"]
+        == "apple-device"
+    )
+
+
 def test_harness_badges_include_full_history_and_survive_restart(desktop):
     service, project, _ = desktop
     task(

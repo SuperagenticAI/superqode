@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Bundled Superagent robot artwork. Twenty drawn companion-bot marks ship as
-/// app resources (scripts/make-robot-avatars.swift) so avatars are brand
-/// artwork instead of Apple emoji and render identically on every platform.
+/// Bundled Superagent bot artwork. Twenty minimal bot-dot marks ship as app
+/// resources (scripts/make-robot-avatars.swift): flat single-weight geometry
+/// with one SuperQode brand accent each, in the flavour of Grok / OpenAI agent
+/// glyphs. Drawn marks, not Apple emoji, so they render identically everywhere.
 enum RobotAvatars {
   static let ids: [String] = (1...20).map { String(format: "robot-%02d", $0) }
 
@@ -50,6 +51,6 @@ enum RobotAvatars {
       RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
         .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
     )
-    .accessibilityLabel("Robot avatar \(id.replacingOccurrences(of: "robot-", with: ""))")
+    .accessibilityLabel("Bot avatar \(id.replacingOccurrences(of: "robot-", with: ""))")
   }
 }
