@@ -172,6 +172,143 @@ class InvocationCancelled(RuntimeError):
     """Raised when an in-flight native CLI invocation is cancelled by the caller."""
 
 
+class NativeCLIError(RuntimeError):
+    """A native CLI invocation failed.
+
+    ``kind`` classifies the vendor failure so the UI can show the right guidance:
+    ``quota_exhausted`` (subscription usage used up), ``rate_limited`` (transient),
+    ``auth_required`` (vendor CLI not signed in), or ``cli_error`` (anything else).
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        kind: str = "cli_error",
+        member_id: str = "",
+        returncode: int = 0,
+        detail: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.member_id = member_id
+        self.returncode = returncode
+        self.detail = detail
+
+
+_VENDOR_NAMES: dict[str, str] = {
+    "antigravity": "Antigravity",
+    "gemini": "Gemini",
+    "grok": "Grok",
+    "codex": "Codex",
+    "claude": "Claude",
+    "copilot": "GitHub Copilot",
+    "kiro": "Kiro",
+    "muse": "Muse",
+    "junie": "Junie",
+    "opencode": "OpenCode",
+    "amp": "Amp",
+    "droid": "Droid",
+    "qoder": "Qoder",
+    "qwen": "Qwen",
+    "kimi": "Kimi",
+    "mcode": "MCode",
+    "zcode": "ZCode",
+}
+
+# Subscription usage used up (wait for the vendor's reset window / upgrade plan).
+_QUOTA_MARKERS = (
+    "usage limit",
+    "usage-limit",
+    "usage exhausted",
+    "usage cap",
+    "hit your usage",
+    "quota exceeded",
+    "quota_exceeded",
+    "insufficient_quota",
+    "insufficient quota",
+    "out of quota",
+    "no quota",
+    "resource_exhausted",
+    "billing hard limit",
+    "billing_hard_limit",
+    "credit balance",
+    "plan limit",
+    "weekly limit",
+    "5-hour limit",
+)
+# Vendor CLI is installed but not signed in (auth stays 100% vendor-owned).
+_AUTH_MARKERS = (
+    "not logged in",
+    "not authenticated",
+    "please log in",
+    "please login",
+    "run /login",
+    "login required",
+    "sign in",
+    "signin",
+    "unauthorized",
+    "401",
+    "authentication",
+    "no credentials",
+    "authenticate",
+)
+# Transient throttling (retry shortly).
+_RATE_MARKERS = (
+    "rate limit",
+    "rate_limit",
+    "ratelimit",
+    "429",
+    "too many requests",
+    "overloaded",
+    "try again later",
+    "retry after",
+)
+
+
+def classify_cli_failure(member_id: str, returncode: int, detail: str) -> NativeCLIError:
+    """Turn a non-zero native CLI exit into a typed error with actionable guidance.
+
+    SuperQode is a thin wrapper over the user's own subscription CLI: it cannot
+    add quota or sign in for the user, so the message says exactly what happened
+    and what the user can do. The raw CLI output is preserved for transparency.
+    """
+    cid = canonical_member_id(member_id)
+    vendor = _VENDOR_NAMES.get(cid, cid.capitalize())
+    binary = (NATIVE_CLI_COMMANDS.get(cid) or ["the vendor CLI"])[0]
+    raw = f"{cid} exited with code {returncode}"
+    if detail:
+        raw += f": {detail[:300]}"
+    text = detail.lower()
+    if any(marker in text for marker in _QUOTA_MARKERS):
+        message = (
+            f"Your {vendor} subscription usage is exhausted — the {binary} CLI reported a "
+            "usage/quota limit. SuperQode only wraps your own CLI subscription and cannot "
+            "add quota. Wait for the vendor's usage window to reset, upgrade your plan, or "
+            "choose a different builder/reviewer."
+        )
+        kind = "quota_exhausted"
+    elif any(marker in text for marker in _AUTH_MARKERS):
+        message = (
+            f"The {vendor} CLI is not signed in on this Mac. Sign in with the vendor's own "
+            f"CLI (for example `{binary} login` or its sign-in command), then retry. "
+            "SuperQode never reads or stores vendor credentials."
+        )
+        kind = "auth_required"
+    elif any(marker in text for marker in _RATE_MARKERS):
+        message = (
+            f"{vendor} is temporarily rate-limiting requests. Wait a short while and resume "
+            "the run, or reduce the number of parallel reviewers."
+        )
+        kind = "rate_limited"
+    else:
+        message = raw
+        kind = "cli_error"
+    if kind != "cli_error":
+        message += f" CLI output: {raw}"
+    return NativeCLIError(message, kind=kind, member_id=cid, returncode=returncode, detail=detail)
+
+
 def _terminate_process_group(proc: subprocess.Popen) -> None:
     """Terminate the CLI's whole process group (vendor CLIs spawn child workers)."""
     try:
@@ -459,7 +596,7 @@ def invoke_native_cli(
 
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()[:400]
-        raise RuntimeError(f"{cid} exited with code {proc.returncode}: {detail}")
+        raise classify_cli_failure(cid, proc.returncode, detail)
     return proc.stdout.strip()
 
 
@@ -507,5 +644,5 @@ def invoke_native_cli_write(
     )
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()[:400]
-        raise RuntimeError(f"{cid} exited with code {proc.returncode}: {detail}")
+        raise classify_cli_failure(cid, proc.returncode, detail)
     return proc.stdout.strip()

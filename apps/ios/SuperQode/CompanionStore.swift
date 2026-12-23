@@ -372,6 +372,23 @@ enum MacConnectionPhase: Equatable {
     }
   }
 
+  /// Delete a stored Quorum receipt on the paired Mac (requires the review permission).
+  func deleteQuorumReceipt(project: String, runID: String) async -> Bool {
+    guard !isPreview, reachable, canMutate, permissions.contains("review"), let api,
+      !runID.isEmpty, projects.contains(where: { $0.id == project }) else { return false }
+    do {
+      _ = try await api.rpc("quorum.delete", [
+        "project": .string(project),
+        "run_id": .string(runID),
+      ], key: UUID().uuidString)
+      quorumReceipts[project]?.removeAll { $0.text("run_id") == runID }
+      WatchBridge.shared.publish(force: true)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   /// Read-only project-scoped Quorum receipts (never expands session-only permissions).
   func loadQuorumReceipts(project: String, publish: Bool = true) async -> [RemoteRecord] {
     let request = generation

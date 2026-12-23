@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **macOS public beta `0.8.49 (build 126)` → `0.8.50 (build 127)`**:
+  - **Quorum visibility & control**: live progress polling in the review/workflow sheets (`quorum.status` / `quorum.workflow.status`), explicit failure reasons instead of silent failures, running workflows no longer labeled "Failed", and delete for reviews/workflows (macOS + iOS swipe-to-delete) with worktree cleanup and in-flight delete protection.
+  - **Quorum marked experimental**: badge + warning banner in the hub, both run sheets, and the iOS Quorum tab.
+  - **Honest CLI wrapper errors**: quota-exhausted, not-signed-in, and rate-limit CLI failures now produce actionable messages; workflow sheet lists unavailable CLIs with reasons and disables Run when none are installed.
+  - **20 custom robot avatars** for Superagents (macOS picker + iOS parity, deterministic cross-device faces), SuperQode brand mark replaces the generic gear icon in threads/harness badges.
+  - **Top-bar visibility**: new harness + model connection pill and paired-device count (iPhone/Watch) in the toolbar.
+
 ## [2.50.2] - 2026-12-22
 
 - **⚖️ Quorum Automated Workflows**. Multi-stage Plan → Build → Verify workflow engine with writer-lease single-writer safety, budget/cancel gates, operation-based build apply with per-path conflict detection, and resume of paused/failed/interrupted runs; macOS workflow sheet with run/resume/cancel and recent-workflow history.

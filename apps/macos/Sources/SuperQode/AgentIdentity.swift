@@ -71,6 +71,10 @@ struct HarnessIcon: View {
       let picture = Image(nsImage: displayImage(image))
         .renderingMode(identity.keepsBrandColours ? .original : .template)
       if identity.keepsBrandColours { picture } else { picture.foregroundStyle(.primary) }
+    } else if identity.iconKey == "superqode" {
+      // The workbench mark ships in the app asset catalog; prefer it even when
+      // the named lookup is unavailable (e.g. resource-less test hosts).
+      BrandMark()
     } else {
       Image(systemName: "cpu").resizable().scaledToFit().foregroundStyle(.secondary)
     }

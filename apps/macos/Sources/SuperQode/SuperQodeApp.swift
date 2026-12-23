@@ -373,6 +373,7 @@ struct RootView: View {
                 Text(dest.title)
                   .font(.system(size: 12.5, weight: isCurrent ? .semibold : .medium))
                   .lineLimit(1)
+                if dest.section == "Quorum" { QuorumExperimentalBadge(compact: true) }
               }
               .foregroundStyle(isCurrent ? Color.qAccent : (disabled ? Color.secondary.opacity(0.5) : Color.primary))
               .padding(.horizontal, 10)
@@ -401,7 +402,11 @@ struct RootView: View {
               app.showWelcome = false
               app.section = dest.section
             } label: {
-              Label(dest.title, systemImage: dest.icon)
+              if dest.section == "Quorum" {
+                Label("Quorum (Experimental)", systemImage: dest.icon)
+              } else {
+                Label(dest.title, systemImage: dest.icon)
+              }
             }
             .disabled(app.openingProject || app.restoringNavigation || (dest.needsProject && app.projectID.isEmpty))
           }
@@ -437,6 +442,7 @@ struct RootView: View {
       } label: {
         Image(systemName: "questionmark.circle")
       }.help("Getting started & learning (⌘?)")
+      TopBarConnectionPill()
       SessionDevicePresencePill()
       Button {
         if !app.project.isEmpty {

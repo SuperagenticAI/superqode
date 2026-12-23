@@ -95,6 +95,64 @@ class QuorumDesktopService:
         safe = "".join(c for c in attempt_id if c.isalnum() or c in "-_")[:80] or "att"
         return self.state_root / repo_id / "_attempts" / f"{safe}.json"
 
+    def _attempt_progress_path(self, repo_id: str, attempt_id: str) -> Path:
+        safe = "".join(c for c in attempt_id if c.isalnum() or c in "-_")[:80] or "att"
+        return self.state_root / repo_id / "_attempts" / f"{safe}.progress.json"
+
+    @staticmethod
+    def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.replace(path)
+
+    def _review_progress_writer(self, repo_id: str, attempt_id: str):
+        path = self._attempt_progress_path(repo_id, attempt_id)
+
+        def write(payload: dict[str, Any]) -> None:
+            self._write_json_atomic(path, payload)
+
+        return write
+
+    def _workflow_progress_writer(self, repo_id: str, run_id: str):
+        path = self.state_root / repo_id / run_id / "progress.json"
+
+        def write(payload: dict[str, Any]) -> None:
+            self._write_json_atomic(path, payload)
+
+        return write
+
+    def status(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Live status of a manual review attempt (progress while running, receipt when done)."""
+        project_id = str(params.get("project") or "").strip()
+        attempt_id = str(params.get("attempt_id") or params.get("run_id") or "").strip()
+        if not project_id or not attempt_id:
+            raise ValueError("project and attempt_id are required")
+        root = Path(self.service.project(project_id)).resolve()
+        repo_id = _repo_storage_key(root)
+        with self._attempt_lock:
+            running = attempt_id in self._active_cancels
+        progress: dict[str, Any] = {}
+        progress_path = self._attempt_progress_path(repo_id, attempt_id)
+        if progress_path.is_file():
+            try:
+                progress = json.loads(progress_path.read_text(encoding="utf-8"))
+            except Exception:
+                progress = {}
+        receipt: dict[str, Any] = {}
+        attempt_file = self._attempt_record_path(repo_id, attempt_id)
+        if attempt_file.is_file():
+            try:
+                receipt = json.loads(attempt_file.read_text(encoding="utf-8")).get("receipt") or {}
+            except Exception:
+                receipt = {}
+        return {
+            "attempt_id": attempt_id,
+            "running": running,
+            "progress": progress,
+            "receipt": receipt,
+        }
+
     def routes(self, params: dict[str, Any]) -> dict[str, Any]:
         requested = params.get("seats") or PRIMARY_QUORUM_SEATS
         seats = []
@@ -303,6 +361,7 @@ class QuorumDesktopService:
                 expected_manifest_digest=verified_digest,
                 cancel_event=cancel_ev,
                 invoker=invoker,
+                progress=self._review_progress_writer(repo_id, attempt_id),
             )
             out = {
                 **result.receipt,
@@ -317,6 +376,56 @@ class QuorumDesktopService:
         finally:
             with self._attempt_lock:
                 self._active_cancels.pop(attempt_id, None)
+            self._attempt_progress_path(repo_id, attempt_id).unlink(missing_ok=True)
+
+    def delete_receipt(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Delete a stored manual-review receipt and its attempt records."""
+        project_id = str(params.get("project") or "").strip()
+        run_id = str(params.get("run_id") or params.get("id") or "").strip()
+        if not project_id or not run_id:
+            raise ValueError("project and run_id are required")
+        safe_id = "".join(c for c in run_id if c.isalnum() or c in "-_")[:80]
+        if not safe_id.startswith("qrm-"):
+            raise ValueError("Only Quorum review receipts (qrm-…) can be deleted here")
+        root = Path(self.service.project(project_id)).resolve()
+        repo_id = _repo_storage_key(root)
+        run_dir = self.state_root / repo_id / safe_id
+        receipt_file = run_dir / "receipt.json"
+        attempt_id = ""
+        if receipt_file.is_file():
+            try:
+                attempt_id = str(
+                    json.loads(receipt_file.read_text(encoding="utf-8")).get("attempt_id") or ""
+                )
+            except Exception:
+                attempt_id = ""
+        with self._attempt_lock:
+            active_attempts = list(self._active_cancels)
+        if not attempt_id:
+            # In-flight reviews have no receipt yet; map run_id via live progress files.
+            for att in active_attempts:
+                progress_path = self._attempt_progress_path(repo_id, att)
+                if not progress_path.is_file():
+                    continue
+                try:
+                    if (
+                        json.loads(progress_path.read_text(encoding="utf-8")).get("run_id")
+                        == safe_id
+                    ):
+                        attempt_id = att
+                        break
+                except Exception:
+                    continue
+        with self._attempt_lock:
+            if attempt_id and attempt_id in self._active_cancels:
+                raise ValueError("This review is still running; cancel it before deleting")
+        if not run_dir.is_dir():
+            raise ValueError(f"Quorum receipt not found: {safe_id}")
+        shutil.rmtree(run_dir, ignore_errors=True)
+        if attempt_id:
+            self._attempt_record_path(repo_id, attempt_id).unlink(missing_ok=True)
+            self._attempt_progress_path(repo_id, attempt_id).unlink(missing_ok=True)
+        return {"deleted": True, "run_id": safe_id}
 
     def list_receipts(self, params: dict[str, Any]) -> dict[str, Any]:
         project_id = str(params.get("project") or "").strip()
@@ -491,6 +600,7 @@ class QuorumDesktopService:
                 cancel_event=cancel_ev,
                 run_id=run_id,
                 lease_root=self.service.root,
+                progress=self._workflow_progress_writer(_repo_storage_key(root), run_id),
             )
             state["state_path"] = str(
                 self.state_root / _repo_storage_key(root) / run_id / "state.json"
@@ -499,6 +609,9 @@ class QuorumDesktopService:
         finally:
             with self._attempt_lock:
                 self._active_cancels.pop(run_id, None)
+            (self.state_root / _repo_storage_key(root) / run_id / "progress.json").unlink(
+                missing_ok=True
+            )
 
     def workflow_resume(self, params: dict[str, Any]) -> dict[str, Any]:
         """Resume a paused, failed, or interrupted workflow from its first non-completed stage."""
@@ -527,6 +640,7 @@ class QuorumDesktopService:
                 run_id=run_id,
                 resume=True,
                 lease_root=self.service.root,
+                progress=self._workflow_progress_writer(_repo_storage_key(root), run_id),
             )
             state["state_path"] = str(
                 self.state_root / _repo_storage_key(root) / run_id / "state.json"
@@ -535,6 +649,9 @@ class QuorumDesktopService:
         finally:
             with self._attempt_lock:
                 self._active_cancels.pop(run_id, None)
+            (self.state_root / _repo_storage_key(root) / run_id / "progress.json").unlink(
+                missing_ok=True
+            )
 
     def workflow_list(self, params: dict[str, Any]) -> dict[str, Any]:
         project_id = str(params.get("project") or "").strip()
@@ -553,7 +670,68 @@ class QuorumDesktopService:
         data = load_workflow_run(root, run_id, state_root=self.state_root)
         if data is None:
             raise ValueError(f"Workflow run not found: {run_id}")
+        with self._attempt_lock:
+            data["running"] = run_id in self._active_cancels
+        if data.get("status") == "running":
+            progress_path = (
+                self.state_root / _repo_storage_key(root) / data["run_id"] / "progress.json"
+            )
+            if progress_path.is_file():
+                try:
+                    data["progress"] = json.loads(progress_path.read_text(encoding="utf-8"))
+                except Exception:
+                    pass
         return data
+
+    def workflow_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Delete a stored workflow run, cleaning up any leftover build worktrees."""
+        project_id = str(params.get("project") or "").strip()
+        run_id = str(params.get("run_id") or "").strip()
+        if not project_id or not run_id:
+            raise ValueError("project and run_id are required")
+        safe_id = "".join(c for c in run_id if c.isalnum() or c in "-_")[:80]
+        if not safe_id.startswith("wfr-"):
+            raise ValueError("Only Quorum workflow runs (wfr-…) can be deleted here")
+        with self._attempt_lock:
+            if safe_id in self._active_cancels:
+                raise ValueError("This workflow is still running; cancel it before deleting")
+        root = Path(self.service.project(project_id)).resolve()
+        repo_id = _repo_storage_key(root)
+        run_dir = self.state_root / repo_id / safe_id
+        if not run_dir.is_dir():
+            raise ValueError(f"Workflow run not found: {safe_id}")
+        # Remove any registered git worktrees left behind by an interrupted build stage.
+        from superqode.quorum.workflow import _remove_build_worktree
+
+        worktree_paths: list[Path] = []
+        worktrees_dir = run_dir / "worktrees"
+        if worktrees_dir.is_dir():
+            worktree_paths.extend(p for p in worktrees_dir.iterdir() if p.is_dir())
+        state_file = run_dir / "state.json"
+        if state_file.is_file():
+            try:
+                prior = json.loads(state_file.read_text(encoding="utf-8"))
+            except Exception:
+                prior = {}
+            for stage in prior.get("stages") or []:
+                recorded = str(stage.get("worktree") or "")
+                if recorded:
+                    worktree_paths.append(Path(recorded))
+                stage_id = str(stage.get("id") or "")
+                if stage_id:
+                    worktree_paths.append(worktrees_dir / stage_id)
+        for worktree in worktree_paths:
+            if worktree.is_dir():
+                try:
+                    _remove_build_worktree(root, worktree)
+                except Exception:
+                    shutil.rmtree(worktree, ignore_errors=True)
+            # Nested build-review receipts are stored under the worktree's repo key.
+            nested = self.state_root / _repo_storage_key(worktree.resolve())
+            if nested.is_dir() and nested != run_dir:
+                shutil.rmtree(nested, ignore_errors=True)
+        shutil.rmtree(run_dir, ignore_errors=True)
+        return {"deleted": True, "run_id": safe_id}
 
     def workflow_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
         return self.cancel(params)
@@ -571,6 +749,8 @@ class QuorumDesktopService:
             return self.workflow_status(params)
         if action == "workflow.cancel":
             return self.workflow_cancel(params)
+        if action == "workflow.delete":
+            return self.workflow_delete(params)
         if action == "routes":
             return self.routes(params)
         if action == "preview":
@@ -579,8 +759,12 @@ class QuorumDesktopService:
             return self.review(params)
         if action == "cancel":
             return self.cancel(params)
+        if action == "status":
+            return self.status(params)
         if action == "list":
             return self.list_receipts(params)
+        if action == "delete":
+            return self.delete_receipt(params)
         if action == "factory.preview":
             return self.factory_preview(params)
         if action == "factory.save":

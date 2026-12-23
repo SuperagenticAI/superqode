@@ -27,11 +27,25 @@ struct ThreadHarnessIcons: View {
   var body: some View {
     if !HarnessIdentity.used(in: row).isEmpty {
       HarnessIconStack(row: row, size: size, limit: limit, emphasizeCurrent: false).fixedSize()
-    } else {
-      Image(systemName: string(row, "kind") == "evaluation" ? "checkmark.seal" : string(row, "kind") == "tool" ? "wrench.and.screwdriver" : "cpu")
+    } else if string(row, "kind") == "evaluation" {
+      Image(systemName: "checkmark.seal")
         .font(.system(size: size * 0.5)).frame(width: size, height: size)
         .foregroundStyle(.secondary).background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-        .help("Harness identity was not recorded").accessibilityLabel("Harness identity not recorded")
+        .help("Evaluation thread").accessibilityLabel("Evaluation thread")
+    } else if string(row, "kind") == "tool" {
+      Image(systemName: "wrench.and.screwdriver")
+        .font(.system(size: size * 0.5)).frame(width: size, height: size)
+        .foregroundStyle(.secondary).background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+        .help("Tool thread").accessibilityLabel("Tool thread")
+    } else {
+      // Workbench threads without a recorded harness still belong to SuperQode;
+      // show the brand mark instead of a generic chip glyph.
+      BrandMark()
+        .frame(width: size * 0.68, height: size * 0.68)
+        .frame(width: size, height: size)
+        .background(Color.qPanel, in: RoundedRectangle(cornerRadius: size * 0.28))
+        .overlay(RoundedRectangle(cornerRadius: size * 0.28).strokeBorder(.primary.opacity(0.16)))
+        .help("SuperQode Workbench").accessibilityLabel("SuperQode Workbench")
     }
   }
 }
@@ -495,13 +509,17 @@ struct SessionDevicePresencePill: View {
   @State private var remoteRunning = false
   @State private var phoneSynced = false
   @State private var sharing = false
+  @State private var deviceCount = 0
+  @State private var watchPaired = false
   @ObservedObject private var keepAwake = KeepMacAwake.shared
 
   private func refresh() async {
-    guard app.connected else { remoteRunning = false; phoneSynced = false; return }
+    guard app.connected else { remoteRunning = false; phoneSynced = false; deviceCount = 0; watchPaired = false; return }
     guard let status = try? await app.engine.call("remote.status", [:]) as? [String: Any] else {
       remoteRunning = false
       phoneSynced = false
+      deviceCount = 0
+      watchPaired = false
       return
     }
     let running = status["running"] as? Bool == true
@@ -509,6 +527,8 @@ struct SessionDevicePresencePill: View {
     let devices = (status["devices"] as? [[String: Any]] ?? []).filter {
       !($0["revoked"] is Double) && ($0["expires"] as? Double ?? 0) > now
     }
+    deviceCount = devices.count
+    watchPaired = devices.contains { string($0, "name").lowercased().contains("watch") }
     let profiles = status["profiles"] as? [[String: Any]] ?? []
     let projectProfileID = profiles.first { string($0, "project") == app.projectID }.map { string($0, "id") }
     let sharedToDevice = projectProfileID.map { pid in
@@ -527,16 +547,19 @@ struct SessionDevicePresencePill: View {
 
   private var tooltip: String {
     let awakeNote = keepAwake.assertionActive ? " Mac stays awake." : ""
+    let deviceNote = deviceCount > 0
+      ? " \(deviceCount) device\(deviceCount == 1 ? "" : "s") paired\(watchPaired ? " (incl. Apple Watch)" : "")."
+      : ""
     if phoneSynced {
-      return "Remote access enabled for a paired device.\(awakeNote) Click to manage."
+      return "Remote access enabled for a paired device.\(deviceNote)\(awakeNote) Click to manage."
     }
     if canShareFromHere {
-      return "Share this project to paired iPhones. Manage session and project access separately.\(awakeNote)"
+      return "Share this project to paired iPhones. Manage session and project access separately.\(deviceNote)\(awakeNote)"
     }
     if remoteRunning {
-      return "Private Tailscale connection is on.\(awakeNote) Click to manage phones."
+      return "Private Tailscale connection is on.\(deviceNote)\(awakeNote) Click to manage phones."
     }
-    return "On this Mac. Click to connect an iPhone or Apple Watch over your Tailscale account."
+    return "On this Mac.\(deviceNote) Click to connect an iPhone or Apple Watch over your Tailscale account."
   }
 
   private func shareOrManage() async {
@@ -579,8 +602,20 @@ struct SessionDevicePresencePill: View {
         }
         .foregroundStyle(.green)
         Text("·").foregroundStyle(.tertiary)
-        Image(systemName: "iphone")
-          .foregroundStyle(phoneSynced ? Color.green : Color.secondary.opacity(0.4))
+        HStack(spacing: 3) {
+          Image(systemName: "iphone")
+            .foregroundStyle(phoneSynced ? Color.green : Color.secondary.opacity(0.4))
+          if deviceCount > 0 {
+            Text("\(deviceCount)")
+              .foregroundStyle(phoneSynced ? Color.green : Color.secondary)
+              .help("\(deviceCount) paired device\(deviceCount == 1 ? "" : "s")")
+          }
+          if watchPaired {
+            Image(systemName: "applewatch")
+              .foregroundStyle(phoneSynced ? Color.green : Color.secondary.opacity(0.4))
+              .help("Apple Watch paired")
+          }
+        }
         if canShareFromHere {
           Text(sharing ? "Sharing" : "Share")
         }

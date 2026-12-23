@@ -681,6 +681,16 @@ def _persist_run(result: QuorumRunResult, diff_text: str) -> None:
     )
 
 
+def _emit_progress(progress: Any, payload: dict[str, Any]) -> None:
+    """Best-effort live progress notification; never breaks a review on failure."""
+    if progress is None:
+        return
+    try:
+        progress(dict(payload))
+    except Exception:
+        pass
+
+
 def _cleanup_snapshot(snap_dir: Path | None) -> None:
     if snap_dir is None or not snap_dir.exists():
         return
@@ -710,6 +720,7 @@ def run_quorum_review(
     cancel_event: Any = None,
     invoker: Invoker = invoke_native_cli,
     serial_reviewers: bool = False,
+    progress: Any = None,
 ) -> QuorumRunResult:
     """Run blind parallel Round 1 + optional anonymized peer Round 2 across native CLIs.
 
@@ -743,6 +754,17 @@ def run_quorum_review(
         raise ValueError(
             "Repository scope changed after preview; refresh preview before running Quorum review."
         )
+    _emit_progress(
+        progress,
+        {
+            "step": "snapshot",
+            "attempt_id": effective_attempt,
+            "run_id": run_id,
+            "files": len(snapshot.included_paths),
+            "coverage_complete": snapshot.coverage_complete,
+            "members": canonical_members,
+        },
+    )
 
     ballots_by_round: list[list[Ballot]] = []
     decision: QuorumDecision | None = None
@@ -781,6 +803,18 @@ def run_quorum_review(
                     )
                     break
                 round_ballots: list[Ballot] = []
+                _emit_progress(
+                    progress,
+                    {
+                        "step": "round_start",
+                        "attempt_id": effective_attempt,
+                        "run_id": run_id,
+                        "round": round_num,
+                        "total_rounds": effective_rounds,
+                        "members": canonical_members,
+                        "ballots": [],
+                    },
+                )
                 workers = 1 if serial_reviewers else max(1, len(canonical_members))
                 with ThreadPoolExecutor(max_workers=workers) as pool:
                     futures = {}
@@ -859,6 +893,25 @@ def run_quorum_review(
                                 summary=f"CLI invocation failed: {exc}",
                             )
                         round_ballots.append(ballot)
+                        _emit_progress(
+                            progress,
+                            {
+                                "step": "ballot",
+                                "attempt_id": effective_attempt,
+                                "run_id": run_id,
+                                "round": round_num,
+                                "total_rounds": effective_rounds,
+                                "members": canonical_members,
+                                "ballots": [
+                                    {
+                                        "member": b.member_id,
+                                        "verdict": b.verdict,
+                                        "status": b.status,
+                                    }
+                                    for b in round_ballots
+                                ],
+                            },
+                        )
 
                 order = {m: i for i, m in enumerate(canonical_members)}
                 round_ballots.sort(key=lambda b: order.get(b.member_id, 999))
@@ -923,6 +976,19 @@ def run_quorum_review(
                             reason=panel_score.reason,
                             advisory_notes=decision.advisory_notes,
                         )
+                _emit_progress(
+                    progress,
+                    {
+                        "step": "round_decided",
+                        "attempt_id": effective_attempt,
+                        "run_id": run_id,
+                        "round": round_num,
+                        "total_rounds": effective_rounds,
+                        "verdict": decision.verdict,
+                        "consensus_reached": decision.consensus_reached,
+                        "reason": decision.reason,
+                    },
+                )
                 if decision.consensus_reached or decision.execution_failed:
                     break
                 peer_notes = _anonymize_ballots(round_ballots)

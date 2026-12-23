@@ -21,6 +21,9 @@ struct QuorumWorkflowSheet: View {
   @State private var running = false
   @State private var runID = ""
   @State private var workflowTask: Task<Void, Never>?
+  @State private var progressTask: Task<Void, Never>?
+  @State private var liveProgress: [String: Any] = [:]
+  @State private var confirmDeleteRun = false
   @State private var error = ""
 
   private var availableSeatIDs: [String] {
@@ -28,6 +31,14 @@ struct QuorumWorkflowSheet: View {
       ($0["available"] as? Bool ?? $0["verified"] as? Bool) == true
     }.map { string($0, "id") }.filter { !$0.isEmpty }
     return ids.isEmpty ? ["codex", "antigravity", "grok"] : ids
+  }
+
+  private var unavailableSeats: [[String: Any]] {
+    seats.filter { ($0["available"] as? Bool ?? $0["verified"] as? Bool) != true }
+  }
+
+  private var noInstalledSeats: Bool {
+    !seats.isEmpty && unavailableSeats.count == seats.count
   }
 
   private var orderedPhases: [String] {
@@ -69,7 +80,7 @@ struct QuorumWorkflowSheet: View {
 
   private var canRun: Bool {
     app.connected && !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && configValid
-      && !running
+      && !running && !noInstalledSeats
   }
 
   private func phaseButton(_ phase: String, _ title: String) -> some View {
@@ -136,21 +147,32 @@ struct QuorumWorkflowSheet: View {
     runID = id
     running = true
     result = [:]
+    liveProgress = [:]
     error = ""
     workflowTask?.cancel()
+    progressTask?.cancel()
     let project = app.projectID
     var params = configParams
     params["project"] = project
     params["task"] = task.trimmingCharacters(in: .whitespacesAndNewlines)
     params["run_id"] = id
+    progressTask = Task { await pollProgress(id: id, project: project) }
     workflowTask = Task {
       defer {
-        if runID == id { running = false }
+        if runID == id {
+          running = false
+          progressTask?.cancel()
+          liveProgress = [:]
+        }
       }
       do {
         let response = try await app.engine.call(
           "quorum.workflow.run", params, timeout: .seconds(3600)) as? [String: Any] ?? [:]
         guard !Task.isCancelled, runID == id else { return }
+        if response.isEmpty {
+          self.error = "Quorum workflow returned an empty result. The engine may have stopped mid-run; check engine status and resume or retry."
+          return
+        }
         result = response
       } catch is CancellationError {
         return
@@ -161,10 +183,72 @@ struct QuorumWorkflowSheet: View {
     }
   }
 
+  private var progressLabel: String {
+    let step = string(liveProgress, "step")
+    let stage = string(liveProgress, "stage")
+    let member = string(liveProgress, "member").capitalized
+    let calls = liveProgress["provider_calls"] as? Int ?? 0
+    let maxCalls = liveProgress["max_provider_calls"] as? Int ?? 0
+    let budget = maxCalls > 0 ? " · \(calls)/\(maxCalls) calls" : ""
+    switch step {
+    case "stage_start":
+      return "Starting \(stage.uppercased()) stage\(budget)…"
+    case "agent_call":
+      let activity = string(liveProgress, "activity")
+      return "\(stage.uppercased()): \(member) working\(activity.isEmpty ? "" : " (\(activity))")\(budget)…"
+    case "build_call":
+      return "\(stage.uppercased()): \(member) building in isolated worktree\(budget)…"
+    case "build_review":
+      let round = liveProgress["round"] as? Int ?? 0
+      let ballots = liveProgress["ballots"] as? [[String: Any]] ?? []
+      let members = liveProgress["members"] as? [String] ?? []
+      if !members.isEmpty {
+        return "\(stage.uppercased()) review round \(round): \(ballots.count)/\(members.count) ballots\(budget)…"
+      }
+      return "\(stage.uppercased()): reviewing build candidate\(budget)…"
+    default:
+      return "Running workflow \(runID.isEmpty ? "…" : runID)…"
+    }
+  }
+
+  private func pollProgress(id: String, project: String) async {
+    while !Task.isCancelled && runID == id {
+      if let state = try? await app.engine.call("quorum.workflow.status", [
+        "project": project, "run_id": id,
+      ]) as? [String: Any], !state.isEmpty {
+        // Never overwrite the final RPC result with a stale in-flight snapshot.
+        guard running, runID == id else { return }
+        result = state
+        if let prog = state["progress"] as? [String: Any], !prog.isEmpty {
+          liveProgress = prog
+        }
+      }
+      do { try await Task.sleep(for: .seconds(2)) } catch { return }
+    }
+  }
+
+  private func deleteRun() {
+    let id = string(result, "run_id", runID)
+    guard !id.isEmpty, app.connected else { return }
+    let project = app.projectID
+    Task {
+      do {
+        _ = try await app.engine.call("quorum.workflow.delete", ["project": project, "run_id": id])
+        result = [:]
+        liveProgress = [:]
+        runID = ""
+      } catch {
+        self.error = error.localizedDescription
+      }
+    }
+  }
+
   private func cancelWorkflow() {
     let id = runID
     workflowTask?.cancel()
+    progressTask?.cancel()
     running = false
+    liveProgress = [:]
     if !id.isEmpty, app.connected {
       Task {
         _ = try? await app.engine.call("quorum.workflow.cancel", [
@@ -186,15 +270,28 @@ struct QuorumWorkflowSheet: View {
     let id = runID
     running = true
     error = ""
+    liveProgress = [:]
     workflowTask?.cancel()
+    progressTask?.cancel()
     let project = app.projectID
+    progressTask = Task { await pollProgress(id: id, project: project) }
     workflowTask = Task {
-      defer { if runID == id { running = false } }
+      defer {
+        if runID == id {
+          running = false
+          progressTask?.cancel()
+          liveProgress = [:]
+        }
+      }
       do {
         let response = try await app.engine.call(
           "quorum.workflow.resume", ["project": project, "run_id": id],
           timeout: .seconds(3600)) as? [String: Any] ?? [:]
         guard !Task.isCancelled, runID == id else { return }
+        if response.isEmpty {
+          self.error = "Quorum workflow resume returned an empty result. Check engine status and try again."
+          return
+        }
         result = response
       } catch is CancellationError {
         return
@@ -209,8 +306,11 @@ struct QuorumWorkflowSheet: View {
     VStack(alignment: .leading, spacing: 14) {
       HStack {
         VStack(alignment: .leading, spacing: 2) {
-          Text("Quorum · Automated workflow")
-            .font(.title3.bold())
+          HStack(spacing: 8) {
+            Text("Quorum · Automated workflow")
+              .font(.title3.bold())
+            QuorumExperimentalBadge()
+          }
           Text("Blind proposals, cross-review, bounded rounds, single writer per build, and fail-closed gates.")
             .font(.caption).foregroundStyle(.secondary)
         }
@@ -224,6 +324,7 @@ struct QuorumWorkflowSheet: View {
 
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
+          QuorumExperimentalBanner()
           if !error.isEmpty {
             Label(error, systemImage: "exclamationmark.triangle.fill")
               .font(.caption).foregroundStyle(.orange)
@@ -241,6 +342,11 @@ struct QuorumWorkflowSheet: View {
 
           VStack(alignment: .leading, spacing: 8) {
             Text("Agents").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if noInstalledSeats {
+              Label("No Quorum CLI is installed on this Mac. Install and sign in to the official CLIs (for example codex, agy, grok) in a terminal first — Quorum only wraps your own CLI subscriptions.",
+                    systemImage: "exclamationmark.triangle.fill")
+                .font(.caption).foregroundStyle(.orange)
+            }
             HStack(spacing: 12) {
               Picker("Builder / writer", selection: $builder) {
                 ForEach(availableSeatIDs, id: \.self) { id in
@@ -287,6 +393,15 @@ struct QuorumWorkflowSheet: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(running || isBuilder)
+              }
+            }
+            if !unavailableSeats.isEmpty {
+              VStack(alignment: .leading, spacing: 3) {
+                Text("Unavailable on this Mac").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                ForEach(Array(unavailableSeats.enumerated()), id: \.offset) { _, seat in
+                  Text("\(string(seat, "id").capitalized): \(string(seat, "reason", "CLI not available"))")
+                    .font(.caption2).foregroundStyle(.secondary)
+                }
               }
             }
           }
@@ -369,7 +484,12 @@ struct QuorumWorkflowSheet: View {
                   .font(.caption).foregroundStyle(.secondary)
               }
               if !string(result, "reason").isEmpty {
-                Text(string(result, "reason")).font(.caption).foregroundStyle(.secondary)
+                if status == "failed" || status == "paused" {
+                  Label(string(result, "reason"), systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(status == "failed" ? .red : .orange)
+                } else {
+                  Text(string(result, "reason")).font(.caption).foregroundStyle(.secondary)
+                }
               }
               ForEach(Array(stages.enumerated()), id: \.offset) { _, stage in
                 VStack(alignment: .leading, spacing: 3) {
@@ -420,11 +540,16 @@ struct QuorumWorkflowSheet: View {
       HStack {
         if running {
           ProgressView().controlSize(.small)
-          Text("Running workflow \(runID.isEmpty ? "…" : runID)…")
+          Text(progressLabel)
             .font(.caption).foregroundStyle(.secondary)
+            .lineLimit(2)
           Spacer()
           Button("Cancel", role: .destructive) { cancelWorkflow() }
         } else {
+          if !result.isEmpty {
+            Button("Delete run", role: .destructive) { confirmDeleteRun = true }
+              .buttonStyle(.borderless).font(.caption)
+          }
           Spacer()
           if resumableStatus {
             Button("Resume") { resumeWorkflow() }
@@ -439,6 +564,12 @@ struct QuorumWorkflowSheet: View {
     }
     .padding(18)
     .frame(width: 760, height: 720)
+    .alert("Delete this workflow run?", isPresented: $confirmDeleteRun) {
+      Button("Cancel", role: .cancel) {}
+      Button("Delete", role: .destructive) { deleteRun() }
+    } message: {
+      Text("The stored run state, stage artifacts, and any leftover build worktrees will be permanently removed.")
+    }
     .task {
       await load()
       await refreshPreview()

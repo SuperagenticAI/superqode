@@ -77,6 +77,7 @@ READS = {
     "quorum.list": {"project", "conversation_id", "limit"},
 }
 WRITES = {
+    "quorum.delete": ("review", {"project", "run_id"}),
     "review.stage": ("review", {"project", "scope", "job", "base_ref", "file_id", "snapshot_id"}),
     "project.connection": ("tasks", {"project", "harness", "provider", "model"}),
     "workspaces.open": ("tasks", {"path"}),

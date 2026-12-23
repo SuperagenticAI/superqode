@@ -778,6 +778,7 @@ class _WorkflowContext:
         invoker: Invoker,
         writer_invoker: Invoker,
         cancel_event: Any,
+        progress: Any = None,
     ) -> None:
         self.root = root
         self.config = config
@@ -790,6 +791,29 @@ class _WorkflowContext:
         self.invoker = invoker
         self.writer_invoker = writer_invoker
         self.cancel_event = cancel_event
+        self.progress = progress
+
+    def emit_progress(self, payload: dict[str, Any]) -> None:
+        """Best-effort live progress notification; never breaks a run on failure."""
+        if self.progress is None:
+            return
+        try:
+            self.progress({"run_id": self.run_id, **payload})
+        except Exception:
+            pass
+
+    def _stage_from_cwd(self, cwd: Path | None) -> tuple[str, str]:
+        """Derive (stage_id, activity label) from an isolated workspace path."""
+        if cwd is None:
+            return "", ""
+        try:
+            rel = Path(cwd).resolve().relative_to(self.run_dir.resolve())
+        except ValueError:
+            return "", ""
+        parts = rel.parts
+        if len(parts) >= 2 and parts[0] in {"workspaces", "worktrees"}:
+            return parts[1], parts[2] if len(parts) >= 3 else ""
+        return "", ""
 
     def read_only_workspace(self, stage_id: str, label: str) -> Path:
         safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in label)[:60]
@@ -805,6 +829,17 @@ class _WorkflowContext:
 
     def call_read_only(self, member: str, prompt: str, cwd: Path, timeout_s: int) -> str:
         self.budget.consume(1)
+        stage_id, activity = self._stage_from_cwd(cwd)
+        self.emit_progress(
+            {
+                "step": "agent_call",
+                "stage": stage_id,
+                "activity": activity,
+                "member": member,
+                "provider_calls": self.budget.calls,
+                "max_provider_calls": self.config.max_provider_calls,
+            }
+        )
         before = snapshot_directory_digest(cwd)
         try:
             raw = self.invoker(member, prompt, cwd, timeout_s)
@@ -829,6 +864,16 @@ class _WorkflowContext:
         # The run-level engine lease (held by run_workflow for the whole run) already
         # guarantees the app-wide single-writer invariant; no per-call lease here.
         self.budget.consume(1)
+        stage_id, _activity = self._stage_from_cwd(cwd)
+        self.emit_progress(
+            {
+                "step": "build_call",
+                "stage": stage_id,
+                "member": member,
+                "provider_calls": self.budget.calls,
+                "max_provider_calls": self.config.max_provider_calls,
+            }
+        )
         try:
             return str(self.writer_invoker(member, prompt, cwd or self.root, timeout_s) or "")
         except InvocationCancelled as exc:
@@ -1763,6 +1808,9 @@ def _run_build_stage_rounds(
                 cancel_event=ctx.cancel_event,
                 invoker=ctx.invoker,
                 serial_reviewers=ctx.config.serial_reviewers,
+                progress=lambda p: ctx.emit_progress(
+                    {**p, "step": "build_review", "stage": stage.id}
+                ),
             )
         except Exception as exc:
             # run_quorum_review raises ValueError when there are no authorized changes.
@@ -1981,6 +2029,7 @@ def run_workflow(
     run_id: str = "",
     resume: bool = False,
     lease_root: str | Path | None = None,
+    progress: Any = None,
 ) -> dict[str, Any]:
     """Run (or resume) an automated multi-agent Quorum workflow and return its persisted state.
 
@@ -2036,6 +2085,7 @@ def run_workflow(
             writer_invoker=writer_invoker,
             cancel_event=cancel_event,
             prior_state=prior_state,
+            progress=progress,
         )
     finally:
         lease.close()
@@ -2054,6 +2104,7 @@ def _run_workflow_locked(
     writer_invoker: Invoker,
     cancel_event: Any,
     prior_state: dict[str, Any] | None,
+    progress: Any = None,
 ) -> dict[str, Any]:
     run_dir.mkdir(parents=True, exist_ok=True)
     prior_calls = int(prior_state.get("provider_calls") or 0) if prior_state else 0
@@ -2070,6 +2121,7 @@ def _run_workflow_locked(
         invoker=invoker,
         writer_invoker=writer_invoker,
         cancel_event=cancel_event,
+        progress=progress,
     )
     started_at = datetime.now(timezone.utc).isoformat()
     previous_artifacts: dict[str, str] = {}
@@ -2128,6 +2180,15 @@ def _run_workflow_locked(
         ):
             continue  # completed before this (resume) attempt
         stage_record: dict[str, Any]
+        ctx.emit_progress(
+            {
+                "step": "stage_start",
+                "stage": stage.id,
+                "kind": stage.kind,
+                "provider_calls": budget.calls,
+                "max_provider_calls": cfg.max_provider_calls,
+            }
+        )
         try:
             if cancel_event is not None and cancel_event.is_set():
                 raise WorkflowCancelled("Workflow was cancelled before the stage started.")

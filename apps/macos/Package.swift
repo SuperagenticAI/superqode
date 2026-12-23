@@ -18,7 +18,7 @@ let package = Package(
   dependencies: [.package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.20.0")],
   targets: [
     .executableTarget(name: "SuperQode", dependencies: [.product(name: "SwiftTerm", package: "SwiftTerm")],
-      resources: [.copy("Resources/SuperClaw")]),
+      resources: [.copy("Resources/SuperClaw"), .copy("Resources/Avatars")]),
     .executableTarget(name: "SuperQodeAppleModel", linkerSettings: appleModelLinkerSettings),
     .testTarget(name: "SuperQodeTests", dependencies: ["SuperQode"]),
     .testTarget(name: "SuperQodeAppleModelTests", dependencies: ["SuperQodeAppleModel"]),

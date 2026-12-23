@@ -121,6 +121,8 @@ struct SuperagentsHubView: View {
   @State private var recentWorkflows: [[String: Any]] = []
   @State private var loadingQuorum = false
   @State private var pendingDeleteAgent: [String: Any]?
+  @State private var pendingDeleteWorkflow: [String: Any]?
+  @State private var pendingDeleteReceipt: [String: Any]?
 
   private var columns: [GridItem] {
     app.superagents.count == 1
@@ -152,6 +154,37 @@ struct SuperagentsHubView: View {
     }
   }
 
+  private func deleteWorkflowRun(_ run: [String: Any]) {
+    let id = string(run, "run_id")
+    guard !id.isEmpty, app.connected else { return }
+    let project = app.projectID
+    Task {
+      do {
+        _ = try await app.engine.call("quorum.workflow.delete", ["project": project, "run_id": id])
+        await loadHubData()
+      } catch {
+        historyError = error.localizedDescription
+      }
+    }
+  }
+
+  private func deleteReviewReceipt(_ rec: [String: Any]) {
+    let id = string(rec, "run_id")
+    guard !id.isEmpty, app.connected else { return }
+    let project = app.projectID
+    Task {
+      do {
+        _ = try await app.engine.call("quorum.delete", ["project": project, "run_id": id])
+        for (key, value) in app.quorumReceiptsByScope where string(value, "run_id") == id {
+          app.quorumReceiptsByScope[key] = nil
+        }
+        await loadHubData()
+      } catch {
+        historyError = error.localizedDescription
+      }
+    }
+  }
+
   private func tip(_ symbol: String, _ title: String, _ detail: String) -> some View {
     HStack(alignment: .top, spacing: 14) {
       Image(systemName: symbol).font(.title3).foregroundStyle(.secondary).frame(width: 24)
@@ -168,7 +201,10 @@ struct SuperagentsHubView: View {
         HStack(spacing: 16) {
           feature.badge(48)
           VStack(alignment: .leading, spacing: 4) {
-            Text(feature.rawValue).font(.system(size: 26, weight: .bold)).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 10) {
+              Text(feature.rawValue).font(.system(size: 26, weight: .bold)).accessibilityAddTraits(.isHeader)
+              if quorumOnly { QuorumExperimentalBadge() }
+            }
             Text(quorumOnly
               ? "Get an independent review of your changes from one CLI or a panel."
               : "Open a repository agent to continue a session, start a new one, or inspect its memory.")
@@ -201,6 +237,8 @@ struct SuperagentsHubView: View {
         .padding(18)
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.09)))
+
+        if quorumOnly { QuorumExperimentalBanner() }
 
         if !app.connected {
           Label("Waiting for the local service…", systemImage: "clock")
@@ -459,9 +497,9 @@ struct SuperagentsHubView: View {
                   }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                 } label: {
                   HStack(spacing: 12) {
-                    Text(status == "completed" ? "Complete" : status == "completed_with_dissent" ? "Dissent" : status == "paused" ? "Paused" : "Failed")
+                    Text(status == "completed" ? "Complete" : status == "completed_with_dissent" ? "Dissent" : status == "paused" ? "Paused" : status == "running" ? "Running" : "Failed")
                       .font(.caption.weight(.bold))
-                      .foregroundStyle(status.hasPrefix("completed") ? .green : status == "paused" ? .orange : .red)
+                      .foregroundStyle(status.hasPrefix("completed") ? .green : status == "paused" ? .orange : status == "running" ? Color.qAccent : .red)
                       .frame(width: 72, alignment: .leading)
                     VStack(alignment: .leading, spacing: 2) {
                       Text(string(run, "task", "Workflow")).font(.callout.weight(.semibold)).lineLimit(1)
@@ -469,6 +507,15 @@ struct SuperagentsHubView: View {
                     }
                     Spacer()
                     Text("\(calls)/\(maxCalls) calls").font(.caption).foregroundStyle(.secondary)
+                    Button {
+                      pendingDeleteWorkflow = run
+                    } label: {
+                      Image(systemName: "trash").font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Delete this workflow run")
+                    .disabled(status == "running")
                   }
                 }
                 .padding(12)
@@ -529,6 +576,14 @@ struct SuperagentsHubView: View {
                   Spacer()
                   Text("\(findingsCount) \(findingsCount == 1 ? "finding" : "findings")")
                     .font(.caption).foregroundStyle(.secondary)
+                  Button {
+                    pendingDeleteReceipt = rec
+                  } label: {
+                    Image(systemName: "trash").font(.caption)
+                  }
+                  .buttonStyle(.borderless)
+                  .foregroundStyle(.secondary)
+                  .help("Delete this review receipt")
                   }
                 }
                 .padding(12)
@@ -559,6 +614,38 @@ struct SuperagentsHubView: View {
       }
     } message: { agent in
       Text("Delete \"\(string(agent, "name", "Superagent"))\" and its saved SpecMem memory? Your Git repository and code files will not be touched.")
+    }
+    .alert(
+      "Delete workflow run?",
+      isPresented: Binding(
+        get: { pendingDeleteWorkflow != nil },
+        set: { if !$0 { pendingDeleteWorkflow = nil } }
+      ),
+      presenting: pendingDeleteWorkflow
+    ) { run in
+      Button("Cancel", role: .cancel) { pendingDeleteWorkflow = nil }
+      Button("Delete", role: .destructive) {
+        pendingDeleteWorkflow = nil
+        deleteWorkflowRun(run)
+      }
+    } message: { run in
+      Text("Permanently remove \(string(run, "run_id")) including its stage artifacts and any leftover build worktrees. Your code files will not be touched.")
+    }
+    .alert(
+      "Delete Quorum review?",
+      isPresented: Binding(
+        get: { pendingDeleteReceipt != nil },
+        set: { if !$0 { pendingDeleteReceipt = nil } }
+      ),
+      presenting: pendingDeleteReceipt
+    ) { rec in
+      Button("Cancel", role: .cancel) { pendingDeleteReceipt = nil }
+      Button("Delete", role: .destructive) {
+        pendingDeleteReceipt = nil
+        deleteReviewReceipt(rec)
+      }
+    } message: { rec in
+      Text("Permanently remove the stored receipt \(string(rec, "run_id")) and its findings. Your code files will not be touched.")
     }
   }
 }
@@ -610,9 +697,7 @@ struct SuperagentsSidebarSection: View {
             HStack(spacing: 6) {
               Button { app.selectSuperagent(agent, session: app.recentAgentSessions(agent).first) } label: {
                 HStack(spacing: 7) {
-                  Text(SuperagentAvatar.emoji(for: agent))
-                    .font(.system(size: 14))
-                    .frame(width: 20, height: 20)
+                  SuperagentAvatar.badge(for: agent, size: 20)
                   VStack(alignment: .leading, spacing: 1) {
                     Text(name).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1)
                     Text(memEnabled ? "\(repoName) · \(memCount) memories" : "\(repoName) · Memory off")
@@ -657,8 +742,7 @@ struct SuperagentActiveBanner: View {
       let memEnabled = agent["memory_enabled"] as? Bool == true
       let memCount = agent["memory_count"] as? Int ?? 0
       HStack(spacing: 8) {
-        Text(SuperagentAvatar.emoji(for: agent))
-          .font(.system(size: 14))
+        SuperagentAvatar.badge(for: agent, size: 18)
         Text("\(name) · \(repoName)")
           .font(.system(size: 11.5, weight: .semibold))
           .lineLimit(1)
@@ -673,7 +757,7 @@ struct SuperagentActiveBanner: View {
         Button("Quorum") { app.showQuorumReview = true }
           .buttonStyle(.bordered)
           .controlSize(.mini)
-          .help("Review latest change with an independent subscription CLI")
+          .help("Experimental: review latest change with an independent subscription CLI. Not ready for regular use.")
         Button("Plain Session") { app.detachToPlainSession() }
           .buttonStyle(.borderless)
           .font(.system(size: 11))
@@ -791,60 +875,49 @@ struct SuperagentMemoryDisclosureView: View {
   }
 }
 
-/// Per-Superagent emoji avatar storage with deterministic fallback for existing agents.
+/// Per-Superagent robot avatar storage with deterministic fallback for existing agents.
+/// Choices are bundled robot artwork ids ("robot-07"), not Apple emoji. Legacy
+/// emoji choices migrate deterministically to a robot mark.
 enum SuperagentAvatar {
-  static let palette: [String] = [
-    "🤖", "🧠", "⚡", "🛸", "🦉", "🦊", "🐙", "🐉",
-    "🔭", "🛠️", "🧬", "🛰️", "🧪", "🧭", "🛡️", "🚀",
-  ]
+  static var palette: [String] { RobotAvatars.ids }
 
   private static let storageKey = "superqode.superagent.avatars.v1"
 
-  static func emoji(for agent: [String: Any]) -> String {
+  static func avatarID(for agent: [String: Any]) -> String {
     let id = string(agent, "id")
     let name = string(agent, "name", "Superagent")
-    return emoji(id: id, fallbackSeed: name)
+    return avatarID(id: id, fallbackSeed: name)
   }
 
-  static func emoji(id: String, fallbackSeed: String = "") -> String {
+  static func avatarID(id: String, fallbackSeed: String = "") -> String {
     let map = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
     if !id.isEmpty, let saved = map[id], !saved.isEmpty {
-      return saved
+      if RobotAvatars.ids.contains(saved) { return saved }
+      // Legacy emoji choice: keep the agent's face stable across the migration.
+      return RobotAvatars.deterministicID(seed: saved)
     }
-    let seed = id.isEmpty ? fallbackSeed : id
-    let hash = seed.unicodeScalars.reduce(5381) { (($0 << 5) &+ $0) &+ Int($1.value) }
-    return palette[abs(hash) % palette.count]
+    return RobotAvatars.deterministicID(seed: id.isEmpty ? fallbackSeed : id)
   }
 
-  static func set(_ emoji: String, for id: String) {
-    guard !id.isEmpty, !emoji.isEmpty else { return }
+  static func set(_ avatarID: String, for id: String) {
+    guard !id.isEmpty, RobotAvatars.ids.contains(avatarID) else { return }
     var map = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
-    map[id] = emoji
+    map[id] = avatarID
     UserDefaults.standard.set(map, forKey: storageKey)
   }
 
   static func random() -> String {
-    palette.randomElement() ?? "🤖"
+    palette.randomElement() ?? "robot-01"
   }
 
   @ViewBuilder
   static func badge(for agent: [String: Any], size: CGFloat = 32) -> some View {
-    badge(emoji: emoji(for: agent), size: size)
+    RobotAvatars.tile(avatarID(for: agent), size: size)
   }
 
   @ViewBuilder
-  static func badge(emoji: String, size: CGFloat = 32) -> some View {
-    ZStack {
-      RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-        .fill(Color.primary.opacity(0.06))
-        .overlay(
-          RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-        )
-      Text(emoji)
-        .font(.system(size: size * 0.56))
-    }
-    .frame(width: size, height: size)
+  static func badge(id: String, size: CGFloat = 32) -> some View {
+    RobotAvatars.tile(id, size: size)
   }
 }
 
@@ -853,7 +926,7 @@ struct CreateSuperagentSheet: View {
   @EnvironmentObject var app: Workspace
   @State private var name = ""
   @State private var role = ""
-  @State private var selectedEmoji = SuperagentAvatar.random()
+  @State private var selectedAvatar = SuperagentAvatar.random()
   @State private var error = ""
   @State private var saving = false
 
@@ -862,12 +935,12 @@ struct CreateSuperagentSheet: View {
     return base.isEmpty ? "Atlas" : base
   }
 
-  private let emojiColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 8)
+  private let avatarColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 12) {
-        SuperagentAvatar.badge(emoji: selectedEmoji, size: 44)
+        SuperagentAvatar.badge(id: selectedAvatar, size: 44)
         VStack(alignment: .leading, spacing: 2) {
           Text(app.createSuperagentSessionID.isEmpty ? "New Superagent" : "Create Superagent from Session")
             .font(.title3.bold())
@@ -880,27 +953,27 @@ struct CreateSuperagentSheet: View {
         Text("Avatar")
           .font(.caption.weight(.semibold))
           .foregroundStyle(.secondary)
-        LazyVGrid(columns: emojiColumns, spacing: 8) {
-          ForEach(SuperagentAvatar.palette, id: \.self) { emoji in
-            let isSelected = selectedEmoji == emoji
+        LazyVGrid(columns: avatarColumns, spacing: 8) {
+          ForEach(SuperagentAvatar.palette, id: \.self) { avatarID in
+            let isSelected = selectedAvatar == avatarID
             Button {
-              selectedEmoji = emoji
+              selectedAvatar = avatarID
             } label: {
-              Text(emoji)
-                .font(.system(size: 18))
+              SuperagentAvatar.badge(id: avatarID, size: 40)
                 .frame(maxWidth: .infinity)
-                .frame(height: 34)
+                .frame(height: 48)
                 .background(
                   isSelected ? Color.qAccent.opacity(0.16) : Color.primary.opacity(0.04),
-                  in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                  in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
                 .overlay(
-                  RoundedRectangle(cornerRadius: 8, style: .continuous)
+                  RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(isSelected ? Color.qAccent : Color.primary.opacity(0.1), lineWidth: isSelected ? 1.5 : 1)
                 )
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Avatar \(emoji)")
+            .accessibilityLabel("Robot avatar \(avatarID.replacingOccurrences(of: "robot-", with: ""))")
+            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
           }
         }
       }
@@ -931,14 +1004,14 @@ struct CreateSuperagentSheet: View {
     .frame(width: 460)
     .onAppear {
       if name.isEmpty { name = suggestedName }
-      selectedEmoji = SuperagentAvatar.random()
+      selectedAvatar = SuperagentAvatar.random()
     }
   }
 
   private func create() {
     saving = true
     error = ""
-    let chosenEmoji = selectedEmoji
+    let chosenAvatar = selectedAvatar
     Task {
       defer { saving = false }
       do {
@@ -953,7 +1026,7 @@ struct CreateSuperagentSheet: View {
         let created = try await app.engine.call("superagents.create", params) as? [String: Any] ?? [:]
         let createdID = string(created, "id")
         if !createdID.isEmpty {
-          SuperagentAvatar.set(chosenEmoji, for: createdID)
+          SuperagentAvatar.set(chosenAvatar, for: createdID)
         }
         await app.refreshSuperagents()
         app.showCreateSuperagent = false
@@ -962,7 +1035,7 @@ struct CreateSuperagentSheet: View {
         } else {
           app.section = "Superagents"
         }
-        app.notice = "Created Superagent \(chosenEmoji) \(string(created, "name", name)) with local memory."
+        app.notice = "Created Superagent \(string(created, "name", name)) with local memory."
       } catch {
         self.error = error.localizedDescription
       }
@@ -1459,6 +1532,9 @@ struct QuorumPairReviewSheet: View {
   @State private var running = false
   @State private var activeAttemptID = ""
   @State private var reviewTask: Task<Void, Never>?
+  @State private var progressTask: Task<Void, Never>?
+  @State private var liveProgress: [String: Any] = [:]
+  @State private var confirmDeleteReceipt = false
   @State private var showFindings = false
   @State private var factoryPreview: [String: Any] = [:]
   @State private var showFactorySheet = false
@@ -1601,10 +1677,64 @@ struct QuorumPairReviewSheet: View {
   private func cancelReview() {
     let attempt = activeAttemptID
     reviewTask?.cancel()
+    progressTask?.cancel()
     running = false
     activeAttemptID = ""
+    liveProgress = [:]
     if !attempt.isEmpty, app.connected {
       Task { _ = try? await app.engine.call("quorum.cancel", ["attempt_id": attempt]) }
+    }
+  }
+
+  private var progressLabel: String {
+    let step = string(liveProgress, "step")
+    switch step {
+    case "snapshot":
+      let files = liveProgress["files"] as? Int ?? 0
+      return "Snapshot frozen · \(files) file\(files == 1 ? "" : "s") · starting \(reviewerNames)…"
+    case "round_start", "ballot":
+      let round = liveProgress["round"] as? Int ?? 1
+      let total = liveProgress["total_rounds"] as? Int ?? 1
+      let ballots = liveProgress["ballots"] as? [[String: Any]] ?? []
+      let members = liveProgress["members"] as? [String] ?? []
+      let done = ballots.map { string($0, "member") }
+      let waiting = members.filter { !done.contains($0) }.map(\.capitalized)
+      let base = "Round \(round)/\(total) · \(ballots.count)/\(max(members.count, 1)) ballots in"
+      return waiting.isEmpty ? base + " · deciding…" : base + " · waiting on " + waiting.joined(separator: ", ")
+    case "round_decided":
+      return "Round \(liveProgress["round"] as? Int ?? 1) decided: \(string(liveProgress, "verdict")) · finalizing…"
+    default:
+      return "Reviewing frozen snapshot with \(reviewerNames)…"
+    }
+  }
+
+  private func pollProgress(attempt: String, project: String) async {
+    while !Task.isCancelled && activeAttemptID == attempt {
+      if let res = try? await app.engine.call("quorum.status", [
+        "project": project, "attempt_id": attempt,
+      ]) as? [String: Any],
+        let prog = res["progress"] as? [String: Any], !prog.isEmpty {
+        guard activeAttemptID == attempt else { return }
+        liveProgress = prog
+      }
+      do { try await Task.sleep(for: .seconds(2)) } catch { return }
+    }
+  }
+
+  private func deleteReceipt() {
+    let id = string(receipt, "run_id")
+    guard !id.isEmpty, app.connected else { return }
+    let project = app.projectID
+    let scope = scopeKey
+    Task {
+      do {
+        _ = try await app.engine.call("quorum.delete", ["project": project, "run_id": id])
+        receipt = [:]
+        showFindings = false
+        app.quorumReceiptsByScope[scope] = nil
+      } catch {
+        self.error = error.localizedDescription
+      }
     }
   }
 
@@ -1614,7 +1744,9 @@ struct QuorumPairReviewSheet: View {
     activeAttemptID = attempt
     running = true
     error = ""
+    liveProgress = [:]
     reviewTask?.cancel()
+    progressTask?.cancel()
     let expectedDigest = string(preview, "candidate_manifest_digest")
     let paths = includedPaths
     let builder = string(preview, "builder")
@@ -1628,6 +1760,8 @@ struct QuorumPairReviewSheet: View {
         if activeAttemptID == attempt {
           running = false
           activeAttemptID = ""
+          progressTask?.cancel()
+          liveProgress = [:]
         }
       }
       do {
@@ -1643,8 +1777,13 @@ struct QuorumPairReviewSheet: View {
         if !job.isEmpty {
           params["conversation_id"] = job
         }
+        progressTask = Task { await pollProgress(attempt: attempt, project: project) }
         let result = try await app.engine.call("quorum.review", params, timeout: .seconds(420)) as? [String: Any] ?? [:]
         guard !Task.isCancelled, currentScope == scopeKey else { return }
+        if result.isEmpty {
+          self.error = "Quorum review returned an empty receipt. The engine may have stopped mid-review; check Threads/engine status and try again."
+          return
+        }
         receipt = result
         app.quorumReceiptsByScope[currentScope] = result
       } catch is CancellationError {
@@ -1660,8 +1799,11 @@ struct QuorumPairReviewSheet: View {
     VStack(alignment: .leading, spacing: 14) {
       HStack {
         VStack(alignment: .leading, spacing: 2) {
-          Text("Quorum · Review latest change")
-            .font(.title3.bold())
+          HStack(spacing: 8) {
+            Text("Quorum · Review latest change")
+              .font(.title3.bold())
+            QuorumExperimentalBadge()
+          }
           Text(panelMode
             ? "Panel mode: multiple independent subscription CLIs review a frozen snapshot with 5-criterion scoring."
             : "Pair mode: one independent subscription CLI reviews a frozen snapshot. No edits or Factory setup.")
@@ -1677,6 +1819,7 @@ struct QuorumPairReviewSheet: View {
 
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
+          QuorumExperimentalBanner()
           // Mode (Pair / Panel) and Phase (Plan / Build / QA / Release) controls.
           HStack(spacing: 12) {
             Picker("Mode", selection: $panelMode) {
@@ -1879,6 +2022,10 @@ struct QuorumPairReviewSheet: View {
                   }
                   .buttonStyle(.borderless).font(.caption)
                 }
+                Button("Delete", role: .destructive) {
+                  confirmDeleteReceipt = true
+                }
+                .buttonStyle(.borderless).font(.caption)
               }
               if showFindings && !findings.isEmpty {
                 Divider()
@@ -1909,8 +2056,9 @@ struct QuorumPairReviewSheet: View {
       HStack {
         if running {
           ProgressView().controlSize(.small)
-          Text("Reviewing frozen snapshot with \(reviewerNames)…")
+          Text(progressLabel)
             .font(.caption).foregroundStyle(.secondary)
+            .lineLimit(2)
           Spacer()
           Button("Cancel", role: .destructive) {
             cancelReview()
@@ -1928,6 +2076,12 @@ struct QuorumPairReviewSheet: View {
     .padding(18)
     .frame(width: 580, height: 600)
     .task { await loadPreflight() }
+    .alert("Delete this Quorum review?", isPresented: $confirmDeleteReceipt) {
+      Button("Cancel", role: .cancel) {}
+      Button("Delete", role: .destructive) { deleteReceipt() }
+    } message: {
+      Text("The stored receipt and its findings will be permanently removed.")
+    }
     .sheet(isPresented: $showFactorySheet) {
       let existingCustom = factoryPreview["existing_custom"] as? Bool == true
       VStack(alignment: .leading, spacing: 12) {

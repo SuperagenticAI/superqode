@@ -41,14 +41,33 @@ private struct OpenSession: Hashable {
 
 private struct RepositoryBadge: View {
   var quorum = false
+  var agentID = ""
+
+  /// Same djb2 hash as macOS RobotAvatars so a Superagent keeps the same face
+  /// on every device when no explicit avatar was chosen on the Mac.
+  private static func avatarAsset(seed: String) -> String {
+    let hash = seed.unicodeScalars.reduce(5381) { (($0 << 5) &+ $0) &+ Int($1.value) }
+    return String(format: "Avatar-robot-%02d", abs(hash) % 20 + 1)
+  }
+
   var body: some View {
-    Text(quorum ? "⚖️" : "🤖")
-      .font(.title3)
-      .frame(width: 38, height: 38)
-      .background(LinearGradient(colors: quorum ? [.pink, .orange] : [.purple, .pink],
-                                 startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .opacity(0.22), in: RoundedRectangle(cornerRadius: 11))
-      .accessibilityHidden(true)
+    Group {
+      if quorum {
+        Image(systemName: "checkmark.shield.fill")
+          .font(.system(size: 18, weight: .semibold))
+          .foregroundStyle(.orange)
+          .frame(width: 38, height: 38)
+          .background(LinearGradient(colors: [.pink, .orange],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing)
+                        .opacity(0.22), in: RoundedRectangle(cornerRadius: 11))
+      } else {
+        Image(Self.avatarAsset(seed: agentID))
+          .resizable().scaledToFit()
+          .frame(width: 38, height: 38)
+          .clipShape(RoundedRectangle(cornerRadius: 11))
+      }
+    }
+    .accessibilityHidden(true)
   }
 }
 
@@ -121,6 +140,23 @@ struct SessionsScreen: View {
         }.listRowBackground(CompanionTheme.panel)
       }
       if viewMode == "quorum" {
+        Section {
+          HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+              .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 3) {
+              Text("Quorum is experimental")
+                .font(.subheadline.weight(.semibold))
+              Text("Still in development and not ready for regular use. Reviews may pause or produce incomplete results; rely on your own review for important changes.")
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }
+          .padding(.vertical, 4)
+          .accessibilityElement(children: .combine)
+        } footer: {
+          Text("Start and manage reviews in Quorum on your Mac.")
+        }
+        .listRowBackground(Color.orange.opacity(0.08))
         let shared = store.projects.filter {
           (project.isEmpty || $0.id == project) &&
           (query.isEmpty || store.projectLabel($0.id).localizedCaseInsensitiveContains(query))
@@ -242,7 +278,7 @@ struct SessionsScreen: View {
       inspectedSuperagent = agent
     } label: {
       HStack(spacing: 12) {
-        RepositoryBadge()
+        RepositoryBadge(agentID: agent.id)
         VStack(alignment: .leading, spacing: 3) {
           Text(agent.text("name", "Superagent"))
             .font(.headline)
@@ -556,6 +592,7 @@ private struct QuorumHistory: View {
   let project: String
   @State private var loading = false
   @State private var refreshID = UUID()
+  @State private var issue = ""
 
   var body: some View {
     Group {
@@ -565,7 +602,25 @@ private struct QuorumHistory: View {
         Text("Run a review on a paired Mac to see results here.")
       } else if let items = store.quorumReceipts[project] {
         if items.isEmpty { Text("No reviews yet. Start one on your Mac.").foregroundStyle(.secondary) }
-        ForEach(items) { item in quorumRow(item) }
+        ForEach(items) { item in
+          quorumRow(item)
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+              if store.canMutate && store.permissions.contains("review") {
+                Button(role: .destructive) {
+                  Task {
+                    let ok = await store.deleteQuorumReceipt(
+                      project: project, runID: item.text("run_id"))
+                    issue = ok ? "" : "Could not delete this review on the Mac."
+                  }
+                } label: {
+                  Label("Delete", systemImage: "trash")
+                }
+              }
+            }
+        }
+        if !issue.isEmpty {
+          Text(issue).font(.caption).foregroundStyle(.orange)
+        }
       } else if loading {
         ProgressView("Loading reviews…")
       } else {
