@@ -393,3 +393,102 @@ def test_staging_in_linked_worktree_uses_its_own_index(review, tmp_path):
     assert git(linked, "show", ":hello.txt") == b"linked change\n"
     assert git(root, "ls-files", "--stage", "-z") == original_index
     assert (root / "hello.txt").read_text() == "hello"
+
+
+def _sealed_turn(service, project, root, identity, created, parent=None, edits=()):
+    from superqode.desktop_service.checkpoints import begin_task, finish_task
+
+    capture = begin_task(root, identity)
+    for name, content in edits:
+        path = root / name
+        if content is None:
+            path.unlink()
+        else:
+            path.write_text(content)
+    finish_task(capture)
+    service._write(
+        "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?)",
+        (
+            identity,
+            project["id"],
+            "task",
+            identity,
+            "completed",
+            json.dumps({"parent_id": parent} if parent else {}),
+            "{}",
+            created,
+            created,
+        ),
+    )
+    service.append(
+        identity, {"type": "checkpoint", "data": {"id": capture[2], "phase": "baseline"}}
+    )
+    return capture[2]
+
+
+def test_thread_scope_aggregates_first_baseline_to_last_sealed_after_state(review):
+    service, project, root = review
+    _sealed_turn(
+        service,
+        project,
+        root,
+        "turn1",
+        1,
+        edits=[("hello.txt", "turn one\n"), ("note.txt", "note\n")],
+    )
+    _sealed_turn(
+        service, project, root, "turn2", 2, parent="turn1", edits=[("hello.txt", "turn two\n")]
+    )
+    (root / "hello.txt").write_text("later unrelated changes\n")
+    listing = files(review, "thread", job="turn2")
+    assert {row["path"] for row in listing["files"]} == {"hello.txt", "note.txt"}
+    assert all(row["layer"] == "thread" for row in listing["files"])
+    result, _ = detail(review, layer="thread", scope="thread", job="turn2")
+    assert result["hunks"][0]["lines"][0]["text"] == "hello"
+    assert result["hunks"][0]["lines"][-1]["text"] == "turn two"
+    assert result["revisions"]["thread_turns"] == ["turn1", "turn2"]
+    assert "concurrent edits" in result["label"]
+    assert not result["can_stage"]
+    note, _ = detail(review, path="note.txt", layer="thread", scope="thread", job="turn2")
+    assert note["change"] == "A"
+    # Anchoring on the root turn resolves the same conversation.
+    assert files(review, "thread", job="turn1")["files"] == listing["files"]
+
+
+def test_thread_scope_drops_net_zero_paths_and_reports_missing_checkpoints(review):
+    service, project, root = review
+    _sealed_turn(
+        service,
+        project,
+        root,
+        "turn1",
+        1,
+        edits=[("hello.txt", "kept\n"), ("temp.txt", "temporary\n")],
+    )
+    _sealed_turn(service, project, root, "turn2", 2, parent="turn1", edits=[("temp.txt", None)])
+    listing = files(review, "thread", job="turn2")
+    assert [row["path"] for row in listing["files"]] == ["hello.txt"]
+    service._write(
+        "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?)",
+        ("bare", project["id"], "task", "Bare", "completed", "{}", "{}", 3, 3),
+    )
+    with pytest.raises(ValueError, match="no sealed turn checkpoints"):
+        files(review, "thread", job="bare")
+
+
+def test_thread_feedback_names_the_thread_scope(review):
+    service, project, root = review
+    _sealed_turn(service, project, root, "turn1", 1, edits=[("hello.txt", "turn one\n")])
+    result, params = detail(review, layer="thread", scope="thread", job="turn1")
+    feedback = service.dispatch(
+        "review.feedback",
+        {
+            **params,
+            "hunk_id": 0,
+            "start": 0,
+            "end": len(result["hunks"][0]["lines"]) - 1,
+            "comment": "Tighten this",
+        },
+    )
+    assert feedback["text"].startswith("Review feedback — This thread / thread")
+    assert feedback["anchor"]["revisions"]["thread_turns"] == ["turn1"]

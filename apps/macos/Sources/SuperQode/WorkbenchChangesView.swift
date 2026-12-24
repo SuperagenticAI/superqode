@@ -23,10 +23,15 @@ struct WorkbenchChangesView: View {
         Button(action: fullReview) { Image(systemName: "arrow.up.left.and.arrow.down.right") }.help("Open full review: comments, staging and branch comparison")
       }.buttonStyle(.plain)
       Picker("Change scope", selection: $scope) {
-        if !app.selectedJob.isEmpty && string(app.detail, "kind") == "task" { Text("This turn").tag(ReviewScope.turn) }
+        if !app.selectedJob.isEmpty && string(app.detail, "kind") == "task" {
+          Text("This turn").tag(ReviewScope.turn)
+          Text("This thread").tag(ReviewScope.thread)
+        }
         Text("Project changes").tag(ReviewScope.uncommitted)
       }.pickerStyle(.segmented).labelsHidden()
-      Text(scope == .turn ? "Recorded checkpoint changes from this turn." : "Current project changes, including edits from other work.")
+      Text(scope == .turn ? "Recorded checkpoint changes from this turn."
+           : scope == .thread ? "Cumulative checkpoint changes across this thread's completed turns."
+           : "Current project changes, including edits from other work.")
         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       if !app.connected {
         Label("Reconnect the local engine to load changes.", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.secondary)
@@ -38,10 +43,10 @@ struct WorkbenchChangesView: View {
       } else if let listing = review.listing {
         if listing.files.isEmpty {
           VStack(alignment: .leading, spacing: 8) {
-            Text(scope == .turn ? "No recorded file changes in this turn" : "No current project changes").font(.callout.weight(.medium))
-            Text(scope == .turn ? "This turn may have answered or inspected without editing. Interrupted turns may not have a sealed checkpoint." : "The project has no changes in this scope.")
+            Text(scope == .turn ? "No recorded file changes in this turn" : scope == .thread ? "No cumulative file changes in this thread" : "No current project changes").font(.callout.weight(.medium))
+            Text(scope == .turn ? "This turn may have answered or inspected without editing. Interrupted turns may not have a sealed checkpoint." : scope == .thread ? "Completed turns may have answered without editing, or their changes were later reverted." : "The project has no changes in this scope.")
               .font(.caption).foregroundStyle(.secondary)
-            if scope == .turn { Button("Inspect project changes") { scope = .uncommitted }.font(.caption) }
+            if scope == .turn || scope == .thread { Button("Inspect project changes") { scope = .uncommitted }.font(.caption) }
           }.padding(.vertical, 16)
         } else {
           Text("\(listing.files.count) changed file\(listing.files.count == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)

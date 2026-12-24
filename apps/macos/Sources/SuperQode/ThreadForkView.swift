@@ -117,9 +117,11 @@ struct ForkWorkspaceBar: View {
   func openForkWorkspace(_ fork: [String: Any], includeContext: Bool = false) async throws {
     guard !openingProject, !restoringNavigation else { throw EngineError(message: "Wait for navigation to finish.") }
     try await open(string(fork, "path"), expectedProjectID: string(fork, "project"))
+    // Fresh parallel workspaces have no source conversation to quote.
+    let fresh = string(fork, "source_run").isEmpty
     let contextKey = "forkContextLoaded:" + string(fork, "id")
-    var loadContext = includeContext
-    if !loadContext && !preferences.bool(forKey: contextKey) && selectedJob.isEmpty && draft.isEmpty {
+    var loadContext = includeContext && !fresh
+    if !fresh && !loadContext && !preferences.bool(forKey: contextKey) && selectedJob.isEmpty && draft.isEmpty {
       let history = try await engine.call("threads.list", ["project": projectID, "view": "all", "limit": 1]) as? [String: Any] ?? [:]
       loadContext = (history["items"] as? [[String: Any]] ?? []).isEmpty
     }
@@ -131,7 +133,9 @@ struct ForkWorkspaceBar: View {
       saveDraft(flush: false)
       if flushRecovery() { preferences.set(true, forKey: contextKey) }
     }
-    notice = "Fork workspace opened. Review the draft and choose an agent before sending."
+    notice = fresh
+      ? "Parallel workspace opened. Describe the task and choose an agent — your other threads keep working."
+      : "Fork workspace opened. Review the draft and choose an agent before sending."
   }
 
   func openForkSource(_ fork: [String: Any]) async throws {

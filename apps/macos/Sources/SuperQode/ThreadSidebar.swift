@@ -2,13 +2,14 @@ import AppKit
 import SwiftUI
 
 enum ThreadListFilter: String, CaseIterable {
-  case all = "All", working = "Working", needsYou = "Needs you", pinned = "Pinned"
-  func matches(_ row: [String: Any]) -> Bool {
+  case all = "All", working = "Working", needsYou = "Needs you", pinned = "Pinned", agents = "Agents"
+  func matches(_ row: [String: Any], superagentConversations: Set<String> = []) -> Bool {
     switch self {
     case .all: return true
     case .working: return ["running", "queued", "cancelling"].contains(string(row, "status"))
     case .needsYou: return string(row, "status") == "needs_approval"
     case .pinned: return row["pinned"] as? Bool == true
+    case .agents: return superagentConversations.contains(string(row, "conversation_id", string(row, "id")))
     }
   }
   static func search(_ query: String, in row: [String: Any]) -> Bool {
@@ -110,7 +111,10 @@ struct SidebarView: View {
   @State private var remoteStatusIssue = ""
   @State private var remoteBusy = false
   private var rows: [[String: Any]] {
-    app.recentConversations.filter { filter.matches($0) && ThreadListFilter.search(search, in: $0) }
+    let bound = app.superagentConversationIDs
+    return app.recentConversations.filter {
+      filter.matches($0, superagentConversations: bound) && ThreadListFilter.search(search, in: $0)
+    }
   }
   private func refreshRemoteStatus() async {
     guard app.connected else {
@@ -215,6 +219,7 @@ struct SidebarView: View {
             }
           }
           SuperagentsSidebarSection()
+          ParallelWorkspacesSidebarSection()
           HStack {
             Text("THREADS").font(.system(size: 10, weight: .bold)).tracking(1.4).foregroundStyle(.secondary)
             Text("\(app.recentConversations.count)").font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
@@ -424,8 +429,12 @@ struct ThreadSidebarRow: View {
     }
   }
   private var unread: Bool { !selected && app.unreadThreads.contains(identity) }
+  private var boundAgent: [String: Any]? { app.superagent(forConversation: identity) }
   private var rowDescription: String {
-    "\(title), \(harnessLabel), \(statusTitle)" + (unread ? ", unread" : "")
+    var parts = [title, harnessLabel, statusTitle]
+    if let agent = boundAgent { parts.append("Superagent " + string(agent, "name", "Superagent")) }
+    if unread { parts.append("unread") }
+    return parts.joined(separator: ", ")
   }
   private func openThread() {
     app.selectJob(string(row, "id"), targetSection: destination)
@@ -464,6 +473,20 @@ struct ThreadSidebarRow: View {
         Circle().fill(Color.qAccent).frame(width: 7, height: 7).help("New activity since you last opened this thread")
       }
       Text(title).font(.system(size: 12, weight: selected || unread ? .semibold : .regular)).lineLimit(1)
+      if let agent = boundAgent {
+        let agentName = string(agent, "name", "Superagent")
+        HStack(spacing: 3) {
+          SuperagentAvatar.badge(for: agent, size: 12)
+          Text(agentName).lineLimit(1).frame(maxWidth: 90, alignment: .leading)
+        }
+        .font(.system(size: 9.5, weight: .semibold))
+        .foregroundStyle(Color.qAccent)
+        .padding(.horizontal, 5).padding(.vertical, 1.5)
+        .background(Color.qAccent.opacity(0.12), in: Capsule())
+        .help("Superagent session · \(agentName)" + (agent["memory_enabled"] as? Bool == true ? " · memory on" : " · memory off"))
+        .layoutPriority(1)
+        .accessibilityLabel("Superagent session, \(agentName)")
+      }
       Spacer(minLength: 0)
       if let badge = remoteOriginBadge {
         Text(badge.0).font(.system(size: 10)).help(badge.1)

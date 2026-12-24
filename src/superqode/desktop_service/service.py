@@ -140,6 +140,8 @@ class DesktopService:
             CREATE TABLE IF NOT EXISTS acp_install_receipts(reference TEXT, digest TEXT, updated REAL, PRIMARY KEY(reference,digest));
             CREATE TABLE IF NOT EXISTS thread_runs(job TEXT PRIMARY KEY, project TEXT, conversation TEXT);
             CREATE INDEX IF NOT EXISTS thread_runs_project ON thread_runs(project,conversation);
+            CREATE TABLE IF NOT EXISTS conversation_approvals(
+              project TEXT, conversation TEXT, created REAL, PRIMARY KEY(project,conversation));
             CREATE TABLE IF NOT EXISTS thread_metadata(
               project TEXT, conversation TEXT, title TEXT, pinned INTEGER, archived INTEGER, updated REAL,
               PRIMARY KEY(project,conversation));
@@ -885,6 +887,21 @@ class DesktopService:
                             "Ask, Auto-edit, and Full apply to a SuperQode harness that can "
                             "enforce them. This agent uses its own permissions."
                         )
+                # "Allow for this conversation" (or switching a run to Full) keeps
+                # later turns of the same conversation prompt-free, including
+                # replies sent from a phone that cannot choose a mode itself.
+                if (
+                    enforced
+                    and not mcp
+                    and params.get("interaction_mode", "code") == "code"
+                    and params.get("permission_mode") in (None, "ask", "auto-edit")
+                ):
+                    conversation = (params.get("_continuity") or {}).get("conversation_id")
+                    if conversation and self._all(
+                        "SELECT 1 FROM conversation_approvals WHERE project=? AND conversation=?",
+                        (project_id, str(conversation)),
+                    ):
+                        params["permission_mode"] = "full"
                 if params.get("interaction_mode") == "chat" and external:
                     raise ValueError("Direct chat requires a local or BYOK model connection")
                 window = int(params.get("context_window") or 0)
@@ -1474,6 +1491,31 @@ class DesktopService:
                 (identity,),
             )
         )
+
+    def _conversation_of(self, job_id):
+        """(project, conversation) for a job; a root task is its own conversation."""
+        rows = self._all("SELECT project, request FROM jobs WHERE id=?", (job_id,))
+        if not rows:
+            return None
+        request = json.loads(rows[0]["request"] or "{}")
+        conversation = (request.get("_continuity") or {}).get("conversation_id") or job_id
+        return rows[0]["project"], str(conversation)
+
+    def _remember_conversation_approval(self, job_id):
+        located = self._conversation_of(job_id)
+        if located:
+            self._write(
+                "INSERT OR REPLACE INTO conversation_approvals VALUES(?,?,?)",
+                (*located, time.time()),
+            )
+
+    def _forget_conversation_approval(self, job_id):
+        located = self._conversation_of(job_id)
+        if located:
+            self._write(
+                "DELETE FROM conversation_approvals WHERE project=? AND conversation=?",
+                located,
+            )
 
     def _dispatch(self, method: str, params: dict):
         if method.startswith("superagents."):
@@ -2519,6 +2561,10 @@ class DesktopService:
                 process.stdin.flush()
                 self.pending.pop(job_id, None)
                 self._status(job_id, "running")
+                if params.get("allow") is True and scope == "conversation":
+                    # "Allow for this conversation" outlives this worker process:
+                    # later turns in the same conversation start in Full.
+                    self._remember_conversation_approval(job_id)
                 return {"ok": True}
         if method == "jobs.session_permission":
             with self.lock:
@@ -2538,6 +2584,11 @@ class DesktopService:
                     json.dumps({"operation": "session_permission", "mode": mode}) + "\n"
                 )
                 process.stdin.flush()
+                # Keep later turns of this conversation in the chosen mode.
+                if mode == "full":
+                    self._remember_conversation_approval(job_id)
+                else:
+                    self._forget_conversation_approval(job_id)
                 return {"ok": True, "mode": mode}
         if method == "tools.catalog":
             from .tools import command_catalog

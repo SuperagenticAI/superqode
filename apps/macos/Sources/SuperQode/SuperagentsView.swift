@@ -35,6 +35,21 @@ import SwiftUI
     })
   }
 
+  /// The Superagent bound to a conversation, if any. Uses the session links
+  /// already fetched by `refreshSuperagents` (include_sessions), so the thread
+  /// list can label Superagent sessions without extra engine calls.
+  func superagent(forConversation conversationID: String) -> [String: Any]? {
+    guard !conversationID.isEmpty else { return nil }
+    return superagents.first { agent in
+      (agent["conversation_ids"] as? [String] ?? []).contains(conversationID)
+    }
+  }
+
+  /// Every conversation currently bound to a Superagent in the open project.
+  var superagentConversationIDs: Set<String> {
+    Set(superagents.flatMap { $0["conversation_ids"] as? [String] ?? [] })
+  }
+
   func selectSuperagent(_ agent: [String: Any], session: [String: Any]? = nil) {
     let id = string(agent, "id")
     let target = string(agent, "project_id")

@@ -124,7 +124,17 @@ def list_threads(service, params):
     used = thread_harnesses(service, [row["conversation_id"] for row in page])
     for row in page:
         row["harnesses_used"] = used.get((project, row["conversation_id"]), [])
-    return {"items": page, "next_cursor": next_cursor}
+    # Parallel-workspace metadata so companions can mirror the Mac's fleet view.
+    # Lean projection only: never worktree paths, quoted context or plan digests.
+    forks = service._all(
+        "SELECT id,project,source_project,branch,title,state,created FROM thread_forks "
+        "WHERE source_project=? OR project=? ORDER BY created DESC",
+        (project, project),
+    )
+    workspace = next((row for row in forks if row["project"] == project), None)
+    for row in page:
+        row["fork"] = workspace
+    return {"items": page, "next_cursor": next_cursor, "workspaces": forks}
 
 
 def update_thread(service, params):

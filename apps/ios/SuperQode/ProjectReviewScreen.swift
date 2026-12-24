@@ -64,9 +64,11 @@ struct ProjectReviewScreen: View {
   private var params: [String: JSONValue] {
     var value: [String: JSONValue] = ["project": .string(project), "scope": .string(scope)]
     if scope == "branch" { value["base_ref"] = .string(base) }
-    if scope == "turn", let job { value["job"] = .string(job) }
+    if scope == "turn" || scope == "thread", let job { value["job"] = .string(job) }
     return value
   }
+  /// Turn and thread reviews attach feedback to the anchoring coding run.
+  private var anchorJob: String? { (scope == "turn" || scope == "thread") ? job : nil }
   var body: some View {
     List {
       Section {
@@ -74,7 +76,7 @@ struct ProjectReviewScreen: View {
         Picker("Review scope", selection: $scope) {
           Text("Uncommitted").tag("uncommitted")
           Text("Branch").tag("branch")
-          if job != nil { Text("This turn").tag("turn") }
+          if job != nil { Text("This turn").tag("turn"); Text("This thread").tag("thread") }
         }
         if scope == "branch" { TextField("Base branch or commit", text: $base).textInputAutocapitalization(.never).autocorrectionDisabled() }
         Text(listing.text("label", "Review exact file revisions before requesting changes or staging.")).font(.footnote).foregroundStyle(.secondary)
@@ -94,7 +96,7 @@ struct ProjectReviewScreen: View {
             }
           }
           Button {
-            var draft = LocalDraft(project: project, parent: scope == "turn" ? job : nil)
+            var draft = LocalDraft(project: project, parent: anchorJob)
             draft.prompt = batch.combinedPrompt
             draft.origin = store.address
             batchDraft = draft
@@ -108,7 +110,7 @@ struct ProjectReviewScreen: View {
       if !issue.isEmpty { Text(issue).foregroundStyle(CompanionTheme.warning) }
       if loading { ProgressView("Loading changes…") }
       ForEach(listing.records("files")) { file in
-        NavigationLink { ReviewedFileScreen(file: file, params: params, parent: scope == "turn" ? job : nil, batch: batch) } label: {
+        NavigationLink { ReviewedFileScreen(file: file, params: params, parent: anchorJob, batch: batch) } label: {
           VStack(alignment: .leading, spacing: 5) {
             Text(file.text("path")).font(.subheadline.monospaced())
             Text(file.text("layer").capitalized + " · " + file.text("change")).font(.caption).foregroundStyle(.secondary)
@@ -120,10 +122,10 @@ struct ProjectReviewScreen: View {
       if listing.flag("truncated") { Text("This view is limited to 500 files. Narrow the review on your Mac.").font(.caption).foregroundStyle(.secondary) }
     }.scrollContentBackground(.hidden).background(CompanionTheme.background).navigationTitle("Review changes")
       .navigationDestination(item: $autoOpenedFile) { target in
-        ReviewedFileScreen(file: target.record, params: params, parent: scope == "turn" ? job : nil, batch: batch)
+        ReviewedFileScreen(file: target.record, params: params, parent: anchorJob, batch: batch)
       }
       .sheet(item: $batchDraft) { draft in
-        NavigationStack { ComposeTaskScreen(project: project, parent: scope == "turn" ? job : nil, restored: draft, onSubmitted: { batch.clear() }) }
+        NavigationStack { ComposeTaskScreen(project: project, parent: anchorJob, restored: draft, onSubmitted: { batch.clear() }) }
       }
       .task(id: scope + ":" + base) {
         do { try await Task.sleep(for: .milliseconds(250)); try Task.checkCancellation(); await load() } catch { }

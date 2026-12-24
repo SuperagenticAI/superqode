@@ -289,6 +289,12 @@ struct JobRow: View {
             .foregroundStyle(.secondary)
         }
         Spacer()
+        let fork = job.raw.object("fork")
+        if !fork.isEmpty {
+          Label(fork.text("branch"), systemImage: "arrow.triangle.branch")
+            .font(.caption2.monospaced()).lineLimit(1)
+            .foregroundStyle(CompanionTheme.accent)
+        }
         if !job.text("harness").isEmpty { HarnessBadge(name: job.text("harness")) }
       }.font(.caption)
     }.padding(.vertical, 8)
@@ -329,6 +335,9 @@ struct CompanionSettingsScreen: View {
           if store.watchEnabled && store.features.flag("watch_reply") && store.permissions.contains("tasks") {
             Toggle("Allow Watch replies to run on Mac", isOn: $store.watchSending)
             Text("When your iPhone is unlocked, confirmed replies can run code on your Mac using the same connection as the completed coding session.").font(.caption).foregroundStyle(.secondary)
+            if store.permissions.contains("approve") {
+              Text("This also lets your Watch approve or deny the exact pending action after confirmation. The Mac revalidates every decision.").font(.caption).foregroundStyle(.secondary)
+            }
           }
         }
       }

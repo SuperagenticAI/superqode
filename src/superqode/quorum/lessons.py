@@ -1,6 +1,6 @@
 """Q4: Verified SpecMem lesson ingestion from Quorum repair outcomes.
 
-Rules from docs/design/quorum-superagents.md:
+Lesson ingestion rules:
 - Only independently verified, repository-scoped lessons may enter enabled SpecMem.
 - Never write lessons when memory is disabled or configured for a non-SpecMem provider.
 - Never write lessons from unverified, paused, rejected, escalated, or stale reviews.

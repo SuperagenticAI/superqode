@@ -23,7 +23,5 @@ Example real task:
 > Build a landing page with a generated hero image and voiceover. Research
 > competitor onboarding in the background, integrate the files and run the build.
 
-See [setup, commands, jobs and configuration](../../docs/advanced/codegem-api.md)
-and the [design investigation](../../docs/integrations/gemini-api-cli-research.md).
-The investigation's v0.7.0 references document the original tests, not a permanent
-version pin. Live generation uses your Google API project's access and billing.
+See [setup, commands, jobs and configuration](../../docs/advanced/codegem-api.md).
+Live generation uses your Google API project's access and billing.

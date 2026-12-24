@@ -5,6 +5,12 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.50.5] - 2026-12-23
+
+- **Mac controls how much a phone task may do**. Each shared connection gains a Mac-only `companion_permission` setting — **Auto-edit** (default, unchanged) or **Full**. Tasks and queued work started from the iPhone now run under that setting instead of a hardcoded auto-edit, so with Full both edits and shell commands run without prompts. The queue guard that previously refused any Full entry from a phone now allows it only when the Mac set that connection to Full; a phone can never raise its own permission, and phone-originated saves keep the Mac's choice. Remote Access → Project access gains a "Phone task permissions" picker, and each shared profile row shows its current level. No iOS changes required.
+- **"Allow for this conversation" now lasts**. Approving with conversation scope is remembered in the database, so every later turn of that conversation starts in Full — including replies sent from the iPhone, which previously reset to Auto-edit each turn. Switching a running session to Full persists the same way; switching back to Ask/Auto-edit clears it. MCP runs still require per-action decisions, Plan/Chat modes are unchanged, and harness-denied actions stay denied.
+- **macOS public beta `0.8.53 (build 130)` → `0.8.54 (build 131)`** bundles the companion-permission engine. Publication is manual.
+
 ## [2.50.4] - 2026-12-23
 
 - **Superagent avatars sync across devices**. The chosen bot mark is now stored with the Superagent itself: the desktop service gains a validated `avatar` column (with migration for existing databases) returned in listings, macOS publishes the chosen avatar at creation and backfills choices made by earlier builds on the next refresh, and the iPhone reads the same value in the Superagents list and memory sheet. Both devices now show the same face; agents without an explicit choice keep the shared deterministic fallback.

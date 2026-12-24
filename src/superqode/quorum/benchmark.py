@@ -1,6 +1,6 @@
 """Q5: Replay benchmark (Solo vs Pair vs Panel), Cohen's kappa calibration, and offline GEPA harness.
 
-Rules from docs/design/quorum-superagents.md:
+Quorum benchmark rules:
 - Compare matched Solo, Pair, and Panel runs on unseen faults and clean controls.
 - Track escaped blockers, false holds, confirmed defects, elapsed time, provider calls, and human
   interventions. Zero false advances on seeded hard stops.

@@ -118,6 +118,20 @@ final class RepositoryComposerTests: XCTestCase {
     XCTAssertFalse(ThreadListFilter.working.matches(["status": "completed"]))
   }
 
+  func testAgentsFilterMatchesOnlySuperagentBoundConversations() {
+    let bound: [String: Any] = ["id": "job-1", "conversation_id": "conv-1", "kind": "task", "status": "running"]
+    let plain: [String: Any] = ["id": "job-2", "conversation_id": "conv-2", "kind": "task", "status": "completed"]
+    let conversations: Set<String> = ["conv-1"]
+    XCTAssertTrue(ThreadListFilter.agents.matches(bound, superagentConversations: conversations))
+    XCTAssertFalse(ThreadListFilter.agents.matches(plain, superagentConversations: conversations))
+    XCTAssertFalse(ThreadListFilter.agents.matches(bound))
+    XCTAssertTrue(ThreadListFilter.all.matches(plain, superagentConversations: conversations))
+    // Rows without a conversation_id fall back to the job id, matching the
+    // identity used by ThreadSidebarRow.
+    let legacy: [String: Any] = ["id": "conv-1", "kind": "task"]
+    XCTAssertTrue(ThreadListFilter.agents.matches(legacy, superagentConversations: conversations))
+  }
+
   func testNativeAccentColorsStayReadableOnBothSurfaces() throws {
     for hex in ["#000000", "#FFFFFF", "#777777", "#9C6ADE", "#4D8DDF", "#2F9D92", "#FFFF00"] {
       let rgb = try XCTUnwrap(NativeAccent.parse(hex))

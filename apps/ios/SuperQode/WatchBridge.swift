@@ -148,6 +148,60 @@ import WatchConnectivity
         }
         return
       }
+      if input["action"] == "approval" {
+        guard store.watchEnabled, !store.isPreview,
+          let id = input["id"], !id.isEmpty,
+          let api = store.api else {
+          replyHandler(["request": ""]); return
+        }
+        do {
+          if !store.reachable && store.paired { await store.refresh() }
+          let job = try await api.rpc("jobs.get", ["id": .string(id), "after": .number(0)]).object
+          let requestID = job.text("pending_request_id")
+          let pending = job.object("pending_approval")
+          guard store.watchEnabled, store.paired, !requestID.isEmpty,
+            pending.text("request_id") == requestID else {
+            replyHandler(["request": "", "status": job.text("status")]); return
+          }
+          let tool = pending.object("tool")
+          replyHandler([
+            "request": requestID,
+            "title": String(tool.text("title", tool.text("tool", tool.text("name", "Permission request"))).prefix(200)),
+            "preview": WatchBridge.compactForWatch(tool.text("preview"), maxLength: 400),
+            "status": job.text("status"),
+            "canApprove": store.canApproveFromWatch(id) ? "yes" : "no",
+          ])
+        } catch {
+          replyHandler(["request": ""])
+        }
+        return
+      }
+      if input["action"] == "approve" {
+        guard let id = input["id"], !id.isEmpty,
+          let requestID = input["request"], !requestID.isEmpty,
+          let allow = input["allow"], allow == "yes" || allow == "no",
+          store.canApproveFromWatch(id), let api = store.api else {
+          replyHandler(["error": "Review this action on your iPhone."]); return
+        }
+        do {
+          if !store.reachable && store.paired { await store.refresh() }
+          // Revalidate the exact pending request on the Mac before deciding; a
+          // changed or answered request must never accept a stale Watch tap.
+          let job = try await api.rpc("jobs.get", ["id": .string(id), "after": .number(0)]).object
+          guard job.text("pending_request_id") == requestID else {
+            replyHandler(["error": "This request changed. Refresh on iPhone."]); return
+          }
+          _ = try await api.rpc("jobs.approve", [
+            "id": .string(id), "request_id": .string(requestID), "allow": .bool(allow == "yes"),
+          ], key: "watch-\(allow == "yes" ? "approve" : "deny"):\(id):\(requestID)")
+          replyHandler(["decided": true, "allow": allow])
+          await store.refreshActivity()
+          self.publish(force: true)
+        } catch {
+          replyHandler(["error": "Check Activity on iPhone before retrying."])
+        }
+        return
+      }
       do {
         if !store.reachable && store.paired { await store.refresh() }
         if input["action"] == "trial" {
@@ -501,6 +555,13 @@ extension CompanionStore {
       && sessions.contains { $0.id == id && $0.text("status") == "completed" }
   }
 
+  /// Approvals reuse the same explicit Watch-actions opt-in as replies; the Mac
+  /// still requires the approval-grade pairing grant and the exact request ID.
+  func canApproveFromWatch(_ id: String) -> Bool {
+    watchEnabled && watchSending && canMutate && permissions.contains("approve")
+      && sessions.contains { $0.id == id }
+  }
+
   func canStartNewFromWatch(project: String) -> Bool {
     watchEnabled && watchSending && canMutate && permissions.contains("tasks")
       && projects.contains { $0.id == project }
@@ -592,7 +653,8 @@ extension CompanionStore {
     return matches.prefix(12).map { row in
       ["id": row.id, "harness": String(row.text("harness").prefix(40)), "project": row.sessionKey.project, "name": String(projectLabel(row.sessionKey.project).prefix(90)),
        "title": String(row.text("conversation_title", row.text("title", "Session")).prefix(100)),
-       "progress": row.mcpProgress, "status": row.text("status"), "send": canSendFromWatch(row.id) ? "yes" : "no"]
+       "progress": row.mcpProgress, "status": row.text("status"), "send": canSendFromWatch(row.id) ? "yes" : "no",
+       "approve": canApproveFromWatch(row.id) ? "yes" : "no"]
     }
   }
 

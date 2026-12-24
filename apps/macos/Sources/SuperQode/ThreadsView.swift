@@ -59,8 +59,12 @@ struct ThreadsView: View {
         PageTitle(eyebrow: "Your project history", title: "Threads",
           subtitle: "Return to an idea, keep important work close, and continue with the agent you choose.")
         Spacer()
-        Button("New thread", systemImage: "square.and.pencil") { app.runWorkspaceCommand(.newTask) }
-          .buttonStyle(BrandButtonStyle()).disabled(app.busy)
+        NewThreadMenu {
+          Label("New thread", systemImage: "square.and.pencil")
+            .padding(.horizontal, 12).padding(.vertical, 6)
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .disabled(app.busy)
       }
       HStack {
         TextField("Search titles, agents, models or thread IDs", text: $library.query)

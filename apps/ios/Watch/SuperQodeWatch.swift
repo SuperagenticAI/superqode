@@ -333,6 +333,12 @@ private struct ReplyScreen: View {
   @State private var liveStatus = ""
   @State private var filesNote = ""
   @State private var loadingReply = false
+  @State private var approvalRequest = ""
+  @State private var approvalTitle = ""
+  @State private var approvalPreview = ""
+  @State private var canApprove = false
+  @State private var deciding = false
+  @State private var confirmDecision: Bool?
   @FocusState private var typing: Bool
   private var trial: Bool { row["kind"] == "trial" }
   private var isNewSession: Bool { row["kind"] == "new" }
@@ -379,6 +385,41 @@ private struct ReplyScreen: View {
       }
       if let value = reply["progress"] as? String { liveProgress = value }
       filesNote = reply["files"] as? String ?? ""
+      if st == "needs_approval" { loadApproval() }
+      else if !st.isEmpty { approvalRequest = "" }
+    }
+  }
+
+  /// Fetch the exact pending request so a Watch decision always names the
+  /// action the Mac is waiting on (stale requests are rejected by the Mac).
+  private func loadApproval() {
+    guard !trial, !isNewSession, let id = row["id"], !id.isEmpty, !deciding else { return }
+    link.send(["action": "approval", "id": id]) { reply in
+      let request = reply["request"] as? String ?? ""
+      approvalRequest = request
+      approvalTitle = reply["title"] as? String ?? ""
+      approvalPreview = reply["preview"] as? String ?? ""
+      canApprove = reply["canApprove"] as? String == "yes"
+      if let st = reply["status"] as? String, !st.isEmpty { liveStatus = st }
+    }
+  }
+
+  private func decide(_ allow: Bool) {
+    guard !approvalRequest.isEmpty, !deciding else { return }
+    deciding = true
+    link.send(["action": "approve", "id": row["id"] ?? "", "request": approvalRequest,
+               "allow": allow ? "yes" : "no"]) { reply in
+      deciding = false
+      if reply["decided"] as? Bool == true {
+        approvalRequest = ""
+        result = allow ? "Approved on Mac" : "Denied on Mac"
+        WKInterfaceDevice.current().play(allow ? .success : .failure)
+        loadLatestReply()
+      } else {
+        result = reply["error"] as? String ?? "Check Activity on iPhone."
+        WKInterfaceDevice.current().play(.failure)
+        loadApproval()
+      }
     }
   }
 
@@ -415,7 +456,7 @@ private struct ReplyScreen: View {
         }
         if !result.isEmpty { Text(result).font(.footnote) }
         if (liveStatus.isEmpty ? row["status"] : liveStatus) == "needs_approval" {
-          Label("Review this action on iPhone or Mac.", systemImage: "hand.raised").font(.footnote)
+          approvalCard
         }
         if !saved { composeBox }
         if !trial && !isNewSession { latestResponse }
@@ -427,9 +468,54 @@ private struct ReplyScreen: View {
     } message: {
       Text((row["name"] ?? "") + " · " + (row["title"] ?? "") + "\n" + text)
     }
+    .confirmationDialog(
+      confirmDecision == true ? "Approve this action on your Mac?" : "Deny this action?",
+      isPresented: Binding(get: { confirmDecision != nil }, set: { if !$0 { confirmDecision = nil } }),
+      titleVisibility: .visible
+    ) {
+      if confirmDecision == true {
+        Button("Approve once") { decide(true) }
+      } else {
+        Button("Deny", role: .destructive) { decide(false) }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(approvalTitle.isEmpty ? "Pending action" : approvalTitle)
+    }
     .task { loadLatestReply() }
     .onChange(of: text) { _, _ in key = UUID().uuidString }
     .navigationTitle(row["name"] ?? "Session")
+  }
+
+  /// Needs-you card: the exact pending action, with Approve/Deny only when the
+  /// iPhone opted into Watch actions and the Mac granted approval permission.
+  private var approvalCard: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Label(approvalTitle.isEmpty ? "Waiting for approval" : approvalTitle, systemImage: "hand.raised.fill")
+        .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+      if !approvalPreview.isEmpty {
+        Text(approvalPreview).font(.caption2.monospaced()).lineLimit(6)
+          .foregroundStyle(.secondary)
+      }
+      if deciding {
+        ProgressView("Sending decision…").font(.caption2)
+      } else if canApprove && !approvalRequest.isEmpty {
+        Button { confirmDecision = true } label: {
+          Label("Approve", systemImage: "checkmark.circle.fill").frame(maxWidth: .infinity)
+        }.buttonStyle(.borderedProminent).tint(.green)
+        Button { confirmDecision = false } label: {
+          Label("Deny", systemImage: "xmark.circle").frame(maxWidth: .infinity)
+        }.buttonStyle(.bordered).tint(.red)
+        Text("Review the full diff on iPhone or Mac.").font(.caption2).foregroundStyle(.secondary)
+      } else {
+        Text("Review this action on iPhone or Mac.").font(.caption2).foregroundStyle(.secondary)
+        Button { loadApproval() } label: {
+          Label("Refresh", systemImage: "arrow.clockwise").font(.caption2)
+        }.buttonStyle(.plain).foregroundStyle(.purple)
+      }
+    }
+    .padding(8)
+    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
   }
 
   private var statusRow: some View {
@@ -550,7 +636,15 @@ private struct ReplyScreen: View {
       self.rows = rows
       self.date = date
       issue = ""
+      publishGlance()
     } else if let error = data["error"] as? String { issue = error }
+  }
+  /// Share only counts with the watch-face complication. Titles, diffs and
+  /// memory bodies stay inside the app; the face shows when the sync happened.
+  private func publishGlance() {
+    let needsYou = rows.filter { $0["status"] == "needs_approval" }.count + quorum.count
+    let running = rows.filter { ["running", "queued", "in_progress"].contains($0["status"] ?? "") }.count
+    WatchGlance.publish(needsYou: needsYou, running: running, synced: date)
   }
   func send(_ request: [String: String], completion: @escaping @MainActor ([String: Any]) -> Void) {
     guard WCSession.default.activationState == .activated, WCSession.default.isReachable else {

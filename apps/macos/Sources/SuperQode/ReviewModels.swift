@@ -1,11 +1,12 @@
 import Foundation
 
 enum ReviewScope: String, Codable, CaseIterable, Identifiable {
-  case turn, uncommitted, branch
+  case turn, thread, uncommitted, branch
   var id: String { rawValue }
   var title: String {
     switch self {
     case .turn: return "This turn"
+    case .thread: return "This thread"
     case .uncommitted: return "Uncommitted"
     case .branch: return "Branch"
     }

@@ -1,6 +1,6 @@
 """Beta acceptance and stress tests for Milestone 4 collaboration & isolation invariants.
 
-Covers the exit criteria from docs/design/superagents-apple-experience.md:
+Covers the Milestone 4 exit criteria:
 - Worktree coordination: shared repo decisions vs isolated private agent memories
 - Optimistic concurrency on shared repo decisions (no silent overwrites)
 - Cyclic (A -> B -> A) and multi-hop (A -> B -> C) consultation rejection

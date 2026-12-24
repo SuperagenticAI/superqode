@@ -25,7 +25,7 @@ import Combine
     let ticket = generation
     self.project = project; self.job = job; self.scope = scope
     listing = nil; document = nil; failure = ""; loadingFile = false; requestedFile = ""
-    guard !project.isEmpty, scope != .turn || !job.isEmpty else { loading = false; return }
+    guard !project.isEmpty, (scope != .turn && scope != .thread) || !job.isEmpty else { loading = false; return }
     loading = true
     defer { if ticket == generation { loading = false } }
     do {

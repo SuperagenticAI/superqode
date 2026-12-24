@@ -338,6 +338,8 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   let handoffTargets = HandoffTargetStore()
   @Published var showConnection = false
   @Published var showConnectionInspector = false
+  /// Presents the fresh parallel-workspace dialog (new worktree + branch from HEAD).
+  @Published var showParallelWorkspace = false
   @Published var connectionStartPage = "menu:root"
   /// The Connect sheet was opened from the composer's Switch harness… button.
   @Published var connectionSwitchesHarness = false
@@ -2236,6 +2238,9 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       guard !id.isEmpty else { throw EngineError(message: "The engine did not accept this message.") }
       accepted = true
       if self.superagentMode == "detach" { self.superagentMode = "inherit" }
+      // A newly accepted Superagent turn creates the conversation binding on the
+      // engine; re-pull the roster so the thread list labels it right away.
+      if params["superagent_id"] != nil { await self.refreshSuperagents() }
       self.clearAcceptedSubmission(key: submittedKey, submitted: submittedRecord)
       StarterGuide.markCompleted()
       self.starterTourRequested = false

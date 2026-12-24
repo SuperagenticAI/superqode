@@ -2,13 +2,15 @@ import SwiftUI
 
 @MainActor final class ThreadLibrary: ObservableObject {
   @Published private(set) var items: [RemoteRecord] = []
+  /// Parallel workspaces related to this project (lean fork metadata from the Mac).
+  @Published private(set) var workspaces: [RemoteRecord] = []
   @Published private(set) var loading = false
   @Published private(set) var cursor = ""
   @Published var issue = ""
   private var generation = 0
 
   func load(_ api: any CompanionTransport, project: String, query: String, view: String, reset: Bool = true) async {
-    if reset { generation += 1; cursor = ""; items = [] }
+    if reset { generation += 1; cursor = ""; items = []; workspaces = [] }
     else if loading || cursor.isEmpty { return }
     let request = generation
     loading = true
@@ -22,6 +24,7 @@ import SwiftUI
       var known = Set(items.map { $0.text("conversation_id", $0.id) })
       let next = page.records("items").filter { known.insert($0.text("conversation_id", $0.id)).inserted }
       items.append(contentsOf: next)
+      if reset { workspaces = page.records("workspaces") }
       cursor = page.text("next_cursor")
       issue = ""
     } catch is CancellationError { }
@@ -42,6 +45,13 @@ struct ProjectScreen: View {
   @State private var tool: ProjectTool?
   private enum ProjectTool: Hashable { case files, review, factory }
   private var hasTools: Bool { store.toolProjects.contains { $0.id == project.id } }
+  /// This project is itself a parallel workspace when the Mac tags its threads with fork metadata.
+  private var ownFork: [String: JSONValue] { library.items.first?.raw.object("fork") ?? [:] }
+  /// Sibling/child workspaces the Mac shared with this device, excluding the current project.
+  private var sharedWorkspaces: [RemoteRecord] {
+    let shared = Set(store.projects.map(\.id))
+    return library.workspaces.filter { $0.text("project") != project.id && shared.contains($0.text("project")) }
+  }
   private var canOrganize: Bool {
     hasTools && store.canMutate && store.permissions.contains("tasks")
       && (store.features["threads"]?.array.contains(.string("rename")) == true)
@@ -64,6 +74,33 @@ struct ProjectScreen: View {
             }.font(.subheadline).buttonStyle(.borderless)
           }
           NavigationLink("All project tools") { ProjectToolsScreen(project: project) }
+        }.listRowBackground(CompanionTheme.panel)
+      }
+      if !ownFork.isEmpty {
+        Section {
+          Label("Parallel workspace · " + ownFork.text("branch", "branch"), systemImage: "arrow.triangle.branch")
+            .font(.caption.weight(.semibold)).foregroundStyle(CompanionTheme.accent)
+          Text("Isolated worktree on your Mac. Its agent works here while your other threads keep running.")
+            .font(.caption2).foregroundStyle(.secondary)
+        }.listRowBackground(CompanionTheme.panel)
+      }
+      if !sharedWorkspaces.isEmpty {
+        Section("Parallel workspaces") {
+          ForEach(sharedWorkspaces) { workspace in
+            NavigationLink {
+              ProjectScreen(project: RemoteRecord(raw: [
+                "id": .string(workspace.text("project")),
+                "name": .string(workspace.text("title", workspace.text("branch", "Workspace"))),
+              ]))
+            } label: {
+              VStack(alignment: .leading, spacing: 3) {
+                Label(workspace.text("title", "Parallel task"), systemImage: "arrow.triangle.branch")
+                  .font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(workspace.text("branch") + (workspace.text("state") == "ready" ? "" : " · " + workspace.text("state")))
+                  .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+              }
+            }
+          }
         }.listRowBackground(CompanionTheme.panel)
       }
       Section {

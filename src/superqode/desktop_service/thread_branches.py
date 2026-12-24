@@ -54,12 +54,19 @@ def lookup(service, identity):
 
 
 def source_plan(service, params):
-    project, identity = params["project"], params["id"]
+    project = params["project"]
+    identity = str(params.get("id") or "").strip()
     root = service.project(project)
     if Path(git(root, "rev-parse", "--show-toplevel")).resolve() != root:
         raise ValueError("Open the Git repository root before creating a fork workspace")
-    context = share_context(service, identity, project)
-    title = str(params.get("title") or "Forked thread").strip()
+    # A fresh parallel workspace starts from committed HEAD without quoting any
+    # conversation. The reviewed-fork pipeline (digest, lease, recovery) is shared.
+    context = (
+        share_context(service, identity, project)
+        if identity
+        else {"source_thread": "", "text": "", "omitted_messages": 0}
+    )
+    title = str(params.get("title") or ("Forked thread" if identity else "Parallel task")).strip()
     branch = str(params.get("branch") or "").strip()
     if not title or len(title) > 120 or any(ord(c) < 32 for c in title):
         raise ValueError("Use a fork title of 1 to 120 characters")
@@ -78,6 +85,7 @@ def source_plan(service, params):
     return {
         "source_project": project,
         "source_run": identity,
+        "fresh": not identity,
         "source_thread": context["source_thread"],
         "title": title,
         "branch": branch,
@@ -105,7 +113,7 @@ def create(service, params):
             row = previous[0]
             if (
                 row["source_project"] != params["project"]
-                or row["source_run"] != params["id"]
+                or row["source_run"] != str(params.get("id") or "")
                 or row["plan_digest"] != params.get("expected_digest")
             ):
                 raise ValueError("The fork request changed. Review it again.")
@@ -227,6 +235,10 @@ def merge_plan(service, identity):
     row = lookup(service, identity)
     if row["state"] != "ready":
         raise ValueError("Inspect this fork before reviewing integration")
+    if not row["source_run"]:
+        raise ValueError(
+            "This parallel workspace has no source thread. Commit here, then merge its branch with Git."
+        )
     path = validate(service, row)
     source = service.project(row["source_project"])
     source_head = git(source, "rev-parse", "HEAD")
@@ -259,6 +271,10 @@ def merge_plan(service, identity):
 def merge(service, params):
     with service.lock:
         row = lookup(service, params["id"])
+        if not row["source_run"]:
+            raise ValueError(
+                "This parallel workspace has no source thread. Commit here, then merge its branch with Git."
+            )
         source = service.project(row["source_project"])
         path = validate(service, row)
         leases = []

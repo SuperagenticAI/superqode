@@ -92,12 +92,71 @@ def _source(service, root, params):
             "head": head,
             "label": "Committed changes since the merge base with " + reference,
         }
-    if scope != "turn":
-        raise ValueError("Choose This turn, Uncommitted or Branch")
+    if scope not in {"turn", "thread"}:
+        raise ValueError("Choose This turn, This thread, Uncommitted or Branch")
     job_id = params.get("job")
     jobs = service._all("SELECT project,kind,status FROM jobs WHERE id=?", (job_id,))
     if not jobs or jobs[0]["project"] != params["project"] or jobs[0]["kind"] != "task":
         raise ValueError("Select a coding run in this project to review its turn")
+    if scope == "thread":
+        # Cumulative thread review: first-touch baseline -> last-touch sealed
+        # after-state per path, across every completed turn of the conversation.
+        # Running turns have no sealed checkpoint and are simply not included.
+        from .threads import index_runs
+
+        index_runs(service, params["project"])
+        roots = service._all(
+            "SELECT conversation FROM thread_runs WHERE job=? AND project=?",
+            (job_id, params["project"]),
+        )
+        if not roots:
+            raise ValueError("This run is not part of a tracked thread yet")
+        runs = service._all(
+            "SELECT t.job FROM thread_runs t JOIN jobs j ON j.id=t.job "
+            "WHERE t.project=? AND t.conversation=? ORDER BY j.created,j.id",
+            (params["project"], roots[0]["conversation"]),
+        )
+        from .checkpoints import manager_for
+
+        manager = manager_for(root)
+        first, last, turn_ids = {}, {}, []
+        for row in runs:
+            if row["job"] in service.processes:
+                continue
+            events = service._all(
+                "SELECT payload FROM events WHERE job=? AND json_extract(payload,'$.type')='checkpoint' ORDER BY seq",
+                (row["job"],),
+            )
+            checkpoint = next(
+                (
+                    json.loads(item["payload"])["data"].get("id")
+                    for item in events
+                    if json.loads(item["payload"])["data"].get("phase") == "baseline"
+                ),
+                None,
+            )
+            task = manager._tasks.get(checkpoint) if checkpoint else None
+            if task is None or not task.finished:
+                continue
+            turn_ids.append(row["job"])
+            for path in task.after:
+                first.setdefault(path, task)
+                last[path] = task
+        if not turn_ids:
+            raise ValueError(
+                "This thread has no sealed turn checkpoints yet. Choose Uncommitted to inspect current files."
+            )
+        return {
+            "scope": scope,
+            "job": job_id,
+            "thread_turns": turn_ids,
+            "thread_first": first,
+            "thread_last": last,
+            "label": (
+                f"Cumulative changes across {len(turn_ids)} completed turn(s); "
+                "concurrent edits may be included"
+            ),
+        }
     if (
         jobs[0]["status"] not in {"completed", "failed", "cancelled", "interrupted", "regressed"}
         or job_id in service.processes
@@ -136,6 +195,19 @@ def _source(service, root, params):
 def _entries(root, source):
     if source["scope"] == "turn":
         return [("turn", path, "M") for path in sorted(source["task"].after)]
+    if source["scope"] == "thread":
+        entries = []
+        for path in sorted(source["thread_first"]):
+            before = source["thread_first"][path].before.get(path)
+            after = source["thread_last"][path].after.get(path)
+            if before is None or after is None:
+                continue
+            # Net-zero paths (created then deleted, edited then reverted) are
+            # not part of the cumulative thread change.
+            if (before.content, before.mode) == (after.content, after.mode):
+                continue
+            entries.append(("thread", path, "M"))
+        return entries
     result = []
     groups = (
         [("branch", [source["base"], source["head"]])]
@@ -239,6 +311,13 @@ def _versions(root, source, item):
         if before is None or after is None:
             raise ValueError("This checkpoint has no complete file baseline")
         return (before.content, before.mode), (after.content, after.mode)
+    if layer == "thread":
+        first, last = source["thread_first"].get(path), source["thread_last"].get(path)
+        before = first.before.get(path) if first is not None else None
+        after = last.after.get(path) if last is not None else None
+        if before is None or after is None:
+            raise ValueError("This thread has no complete file baseline for this path")
+        return (before.content, before.mode), (after.content, after.mode)
     if layer == "branch":
         return _blob(root, source["base"], path), _blob(root, source["head"], path)
     if layer == "staged":
@@ -315,7 +394,9 @@ def _detail(service, root, params):
         response["base_mode"] = f"{before[1]:o}" if before[0] is not None else "absent"
         response["target_mode"] = f"{after[1]:o}" if after[0] is not None else "absent"
         revisions = {
-            k: source[k] for k in ("base", "head", "checkpoint", "job") if source.get(k) is not None
+            k: source[k]
+            for k in ("base", "head", "checkpoint", "job", "thread_turns")
+            if source.get(k) is not None
         }
         response["revisions"] = revisions
         response["snapshot_id"] = _identity(
@@ -366,7 +447,12 @@ def _feedback(detail, params):
         )
     }
     payload.update(comment=comment.strip(), hunk=hunk["header"], lines=selected)
-    scope = {"turn": "This turn", "uncommitted": "Uncommitted", "branch": "Branch"}[detail["scope"]]
+    scope = {
+        "turn": "This turn",
+        "thread": "This thread",
+        "uncommitted": "Uncommitted",
+        "branch": "Branch",
+    }[detail["scope"]]
     lines = [
         f"Review feedback — {scope} / {detail['layer']}",
         f"File: {detail['path']}",

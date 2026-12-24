@@ -360,6 +360,9 @@ class RemoteAccess:
             from superqode.harness.catalog import resolve_harness
 
             resolve_harness(harness, root=root)
+        saved = next(
+            (p for p in self.config.get("profiles", []) if p.get("project") == project), None
+        )
         return {
             "id": text(raw.get("id") or uuid.uuid4().hex, "a connection ID"),
             "name": text(raw.get("name") or harness, "a connection name", 80),
@@ -373,6 +376,8 @@ class RemoteAccess:
             "optimizer_model": str(raw.get("optimizer_model") or "")[:500],
             "native": bool(native),
             "enforces_controls": bool(native and native.get("enforces_session_controls")),
+            # Mac-chosen permission level for tasks started from a phone.
+            "companion_permission": (saved or {}).get("companion_permission") or "auto-edit",
         }
 
     def handle(self, method, params):
@@ -729,6 +734,22 @@ class RemoteAccess:
             elif existing.get("allowed_mode") in {"all", "custom"}:
                 profile["allowed_mode"] = existing["allowed_mode"]
         profile["allowed_harnesses"] = list(dict.fromkeys(allowed))
+        # Companion task permissions are a Mac-only choice. A phone can never
+        # raise its own permission level; saves from the phone keep the Mac's.
+        if source == "phone":
+            profile["companion_permission"] = (existing or {}).get(
+                "companion_permission"
+            ) or "auto-edit"
+        else:
+            requested_permission = params.get("companion_permission")
+            if requested_permission is None:
+                profile["companion_permission"] = (existing or {}).get(
+                    "companion_permission"
+                ) or "auto-edit"
+            elif requested_permission in {"auto-edit", "full"}:
+                profile["companion_permission"] = requested_permission
+            else:
+                raise ValueError("Choose Auto-edit or Full for tasks started from a phone")
         unchanged = existing and all(
             existing.get(key) == profile[key]
             for key in (
@@ -738,6 +759,7 @@ class RemoteAccess:
                 "local_only",
                 "allowed_harnesses",
                 "allowed_mode",
+                "companion_permission",
             )
         )
         if unchanged:

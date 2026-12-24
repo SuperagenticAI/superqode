@@ -28,7 +28,11 @@ sys.stdout = sys.stderr
 
 
 def _allow_remaining_asks(session) -> None:
-    """Allow for this conversation covers the tools still queued in this turn."""
+    """Allow for this conversation covers the tools still queued in this turn.
+
+    The service also remembers the decision, so later turns of the same
+    conversation start in Full even though each turn is a fresh process.
+    """
     runtime = getattr(session, "_pending_runtime", None)
     loop = getattr(runtime, "loop", None) if runtime is not None else None
     manager = getattr(loop, "permission_manager", None)

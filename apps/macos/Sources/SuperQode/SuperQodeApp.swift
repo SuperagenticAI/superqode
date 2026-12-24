@@ -287,6 +287,9 @@ struct RootView: View {
     .centeredDialog(isPresented: $app.showLearningGuide, title: "Getting started") {
       LearningGuideView().environmentObject(app)
     }
+    .centeredDialog(isPresented: $app.showParallelWorkspace, title: "New parallel workspace") {
+      ParallelWorkspaceView().environmentObject(app)
+    }
     .sheet(isPresented: $app.showCommandPalette, onDismiss: app.finishCommandPalette) {
       CommandPaletteView().environmentObject(app)
     }
@@ -1355,6 +1358,7 @@ struct CodingComposer: View {
           .disabled(app.detail["archived"] as? Bool == true)
           .accessibilityIdentifier("composer.reply")
           InlineCLISwitcher()
+          ConnectionReadyPill()
           dictationButton
           AntigravityQuotaBadge()
         }
@@ -1397,6 +1401,7 @@ struct CodingComposer: View {
           .help(app.connectionDisconnected ? "No agent connected. Choose a connection for this new thread." : "Connection for your next message. Compatible sessions resume; other routes receive bounded thread context.")
           .popover(isPresented: $showOptions, arrowEdge: .top) { connectionOptions }
         InlineCLISwitcher()
+        ConnectionReadyPill()
         AntigravityQuotaBadge()
         WebSearchInUse()
         if app.connected && !app.projectID.isEmpty {

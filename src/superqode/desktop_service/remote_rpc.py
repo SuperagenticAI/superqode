@@ -171,7 +171,11 @@ def available_profiles(access, device):
                 and p["optimizer_model"]
             ),
             "enforces_controls": p["enforces_controls"],
-            "permission_note": "Auto-edit · Ask before shell commands"
+            "permission_note": (
+                "Full · Edits and commands run without prompts"
+                if p.get("companion_permission") == "full"
+                else "Auto-edit · Ask before shell commands"
+            )
             if p["enforces_controls"]
             else "This agent manages its own permissions on the Mac",
         }
@@ -512,7 +516,8 @@ def dispatch(access, device, method, params, key):
                         "Direct Chat requires a local or API model connection. Use Code for conversations with this agent."
                     )
                 if profile["enforces_controls"]:
-                    request["permission_mode"] = "auto-edit"
+                    # The Mac chooses how much a phone task may do without prompts.
+                    request["permission_mode"] = profile.get("companion_permission") or "auto-edit"
                 if "watch_reply" in request:
                     if request.pop("watch_reply") is not True or not request.get("parent_id"):
                         raise ValueError("Choose a completed coding session on the watch")

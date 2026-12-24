@@ -1,5 +1,13 @@
 # SuperQode for macOS public beta
 
+## 0.8.54 (build 131)
+
+This version bundles Python engine 2.50.5. Publication is manual.
+
+- **Phone task permissions**. Remote Access → Project access gains a "Phone task permissions" picker per shared connection: **Auto-edit** (default — edits run, shell commands ask) or **Full** (edits and commands run without prompts). Tasks and queued work started from your iPhone now run under the level the Mac chose; the phone can never raise its own permission, and each shared profile row shows its current level.
+- **"Allow for this conversation" now lasts**. Conversation-scope approvals are remembered, so later turns of the same conversation — including replies sent from the iPhone — keep running in Full instead of resetting to Auto-edit. Switching a session back to Ask/Auto-edit re-enables prompts. MCP runs still require per-action decisions.
+- No iOS changes: existing companion builds pick up both behaviors from the engine.
+
 ## 0.8.53 (build 130)
 
 This version bundles Python engine 2.50.4. Publication is manual.

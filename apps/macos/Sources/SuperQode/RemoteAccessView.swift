@@ -16,6 +16,7 @@ struct RemoteAccessSettingsView: View {
   @State private var error = ""
   @State private var working = false
   @State private var localOnly = false
+  @State private var companionPermission = "auto-edit"
   @State private var allowOptimization = false
   @State private var allowReview = false
   @State private var extraPermissions: Set<String> = []
@@ -145,6 +146,9 @@ struct RemoteAccessSettingsView: View {
     status = try await call("remote.status")
     network = try await call("remote.network.check")
     rootsInfo = (try? await call("remote.roots.status")) ?? [:]
+    if let existing = profiles.first(where: { string($0, "project") == app.projectID }) {
+      companionPermission = string(existing, "companion_permission", "auto-edit")
+    }
     prepared = true
   }
 
@@ -460,6 +464,14 @@ struct RemoteAccessSettingsView: View {
             ? "Choose Core or No-tool and a model bound in Local AI to a verified loopback engine. Opaque agents cannot guarantee local inference."
             : "This connection may use the agent's own tools, permissions and cloud models. Phone access remains private.")
             .font(.caption).foregroundStyle(.secondary)
+          Picker("Phone task permissions", selection: $companionPermission) {
+            Text("Auto-edit · ask before commands").tag("auto-edit")
+            Text("Full · no prompts").tag("full")
+          }.pickerStyle(.menu)
+          Text(companionPermission == "full"
+            ? "Tasks started from your phone run edits and commands on this Mac without approval prompts. Plan and Chat modes are unchanged, and tools the harness denies stay denied."
+            : "Tasks from your phone can edit files, but each command asks for approval on the Mac first.")
+            .font(.caption).foregroundStyle(.secondary)
           if !localOnly {
             DisclosureGroup("Optional staged optimization models") {
               TextField("Reflection model (provider/model)", text: $reflectionModel)
@@ -472,6 +484,7 @@ struct RemoteAccessSettingsView: View {
               "project": app.projectID, "name": profileName.isEmpty ? app.harness : profileName,
               "harness": app.harness, "provider": app.provider, "model": app.model,
               "local_only": localOnly, "reflection_model": reflectionModel, "optimizer_model": optimizerModel,
+              "companion_permission": companionPermission,
             ])
           } }.disabled(app.harness.isEmpty)
         } else { Text("Open a project and select a connection on the Mac first.").foregroundStyle(.secondary) }
@@ -484,7 +497,7 @@ struct RemoteAccessSettingsView: View {
                 VStack(alignment: .leading) {
                   Text(string(profile, "name")).fontWeight(.medium)
                   Text("Next pairing invitation").font(.caption).foregroundStyle(.secondary)
-                  Text("\(string(profile, "harness")) · \(profile["local_only"] as? Bool == true ? "Local only" : "Agent/provider managed")").font(.caption).foregroundStyle(.secondary)
+                  Text("\(string(profile, "harness")) · \(profile["local_only"] as? Bool == true ? "Local only" : "Agent/provider managed") · Phone tasks: \(string(profile, "companion_permission", "auto-edit") == "full" ? "Full" : "Auto-edit")").font(.caption).foregroundStyle(.secondary)
                 }
               }.accessibilityIdentifier("remote.share.invite." + string(profile, "id"))
               Button("Remove", role: .destructive) { action { _ = try await call("remote.profiles.remove", ["id": string(profile, "id")]) } }
@@ -618,6 +631,7 @@ struct RemoteAccessSettingsView: View {
       "harness": string(profile, "harness"), "provider": string(profile, "provider"), "model": string(profile, "model"),
       "local_only": profile["local_only"] as? Bool ?? true,
       "reflection_model": string(profile, "reflection_model"), "optimizer_model": string(profile, "optimizer_model"),
+      "companion_permission": string(profile, "companion_permission", "auto-edit"),
       "allowed_harnesses": allowed,
     ]
   }

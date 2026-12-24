@@ -1,6 +1,6 @@
 """Q3: Frozen 5-criterion phase rubrics, exact integer Panel scoring, and agreement metrics.
 
-Rules from docs/design/quorum-superagents.md:
+Rubric rules:
 - Freeze five criteria per phase (plan, build, qa, release) before review.
 - At least ``correctness``, ``scope_security``, and ``verification`` are mandatory.
 - Each reviewer labels each criterion ``MET``, ``CONCERN``, ``BLOCKER``, or ``PENDING``.
