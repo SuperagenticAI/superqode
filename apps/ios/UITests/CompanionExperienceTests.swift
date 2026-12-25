@@ -37,7 +37,7 @@ final class CompanionExperienceTests: XCTestCase {
     let session = app.buttons["session.sample-approval"]
     XCTAssertTrue(session.waitForExistence(timeout: 10))
     session.tap()
-    XCTAssertTrue(app.buttons["approval.action-details"].waitForExistence(timeout: 10))
+    XCTAssertTrue(openApprovalCard(app))
   }
 
   func testSessionsShowsAgentAndQuorumDestinationsBeforeSetup() {
@@ -151,13 +151,11 @@ final class CompanionExperienceTests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--design-preview", "approval", "-companionAppearance", "dark"]
     app.launch()
-    let details = app.buttons["approval.action-details"]
-    guard details.waitForExistence(timeout: 10) else {
-      XCTFail("The approval disclosure should appear in the preview")
+    guard openApprovalCard(app) else {
+      XCTFail("The approval disclosure should be reachable from the toolbar")
       return
     }
-    if !details.isHittable { app.buttons["Jump to approval"].tap() }
-    XCTAssertTrue(details.isHittable, "The approval disclosure should be reachable")
+    let details = app.buttons["approval.action-details"]
     let raw = app.staticTexts["approval.action-details.payload"]
     XCTAssertEqual(details.value as? String, "Collapsed")
     XCTAssertFalse(raw.exists)
@@ -168,6 +166,17 @@ final class CompanionExperienceTests: XCTestCase {
     let approve = app.buttons["Approve once"]
     XCTAssertTrue(approve.exists)
     XCTAssertFalse(approve.isEnabled)
+  }
+
+  private func openApprovalCard(_ app: XCUIApplication) -> Bool {
+    // The conversation loads its rows lazily. On a compact display the card
+    // may not be in the accessibility tree until the toolbar scrolls to it.
+    let jump = app.buttons["Jump to approval"]
+    guard jump.waitForExistence(timeout: 15) else { return false }
+    jump.tap()
+    let details = app.buttons["approval.action-details"]
+    return details.waitForExistence(timeout: 10)
+      && details.wait(for: \.isHittable, toEqual: true, timeout: 5)
   }
 
   private func openSampleWorkspace(_ app: XCUIApplication) {
