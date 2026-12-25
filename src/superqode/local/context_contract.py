@@ -35,9 +35,12 @@ LOCAL_CODING_PROVIDERS = frozenset(
 DEFAULT_LOCAL_OUTPUT_TOKENS = 2048
 
 
-# Verified Ollama artifacts, November 2026. Largest published size per tag.
+# Catalog estimates for known Ollama artifacts, overridden by local size metadata.
 # MoE memory uses total weights, never the active parameter count.
 STARTERS = {
+    "muse-glimmer-1.5:latest": (30, 19.0),
+    "qwen4:35b-a3b": (35, 37.0),
+    "mistral-5-nano:latest": (95, 54.0),
     "qwen3.5:4b": (4, 4.0),
     "qwen3.5:9b": (9, 7.6),
     "devstral-small-2:24b": (24, 15.0),
@@ -134,13 +137,14 @@ def choose_contract(
     metadata=None,
     weights_gb=None,
     kv_cache=None,
+    guardrails=None,
 ):
     from .hardware import detect_hardware
     from .guardrails import build_guardrails
 
     hw = hardware or detect_hardware()
     ram = hw.available_memory_gb
-    cap = build_guardrails(hw).recommended_context_cap
+    cap = (guardrails or build_guardrails(hw)).recommended_context_cap
     target = min(int(context or (8192 if not ram or ram < 32 else 16384)), cap)
     model_cap = (metadata or {}).get("max_context_length")
     if type(model_cap) is int and model_cap >= 512:
@@ -197,7 +201,7 @@ def _launch_contract_value(provider, model, field, low, high):
     return None
 
 
-def requested_context(provider, model):
+def configured_context(provider, model):
     launch = _launch_contract_value(provider, model, "context", 512, 262144)
     if launch is not None:
         return launch
@@ -207,7 +211,11 @@ def requested_context(provider, model):
             return value
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    return choose_contract(model, provider=provider).context
+    return None
+
+
+def requested_context(provider, model):
+    return configured_context(provider, model) or choose_contract(model, provider=provider).context
 
 
 def output_limit(provider, model):

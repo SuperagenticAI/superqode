@@ -76,7 +76,7 @@ def test_spec(source, root, kind):
     )
 
 
-async def attempt(source, provider, model, directory, kind, emit):
+async def attempt(source, provider, model, directory, kind, emit, *, local_sample=False):
     from . import init_harness
     from .kernel import HarnessRunRequest
     from .loader import harness_spec_to_dict
@@ -85,7 +85,9 @@ async def attempt(source, provider, model, directory, kind, emit):
         root = Path(temporary).resolve()
         os.environ["SUPERQODE_SEARCH_ROOTS"] = ""
         os.environ["SUPERQODE_TOOL_OUTPUT_DIR"] = str(root / "tool-output")
-        token = "STUDIO_MARKER_" + uuid.uuid4().hex
+        # Keep the local tool-use sample focused on the edit, with a unique
+        # 64-bit challenge short enough to copy reliably on smaller models.
+        token = "STUDIO_MARKER_" + uuid.uuid4().hex[: 16 if local_sample else 32]
         (root / "verification.txt").write_text(token + "\n")
         before, expected = "def answer():\n    return 1\n", "def answer():\n    return 2\n"
         (root / "sample.py").write_text(before)
@@ -101,6 +103,13 @@ async def attempt(source, provider, model, directory, kind, emit):
         prompt = "Use read to inspect verification.txt. Return only the marker from that file."
         if kind == "edit":
             prompt = "Use read to inspect verification.txt and sample.py. Use edit to change sample.py to return 2 instead of 1, preserving its other text. Finish with only the marker from verification.txt."
+        if local_sample and kind == "edit":
+            prompt = (
+                "Use read on verification.txt and sample.py. Use edit once to replace "
+                "'return 1' with 'return 2' in sample.py. Preserve all other text. "
+                "Then reply with the exact STUDIO_MARKER_ value from verification.txt "
+                "on its own. Omit line numbers, quotes, Markdown and commentary."
+            )
         result = await asyncio.wait_for(
             session.run(
                 HarnessRunRequest(

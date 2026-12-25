@@ -1,5 +1,17 @@
 # SuperQode for macOS public beta
 
+## 0.8.55 (build 132)
+
+This version targets Python engine 2.51.0. Publication is manual.
+
+- Start with a local model and a suggested native harness. Check an edit on a sample file, or choose a private Factory worker.
+- Use Project Desk to find decisions, inspect test evidence and reopen a run. Preview an installed Quorum team and a call budget before starting. Automatic team selection is optional.
+
+- Explore four starter harnesses, run a sample, or build a Factory from the guided demo. The six feature destinations and connected prompt stay in place.
+- [Run a task with Quorum](../../docs/local-workflows.md), follow repair rounds, and explicitly apply a reviewed candidate. The release panel never publishes a build. Try an installed Ollama model as a reviewer.
+- Inspect Superagent recall, skip memory for one turn, draft a WorkOrder or save a verified decision with evidence. Queued work retains the selected controls.
+- Ask and Auto-edit override previous conversation grants. Phone tasks use the Mac profile's permission level. A custom invitation can be read-only. Existing devices need a new custom pairing to administer Superagents and memory.
+
 ## 0.8.54 (build 131)
 
 This version bundles Python engine 2.50.5. Publication is manual.

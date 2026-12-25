@@ -16,6 +16,10 @@ enum MacConnectionPhase: Equatable {
   @Published private(set) var suites: [RemoteRecord] = []
   @Published private(set) var jobs: [RemoteRecord] = []
   @Published private(set) var superagents: [RemoteRecord] = []
+  @Published private(set) var workReviews: [String:[RemoteRecord]] = [:]
+  @Published private(set) var workPresets: [String:[RemoteRecord]] = [:]
+  @Published private(set) var workSync: [String:Date] = [:]
+  @Published private(set) var quorumWorkflows: [String: [RemoteRecord]] = [:]
   @Published private(set) var quorumReceipts: [String: [RemoteRecord]] = [:]
   @Published private(set) var permissions: Set<String> = []
   @Published private(set) var features: [String: JSONValue] = [:]
@@ -69,7 +73,10 @@ enum MacConnectionPhase: Equatable {
       do {
         let page = try await api.rpc("factory.list", ["project": .string(project.id)])
         pages.append(FactoryPage(id: project.id, data: page.object))
-      } catch { missing.append(projectLabel(project.id)) }
+      } catch {
+        guard request == generation, !handleRevocation(error) else { return }
+        missing.append(projectLabel(project.id))
+      }
     }
     guard !Task.isCancelled, request == generation, scope == toolProjects, reachable else { return }
     factories = pages
@@ -210,6 +217,10 @@ enum MacConnectionPhase: Equatable {
       if projects != nextProjects {
         projects = nextProjects
         factories = []
+        workReviews = workReviews.filter { key,_ in nextProjects.contains { $0.id == key } }
+        workPresets = workPresets.filter { key,_ in nextProjects.contains { $0.id == key } }
+        workSync = workSync.filter { key,_ in nextProjects.contains { $0.id == key } }
+        quorumWorkflows = quorumWorkflows.filter { key, _ in nextProjects.contains { $0.id == key } }
         quorumReceipts = quorumReceipts.filter { key, _ in nextProjects.contains { $0.id == key } }
       }
       if jobs != nextJobs { jobs = nextJobs }
@@ -253,6 +264,10 @@ enum MacConnectionPhase: Equatable {
       if projects != nextProjects {
         projects = nextProjects
         factories = []
+        workReviews = workReviews.filter { key,_ in nextProjects.contains { $0.id == key } }
+        workPresets = workPresets.filter { key,_ in nextProjects.contains { $0.id == key } }
+        workSync = workSync.filter { key,_ in nextProjects.contains { $0.id == key } }
+        quorumWorkflows = quorumWorkflows.filter { key, _ in nextProjects.contains { $0.id == key } }
         quorumReceipts = quorumReceipts.filter { key, _ in nextProjects.contains { $0.id == key } }
       }
       if jobs != next { jobs = next }
@@ -271,17 +286,27 @@ enum MacConnectionPhase: Equatable {
     catch { if request == generation { connectionFailed(error) } }
   }
 
-  private func connectionFailed(_ error: Error) {
+  private func handleRevocation(_ error: Error) -> Bool {
     let value = error.localizedDescription
     let lower = value.lowercased()
     if (error as? CompanionError)?.status == 403 && (lower.contains("expired") || lower.contains("revoked")) {
+      // Discard replies already in flight, even when the credential is retained.
+      generation += 1
       phase = .authorizationExpired
-      profiles = []; projects = []; jobs = []; superagents = []; quorumReceipts = [:]; factories = []
+      suites = []; permissions = []; features = [:]; deviceExpires = nil
+      factoryIssue = ""; watchDraftID = nil
+      profiles = []; projects = []; jobs = []; superagents = []; quorumReceipts = [:]; quorumWorkflows = [:]; workReviews=[:]; workPresets=[:]; workSync=[:]; factories = []
       message = value
       missedConnections = 0
       WatchBridge.shared.publish(force: true)
-      return
+      return true
     }
+    return false
+  }
+
+  private func connectionFailed(_ error: Error) {
+    if handleRevocation(error) { return }
+    let value = error.localizedDescription
     // The Mac answered with a real error, such as a project that is no longer shared
     // or a missing permission. Show it as it is; the connection itself is fine.
     let transport = (error as? CompanionError)?.transport ?? (error is URLError)
@@ -310,7 +335,7 @@ enum MacConnectionPhase: Equatable {
       paired = false
       factories = []; factoryIssue = ""; selectedTab = 0
       phase = .unpaired
-      profiles = []; projects = []; jobs = []; superagents = []; quorumReceipts = [:]; suites = []; permissions = []
+      profiles = []; projects = []; jobs = []; superagents = []; quorumReceipts = [:]; quorumWorkflows = [:]; workReviews=[:]; workPresets=[:]; workSync=[:]; suites = []; permissions = []
       features = [:]
       deviceExpires = nil
       message = ""
@@ -342,16 +367,18 @@ enum MacConnectionPhase: Equatable {
     paired = false
     phase = .unpaired
     address = ""; pairingCode = ""; message = ""
-    projects = []; profiles = []; jobs = []; superagents = []; quorumReceipts = [:]; suites = []; permissions = []; features = [:]
+    projects = []; profiles = []; jobs = []; superagents = []; quorumReceipts = [:]; quorumWorkflows = [:]; workReviews=[:]; workPresets=[:]; workSync=[:]; suites = []; permissions = []; features = [:]
     selectedTab = 0
   }
 
   private func fetchSuperagents(using api: any CompanionTransport) async -> [RemoteRecord] {
     guard !isPreview else { return [] }
+    let request = generation
     do {
       let result = try await api.rpc("superagents.list")
       return result.array.map { RemoteRecord(raw: $0.object) }
     } catch {
+      if request == generation { _ = handleRevocation(error) }
       return []
     }
   }
@@ -422,7 +449,47 @@ enum MacConnectionPhase: Equatable {
     let request = generation
     for id in watchReviewProjects {
       guard request == generation, watchEnabled, reachable, paired, !isPreview, !Task.isCancelled else { break }
+      await syncWork(id)
       _ = await loadQuorumReceipts(project: id, publish: false)
+    }
+  }
+
+  func syncWork(_ project:String) async {
+    let current=generation
+    guard !isPreview,reachable,let api,projects.contains(where:{$0.id == project}) else{return}
+    do {
+      let data=try await api.rpc("quorum.activity",["project":.string(project)]).object
+      guard current == generation,!Task.isCancelled,reachable,projects.contains(where:{$0.id == project}) else{return}
+      let previous=workReviews[project] ?? []
+      workReviews[project]=data.records("items").map { row in
+        guard let old=previous.first(where:{$0.id == row.id}),old.raw.number("revision") > row.raw.number("revision") else{return row}
+        return old
+      }
+      workPresets[project]=data.records("presets")
+      workSync[project]=Date()
+    }catch{
+      if current==generation && !Task.isCancelled && !handleRevocation(error) {
+        workReviews[project]=nil;workPresets[project]=nil;workSync[project]=nil
+      }
+    }
+  }
+
+  func workAction(_ project:String,_ item:RemoteRecord,stop:Bool) async -> Bool {
+    guard canMutate,let api,projects.contains(where:{$0.id == project}),
+      stop ? permissions.contains("cancel") : permissions.isSuperset(of:["review","tasks"]) else{return false}
+    let current=generation
+    var params:[String:JSONValue]=["project":.string(project)]
+    params[stop ? "run_id":"id"] = .string(item.id)
+    let key=stop ? "stop-"+item.id+"-"+String(Int(item.raw.number("revision"))) : item.text("request")
+    guard !key.isEmpty else{return false}
+    do {
+      _=try await api.rpc(stop ? "quorum.stop":"quorum.preset",params,key:key)
+      guard current==generation else{return false}
+      await syncWork(project)
+      return true
+    } catch {
+      if current == generation { _ = handleRevocation(error) }
+      return false
     }
   }
 
@@ -455,11 +522,13 @@ enum MacConnectionPhase: Equatable {
       let items = res.records("items")
       guard request == generation, !Task.isCancelled, reachable,
         projects.contains(where: { $0.id == project }) else { return [] }
+      quorumWorkflows[project] = res.records("workflows")
       quorumReceipts[project] = items
       if publish { WatchBridge.shared.publish(force: true) }
       return items
     } catch {
-      guard request == generation, !Task.isCancelled else { return [] }
+      guard request == generation, !Task.isCancelled, !handleRevocation(error) else { return [] }
+      quorumWorkflows[project] = nil
       quorumReceipts[project] = nil
       if publish { WatchBridge.shared.publish(force: true) }
       return []

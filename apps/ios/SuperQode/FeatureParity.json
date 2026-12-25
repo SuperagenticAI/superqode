@@ -4,7 +4,7 @@
     "title": "Coding and planning",
     "group": "Daily development",
     "status": "On device",
-    "detail": "Fresh conversations, explicit shared connections, supported Code/Plan/Direct Chat, live agent plan checklists, timing and reported token usage, one-tap private copy, per-turn changed files with guarded undo, protected drafts and recovery of interrupted submissions. Native mobile tasks use Full. Ask and Auto-edit remain explicit Mac choices.",
+    "detail": "Fresh conversations, explicit shared connections, supported Code/Plan/Direct Chat, live agent plan checklists, timing and reported token usage, one-tap private copy, per-turn changed files with guarded undo, protected drafts and recovery of interrupted submissions. The Mac sets the phone permission ceiling. Native tasks default to Auto-edit. External agents manage their own permissions.",
     "workflow": "Code",
     "mac_sections": [
       "Workspace"
@@ -18,7 +18,7 @@
     "title": "Repository Superagents",
     "group": "Daily development",
     "status": "On device",
-    "detail": "Browse repository Superagents with the same bot avatars as the Mac, search and filter by project, and inspect SpecMem memory: applicability labels, correction with a reason, and forget with anti-resurrection. Create Superagents for shared Git repositories, start new sessions bound to an agent, rename, edit role, toggle memory, pause/resume/archive, and delete with approval-grade permission (the Git repository is never touched). Memory-provider switching, consolidation, promotion and cross-repo consultation stay on the Mac.",
+    "detail": "Browse repository Superagents with the same bot avatars as the Mac, search and filter by project, and inspect SpecMem memory: applicability labels, correction with a reason, and forget with anti-resurrection. Start sessions with a task grant. Creating or changing Superagents and modifying memory require separate Superagent administration access. Deletion also requires approval access. Memory-provider switching, consolidation, promotion and cross-repo consultation stay on the Mac.",
     "mac_sections": [
       "Superagents"
     ],
@@ -510,7 +510,7 @@
     "title": "Quorum review receipts",
     "group": "Harness quality",
     "status": "Read on device",
-    "detail": "View independent Pair and Panel review receipts per project, including verdict, reviewers, reason and stale markers, and delete receipts. Starting reviews, bounded auto-repair and recheck run on the Mac.",
+    "detail": "View independent Pair and Panel review receipts per project, including verdict, reviewers, reason and stale markers, and delete receipts with permission. View workflow stages, call budgets, check results and release readiness. Start, repair and apply on the Mac.",
     "mac_sections": [
       "Quorum"
     ],

@@ -74,9 +74,12 @@ READS = {
     "themes.resolve": {"id", "theme"},
     "artifacts.list": {"job", "job_id"},
     "artifacts.read": {"id", "artifact_id"},
+    "quorum.activity": {"project"},
     "quorum.list": {"project", "conversation_id", "limit"},
 }
 WRITES = {
+    "quorum.stop": ("cancel", {"project", "run_id"}),
+    "quorum.preset": ("tasks", {"project", "id"}),
     "quorum.delete": ("review", {"project", "run_id"}),
     "review.stage": ("review", {"project", "scope", "job", "base_ref", "file_id", "snapshot_id"}),
     "project.connection": ("tasks", {"project", "harness", "provider", "model"}),
@@ -101,33 +104,33 @@ WRITES = {
         },
     ),
     "superagents.create": (
-        "tasks",
+        "superagents",
         {"project", "session_id", "name", "role", "memory_enabled", "avatar"},
     ),
     "superagents.update": (
-        "tasks",
+        "superagents",
         {"id", "agent_id", "name", "role", "avatar", "status", "memory_enabled"},
     ),
-    # Deleting an identity is destructive; require the approval-grade grant.
-    "superagents.delete": ("approve", {"id", "agent_id", "clear_memory"}),
+    # Deleting an identity is destructive; additionally require approval authority.
+    "superagents.delete": ("superagents", {"id", "agent_id", "clear_memory"}),
     "superagents.memory.correct": (
-        "tasks",
+        "superagents",
         {"id", "agent_id", "memory_id", "expected_revision", "content", "text", "reason"},
     ),
     "superagents.memory.forget": (
-        "tasks",
+        "superagents",
         {"id", "agent_id", "memory_id", "expected_revision", "suppress"},
     ),
     "superagents.memory.consolidate": (
-        "tasks",
+        "superagents",
         {"id", "agent_id", "dry_run", "synthesized_text", "source_ids", "synthesis_provider"},
     ),
     "superagents.memory.promote": (
-        "tasks",
+        "superagents",
         {"id", "agent_id", "memory_id", "expected_revision"},
     ),
     "superagents.memory.accept": (
-        "tasks",
+        "superagents",
         {"id", "agent_id", "memory_id"},
     ),
     "evaluations.start": ("evaluate", {"profile", "tasks", "tasks_hash", "live", "split"}),
@@ -174,7 +177,11 @@ def available_profiles(access, device):
             "permission_note": (
                 "Full · Edits and commands run without prompts"
                 if p.get("companion_permission") == "full"
+                else "Ask · Approve edits and commands on the Mac"
+                if p.get("companion_permission") == "ask"
                 else "Auto-edit · Ask before shell commands"
+                if p.get("companion_permission") == "auto-edit"
+                else "Ask · Confirm edits and shell commands"
             )
             if p["enforces_controls"]
             else "This agent manages its own permissions on the Mac",
@@ -253,6 +260,8 @@ def dispatch(access, device, method, params, key):
             "features": {
                 "request_reconciliation": True,
                 "watch_reply": True,
+                "quorum_activity": True,
+                "quorum_presets": True,
                 "session_replies": True,
                 "all_sessions": device["id"] in access.config.get("session_devices", []),
                 "threads": ["search", "pagination", "rename", "pin", "archive"],
@@ -270,7 +279,7 @@ def dispatch(access, device, method, params, key):
                 "factory_cancel": True,
                 "superagents": True,
                 "superagents_consult": True,
-                "superagents_manage": True,
+                "superagents_manage": "superagents" in permissions,
                 "remote_enabled": bool(access.config.get("enabled")),
                 "route": {
                     "mode": "private_tailnet" if access.config.get("enabled") else "off",
@@ -329,8 +338,12 @@ def dispatch(access, device, method, params, key):
     if method == "jobs.approve" and type(request.get("allow")) is not bool:
         raise ValueError("Approve or deny this exact pending request explicitly")
     permission = WRITES[method][0] if method in WRITES else "read"
+    if method == "superagents.delete" and "approve" not in permissions:
+        raise PermissionError("Deleting a Superagent also requires approval access")
     if permission not in permissions:
         raise PermissionError("Allow this action in the Mac's device pairing permissions first")
+    if method == "quorum.preset" and "review" not in permissions:
+        raise PermissionError("Allow reviews before starting a Mac preset.")
     job = None
     profile = None
     if method == "tasks.start" and "profile" not in request:
@@ -389,10 +402,22 @@ def dispatch(access, device, method, params, key):
             "factory.gate",
             "factory.team.inbox",
             "quorum.list",
+            "quorum.activity",
+            "quorum.stop",
+            "quorum.preset",
         }
         and "project" not in request
     ):
         raise ValueError("Choose a shared project")
+    if method in {"tasks.start", "queue.add"}:
+        if "private_task" in request and not isinstance(request["private_task"], bool):
+            raise ValueError("Choose whether to skip memory")
+        if request.get("superagent_id"):
+            agent = service.superagents.handle(
+                "get", {"id": request["superagent_id"]}, allowed_projects={request["project"]}
+            )
+            if agent.get("project_id") != request["project"]:
+                raise PermissionError("Choose an engineer for this shared project.")
     if method == "turns.changes":
         turn_id = text(request.get("job"), "a turn ID")
         found = service._all("SELECT project FROM jobs WHERE id=?", (turn_id,))
@@ -420,6 +445,7 @@ def dispatch(access, device, method, params, key):
         or method.startswith("superagents.")
         or method.startswith("themes.")
         or method.startswith("artifacts.")
+        or method == "quorum.preset"
     ):
         identity = text(request["id"], "a job ID")
         found = service._all("SELECT project,kind FROM jobs WHERE id=?", (identity,))
@@ -517,7 +543,7 @@ def dispatch(access, device, method, params, key):
                     )
                 if profile["enforces_controls"]:
                     # The Mac chooses how much a phone task may do without prompts.
-                    request["permission_mode"] = profile.get("companion_permission") or "auto-edit"
+                    request["permission_mode"] = profile.get("companion_permission") or "ask"
                 if "watch_reply" in request:
                     if request.pop("watch_reply") is not True or not request.get("parent_id"):
                         raise ValueError("Choose a completed coding session on the watch")
@@ -570,7 +596,24 @@ def dispatch(access, device, method, params, key):
             (device["id"], key, signature, time.time()),
         )
     try:
-        if method == "project.connection":
+        if method in {"quorum.activity", "quorum.stop", "quorum.preset"}:
+            from superqode.desk.api import mobile, phone
+            from superqode.quorum.engine import host_quorum_root
+
+            project = request["project"]
+            marker = host_quorum_root.set(service.root.resolve() / "quorum")
+            try:
+                root = service.project(project)
+                if method == "quorum.activity":
+                    result = mobile(root)
+                elif method == "quorum.stop":
+                    result = service.quorum.workflow_cancel(request)
+                else:
+                    result = phone(root, request, key)
+                result = dict(result, project=project)
+            finally:
+                host_quorum_root.reset(marker)
+        elif method == "project.connection":
             result = access.update_connection(device, request)
         elif method == "workspaces.open":
             from . import remote_workspaces
@@ -643,6 +686,34 @@ def dispatch(access, device, method, params, key):
         raise
     if method in remote_editing.WRITES and isinstance(result, dict):
         result = {**result, "project": request["project"]}
+    if method == "quorum.list" and not request.get("conversation_id"):
+        # Pairing grants read access to summaries for this exact checkout only.
+        # Never transmit prompts, paths, provider output or candidate digests.
+        summaries = service.quorum.workflow_list({"project": request["project"], "limit": 5})
+        result["workflows"] = [
+            {
+                **{
+                    key: item[key]
+                    for key in (
+                        "run_id",
+                        "status",
+                        "verified",
+                        "reviewed",
+                        "applied",
+                        "release_ready",
+                        "provider_calls",
+                        "max_provider_calls",
+                    )
+                },
+                "apply_pending": bool(item.get("apply_pending")),
+                "evidence_stale": bool(item.get("evidence_stale")),
+                "stages": [
+                    {k: stage[k] for k in ("id", "status", "rounds")} for stage in item["stages"]
+                ],
+            }
+            for item in summaries["items"]
+            if item.get("scoped")
+        ]
     if method == "jobs.get":
         result["pending_request_id"] = service.pending.get(job)
         result["pending_approval"] = None

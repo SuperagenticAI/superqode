@@ -16,7 +16,8 @@ struct RemoteAccessSettingsView: View {
   @State private var error = ""
   @State private var working = false
   @State private var localOnly = false
-  @State private var companionPermission = "auto-edit"
+  @State private var companionPermission = "ask"
+  @State private var readOnlyInvitation = false
   @State private var allowOptimization = false
   @State private var allowReview = false
   @State private var extraPermissions: Set<String> = []
@@ -135,6 +136,10 @@ struct RemoteAccessSettingsView: View {
         catch { self.error = error.localizedDescription }
       }
     }
+    .onChange(of: app.projectID) { _, project in
+      let profile = profiles.first { string($0, "project") == project }
+      companionPermission = string(profile ?? [:], "companion_permission", "ask")
+    }
     .onDisappear {
       let code = string(invitation, "code")
       invitation = [:]
@@ -147,7 +152,9 @@ struct RemoteAccessSettingsView: View {
     network = try await call("remote.network.check")
     rootsInfo = (try? await call("remote.roots.status")) ?? [:]
     if let existing = profiles.first(where: { string($0, "project") == app.projectID }) {
-      companionPermission = string(existing, "companion_permission", "auto-edit")
+      companionPermission = string(existing, "companion_permission", "ask")
+    } else {
+      companionPermission = "ask"
     }
     prepared = true
   }
@@ -218,19 +225,22 @@ struct RemoteAccessSettingsView: View {
       Text("Connect \(string(pending, "name"))?").font(.title2.bold())
       Text(string(pending, "principal")).textSelection(.enabled)
       if quick {
-        Text("This device can read existing and future coding sessions from any folder, reply, approve actions and stop work. Your paired Watch can show recent sessions. Files and project tools require separate access.")
-          .multilineTextAlignment(.center).frame(maxWidth: 400)
-        Button("Pair & Sync All Sessions") { action {
-          _ = try await call("remote.pairing.approve", ["id": id, "all_sessions": true])
-          invitation = [:]
-        } }.buttonStyle(.borderedProminent).controlSize(.large)
         if canShare {
+          Text("Only the selected project will be shared. Review the device and Tailscale identity above.")
+            .multilineTextAlignment(.center).frame(maxWidth: 400)
           Button("Pair with only \(currentProject)") { action {
             let profile = try await currentProfile()
             _ = try await call("remote.pairing.approve", ["id": id, "profile": profile])
             invitation = [:]
-          } }
+          } }.buttonStyle(.borderedProminent).controlSize(.large)
         }
+        DisclosureGroup("Share more") {
+          Text("Include existing and future sessions in every project, replies, approvals and stop controls.")
+          Button("Pair & Sync All Sessions") { action {
+            _ = try await call("remote.pairing.approve", ["id": id, "all_sessions": true])
+            invitation = [:]
+          } }
+        }.frame(maxWidth: 400)
       } else {
         Text(profiles.filter { selected.contains(string($0, "id")) }.map { string($0, "name") }.joined(separator: ", "))
         Text(permissions.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary)
@@ -461,16 +471,21 @@ struct RemoteAccessSettingsView: View {
           TextField("Connection name", text: $profileName)
           Toggle("Local inference only", isOn: $localOnly)
           Text(localOnly
-            ? "Choose Core or No-tool and a model bound in Local AI to a verified loopback engine. Opaque agents cannot guarantee local inference."
+            ? "Choose Core or No-tool and a model bound in Local AI to a verified loopback engine. This restricts the model endpoint only. Tools and model servers may still use the network."
             : "This connection may use the agent's own tools, permissions and cloud models. Phone access remains private.")
             .font(.caption).foregroundStyle(.secondary)
           Picker("Phone task permissions", selection: $companionPermission) {
+            Text("Ask · confirm edits and commands").tag("ask")
             Text("Auto-edit · ask before commands").tag("auto-edit")
             Text("Full · no prompts").tag("full")
           }.pickerStyle(.menu)
           Text(companionPermission == "full"
             ? "Tasks started from your phone run edits and commands on this Mac without approval prompts. Plan and Chat modes are unchanged, and tools the harness denies stay denied."
-            : "Tasks from your phone can edit files, but each command asks for approval on the Mac first.")
+            : companionPermission == "ask"
+            ? "Review edits and commands before they run."
+            : "Tasks from your phone can edit files. Commands ask for approval first.")
+            .font(.callout).foregroundStyle(.secondary)
+          Text("These settings apply to SuperQode harnesses with permission controls. External agents use their own settings.")
             .font(.caption).foregroundStyle(.secondary)
           if !localOnly {
             DisclosureGroup("Optional staged optimization models") {
@@ -497,7 +512,7 @@ struct RemoteAccessSettingsView: View {
                 VStack(alignment: .leading) {
                   Text(string(profile, "name")).fontWeight(.medium)
                   Text("Next pairing invitation").font(.caption).foregroundStyle(.secondary)
-                  Text("\(string(profile, "harness")) · \(profile["local_only"] as? Bool == true ? "Local only" : "Agent/provider managed") · Phone tasks: \(string(profile, "companion_permission", "auto-edit") == "full" ? "Full" : "Auto-edit")").font(.caption).foregroundStyle(.secondary)
+                  Text("\(string(profile, "harness")) · \(profile["local_only"] as? Bool == true ? "Local only" : "Agent/provider managed") · Phone tasks: \(string(profile, "companion_permission", "ask") == "full" ? "Full" : (string(profile, "companion_permission") == "auto-edit" ? "Auto-edit" : "Ask"))").font(.caption).foregroundStyle(.secondary)
                 }
               }.accessibilityIdentifier("remote.share.invite." + string(profile, "id"))
               Button("Remove", role: .destructive) { action { _ = try await call("remote.profiles.remove", ["id": string(profile, "id")]) } }
@@ -536,20 +551,27 @@ struct RemoteAccessSettingsView: View {
     GroupBox("Custom invitation") {
       VStack(alignment: .leading, spacing: 12) {
         Text("Choose the shared projects this phone may open, create a five-minute invitation and scan it in the companion. Approve the phone here. Projects shared later reach a phone only when you turn that phone on for them.")
-        Toggle("Allow staged optimization", isOn: $allowOptimization)
-        Toggle("Allow staging reviewed files", isOn: $allowReview)
-        Text("Staging changes the Git index after a review on the phone. It does not commit or merge code.").font(.caption).foregroundStyle(.secondary)
-        ForEach([("edit", "Allow file editing and creation"), ("queue", "Allow queue management"), ("restore", "Allow checkpoint restoration")], id: \.0) { permission, title in
-          Toggle(title, isOn: Binding(get: { extraPermissions.contains(permission) }, set: { enabled in
-            if enabled { extraPermissions.insert(permission) } else { extraPermissions.remove(permission) }
-          }))
+        Toggle("Read-only pairing", isOn: $readOnlyInvitation)
+        if readOnlyInvitation {
+          Text("This invitation allows viewing shared activity. Tasks, approvals and changes stay on the Mac.").foregroundStyle(.secondary)
+        } else {
+          Text("Includes starting and stopping tasks, steering, approvals and evaluation. Superagent administration is separate.").foregroundStyle(.secondary)
+          Toggle("Allow staged optimization", isOn: $allowOptimization)
+          Toggle("Allow staging reviewed files", isOn: $allowReview)
+          Text("Staging changes the Git index after a review on the phone. It does not commit or merge code.").font(.caption).foregroundStyle(.secondary)
+          ForEach([("superagents", "Manage Superagents and memory, including deletion"), ("edit", "Allow file editing and creation"), ("queue", "Allow queue management"), ("restore", "Allow checkpoint restoration")], id: \.0) { permission, title in
+            Toggle(title, isOn: Binding(get: { extraPermissions.contains(permission) }, set: { enabled in
+              if enabled { extraPermissions.insert(permission) } else { extraPermissions.remove(permission) }
+            }))
+          }
+          Text("Editing and restoration change project files. Queue controls can start work through shared connections. These permissions are off by default.").font(.caption).foregroundStyle(.secondary)
         }
-        Text("Editing and restoration change project files. Queue controls can start work through shared connections. These permissions are off by default.").font(.caption).foregroundStyle(.secondary)
         Button("Create pairing invitation") { action {
           var permissions = ["read", "tasks", "evaluate", "approve", "cancel", "steer"]
           if allowOptimization { permissions.append("optimize") }
           if allowReview { permissions.append("review") }
           permissions.append(contentsOf: extraPermissions.sorted())
+          if readOnlyInvitation { permissions = ["read"] }
           invitation = try await call("remote.pairing.create", ["profiles": Array(selectedProfiles), "permissions": permissions])
         } }.disabled(!running || selectedProfiles.isEmpty)
         if running && selectedProfiles.isEmpty {
@@ -568,6 +590,7 @@ struct RemoteAccessSettingsView: View {
             Image(systemName: "iphone").foregroundStyle(Color.qAccent)
             VStack(alignment: .leading) {
               Text(string(device, "name"))
+              Text(deviceAccessSummary(device)).font(.caption).foregroundStyle(.secondary)
               Text(device["revoked"] is Double ? "Revoked" : "Expires \(Date(timeIntervalSince1970: device["expires"] as? Double ?? 0).formatted(date: .abbreviated, time: .omitted))").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -577,6 +600,20 @@ struct RemoteAccessSettingsView: View {
         }
       }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
     }
+  }
+
+  private func deviceAccessSummary(_ device: [String: Any]) -> String {
+    let ids = Set(device["profiles"] as? [String] ?? [])
+    let projects = profiles.filter { ids.contains(string($0, "id")) }.map { profile in
+      "\(string(profile, "name")) · \(string(profile, "companion_permission", "ask"))"
+    }
+    let rights = (device["permissions"] as? [String] ?? []).sorted().joined(separator: ", ")
+    let seen = (device["last_seen"] as? Double).map {
+      Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .shortened)
+    } ?? "No requests yet"
+    return [string(device, "principal"), projects.isEmpty ? "No shared projects" : projects.joined(separator: ", "),
+      device["all_sessions"] as? Bool == true ? "All sessions" : "", rights, "Last contact · \(seen)"]
+      .filter { !$0.isEmpty }.joined(separator: "\n")
   }
 
   private func factoryGrant(device: String, project: String) -> some View {
@@ -631,7 +668,7 @@ struct RemoteAccessSettingsView: View {
       "harness": string(profile, "harness"), "provider": string(profile, "provider"), "model": string(profile, "model"),
       "local_only": profile["local_only"] as? Bool ?? true,
       "reflection_model": string(profile, "reflection_model"), "optimizer_model": string(profile, "optimizer_model"),
-      "companion_permission": string(profile, "companion_permission", "auto-edit"),
+      "companion_permission": string(profile, "companion_permission", "ask"),
       "allowed_harnesses": allowed,
     ]
   }

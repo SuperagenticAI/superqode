@@ -631,7 +631,12 @@ import Combine
       "provider": provider, "model": model, "workflow": workflow]) { _, value in value } }
     if action == "rlm-architect" {
       params["allow_cloud"] = allowCloud
-      if !executionModel.isEmpty { params["execution_model"] = executionModel }
+      if !executionModel.isEmpty {
+        params["execution_model"] = executionModel
+        if executionModel == modelSetup.draftingReference && !modelSetup.localWorker.isEmpty {
+          params["local_harness"] = modelSetup.localWorker
+        }
+      }
     }
     if action == "apply" { params["candidate_id"] = detail["candidate_id"]; params["candidate_digest"] = detail["candidate_digest"] }
     do {

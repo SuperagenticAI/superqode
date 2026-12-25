@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from importlib.util import find_spec
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,7 +22,7 @@ class DoctorCheck:
 
 
 def run_doctor(root: str | Path) -> list[DoctorCheck]:
-    """Check native CLIs, Playwright/MCP, Pact, Selenium, mobile toolchains, and test seal."""
+    """Check native CLIs, Python QA tools, mobile toolchains, and test seal."""
     root_path = Path(root).resolve()
     checks: list[DoctorCheck] = []
 
@@ -39,49 +40,30 @@ def run_doctor(root: str | Path) -> list[DoctorCheck]:
             )
         )
 
-    node = shutil.which("node")
-    npx = shutil.which("npx")
     checks.append(
         DoctorCheck(
-            "Node.js / npx (Playwright & @playwright/mcp)",
-            bool(node and npx),
-            f"node={node or 'missing'}, npx={npx or 'missing'}",
-            "brew install node",
+            "Selenium (optional)",
+            find_spec("selenium") is not None,
+            "Chrome browser checks",
+            "python3 -m pip install selenium",
         )
     )
-
-    pw_local = (root_path / "node_modules" / ".bin" / "playwright").exists() or bool(
-        shutil.which("playwright")
-    )
+    path = root_path / ".mcp.json"
+    configured = path.exists() and "qa_mcp.py" in path.read_text()
     checks.append(
         DoctorCheck(
-            "Playwright runner",
-            pw_local,
-            "installed" if pw_local else "not installed in project/PATH",
-            "npm i -D @playwright/test && npx playwright install chromium",
-        )
-    )
-
-    mcp_configured = (root_path / ".mcp.json").exists() and "@playwright/mcp" in (
-        root_path / ".mcp.json"
-    ).read_text(encoding="utf-8", errors="ignore")
-    checks.append(
-        DoctorCheck(
-            "Playwright MCP (.mcp.json)",
-            mcp_configured,
-            "configured in .mcp.json" if mcp_configured else "not wired yet",
+            "Python QA MCP (.mcp.json)",
+            configured,
+            "configured" if configured else "optional",
             "sq quorum setup --mcp",
         )
     )
-
-    pact_bin = shutil.which("pact-broker") or shutil.which("pact-verifier")
-    pact_local = (root_path / "node_modules" / "@pact-foundation").exists()
     checks.append(
         DoctorCheck(
-            "Pact / Contract toolchain (optional)",
-            bool(pact_bin or pact_local),
-            "installed" if (pact_bin or pact_local) else "not detected (enable if using Pact)",
-            "npm i -D @pact-foundation/pact  # or: pip install pact-python",
+            "Python MCP package (optional)",
+            find_spec("mcp") is not None,
+            "Verification report reader",
+            "python3 -m pip install mcp",
         )
     )
 
@@ -124,164 +106,143 @@ def run_doctor(root: str | Path) -> list[DoctorCheck]:
     return checks
 
 
-PLAYWRIGHT_FIXTURE_TS = """import { test as base, expect } from '@playwright/test';
-import fs from 'node:fs';
-import path from 'node:path';
+BROWSER_FIXTURE = '''"""Collect Chrome performance and console events from a Selenium session."""
+import json
 
-/**
- * SuperGauge zero-mock Browser & Accessibility fixture.
- * Automatically fails tests on uncaught pageerror, console.error, or 4xx/5xx XHR/fetch.
- * Saves deterministic visual proof screenshots to SUPERGAUGE_PROOF_DIR.
- */
-export const test = base.extend<{
-  supergaugeErrors: { pageErrors: string[]; consoleErrors: string[]; failedRequests: string[] };
-}>({
-  supergaugeErrors: async ({ page }, use, testInfo) => {
-    const pageErrors: string[] = [];
-    const consoleErrors: string[] = [];
-    const failedRequests: string[] = [];
-    const abortedRequests: string[] = [];
-    const downloads = new Map<string, import('@playwright/test').Download[]>();
 
-    page.on('pageerror', (err) => pageErrors.push(err.message));
-    page.on('console', (msg) => {
-      if (msg.type() === 'error') consoleErrors.push(msg.text());
-    });
-    page.on('download', (download) => {
-      const pending = downloads.get(download.url()) || [];
-      pending.push(download);
-      downloads.set(download.url(), pending);
-    });
-    page.on('requestfailed', (req) => {
-      // Chromium aborts the navigation when a response becomes a download.
-      if (req.failure()?.errorText === 'net::ERR_ABORTED') abortedRequests.push(req.url());
-      else failedRequests.push(req.url());
-    });
-    page.on('response', (resp) => {
-      if (resp.status() >= 400 && !resp.url().includes('favicon.ico')) {
-        failedRequests.push(`${resp.status()} ${resp.url()}`);
-      }
-    });
+def counters(events, console):
+    requests, aborted, downloads, complete = {}, [], {}, []
+    failures = 0
+    for event in events:
+        record = json.loads(event["message"])["message"]
+        method, data = record["method"], record["params"]
+        if method == "Network.requestWillBeSent":
+            requests[data["requestId"]] = data["request"]["url"]
+        elif method == "Network.responseReceived":
+            response = data["response"]
+            failures += int(response["status"] >= 400 and "favicon.ico" not in response["url"])
+        elif method == "Network.loadingFailed":
+            if data.get("errorText") == "net::ERR_ABORTED":
+                aborted.append(requests.get(data["requestId"]))
+            else:
+                failures += 1
+        elif method in ("Page.downloadWillBegin", "Browser.downloadWillBegin"):
+            downloads[data["guid"]] = data["url"]
+        elif method in ("Page.downloadProgress", "Browser.downloadProgress") and data["state"] == "completed":
+            if data["guid"] in downloads:
+                complete.append(downloads.pop(data["guid"]))
+    for url in aborted:
+        if url and url in complete:
+            complete.remove(url)
+        else:
+            failures += 1
+    errors = [e.get("source") for e in console if e["level"] == "SEVERE"]
+    return dict(page_errors=errors.count("javascript"), console_errors=errors.count("console-api"),
+                failed_requests=failures)
+'''
 
-    await use({ pageErrors, consoleErrors, failedRequests });
-    for (const url of abortedRequests) {
-      const download = downloads.get(url)?.shift();
-      if (!download || (await download.failure()) !== null) failedRequests.push(url);
-    }
-    await testInfo.attach('supergauge-runtime', {
-      body: Buffer.from(JSON.stringify({page_errors: pageErrors.length, console_errors: consoleErrors.length, failed_requests: failedRequests.length})),
-      contentType: 'application/json',
-    });
+BROWSER_SMOKE = """import json
+import os
+from pathlib import Path
+from supergauge_fixture import counters
 
-    const proofDir = process.env.SUPERGAUGE_PROOF_DIR || '.superqode/verify-proof/browser';
-    fs.mkdirSync(proofDir, { recursive: true });
-    const safeName = testInfo.title.replace(/[^a-z0-9-_]+/gi, '_').toLowerCase();
-    await page.screenshot({ path: path.join(proofDir, `${safeName}.png`), fullPage: true });
 
-    if (process.env.SUPERGAUGE_FAIL_ON_PAGE_ERROR !== '0') {
-      expect(pageErrors, `Uncaught pageerror(s): ${pageErrors.join('; ')}`).toEqual([]);
-    }
-    if (process.env.SUPERGAUGE_FAIL_ON_CONSOLE_ERROR !== '0') {
-      expect(consoleErrors, `console.error(s): ${consoleErrors.join('; ')}`).toEqual([]);
-    }
-    if (process.env.SUPERGAUGE_FAIL_ON_FAILED_REQUESTS !== '0') {
-      expect(failedRequests, `Failed network request(s): ${failedRequests.join('; ')}`).toEqual([]);
-    }
-  },
-});
+def test_home():
+    from selenium import webdriver
+    options = webdriver.ChromeOptions()
+    options.add_argument("--headless=new")
+    options.set_capability("goog:loggingPrefs", {"browser": "ALL", "performance": "ALL"})
+    with webdriver.Chrome(options=options) as driver:
+        driver.get(os.getenv("BASE_URL", "http://127.0.0.1:3000"))
+        proof = Path(os.getenv("SUPERGAUGE_PROOF_DIR", ".superqode/verify-proof/browser"))
+        proof.mkdir(parents=True, exist_ok=True)
+        if not driver.save_screenshot(str(proof / "home.png")):
+            raise RuntimeError("Screenshot failed")
+        passed = driver.find_element("tag name", "body").is_displayed()
+        for element in driver.find_elements("css selector", "button,a[href],input,select,textarea,[role=button]"):
+            if element.is_displayed():
+                passed &= bool(element.accessible_name)
+                if element.tag_name == "button":
+                    passed &= min(element.size.values()) >= 24
+        stats = counters(driver.get_log("performance"), driver.get_log("browser"))
+        passed &= not any(stats.values())
+        report = dict(format="supergauge.layer-result/1", layer="browser", journeys_total=1,
+                      journeys_passed=int(passed), **stats)
+        Path(os.getenv("SUPERGAUGE_RESULT_PATH", "browser.json")).write_text(json.dumps(report))
+        if not passed:
+            raise AssertionError(report)
 
-/**
- * Optional Human WCAG 2.2 AA + Agent Accessibility (AX) check:
- * 1) Verifies every visible interactive control has an accessible name/role (screen readers + @playwright/mcp).
- * 2) Checks WCAG 2.2 SC 2.5.8 Target Size Minimum (>= 24x24 CSS px) for UK FCA Consumer Duty / Equality Act readiness.
- */
-export async function assertAgentAccessibility(page: import('@playwright/test').Page) {
-  const report = await page.evaluate(() => {
-    const selectors = 'button, a[href], input:not([type="hidden"]), select, textarea';
-    const els = Array.from(document.querySelectorAll<HTMLElement>(selectors)).filter(
-      (el) => el.offsetParent !== null
-    );
-    const unlabeled = els
-      .filter((el) => {
-        const text = (el.innerText || '').trim();
-        const aria = (el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || '').trim();
-        const title = (el.getAttribute('title') || el.getAttribute('placeholder') || '').trim();
-        return !text && !aria && !title;
-      })
-      .map((el) => el.outerHTML.slice(0, 120));
-    const undersized = els
-      .filter((el) => el.tagName === 'BUTTON')
-      .filter((el) => {
-        const rect = el.getBoundingClientRect();
-        return rect.width > 0 && rect.height > 0 && (rect.width < 24 || rect.height < 24);
-      })
-      .map((el) => el.outerHTML.slice(0, 120));
-    return { unlabeled, undersized };
-  });
-  expect(report.unlabeled, `Unlabeled interactive controls (breaks WCAG & Agent AX): ${report.unlabeled.join(', ')}`).toEqual([]);
-  expect(report.undersized, `Buttons smaller than 24x24px (WCAG 2.2 SC 2.5.8): ${report.undersized.join(', ')}`).toEqual([]);
-}
 
-export { expect };
+if __name__ == "__main__":
+    test_home()
 """
 
-SMOKE_SPEC_TS = """import { test, expect, assertAgentAccessibility } from './supergauge.fixture';
+CONTRACT_STARTER = """import json
+import os
+from pathlib import Path
+from urllib.request import urlopen
 
-test('home page loads cleanly with zero runtime or network errors', async ({ page, supergaugeErrors }) => {
-  const baseUrl = process.env.BASE_URL || 'http://127.0.0.1:3000';
-  await page.goto(baseUrl, { waitUntil: 'networkidle' });
-  await expect(page.locator('body')).toBeVisible();
-  // Optional: enforce Human + Agent Accessibility (ARIA labels on interactive controls)
-  await assertAgentAccessibility(page);
-  expect(supergaugeErrors.pageErrors).toHaveLength(0);
-});
+
+def test_health():
+    with urlopen(os.getenv("BASE_URL", "http://127.0.0.1:3000").rstrip("/") + "/health", timeout=10) as response:
+        ok = response.status == 200 and isinstance(json.load(response).get("status"), str)
+    report = dict(format="supergauge.layer-result/1", layer="contract",
+                  contracts_verified=1, breaking_changes=int(not ok))
+    Path(os.getenv("SUPERGAUGE_RESULT_PATH", "contract.json")).write_text(json.dumps(report))
+    if not ok:
+        raise AssertionError("Expected a 200 response with a string status")
+
+
+if __name__ == "__main__":
+    test_health()
 """
 
-PACT_STARTER_TS = """/**
- * Consumer-Driven Contract Test starter (Pact).
- * Sealed by human authorization (`sq quorum seal`) so AI coding agents cannot
- * silently alter response schemas or break downstream consumers.
- */
-import assert from 'node:assert/strict';
+PERFORMANCE_STARTER = """import json
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.request import urlopen
 
-async function verifyContract() {
-  const baseUrl = process.env.BASE_URL || 'http://127.0.0.1:3000';
-  const res = await fetch(`${baseUrl}/health`);
-  assert.equal(res.status, 200, 'GET /health must return HTTP 200');
-  const body = await res.json();
-  assert.equal(typeof body.status, 'string', 'Contract requires string field `status`');
-  console.log('Contract verified: GET /health');
-}
 
-verifyContract().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+def request(_):
+    start = time.monotonic()
+    with urlopen(os.getenv("BASE_URL", "http://127.0.0.1:3000"), timeout=10) as response:
+        response.read()
+    return time.monotonic() - start
+
+
+if __name__ == "__main__":
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        durations = sorted(pool.map(request, range(100)))
+    failed = durations[94] >= 0.5
+    report = dict(format="supergauge.layer-result/1", layer="performance",
+                  checks_total=len(durations), thresholds_failed=int(failed))
+    Path(os.getenv("SUPERGAUGE_RESULT_PATH", "performance.json")).write_text(json.dumps(report))
+    raise SystemExit(int(failed))
 """
 
-K6_STARTER_JS = """import http from 'k6/http';
-import { check, sleep } from 'k6';
+QA_MCP = '''"""Read existing local verification evidence without running project commands."""
+from pathlib import Path
+from mcp.server.fastmcp import FastMCP
 
-/**
- * SuperGauge Performance Gate (Grafana k6).
- * Fails deterministically if p95 latency > 500ms or HTTP error rate >= 1%.
- */
-export const options = {
-  vus: 10,
-  duration: '15s',
-  thresholds: {
-    http_req_failed: ['rate<0.01'],
-    http_req_duration: ['p(95)<500'],
-  },
-};
+server = FastMCP("SuperGauge")
 
-export default function () {
-  const baseUrl = __ENV.BASE_URL || 'http://127.0.0.1:3000';
-  const res = http.get(`${baseUrl}/health`);
-  check(res, { 'status is 200': (r) => r.status === 200 });
-  sleep(0.5);
-}
-"""
+
+@server.tool()
+def verification_report() -> str:
+    """Read the latest SuperGauge verification record."""
+    root = Path(__file__).resolve().parent
+    report = (root / "verify-runs/latest/record.yaml").resolve()
+    if not report.is_relative_to(root) or not report.is_file():
+        return "No verification report available"
+    return report.read_text()[:50000]
+
+
+if __name__ == "__main__":
+    server.run()
+'''
+
 
 CLAUDE_SLASH_CMD = """---
 description: Run cross-model Quorum review and deterministic SuperGauge live verification (API, Pact/Contract, Browser, Mobile)
@@ -309,11 +270,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
       - name: Install SuperQode (SuperGauge CLI)
-        run: pip install superqode
+        run: python -m pip install superqode selenium
       - name: Verify human test & contract seal + run live verification
         run: sq verify --config .superqode/verify.yaml
       - name: Upload SuperGauge Agent Quality Record & visual proof
@@ -335,7 +293,7 @@ def scaffold_qa_stack(
     include_ci: bool = True,
     force: bool = False,
 ) -> list[str]:
-    """Drop repo-owned Playwright, Pact, @playwright/mcp, Claude command, and CI templates."""
+    """Drop repo-owned Python browser, contract, MCP, Claude command, and CI templates."""
     root_path = Path(root).resolve()
     written: list[str] = []
     stack_set = {s.strip().lower() for s in stacks if s.strip()}
@@ -349,14 +307,14 @@ def scaffold_qa_stack(
         written.append(rel)
 
     if "web" in stack_set or "browser" in stack_set or "a11y" in stack_set:
-        _write("e2e/supergauge.fixture.ts", PLAYWRIGHT_FIXTURE_TS)
-        _write("e2e/smoke.spec.ts", SMOKE_SPEC_TS)
+        _write("e2e/supergauge_fixture.py", BROWSER_FIXTURE)
+        _write("e2e/test_smoke.py", BROWSER_SMOKE)
 
     if "pact" in stack_set or "contract" in stack_set:
-        _write("contracts/api.pact.spec.ts", PACT_STARTER_TS)
+        _write("contracts/test_api.py", CONTRACT_STARTER)
 
     if "perf" in stack_set or "k6" in stack_set:
-        _write("perf/load.k6.js", K6_STARTER_JS)
+        _write("perf/load.py", PERFORMANCE_STARTER)
 
     if include_mcp:
         mcp_path = root_path / ".mcp.json"
@@ -364,14 +322,12 @@ def scaffold_qa_stack(
         if mcp_path.exists():
             try:
                 existing = json.loads(mcp_path.read_text(encoding="utf-8"))
-            except Exception:
-                existing = {}
+            except json.JSONDecodeError as exc:
+                raise ValueError("Fix .mcp.json before enabling QA MCP") from exc
         servers = existing.setdefault("mcpServers", {})
-        if "playwright" not in servers or force:
-            servers["playwright"] = {
-                "command": "npx",
-                "args": ["-y", "@playwright/mcp@latest"],
-            }
+        _write(".superqode/qa_mcp.py", QA_MCP)
+        if "supergauge" not in servers or force:
+            servers["supergauge"] = {"command": "python3", "args": [".superqode/qa_mcp.py"]}
             mcp_path.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
             written.append(".mcp.json")
         _write(".claude/commands/quorum-verify.md", CLAUDE_SLASH_CMD)

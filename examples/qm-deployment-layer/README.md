@@ -49,12 +49,12 @@ Example instruction to QM:
 
 > Use the SuperQode harness at `harness.yaml` to inspect this repository, implement the smallest safe fix, and return the JSON run summary.
 
-## Independent TypeScript A2A check
+## Independent Python A2A check
 
-`interop/a2a-client.mts` is a dependency-free Node TypeScript client (A2A-focused, not QM-specific). It discovers the Agent Card, selects A2A 1.0 HTTP+JSON, sends an authenticated task to the advertised interface URL, and retrieves the resulting task. With Node 22:
+`interop/a2a-client.py` is a standard-library Python client (A2A-focused, not QM-specific). It discovers the Agent Card, selects A2A 1.0 HTTP+JSON, sends an authenticated task to the advertised interface URL, and retrieves the resulting task. Run it with Python 3.
 
 ```bash
-node --experimental-strip-types interop/a2a-client.mts \
+python3 interop/a2a-client.py \
   https://super-agentic.ai \
   "$SUPERQODE_A2A_TOKEN" \
   "Run the A2A interoperability check"
@@ -62,4 +62,4 @@ node --experimental-strip-types interop/a2a-client.mts \
 
 Note: the public SuperQode interface is currently in maintenance mode. For a live check, point the client at a local `superqode serve a2a` URL instead.
 
-The SuperQode test suite runs this client against a real local HTTP server when Node supports native TypeScript stripping. That provides an independent wire test rather than validating only Python client and server code together.
+The SuperQode test suite runs this client against a real local HTTP server without relying on the SuperQode client SDK.

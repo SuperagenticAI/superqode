@@ -9,7 +9,7 @@ enum ThreadListFilter: String, CaseIterable {
     case .working: return ["running", "queued", "cancelling"].contains(string(row, "status"))
     case .needsYou: return string(row, "status") == "needs_approval"
     case .pinned: return row["pinned"] as? Bool == true
-    case .agents: return superagentConversations.contains(string(row, "conversation_id", string(row, "id")))
+    case .agents: return !string(row, "superagent_id").isEmpty || superagentConversations.contains(string(row, "conversation_id", string(row, "id")))
     }
   }
   static func search(_ query: String, in row: [String: Any]) -> Bool {
@@ -240,7 +240,7 @@ struct SidebarView: View {
               Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("Clear thread search")
             }
           }.padding(8).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
-          HStack(spacing: 3) {
+          FlowChips(spacing: 3) {
             ForEach(ThreadListFilter.allCases, id: \.self) { item in
               let count = (item == .working || item == .needsYou)
                 ? app.recentConversations.filter { item.matches($0) }.count
@@ -266,7 +266,10 @@ struct SidebarView: View {
         }.padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 10)
         Divider().padding(.horizontal, 16)
           LazyVStack(spacing: 4) {
-            if rows.isEmpty {
+            if filter == .needsYou {
+              ProjectDecisions(search: search, approvalsVisible: !rows.isEmpty)
+                .id(app.projectID)
+            } else if rows.isEmpty {
               VStack(alignment: .leading, spacing: 8) {
                 Text(app.recentConversations.isEmpty ? "Start your first conversation" : "No matching threads").font(.system(size: 12, weight: .medium))
                 Text(app.recentConversations.isEmpty ? "Connect an agent and describe a change in Agent Space." : "Try another filter or search by title or harness.")
@@ -621,7 +624,10 @@ struct SessionDevicePresencePill: View {
         HStack(spacing: 4) {
           Circle().fill(Color.green).frame(width: 6, height: 6)
           Image(systemName: "laptopcomputer")
-          Text("MAC")
+          ViewThatFits(in: .horizontal) {
+            Text("MAC").fixedSize()
+            Color.clear.frame(width: 0, height: 0)
+          }
         }
         .foregroundStyle(.green)
         Text("·").foregroundStyle(.tertiary)
@@ -712,6 +718,92 @@ struct ThreadsSidebarToggle: View {
     case .unread: return Color.qAccent
     case .running: return .green
     case .none: return .clear
+    }
+  }
+}
+
+
+/// Read-only links alongside thread approvals. Opening a link never grants an action.
+private struct ProjectDecisions: View {
+  @EnvironmentObject private var app: Workspace
+  let search: String
+  let approvalsVisible: Bool
+  @State private var items = [[String: Any]]()
+  @State private var failure = ""
+  @State private var loading = true
+
+  private var matches: [[String: Any]] {
+    items.filter {
+      search.isEmpty || [string($0, "title"), string($0, "detail"), string($0, "route")]
+        .joined(separator: " ").localizedCaseInsensitiveContains(search)
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text("Project decisions").font(.headline)
+        Spacer()
+        Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
+          .buttonStyle(.plain).disabled(loading).accessibilityLabel("Refresh project decisions")
+      }
+      if loading { ProgressView().controlSize(.small) }
+      if !failure.isEmpty { Text(failure).font(.callout).foregroundStyle(.orange) }
+      if !loading && matches.isEmpty && !approvalsVisible && failure.isEmpty {
+        Text(search.isEmpty ? "No pending decisions found" : "No matching decisions")
+          .font(.callout).foregroundStyle(.secondary)
+      }
+      ForEach(Array(matches.enumerated()), id: \.offset) { _, item in
+        Button { open(item) } label: {
+          VStack(alignment: .leading, spacing: 3) {
+            Text(string(item, "title")).font(.callout.weight(.semibold)).lineLimit(2)
+            Text(string(item, "detail")).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+          }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(string(item, "detail"))
+      }
+      if approvalsVisible { Text("Thread approvals").font(.headline) }
+    }
+    .padding(6)
+    .task(id: [app.connected, app.showSuperagentInspector, app.showQuorumWorkflow, app.section == "Factory Studio"]) {
+      if !app.showSuperagentInspector && !app.showQuorumWorkflow { await refresh() }
+    }
+  }
+
+  private func refresh() async {
+    let project = app.projectID
+    loading = true
+    failure = ""
+    defer { if !Task.isCancelled { loading = false } }
+    guard app.connected, !project.isEmpty else {
+      items = []
+      failure = "Connect and open a project to check decisions."
+      return
+    }
+    do {
+      let data = try await app.engine.call("attention.list", ["project": project]) as? [String: Any] ?? [:]
+      guard !Task.isCancelled, app.projectID == project else { return }
+      items = data["items"] as? [[String: Any]] ?? []
+      let unavailable = data["unavailable"] as? [String] ?? []
+      if !unavailable.isEmpty { failure = "Could not check " + unavailable.joined(separator: ", ") }
+    } catch {
+      if !Task.isCancelled { items = []; failure = error.localizedDescription }
+    }
+  }
+
+  private func open(_ item: [String: Any]) {
+    guard app.connected, !app.projectID.isEmpty else { return }
+    switch string(item, "route") {
+    case "factory":
+      app.factoryStudio.enter(app.projectID)
+      app.factoryStudio.navigation.select("Inbox")
+      app.showWelcome = false
+      app.section = "Factory Studio"
+    case "memory":
+      app.openSuperagentInspector(string(item, "id"))
+    case "quorum":
+      app.workflowToOpen = string(item, "id")
+      app.showQuorumWorkflow = true
+    default: break
     }
   }
 }

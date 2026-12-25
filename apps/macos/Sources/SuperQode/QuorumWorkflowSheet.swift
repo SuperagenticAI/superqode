@@ -1,12 +1,29 @@
+import AppKit
 import SwiftUI
 
 /// Automated Plan -> Build -> Verify -> Release workflow over native subscription CLIs.
 struct QuorumWorkflowSheet: View {
   @EnvironmentObject var app: Workspace
   @State private var seats: [[String: Any]] = []
+  @State private var checksOnly = false
+  @State private var automatic = false
+  @State private var planning = false
+  @State private var formationTask: Task<Void, Never>?
+  @State private var preparing = false
+  @State private var formationSpent = 0
+  @State private var selectionSteps: [[String: Any]] = []
+  @State private var editTeam = false
+  @State private var excluded: Set<String> = []
+  @State private var planner = ""
+  @State private var draftBuilder = ""
+  @State private var draftReviewers: [String] = []
+  @State private var recommendation = ""
+  @State private var proposedFor = ""
+  @State private var saved = false
   @State private var builder = "codex"
   @State private var selectedReviewers: [String] = ["antigravity"]
   @State private var selectedPhases: Set<String> = ["plan", "build", "verify"]
+  @State private var serialReviewers = true
   @State private var policy = "severity-gated"
   @State private var mode = "independent_parallel"
   @State private var onExhaustion = "pause"
@@ -23,6 +40,11 @@ struct QuorumWorkflowSheet: View {
   @State private var workflowTask: Task<Void, Never>?
   @State private var progressTask: Task<Void, Never>?
   @State private var liveProgress: [String: Any] = [:]
+  @State private var previewKey = ""
+  @State private var viewingHistory = false
+  @State private var confirmApply = false
+  @State private var applying = false
+  @State private var factory: [String: Any] = [:]
   @State private var confirmDeleteRun = false
   @State private var error = ""
 
@@ -30,7 +52,81 @@ struct QuorumWorkflowSheet: View {
     let ids = seats.filter {
       ($0["available"] as? Bool ?? $0["verified"] as? Bool) == true
     }.map { string($0, "id") }.filter { !$0.isEmpty }
-    return ids.isEmpty ? ["codex", "antigravity", "grok"] : ids
+    return ids
+  }
+
+  private var builders: [String] {
+    availableSeatIDs.filter { id in
+      (!id.hasPrefix("local-") || id.hasPrefix("local-write-")) && seats.first(where: { string($0, "id") == id })?["builder"] as? Bool != false
+    }
+  }
+
+  @State private var privacy: [String: Any] = [:]
+  private var networkDenied: Bool { string(privacy, "network") == "deny" }
+
+  private func updatePrivacy(_ value: String? = nil) async {
+    let project = app.projectID
+    var params = ["project": project]
+    if let value { params["network"] = value }
+    do {
+      let response = try await app.engine.call("quorum.privacy", params) as? [String: Any] ?? [:]
+      guard project == app.projectID else { return }
+      privacy = response
+      if value != nil { await refreshPreview() }
+    } catch { self.error = error.localizedDescription }
+  }
+
+  private var privacyOptions: some View {
+    DisclosureGroup(networkDenied ? "Network off · preview only" : "Privacy · selected providers may receive code") {
+      VStack(alignment: .leading, spacing: 6) {
+        Toggle("Block network-dependent Quorum work for this project", isOn: Binding(
+          get: { networkDenied },
+          set: { value in Task { await updatePrivacy(value ? "deny" : "selected") } }
+        )).disabled(privacy["locked"] as? Bool == true || planning || running)
+        ForEach(Array(previewRoutes.enumerated()), id: \.offset) { _, route in
+          Text([seatName(string(route, "id")), string(route, "destination"), string(route, "permission"), string(route, "billing")]
+            .filter { !$0.isEmpty }.joined(separator: " · "))
+        }
+        Text(string(privacy, "notice"))
+        Text("Installation does not confirm sign-in or remaining quota.")
+        Text("This controls Quorum launches. Local inference alone does not restrict tool or model server traffic.")
+        Text(string(privacy, "retention"))
+      }.font(.callout).foregroundStyle(.secondary).padding(.top, 6)
+    }
+  }
+
+  private func shareSummary() {
+    let id = runID
+    Task {
+      do {
+        let value = try await app.engine.call("quorum.workflow.summary", ["project": app.projectID, "run_id": id])
+        guard runID == id else { return }
+        export("quorum-summary.json", data: try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]))
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+
+  private var runPrivacy: some View {
+    DisclosureGroup("Privacy and sharing") {
+      VStack(alignment: .leading, spacing: 6) {
+        let preflight = result["preflight"] as? [String: Any] ?? [:]
+        ForEach(Array((preflight["routes"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, row in
+          Text([string(row, "id"), string(row, "destination"), string(row, "permission")].joined(separator: " · "))
+        }
+        Text("The full trace can include task text, code, reviews and test output.").font(.callout)
+        Text(string(privacy, "retention")).font(.callout).foregroundStyle(.secondary)
+        Text("Summary includes only status, check flags and counts.").font(.caption)
+        Button("Save public summary…") { shareSummary() }
+        if !string(result, "locator").isEmpty {
+          Text("sq quorum trace " + string(result, "locator")).font(.caption.monospaced()).textSelection(.enabled)
+        }
+      }.padding(.top, 6)
+    }
+  }
+
+
+  private func seatName(_ id: String) -> String {
+    string(seats.first { string($0, "id") == id } ?? [:], "name", id.capitalized)
   }
 
   private var unavailableSeats: [[String: Any]] {
@@ -48,28 +144,33 @@ struct QuorumWorkflowSheet: View {
   private var configParams: [String: Any] {
     var params: [String: Any] = [
       "project": app.projectID,
+      "checks_only": checksOnly && selectedPhases.contains("verify"),
+      "challenge": selectedPhases.contains("plan") && mode == "independent_parallel",
       "builder": builder,
       "reviewers": selectedReviewers,
       "phases": orderedPhases,
       "policy": policy,
       "mode": mode,
+      "serial_reviewers": serialReviewers,
       "on_exhaustion": onExhaustion,
       "max_rounds": maxRounds,
-      "max_provider_calls": maxProviderCalls,
+      "max_provider_calls": max(1, maxProviderCalls - formationSpent),
       "max_wall_seconds": maxWallSeconds,
     ]
-    if !chair.isEmpty { params["chair"] = chair }
+    if onExhaustion == "chair_resolve" && !chair.isEmpty { params["chair"] = chair }
     return params
   }
 
   private var configKey: String {
-    [builder, selectedReviewers.joined(separator: ","), orderedPhases.joined(separator: ","),
-     policy, mode, onExhaustion, chair, String(maxRounds), String(maxProviderCalls)]
+    [String(checksOnly), builder, selectedReviewers.joined(separator: ","), orderedPhases.joined(separator: ","),
+     policy, mode, String(serialReviewers), onExhaustion, chair, String(maxRounds), String(maxProviderCalls - formationSpent), String(maxWallSeconds), app.projectID]
       .joined(separator: "|")
   }
 
   private var configValid: Bool {
-    guard !app.projectID.isEmpty, !builder.isEmpty, !selectedReviewers.isEmpty,
+    guard !automatic || (!planning && proposedFor == proposalKey && !recommendation.isEmpty) else { return false }
+    guard !app.projectID.isEmpty, builders.contains(builder), !selectedReviewers.isEmpty,
+      selectedReviewers.allSatisfy(availableSeatIDs.contains),
       !orderedPhases.isEmpty, !selectedReviewers.contains(builder)
     else { return false }
     if selectedPhases.contains("release") && selectedReviewers.count < 2 { return false }
@@ -78,9 +179,16 @@ struct QuorumWorkflowSheet: View {
     return true
   }
 
+  private var previewRoutes: [[String: Any]] { preview["routes"] as? [[String: Any]] ?? [] }
+  private var missingRoutes: [[String: Any]] { previewRoutes.filter { $0["available"] as? Bool != true } }
+
+  private var blockers: [String] { preview["blockers"] as? [String] ?? [] }
+
   private var canRun: Bool {
-    app.connected && !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && configValid
-      && !running && !noInstalledSeats
+    !networkDenied && maxProviderCalls > formationSpent && app.connected && !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && configValid
+      && !running && !noInstalledSeats && previewKey == configKey && missingRoutes.isEmpty && blockers.isEmpty
+      && (preview["requires_apply"] as? Bool != true || !string(preview, "base_commit").isEmpty)
+      && preview["budget_sufficient"] as? Bool == true && !loadingPreview && !applying
   }
 
   private func phaseButton(_ phase: String, _ title: String) -> some View {
@@ -88,14 +196,19 @@ struct QuorumWorkflowSheet: View {
     return Button {
       if selected { selectedPhases.remove(phase) } else { selectedPhases.insert(phase) }
     } label: {
-      Text(title).font(.caption.weight(.semibold))
+      HStack(spacing: 5) {
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+          .foregroundStyle(selected ? Color.teal : Color.secondary)
+        Text(title).font(.body.weight(.semibold))
+      }
         .padding(.horizontal, 10).padding(.vertical, 5)
-        .background(selected ? Color.qAccent.opacity(0.16) : Color.primary.opacity(0.04),
+        .background(selected ? Color.teal.opacity(0.12) : Color.primary.opacity(0.04),
                     in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7)
-          .strokeBorder(selected ? Color.qAccent : Color.primary.opacity(0.12), lineWidth: 1))
+          .strokeBorder(selected ? Color.teal.opacity(0.55) : Color.primary.opacity(0.12), lineWidth: 1))
     }
     .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
     .disabled(running)
   }
 
@@ -107,18 +220,33 @@ struct QuorumWorkflowSheet: View {
     }
   }
 
-  private func load() async {
+  private func load(resetBuilder: Bool = true) async {
     guard app.connected, !app.projectID.isEmpty else { return }
     error = ""
     do {
-      let routeRes = try await app.engine.call("quorum.routes", [:]) as? [String: Any] ?? [:]
+      let routeRes = try await app.engine.call("quorum.routes", ["include_local": true, "all_agents": true]) as? [String: Any] ?? [:]
       seats = routeRes["seats"] as? [[String: Any]] ?? []
       let preferred = app.harness.isEmpty ? app.provider : app.harness
-      if !preferred.isEmpty && preferred != builder { builder = preferred }
-      let available = availableSeatIDs
+      if resetBuilder && !preferred.isEmpty && preferred != builder { builder = preferred }
+      if resetBuilder, let preset = UserDefaults.standard.dictionary(forKey: presetKey),
+         let lead = preset["lead"] as? String, let reviewers = preset["reviewers"] as? [String],
+         let phases = preset["phases"] as? [String] {
+        builder = lead
+        selectedReviewers = reviewers
+        selectedPhases = Set(phases)
+        checksOnly = preset["checks"] as? Bool ?? false
+        if !builders.contains(lead) || !reviewers.allSatisfy(availableSeatIDs.contains) {
+          editTeam = true
+          error = "A saved agent is unavailable. Choose a replacement or refresh your agents."
+        }
+        return
+      }
+      if !resetBuilder { return }
+      let available = builders
       if !available.contains(builder), let first = available.first { builder = first }
-      let candidates = available.filter { $0 != builder }
-      if selectedReviewers.isEmpty || selectedReviewers.contains(builder) {
+      let candidates = availableSeatIDs.filter { $0 != builder && !$0.hasPrefix("local-write-") }
+      selectedReviewers = selectedReviewers.filter { availableSeatIDs.contains($0) && $0 != builder }
+      if selectedReviewers.isEmpty {
         selectedReviewers = Array(candidates.prefix(1))
       }
     } catch {
@@ -127,17 +255,155 @@ struct QuorumWorkflowSheet: View {
   }
 
   private func refreshPreview() async {
-    guard app.connected, !app.projectID.isEmpty, configValid else { preview = [:]; return }
+    let key = configKey
+    previewKey = ""
+    preview = [:]
+    loadingPreview = false
+    guard !viewingHistory, app.connected, configValid else { return }
     loadingPreview = true
-    defer { loadingPreview = false }
+    defer { if key == configKey { loadingPreview = false } }
     do {
-      preview = try await app.engine.call("quorum.workflow.preview", configParams) as? [String: Any] ?? [:]
-      if error == "Choose at least two reviewers for a release workflow." {
-        error = ""
-      }
+      let response = try await app.engine.call("quorum.workflow.preview", configParams)
+      guard !Task.isCancelled, key == configKey else { return }
+      preview = response as? [String: Any] ?? [:]
+      previewKey = key
+      error = ""
     } catch {
-      preview = [:]
-      self.error = error.localizedDescription
+      if key == configKey { self.error = error.localizedDescription }
+    }
+  }
+
+  private func reopen(_ id: String) async {
+    let project = app.projectID
+    viewingHistory = true
+    runID = id
+    do {
+      let state = try await app.engine.call("quorum.workflow.status", [
+        "project": project, "run_id": id
+      ]) as? [String: Any] ?? [:]
+      guard project == app.projectID, runID == id else { return }
+      runID = string(state, "run_id", id)
+      result = state
+      running = state["running"] as? Bool == true
+      if running { progressTask = Task { await pollProgress(id: runID, project: project) } }
+    } catch { self.error = error.localizedDescription }
+  }
+
+  private func applyCandidate() {
+    let id = runID
+    let project = app.projectID
+    let digest = string(result, "candidate_digest")
+    applying = true
+    Task {
+      defer { applying = false }
+      do {
+        let response = try await app.engine.call("quorum.workflow.apply", [
+          "project": project, "run_id": id, "candidate_digest": digest
+        ]) as? [String: Any] ?? [:]
+        guard id == runID, project == app.projectID else { return }
+        result = response
+        error = ""
+      } catch {
+        guard id == runID, project == app.projectID else { return }
+        self.error = error.localizedDescription
+        // Never replay an ambiguous Apply. Inspect the persisted receipt.
+        if let state = try? await app.engine.call("quorum.workflow.status", [
+          "project": project, "run_id": id
+        ]) as? [String: Any], id == runID, project == app.projectID {
+          result = state
+        }
+      }
+    }
+  }
+
+  private func export(_ name: String, data: Data) {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = name
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    do { try data.write(to: url, options: .atomic) }
+    catch { self.error = error.localizedDescription }
+  }
+
+  @ViewBuilder private var evidence: some View {
+    let config = result["config"] as? [String: Any] ?? [:]
+    let stages = config["stages"] as? [[String: Any]] ?? []
+    let build = stages.first { string($0, "kind") == "build" }
+    let repairs = result["repair_history"] as? [[[String: Any]]] ?? []
+    let verified = result["verified"] as? Bool == true
+    Text(string(result, "task")).font(.headline).textSelection(.enabled)
+    QuorumRunTeam(run: result)
+    runPrivacy
+    if let roster = result["team"] as? [String: Any], !string(roster, "reason").isEmpty {
+      DisclosureGroup("Why this team?") { Text(string(roster, "reason")).textSelection(.enabled) }
+    }
+    if !running {
+      QuorumOutcome(run: result)
+      if stages.contains(where: { string($0, "phase") == "release" }) {
+        Text(result["release_ready"] as? Bool == true ? "Release ready" : "Release not cleared")
+      }
+    }
+    if !string(result, "candidate_digest").isEmpty {
+      Text("Candidate \(string(result, "candidate_digest").prefix(19)) · \(Int(result["elapsed_seconds"] as? Double ?? 0))s active")
+        .font(.callout.monospacedDigit()).foregroundStyle(.secondary).textSelection(.enabled)
+    }
+    WorkflowFindings(items: result["finding_ledger"] as? [[String: Any]] ?? [])
+    ForEach(Array(repairs.enumerated()), id: \.offset) { index, previous in
+      DisclosureGroup("Repair \(index + 1)") {
+        ForEach(Array(previous.enumerated()), id: \.offset) { _, stage in
+          Text(string(stage, "reason"))
+          WorkflowRoundDetails(stage: stage)
+        }
+      }
+    }
+    if !running && result["writer_pending"] as? Bool == true {
+      Text("The writer stopped without a confirmed result. Inspect the worktree and start a fresh review.").foregroundStyle(.orange)
+    }
+    if !running && !config.isEmpty {
+      HStack {
+        Button("Export workflow…") {
+          do { export("workflow.json", data: try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])) }
+          catch { self.error = error.localizedDescription }
+        }
+        if let build, result["reviewed"] as? Bool == true,
+           !(build["reviewers"] as? [String] ?? []).contains(where: { $0.hasPrefix("local-") }) {
+          Button("Preview as Factory") {
+            let id = runID
+            Task {
+              do {
+                let value = try await app.engine.call("quorum.factory.preview", [
+                  "project": app.projectID, "run_id": id
+                ]) as? [String: Any] ?? [:]
+                if id == runID { factory = value }
+              } catch { self.error = error.localizedDescription }
+            }
+          }
+        }
+        if !verified {
+          Button("SuperGauge checks") { app.showQuorumWorkflow = false; app.openTools("gauge") }
+        }
+      }
+      if stages.contains(where: { string($0, "phase") == "release" }) {
+        Button("Review SuperClaw reports") { app.showQuorumWorkflow = false; app.section = "SuperClaw" }
+          .help("Imported reports are for inspection. They do not verify this candidate.")
+      }
+      if !factory.isEmpty {
+        ForEach(factory["omissions"] as? [String] ?? [], id: \.self) { note in
+          Text(note).foregroundStyle(.secondary)
+        }
+        DisclosureGroup("Generated Factory YAML") {
+          ScrollView([.horizontal, .vertical]) {
+            Text(string(factory, "yaml")).font(.body.monospaced()).textSelection(.enabled)
+          }.frame(height: 180)
+        }
+        DisclosureGroup("Definition changes") {
+          ScrollView([.horizontal, .vertical]) {
+            Text(string(factory, "diff")).font(.body.monospaced()).textSelection(.enabled)
+          }.frame(height: 180)
+        }
+        Button("Save Factory definition…") {
+          export("factory.yaml", data: Data(string(factory, "yaml").utf8))
+        }
+      }
     }
   }
 
@@ -147,6 +413,7 @@ struct QuorumWorkflowSheet: View {
     runID = id
     running = true
     result = [:]
+    factory = [:]
     liveProgress = [:]
     error = ""
     workflowTask?.cancel()
@@ -154,6 +421,9 @@ struct QuorumWorkflowSheet: View {
     let project = app.projectID
     var params = configParams
     params["project"] = project
+    params["team"] = ["selection": automatic ? (planner.isEmpty ? "local" : "recursive") : "manual",
+                      "planner": automatic ? planner : "", "planner_calls": formationSpent, "selection_steps": automatic ? selectionSteps : [],
+                      "builder": builder, "reviewers": selectedReviewers, "reason": recommendation] as [String: Any]
     params["task"] = task.trimmingCharacters(in: .whitespacesAndNewlines)
     params["run_id"] = id
     progressTask = Task { await pollProgress(id: id, project: project) }
@@ -167,7 +437,7 @@ struct QuorumWorkflowSheet: View {
       }
       do {
         let response = try await app.engine.call(
-          "quorum.workflow.run", params, timeout: .seconds(3600)) as? [String: Any] ?? [:]
+          "quorum.workflow.run", params, timeout: .seconds(7320)) as? [String: Any] ?? [:]
         guard !Task.isCancelled, runID == id else { return }
         if response.isEmpty {
           self.error = "Quorum workflow returned an empty result. The engine may have stopped mid-run; check engine status and resume or retry."
@@ -183,18 +453,27 @@ struct QuorumWorkflowSheet: View {
     }
   }
 
+  private var teamCalls: Int {
+    (result["team"] as? [String: Any])?["planner_calls"] as? Int ?? formationSpent
+  }
+
   private var progressLabel: String {
     let step = string(liveProgress, "step")
     let stage = string(liveProgress, "stage")
     let member = string(liveProgress, "member").capitalized
     let calls = liveProgress["provider_calls"] as? Int ?? 0
     let maxCalls = liveProgress["max_provider_calls"] as? Int ?? 0
-    let budget = maxCalls > 0 ? " · \(calls)/\(maxCalls) calls" : ""
+    let budget = maxCalls > 0 ? " · \(calls + teamCalls)/\(maxCalls + teamCalls) calls" : ""
     switch step {
     case "stage_start":
       return "Starting \(stage.uppercased()) stage\(budget)…"
     case "agent_call":
-      let activity = string(liveProgress, "activity")
+      let label = string(liveProgress, "activity")
+      let activity = label.hasPrefix("propose") ? "independent proposal" :
+        label.hasPrefix("grade_") ? "grading the other draft" :
+        label.hasPrefix("vote_") ? "voting on the shared plan" :
+        label.hasPrefix("challenge") ? "peer challenge" :
+        label.hasPrefix("synthesize") ? "combining proposals" : "review"
       return "\(stage.uppercased()): \(member) working\(activity.isEmpty ? "" : " (\(activity))")\(budget)…"
     case "build_call":
       return "\(stage.uppercased()): \(member) building in isolated worktree\(budget)…"
@@ -218,7 +497,12 @@ struct QuorumWorkflowSheet: View {
       ]) as? [String: Any], !state.isEmpty {
         // Never overwrite the final RPC result with a stale in-flight snapshot.
         guard running, runID == id else { return }
+        if (state["revision"] as? Int ?? 0) < (result["revision"] as? Int ?? 0) { try? await Task.sleep(for: .seconds(2)); continue }
         result = state
+        if viewingHistory && state["running"] as? Bool == false {
+          running = false
+          return
+        }
         if let prog = state["progress"] as? [String: Any], !prog.isEmpty {
           liveProgress = prog
         }
@@ -237,6 +521,7 @@ struct QuorumWorkflowSheet: View {
         result = [:]
         liveProgress = [:]
         runID = ""
+        if viewingHistory { app.showQuorumWorkflow = false }
       } catch {
         self.error = error.localizedDescription
       }
@@ -245,16 +530,14 @@ struct QuorumWorkflowSheet: View {
 
   private func cancelWorkflow() {
     let id = runID
-    workflowTask?.cancel()
-    progressTask?.cancel()
-    running = false
-    liveProgress = [:]
-    if !id.isEmpty, app.connected {
-      Task {
-        _ = try? await app.engine.call("quorum.workflow.cancel", [
-          "project": app.projectID, "run_id": id,
+    let project = app.projectID
+    guard !id.isEmpty, app.connected else { return }
+    Task {
+      do {
+        _ = try await app.engine.call("quorum.workflow.cancel", [
+          "project": project, "run_id": id
         ])
-      }
+      } catch { self.error = error.localizedDescription }
     }
   }
 
@@ -262,7 +545,7 @@ struct QuorumWorkflowSheet: View {
     let status = string(result, "status")
     // "running" here means an interrupted run (e.g. the engine crashed or the app
     // restarted mid-run); the service rejects resumes of genuinely active runs.
-    return (status == "paused" || status == "failed" || status == "running") && !runID.isEmpty
+    return result["writer_pending"] as? Bool != true && (status == "paused" || status == "failed" || status == "running") && !runID.isEmpty
   }
 
   private func resumeWorkflow() {
@@ -286,7 +569,7 @@ struct QuorumWorkflowSheet: View {
       do {
         let response = try await app.engine.call(
           "quorum.workflow.resume", ["project": project, "run_id": id],
-          timeout: .seconds(3600)) as? [String: Any] ?? [:]
+          timeout: .seconds(7320)) as? [String: Any] ?? [:]
         guard !Task.isCancelled, runID == id else { return }
         if response.isEmpty {
           self.error = "Quorum workflow resume returned an empty result. Check engine status and try again."
@@ -302,21 +585,204 @@ struct QuorumWorkflowSheet: View {
     }
   }
 
+  private var pool: [String] { availableSeatIDs.filter { !excluded.contains($0) } }
+  private var proposalKey: String { [app.projectID, task, planner, orderedPhases.joined(), pool.joined(separator: ",")].joined(separator: "|") }
+  private var presetKey: String { "quorum.manual." + app.projectID }
+  private var needsTeam: Bool { automatic && (proposedFor != proposalKey || recommendation.isEmpty) }
+  private var canForm: Bool {
+    app.connected && !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+    !networkDenied && !orderedPhases.isEmpty && pool.count >= (selectedPhases.contains("release") ? 3 : 2) &&
+    pool.contains(where: builders.contains) && !planning && !preparing && !running &&
+    maxProviderCalls - formationSpent > (planner.isEmpty ? 0 : 3)
+  }
+
+  private func formAndPreview(start: Bool) {
+    guard canForm else { return }
+    preparing = true
+    formationTask = Task {
+      defer { preparing = false }
+      await suggest(start: start)
+    }
+  }
+
+  private func suggest(start: Bool = false) async {
+    let key = proposalKey
+    planning = true
+    error = ""
+    recommendation = ""
+    defer { planning = false }
+    do {
+      let params: [String: Any] = ["project": app.projectID, "task": task, "allowed": pool,
+                                  "phases": orderedPhases, "planner": planner,
+                                  "max_calls": maxProviderCalls - formationSpent, "report_usage": true,
+                                  "checks_only": checksOnly && selectedPhases.contains("verify")]
+      let response = try await app.engine.call("quorum.workflow.form", params, timeout: .seconds(130)) as? [String: Any] ?? [:]
+      guard !Task.isCancelled else { return }
+      guard let attempted = response["planner_calls"] as? Int else {
+        throw EngineError(message: "Could not confirm team selection.")
+      }
+      formationSpent += attempted
+      if let failure = response["formation_error"] as? String {
+        error = failure
+        if attempted > 0 { error += " Team selection used \(attempted) calls." }
+        return
+      }
+      guard automatic, key == proposalKey, let ids = response["reviewers"] as? [String] else { return }
+      builder = string(response, "builder")
+      selectedReviewers = ids
+      selectionSteps = response["selection_steps"] as? [[String: Any]] ?? []
+      recommendation = string(response, "reason")
+      proposedFor = key
+      planning = false
+      await refreshPreview()
+      if start && !Task.isCancelled && key == proposalKey {
+        if canRun { startWorkflow() }
+        else if error.isEmpty { error = "Team selected. Resolve the checks below before starting." }
+      }
+    } catch {
+      if !Task.isCancelled {
+        if !planner.isEmpty && planning {
+          formationSpent += 3
+          self.error = error.localizedDescription + " Reserved three calls from the limit because usage could not be confirmed."
+        } else { self.error = error.localizedDescription }
+      }
+    }
+  }
+
+  private func member(_ id: String, _ role: String) -> some View {
+    HStack(spacing: 9) {
+      HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id, "name": seatName(id)]), size: 30)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(seatName(id)).font(.headline).lineLimit(1)
+        Text(role + " · " + string(seats.first { string($0,"id") == id } ?? [:], "family", "unknown") + " · This Mac")
+          .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+      }
+      if running && string(liveProgress, "member") == id {
+        ProgressView().controlSize(.small)
+      } else if !availableSeatIDs.contains(id) {
+        Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+      }
+      Spacer()
+    }.padding(10)
+      .background((role == "Reviewer" ? Color.teal : Color.indigo).opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
+  }
+
+  @ViewBuilder private var team: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text("Team").font(.headline)
+        Spacer()
+        Picker("Team selection", selection: $automatic) {
+          Text("Manual").tag(false)
+          Text("Automatic").tag(true)
+        }.labelsHidden().pickerStyle(.segmented).frame(width: 215).disabled(planning)
+          .onChange(of: automatic) { _, value in
+            if value { draftBuilder = builder; draftReviewers = selectedReviewers }
+            else { builder = draftBuilder; selectedReviewers = draftReviewers }
+            recommendation = ""
+            error = ""
+            Task { await refreshPreview() }
+          }
+      }
+      if availableSeatIDs.count >= 2 && !builders.isEmpty {
+        if automatic {
+          Picker("Choose the team with", selection: $planner) {
+            Text("Local rules · no planning calls").tag("")
+            ForEach(seats.filter { $0["read_only_enforced"] as? Bool == true && pool.contains(string($0, "id")) && builders.contains(string($0, "id")) }.map { string($0, "id") }, id: \.self) { id in
+              Label("Recursive · " + seatName(id), systemImage: "person.2").tag(id)
+            }
+          }
+          DisclosureGroup("Eligible agents · \(pool.count)") {
+            ForEach(availableSeatIDs, id: \.self) { id in
+              Toggle(isOn: Binding(get: { !excluded.contains(id) }, set: { included in
+                if included { excluded.remove(id) } else { excluded.insert(id); if planner == id { planner = "" } }
+              })) {
+                HStack {
+                  HarnessIcon(identity: HarnessIdentity(["id": id]), size: 20)
+                  Text(seatName(id))
+                }
+              }
+            }
+          }
+          if !planner.isEmpty {
+            HStack {
+              HarnessIcon(identity: HarnessIdentity(["id": planner]), size: 25)
+              Text(seatName(planner) + " selects from eligible agents using your goal and top-level file names. Up to 3 calls from your budget.").foregroundStyle(.secondary)
+            }
+          }
+          if needsTeam {
+            Text("Starting lets the chosen team work on your project. Vendor usage applies.").font(.callout).foregroundStyle(.secondary)
+            if pool.count < (selectedPhases.contains("release") ? 3 : 2) {
+              Text("Include enough agents for a lead and independent review.").foregroundStyle(.orange)
+            } else if !planner.isEmpty && maxProviderCalls - formationSpent <= 3 {
+              Text("Increase the call limit or choose local rules.").foregroundStyle(.orange)
+            }
+          }
+          if proposedFor == proposalKey && !recommendation.isEmpty {
+            Text(recommendation).foregroundStyle(.secondary)
+            teamSummary
+            Button("Edit this team") { editTeam = true; draftBuilder = builder; draftReviewers = selectedReviewers; automatic = false }
+          }
+        } else {
+          teamSummary
+          DisclosureGroup("Edit team", isExpanded: $editTeam) {
+            VStack(alignment: .leading, spacing: 10) {
+              Picker(selectedPhases.contains("build") ? "Builder" : "Lead", selection: $builder) {
+                ForEach(builders, id: \.self) { id in Text(seatName(id)).tag(id) }
+              }.onChange(of: builder) { old, new in
+                guard !automatic else { return }
+                if let i = selectedReviewers.firstIndex(of: new) {
+                  if old.hasPrefix("local-write-") { selectedReviewers.remove(at:i) } else { selectedReviewers[i] = old }
+                }
+                if chair == new { chair = "" }
+              }
+              ForEach(selectedReviewers.filter { !availableSeatIDs.contains($0) }, id: \.self) { id in
+                Button("Remove unavailable reviewer · " + seatName(id)) { toggleReviewer(id) }
+              }
+              Text("Reviewers").font(.subheadline.bold())
+              ForEach(availableSeatIDs.filter { $0 != builder && !$0.hasPrefix("local-write-") }, id: \.self) { id in
+                Toggle(isOn: Binding(get: { selectedReviewers.contains(id) }, set: { _ in toggleReviewer(id) })) {
+                  HStack {
+                    HarnessIcon(identity: HarnessIdentity(["id": id]), size: 20)
+                    Text(seatName(id))
+                  }
+                }
+              }
+              Button(saved ? "Saved for this project" : "Save team and steps") {
+                UserDefaults.standard.set(["lead": builder, "reviewers": selectedReviewers, "phases": orderedPhases, "checks": checksOnly] as [String: Any], forKey: presetKey)
+                saved = true
+              }.disabled(!configValid || saved)
+            }.padding(.top, 6)
+          }
+        }
+      }
+    }.padding(14).outlinedSurface(radius: 12)
+  }
+
+  private var teamSummary: some View {
+    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: min(3, selectedReviewers.count + 1)), alignment: .leading) {
+      member(builder, selectedPhases.contains("build") ? "Builder" : "Lead")
+      ForEach(selectedReviewers, id: \.self) { id in member(id, "Reviewer") }
+    }
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      HStack {
+      HStack(spacing: 12) {
+        Image(systemName: "person.2.badge.gearshape.fill")
+          .font(.title2).foregroundStyle(.teal)
+          .frame(width: 40, height: 40).background(.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
         VStack(alignment: .leading, spacing: 2) {
           HStack(spacing: 8) {
-            Text("Quorum · Automated workflow")
+            Text(running ? "Team at work" : result.isEmpty ? "New Quorum task" : "Quorum results")
               .font(.title3.bold())
-            QuorumExperimentalBadge()
           }
-          Text("Blind proposals, cross-review, bounded rounds, single writer per build, and fail-closed gates.")
-            .font(.caption).foregroundStyle(.secondary)
+          Text("Your team works separately. You decide which changes to apply.")
+            .font(.body).foregroundStyle(.secondary)
         }
         Spacer()
-        Button("Done") {
-          cancelWorkflow()
+        Button(running ? "Close and keep running" : "Done") {
+          progressTask?.cancel()
           app.showQuorumWorkflow = false
         }
         .keyboardShortcut(.cancelAction)
@@ -324,153 +790,190 @@ struct QuorumWorkflowSheet: View {
 
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
-          QuorumExperimentalBanner()
+
           if !error.isEmpty {
             Label(error, systemImage: "exclamationmark.triangle.fill")
-              .font(.caption).foregroundStyle(.orange)
+              .font(.body).foregroundStyle(.orange)
           }
 
-          VStack(alignment: .leading, spacing: 8) {
-            Text("Task").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            TextEditor(text: $task)
-              .font(.callout)
-              .frame(minHeight: 70, maxHeight: 110)
-              .padding(6)
-              .outlinedSurface(radius: 8)
-              .disabled(running)
+          if running && result.isEmpty {
+            Text(task).font(.headline).textSelection(.enabled)
+            HStack {
+              ProgressView().controlSize(.small)
+              Text(progressLabel).foregroundStyle(.secondary)
+            }
+            if !viewingHistory { teamSummary }
+            Text("You can return to this run from Quorum. Changes stay in the review checkout until you apply them.")
+              .foregroundStyle(.secondary)
           }
-
-          VStack(alignment: .leading, spacing: 8) {
-            Text("Agents").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            if noInstalledSeats {
-              Label("No Quorum CLI is installed on this Mac. Install and sign in to the official CLIs (for example codex, agy, grok) in a terminal first — Quorum only wraps your own CLI subscriptions.",
-                    systemImage: "exclamationmark.triangle.fill")
-                .font(.caption).foregroundStyle(.orange)
-            }
-            HStack(spacing: 12) {
-              Picker("Builder / writer", selection: $builder) {
-                ForEach(availableSeatIDs, id: \.self) { id in
-                  Text(id.capitalized).tag(id)
-                }
-              }
-              .pickerStyle(.menu)
-              .frame(width: 190)
-              .disabled(running)
-              .onChange(of: builder) { _, newValue in
-                selectedReviewers.removeAll { $0 == newValue }
-                if chair == newValue { chair = "" }
-                if selectedReviewers.isEmpty, let fallback = availableSeatIDs.first(where: { $0 != newValue }) {
-                  selectedReviewers = [fallback]
-                }
-              }
-
-              Picker("Chair (optional)", selection: $chair) {
-                Text("None").tag("")
-                ForEach(availableSeatIDs, id: \.self) { id in
-                  Text(id.capitalized).tag(id)
-                }
-              }
-              .pickerStyle(.menu)
-              .frame(width: 170)
-              .disabled(running)
-            }
-
-            Text("Independent reviewers").font(.caption2).foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-              ForEach(availableSeatIDs, id: \.self) { id in
-                let isBuilder = id == builder
-                let isSelected = selectedReviewers.contains(id)
-                Button { toggleReviewer(id) } label: {
-                  HStack(spacing: 5) {
-                    Circle().fill(isBuilder ? Color.orange : Color.green).frame(width: 7, height: 7)
-                    Text(id.capitalized).font(.caption.weight(.semibold))
+          if !running && !viewingHistory && result.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+              Text("What should the team accomplish?").font(.body.weight(.semibold)).foregroundStyle(.secondary)
+              TextEditor(text: $task)
+                .scrollContentBackground(.hidden)
+                .accessibilityLabel("Goal")
+                .overlay(alignment: .topLeading) {
+                  if task.isEmpty {
+                    Text("For example, prevent duplicate orders when checkout is retried.")
+                      .foregroundStyle(.tertiary).padding(5).allowsHitTesting(false)
                   }
-                  .padding(.horizontal, 9).padding(.vertical, 5)
-                  .background(isSelected ? Color.qAccent.opacity(0.14) : Color.primary.opacity(0.04),
-                              in: RoundedRectangle(cornerRadius: 7))
-                  .overlay(RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(isSelected ? Color.qAccent : Color.primary.opacity(0.12), lineWidth: 1))
                 }
-                .buttonStyle(.plain)
-                .disabled(running || isBuilder)
+                .font(.callout)
+                .frame(minHeight: 70, maxHeight: 110)
+                .padding(6)
+                .outlinedSurface(radius: 8)
+                .disabled(running)
+            }
+
+            team
+            if preview["same_family"] as? Bool == true {
+              Label("Some models share a family. Independent votes may share blind spots.",systemImage:"person.2").font(.callout).foregroundStyle(.secondary)
+            }
+            privacyOptions
+
+            VStack(alignment: .leading, spacing: 8) {
+              HStack {
+                Text("Steps").font(.headline)
+                Spacer()
+                Menu("Templates") {
+                  ForEach(QuorumTemplate.allCases) { template in
+                    Button(template.rawValue) {
+                      selectedPhases = template.phases
+                      checksOnly = template.testsOnly
+                    }
+                  }
+                }.fixedSize()
+              }
+              HStack(spacing: 8) {
+                phaseButton("plan", "Plan")
+                phaseButton("build", "Build")
+                phaseButton("verify", checksOnly ? "Test" : "Verify")
+                phaseButton("release", "Release check")
+                Spacer()
+                if loadingPreview { ProgressView().controlSize(.small) }
+              }
+              if selectedPhases.contains("verify") {
+                Toggle("Tests only · skip the extra team assessment", isOn: $checksOnly).font(.callout)
+              }
+              if selectedPhases.contains("plan") && mode == "independent_parallel" {
+                if (preview["plan_voters"] as? [String])?.count == 2 {
+                  Label("Each agent grades the other’s draft. Both must approve the shared plan before work continues.", systemImage: "person.2.fill")
+                    .font(.callout).foregroundStyle(.secondary)
+                } else {
+                  Text(selectedReviewers.allSatisfy { $0.hasPrefix("local-") } ? "The lead proposes a plan for local review." : "Agents draft independently and challenge each other’s plans before voting.")
+                    .font(.callout).foregroundStyle(.secondary)
+                }
+              }
+              if orderedPhases.isEmpty {
+                Label("Choose at least one stage.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+              } else if selectedReviewers.isEmpty {
+                Text("Select an independent reviewer above.").foregroundStyle(.orange)
+              } else if selectedPhases.contains("release") {
+                Text("Release reviews readiness. Publishing stays in your hands.").foregroundStyle(.secondary)
+              }
+              if selectedPhases.contains("release") && selectedReviewers.count < 2 && !automatic {
+                Label("Release requires at least two independent reviewers.", systemImage: "exclamationmark.triangle")
+                  .font(.callout).foregroundStyle(.orange)
+              }
+              if selectedPhases.contains("release") && onExhaustion == "accept_with_dissent" {
+                Label("Choose Pause or Chair resolves for a release review.", systemImage: "exclamationmark.triangle")
+                  .font(.callout).foregroundStyle(.orange)
+              }
+
+            }
+            .padding(12)
+            .outlinedSurface(radius: 10)
+
+            VStack(alignment: .leading, spacing: 8) {
+              if builders.isEmpty || availableSeatIDs.count < 2 {
+                Text("Connect two coding agents to get started. Sign in to a CLI or qualify a reviewer in Local AI.").foregroundStyle(.orange)
+                Button("Refresh agents") { Task { await load(resetBuilder: false); await refreshPreview() } }
+                  .disabled(loadingPreview)
+              }
+              if needsTeam {
+                Label("Up to \(maxProviderCalls) calls including team selection · \(maxWallSeconds / 60) min workflow limit", systemImage: "clock")
+              } else if let minimum = preview["minimum_calls"] as? Int {
+                Label("\(minimum + formationSpent)–\(maxProviderCalls) calls · up to \(maxWallSeconds / 60) min · vendor usage applies", systemImage: "clock")
+                let base = string(preview, "base_commit")
+                if selectedPhases.contains("build") && base.isEmpty {
+                  Text("Build needs a committed Git base. Choose Plan alone or commit your starting point.").foregroundStyle(.orange)
+                } else {
+                  Text("\(URL(fileURLWithPath: string(app.project, "path")).lastPathComponent) · \(string(preview, "base_ref")) \(base.prefix(10))").foregroundStyle(.secondary)
+                }
+                if minimum + formationSpent > maxProviderCalls {
+                  Text("Raise the call limit below or remove a stage or reviewer.").foregroundStyle(.orange)
+                }
+                if blockers.isEmpty && preview["checks_configured"] as? Bool != true {
+                  Text("Automated tests won’t run. Select Verify and configure SuperGauge to include them.").foregroundStyle(.orange)
+                }
+                if preview["source_dirty"] as? Bool == true {
+                  Text("Build starts from the Git base. Pending edits are excluded.").foregroundStyle(.secondary)
+                }
+              }
+              ForEach(blockers, id: \.self) { reason in
+                Label(reason, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+              if !missingRoutes.isEmpty || !blockers.isEmpty {
+                ForEach(Array(missingRoutes.enumerated()), id: \.offset) { _, route in
+                  Text(string(route, "reason")).foregroundStyle(.orange)
+                }
+                HStack {
+                  Button("Check again") { Task { await load(resetBuilder: false); await refreshPreview() } }
+                    .disabled(loadingPreview)
+                  if !blockers.isEmpty {
+                    Button("Open SuperGauge") { app.showQuorumWorkflow = false; app.openTools("gauge") }
+                  }
+                }
+              }
+              DisclosureGroup("Voting rules and limits") {
+                VStack(alignment: .leading, spacing: 10) {
+                  if onExhaustion == "chair_resolve" {
+                    Picker("Chair", selection: $chair) {
+                      Text("Select").tag("")
+                      ForEach(builders, id: \.self) { id in Text(seatName(id)).tag(id) }
+                    }
+                  }
+                  if (preview["plan_voters"] as? [String])?.count == 2 {
+                    Text("Plan requires both votes, all required criteria and at least 8 of 10 ratings met. A blocker or pending rating pauses progress. The chair can’t override this vote.")
+                      .font(.callout).foregroundStyle(.secondary)
+                  }
+                  Toggle("Run one agent at a time", isOn: $serialReviewers)
+                    .help("Keep calls sequential for vendor rate limits. Turn off to allow concurrent independent reviews.")
+                  Picker("First round", selection: $mode) {
+                    Text("Independent first").tag("independent_parallel")
+                    Text("Producer first").tag("producer_first")
+                  }.pickerStyle(.menu)
+                  Picker("Policy", selection: $policy) {
+                    Text("Severity gated").tag("severity-gated")
+                    Text("Unanimous").tag("unanimous")
+                    Text("Majority").tag("majority")
+                  }.pickerStyle(.menu)
+                  Picker("On exhaustion", selection: $onExhaustion) {
+                    Text("Pause").tag("pause")
+                    Text("Chair resolves").tag("chair_resolve")
+                    Text("Accept with dissent").tag("accept_with_dissent")
+                  }.pickerStyle(.menu)
+                }.disabled(running)
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 175))], alignment: .leading) {
+                  Stepper("Rounds \(maxRounds)", value: $maxRounds, in: 1...8).font(.body)
+                  Stepper("Calls \(maxProviderCalls)", value: $maxProviderCalls, in: 1...100).font(.body)
+                  Stepper("Wall \(maxWallSeconds)s", value: $maxWallSeconds, in: 60...7200, step: 60).font(.body)
+                }.disabled(running)
+
+              }
+              if onExhaustion == "chair_resolve" && chair.isEmpty {
+                Label("Choose a chair in Agents to resolve disagreements.", systemImage: "exclamationmark.triangle")
+                  .font(.callout).foregroundStyle(.orange)
               }
             }
-            if !unavailableSeats.isEmpty {
-              VStack(alignment: .leading, spacing: 3) {
-                Text("Unavailable on this Mac").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                ForEach(Array(unavailableSeats.enumerated()), id: \.offset) { _, seat in
-                  Text("\(string(seat, "id").capitalized): \(string(seat, "reason", "CLI not available"))")
-                    .font(.caption2).foregroundStyle(.secondary)
-                }
-              }
-            }
+            .padding(12)
+            .outlinedSurface(radius: 10)
+
           }
-          .padding(12)
-          .outlinedSurface(radius: 10)
-
-          VStack(alignment: .leading, spacing: 8) {
-            Text("Stages").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-              phaseButton("plan", "Plan")
-              phaseButton("build", "Build")
-              phaseButton("verify", "Verify")
-              phaseButton("release", "Release")
-              Spacer()
-              if loadingPreview { ProgressView().controlSize(.small) }
-            }
-            if let stages = preview["stages"] as? [[String: Any]], !stages.isEmpty {
-              Text(stages.map { "\(string($0, "id")) [\(string($0, "mode"))]" }.joined(separator: "  →  "))
-                .font(.caption2.monospaced()).foregroundStyle(.secondary)
-            }
-            if selectedPhases.contains("release") && selectedReviewers.count < 2 {
-              Label("Release requires at least two independent reviewers.", systemImage: "exclamationmark.triangle")
-                .font(.caption2).foregroundStyle(.orange)
-            }
-            if selectedPhases.contains("release") && onExhaustion == "accept_with_dissent" {
-              Label("Release cannot advance with recorded dissent; choose pause or chair resolution.", systemImage: "exclamationmark.triangle")
-                .font(.caption2).foregroundStyle(.orange)
-            }
-            if selectedPhases.contains("release") && selectedReviewers.count < 2 {
-              EmptyView()
-            }
-          }
-          .padding(12)
-          .outlinedSurface(radius: 10)
-
-          VStack(alignment: .leading, spacing: 8) {
-            Text("Consensus & hard gates").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            HStack(spacing: 12) {
-              Picker("Mode", selection: $mode) {
-                Text("Independent first").tag("independent_parallel")
-                Text("Producer first").tag("producer_first")
-              }.pickerStyle(.menu).frame(width: 180)
-              Picker("Policy", selection: $policy) {
-                Text("Severity gated").tag("severity-gated")
-                Text("Unanimous").tag("unanimous")
-                Text("Majority").tag("majority")
-              }.pickerStyle(.menu).frame(width: 150)
-              Picker("On exhaustion", selection: $onExhaustion) {
-                Text("Pause").tag("pause")
-                Text("Chair resolves").tag("chair_resolve")
-                Text("Accept with dissent").tag("accept_with_dissent")
-              }.pickerStyle(.menu).frame(width: 170)
-            }.disabled(running)
-
-            HStack(spacing: 14) {
-              Stepper("Rounds \(maxRounds)", value: $maxRounds, in: 1...8).font(.caption)
-              Stepper("Calls \(maxProviderCalls)", value: $maxProviderCalls, in: 1...100).font(.caption)
-              Stepper("Wall \(maxWallSeconds)s", value: $maxWallSeconds, in: 60...7200, step: 60).font(.caption)
-            }.disabled(running)
-
-            if onExhaustion == "chair_resolve" && chair.isEmpty {
-              Label("Choose a chair agent for chair_resolve.", systemImage: "exclamationmark.triangle")
-                .font(.caption2).foregroundStyle(.orange)
-            }
-          }
-          .padding(12)
-          .outlinedSurface(radius: 10)
-
           if !result.isEmpty {
+            evidence
             let status = string(result, "status", "unknown")
             let stages = result["stages"] as? [[String: Any]] ?? []
             VStack(alignment: .leading, spacing: 8) {
@@ -478,53 +981,54 @@ struct QuorumWorkflowSheet: View {
                 Text(status.replacingOccurrences(of: "_", with: " ").capitalized)
                   .font(.callout.weight(.semibold))
                   .foregroundStyle(status.hasPrefix("completed") ? .green : status == "paused" ? .orange : .red)
-                Text(string(result, "run_id")).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(string(result, "run_id")).font(.body.monospaced()).foregroundStyle(.secondary)
                 Spacer()
-                Text("\(result["provider_calls"] as? Int ?? 0)/\(result["max_provider_calls"] as? Int ?? 0) calls")
-                  .font(.caption).foregroundStyle(.secondary)
+                Text("\((result["provider_calls"] as? Int ?? 0) + teamCalls)/\((result["max_provider_calls"] as? Int ?? 0) + teamCalls) calls")
+                  .font(.body).foregroundStyle(.secondary)
               }
               if !string(result, "reason").isEmpty {
                 if status == "failed" || status == "paused" {
                   Label(string(result, "reason"), systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(status == "failed" ? .red : .orange)
+                    .font(.body).foregroundStyle(status == "failed" ? .red : .orange)
                 } else {
-                  Text(string(result, "reason")).font(.caption).foregroundStyle(.secondary)
+                  Text(string(result, "reason")).font(.body).foregroundStyle(.secondary)
                 }
               }
               ForEach(Array(stages.enumerated()), id: \.offset) { _, stage in
                 VStack(alignment: .leading, spacing: 3) {
                   HStack(spacing: 6) {
-                    Text(string(stage, "id", "stage").uppercased()).font(.caption.bold())
-                    Text(string(stage, "status")).font(.caption).foregroundStyle(.secondary)
+                    Text(string(stage, "id", "stage").uppercased()).font(.body.bold())
+                    Text(string(stage, "status")).font(.body).foregroundStyle(.secondary)
                     if !string(stage, "resolution").isEmpty {
-                      Text("· \(string(stage, "resolution"))").font(.caption).foregroundStyle(.secondary)
+                      Text("· \(string(stage, "resolution"))").font(.body).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Text("\((stage["rounds"] as? [[String: Any]] ?? []).count) round(s)")
-                      .font(.caption2).foregroundStyle(.secondary)
+                      .font(.callout).foregroundStyle(.secondary)
                   }
-                  Text(string(stage, "reason")).font(.caption2).foregroundStyle(.secondary)
+                  Text(string(stage, "reason")).font(.callout).foregroundStyle(.secondary)
                   if !string(stage, "worktree").isEmpty {
                     Text("Worktree: \(string(stage, "worktree"))")
-                      .font(.caption2.monospaced()).foregroundStyle(.secondary)
+                      .font(.callout.monospaced()).foregroundStyle(.secondary)
                       .textSelection(.enabled)
                   }
                   if !string(stage, "build_diff_path").isEmpty {
-                    Text("Diff: \(string(stage, "build_diff_path"))")
-                      .font(.caption2.monospaced()).foregroundStyle(.secondary)
-                      .textSelection(.enabled)
+                    Button("Show full patch in Finder") {
+                      NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: string(stage, "build_diff_path"))])
+                    }.buttonStyle(.bordered)
                   }
                   if let conflicts = stage["conflicting_paths"] as? [String], !conflicts.isEmpty {
                     Text("Blocked paths: \(conflicts.joined(separator: ", "))")
-                      .font(.caption2).foregroundStyle(.orange)
+                      .font(.callout).foregroundStyle(.orange)
                   }
+                  WorkflowRoundDetails(stage: stage, evidenceStale: result["evidence_stale"] as? Bool == true)
                   if !string(stage, "artifact").isEmpty {
-                    DisclosureGroup("Artifact") {
+                    DisclosureGroup(string(stage, "kind") == "build" ? "Review proposed changes" : (string(stage, "phase") == "plan" ? "Shared plan" : "Stage artifact")) {
                       Text(string(stage, "artifact"))
-                        .font(.caption2.monospaced())
+                        .font(.callout.monospaced())
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    }.font(.caption2)
+                    }.font(.callout)
                   }
                 }
                 .padding(9)
@@ -537,18 +1041,28 @@ struct QuorumWorkflowSheet: View {
         }
       }
 
+      .disabled(preparing)
       HStack {
+        if !runID.isEmpty && !result.isEmpty {
+          Button("SuperTrace", systemImage: "waveform.path.ecg") {
+            app.showQuorumWorkflow = false
+            app.openSessionTrace(runID, source: .quorum)
+          }.disabled(applying)
+        }
         if running {
           ProgressView().controlSize(.small)
           Text(progressLabel)
-            .font(.caption).foregroundStyle(.secondary)
+            .font(.body).foregroundStyle(.secondary)
             .lineLimit(2)
           Spacer()
-          Button("Cancel", role: .destructive) { cancelWorkflow() }
+          Button("Cancel run", role: .destructive) { cancelWorkflow() }
         } else {
+          if result.isEmpty && !runID.isEmpty {
+            Button("Check saved run") { Task { await reopen(runID) } }.disabled(!app.connected)
+          }
           if !result.isEmpty {
             Button("Delete run", role: .destructive) { confirmDeleteRun = true }
-              .buttonStyle(.borderless).font(.caption)
+              .buttonStyle(.borderless).font(.body).disabled(applying)
           }
           Spacer()
           if resumableStatus {
@@ -556,26 +1070,248 @@ struct QuorumWorkflowSheet: View {
               .buttonStyle(.bordered)
               .disabled(!app.connected || running)
           }
-          Button(result.isEmpty ? "Run workflow" : "Run again") { startWorkflow() }
-            .buttonStyle(.borderedProminent)
-            .disabled(!canRun)
+          if result["can_apply"] as? Bool == true {
+            Button("Apply changes…") { confirmApply = true }
+              .buttonStyle(.borderedProminent).disabled(applying || !app.connected)
+          }
+          if !viewingHistory && result.isEmpty {
+            if task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+              Text("Enter a goal to get started").font(.callout).foregroundStyle(.secondary)
+            }
+            if preparing {
+              ProgressView().controlSize(.small)
+              Text("Choosing agents and checking limits…")
+            } else if needsTeam {
+              Button("Preview team") { formAndPreview(start: false) }.disabled(!canForm)
+              Button("Form team and start") { formAndPreview(start: true) }
+                .controlSize(.large).buttonStyle(.borderedProminent).disabled(!canForm)
+            } else {
+              Button { startWorkflow() } label: {
+                Label("Start Quorum", systemImage: "arrow.right.circle.fill")
+              }.controlSize(.large).buttonStyle(.borderedProminent).disabled(!canRun)
+            }
+          } else if !viewingHistory {
+            Button("New task") { formationSpent = 0; automatic = false; planner = ""; result = [:]; factory = [:]; runID = ""; error = ""; task = "" }
+              .disabled(applying)
+          }
         }
       }
     }
     .padding(18)
-    .frame(width: 760, height: 720)
+    .frame(width: min(760, (NSScreen.main?.visibleFrame.width ?? 840) - 80),
+           height: min(720, (NSScreen.main?.visibleFrame.height ?? 820) - 100))
     .alert("Delete this workflow run?", isPresented: $confirmDeleteRun) {
       Button("Cancel", role: .cancel) {}
       Button("Delete", role: .destructive) { deleteRun() }
     } message: {
-      Text("The stored run state, stage artifacts, and any leftover build worktrees will be permanently removed.")
+      Text("Remove this run, its evidence and its isolated worktree. Applied changes, separate exports, backups and vendor records remain.")
     }
+    .alert("Apply this candidate to your checkout?", isPresented: $confirmApply) {
+      Button("Cancel", role: .cancel) {}
+      Button("Apply changes") { applyCandidate() }
+    } message: {
+      Text(result["verified"] as? Bool == true
+        ? "The Mac will recheck the reviewed version and your checkout. No commit or release will be created."
+        : "No automated checks passed. Apply these changes only after inspecting the diff.")
+    }
+    .onDisappear { progressTask?.cancel(); formationTask?.cancel() }
+    .onChange(of: app.projectID) { _, _ in app.showQuorumWorkflow = false }
     .task {
+      task = app.quorumDraft
+      app.quorumDraft = ""
+      await updatePrivacy()
+      let saved = app.workflowToOpen
+      app.workflowToOpen = ""
+      if !saved.isEmpty { await reopen(saved); return }
       await load()
       await refreshPreview()
     }
     .onChange(of: configKey) { _, _ in
-      Task { await refreshPreview() }
+      saved = false
+      if !preparing && !running { Task { await refreshPreview() } }
+    }
+  }
+}
+
+struct WorkflowFindings: View {
+  let items: [[String: Any]]
+  var body: some View {
+    if !items.isEmpty {
+      let open = items.filter { string($0, "status") == "open" }.count
+      DisclosureGroup("Reviewer findings · \(open) open · \(items.count - open) cleared") {
+        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+          VStack(alignment: .leading, spacing: 5) {
+            Text([string(item, "stage"), string(item, "member_id"), string(item, "criterion"),
+                  string(item, "location")].filter { !$0.isEmpty }.joined(separator: " · ")).bold()
+            Text(string(item, "rationale"))
+            let events = item["events"] as? [[String: Any]] ?? []
+            ForEach(Array(events.enumerated()), id: \.offset) { _, event in
+              let round = event["round"] as? Int ?? 0
+              let attempt = (event["attempt"] as? Int ?? 0) + 1
+              Text("Attempt \(attempt) · round \(round) · \(string(event, "action"))")
+                .font(.callout).foregroundStyle(.secondary)
+              if !string(event, "reason").isEmpty && string(event, "action") == "approved" {
+                Text(string(event, "reason")).font(.callout)
+              }
+            }
+          }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+        }
+      }
+    }
+  }
+}
+
+private struct PlanBallots: View {
+  let round: [String: Any]
+  var body: some View {
+    ForEach(Array((round["ballots"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, ballot in
+      PlanBallotRow(ballot: ballot)
+    }
+  }
+}
+
+private struct PlanBallotRow: View {
+  let ballot: [String: Any]
+  var draftAuthor = ""
+  var body: some View {
+    let id = string(ballot, "member_id")
+    let labels = ballot["criteria"] as? [String: String] ?? [:]
+    DisclosureGroup {
+      VStack(alignment: .leading, spacing: 5) {
+        Text(string(ballot, "error").isEmpty ? string(ballot, "summary") : string(ballot, "error"))
+        ForEach(Array((ballot["proposed_edits"] as? [String] ?? []).enumerated()), id: \.offset) { _, edit in
+          Label(edit, systemImage: "pencil")
+        }
+        ForEach(QuorumTemplate.planCriteria, id: \.self) { key in
+          HStack {
+            Text(key.replacingOccurrences(of: "_", with: " ").capitalized)
+            Spacer()
+            Text(labels[key] ?? "PENDING").font(.caption.bold())
+              .foregroundStyle(labels[key] == "MET" ? Color.teal : Color.orange)
+          }
+        }
+      }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+    } label: {
+      HStack {
+        HarnessIcon(identity: HarnessIdentity(["id": id]), size: 21)
+        Text(id.capitalized).bold()
+        if !draftAuthor.isEmpty {
+          Text("on " + draftAuthor.capitalized + "’s draft").foregroundStyle(.secondary)
+        }
+        Text(string(ballot, "verdict").replacingOccurrences(of: "_", with: " ").capitalized)
+        Spacer()
+        Text(QuorumTemplate.planGrade(labels)).monospacedDigit()
+      }
+    }.font(.callout)
+  }
+}
+
+struct WorkflowRoundDetails: View {
+  let stage: [String: Any]
+  var evidenceStale = false
+  var body: some View {
+    let rounds = stage["rounds"] as? [[String: Any]] ?? []
+    let proposals = stage["proposals"] as? [[String: Any]] ?? []
+    if proposals.contains(where: { $0["peer_grade"] != nil }) {
+      Text("Peer grades").font(.headline)
+      if let comparison = QuorumTemplate.draftComparison(proposals) {
+        Text(comparison).font(.callout).foregroundStyle(.secondary)
+      }
+      ForEach(Array(proposals.enumerated()), id: \.offset) { _, item in
+        if let grade = item["peer_grade"] as? [String: Any] {
+          PlanBallotRow(ballot: grade, draftAuthor: string(item, "member"))
+        }
+      }
+      Divider()
+    }
+    if !proposals.isEmpty {
+      DisclosureGroup("Independent proposals · \(proposals.count)") {
+        ForEach(Array(proposals.enumerated()), id: \.offset) { _, item in
+          VStack(alignment: .leading, spacing: 5) {
+            Text(string(item, "member").capitalized).bold()
+            Text(string(item, "text"))
+            if item["peer_grade"] == nil && !string(item, "challenge").isEmpty {
+              Text("Challenge from " + string(item, "critic").capitalized).bold()
+              Text(string(item, "challenge")).foregroundStyle(.secondary)
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+        }
+      }
+    }
+    if let last = rounds.last, last["plan_voters"] != nil {
+      Divider()
+      Label(last["consensus_reached"] as? Bool == true ? "Both approved the plan" : "Plan needs agreement",
+            systemImage: last["consensus_reached"] as? Bool == true ? "checkmark.seal.fill" : "pause.circle")
+        .font(.headline)
+      if let digest = last["artifact_digest"] as? String {
+        Text("Plan revision " + digest).font(.caption.monospaced()).textSelection(.enabled)
+      }
+      if let score = last["scoring"] as? [String: Any] {
+        Text(QuorumTemplate.summary(score)).font(.callout).monospacedDigit()
+        if score["can_advance"] as? Bool == false { Text(string(score, "reason")).foregroundStyle(.secondary) }
+      }
+      ForEach(Array(rounds.dropLast().enumerated()), id: \.offset) { index, previous in
+        DisclosureGroup("Earlier plan · Round " + String(index + 1)) {
+          Text(string(previous, "plan")).textSelection(.enabled)
+          PlanBallots(round: previous)
+        }
+      }
+      PlanBallots(round: last)
+    } else if let last = rounds.last {
+      let review = last["quorum"] as? [String: Any] ?? [:]
+      if let score = (last["scoring"] ?? review["scoring"]) as? [String: Any] {
+        Text(QuorumTemplate.summary(score)).font(.callout.weight(.medium)).monospacedDigit()
+      }
+      ForEach(Array((last["ballots"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, ballot in
+        let id = string(ballot, "member_id")
+        HStack {
+          HarnessIcon(identity: HarnessIdentity(["id": id]), size: 21)
+          Text(id.capitalized).bold()
+          Text(string(ballot, "verdict").replacingOccurrences(of: "_", with: " ").capitalized)
+        }
+      }
+    }
+    if let verification = stage["verification"] as? [String: Any] {
+      if evidenceStale {
+        Label("Saved evidence changed. Run fresh checks.", systemImage: "exclamationmark.triangle")
+          .foregroundStyle(.orange)
+      } else if verification["ran"] as? Bool == false {
+        Text("SuperGauge could not start").foregroundStyle(.orange)
+      } else {
+        Text(verification["passed"] as? Bool == true ? "SuperGauge passed" : "SuperGauge did not pass")
+      }
+      if !string(verification, "error").isEmpty {
+        Text(string(verification, "error")).textSelection(.enabled).foregroundStyle(.orange)
+      }
+      if !evidenceStale && !string(verification, "record_path").isEmpty {
+        Button("Show check report in Finder") {
+          NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: string(verification, "record_path"))])
+        }
+      }
+      ForEach(Array((verification["layers"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, layer in
+        Label(string(layer, "summary"), systemImage: layer["passed"] as? Bool == true
+          ? "checkmark.circle" : "exclamationmark.triangle")
+          .textSelection(.enabled)
+      }
+    }
+    if !rounds.isEmpty && rounds.last?["plan_voters"] == nil {
+      DisclosureGroup("Review history") {
+        ForEach(Array(rounds.enumerated()), id: \.offset) { index, round in
+          VStack(alignment: .leading, spacing: 4) {
+            Text("Round \(index + 1) · \(string(round, "verdict"))").bold()
+            Text(string(round, "reason"))
+            ForEach(Array((round["ballots"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, ballot in
+              Text("\(string(ballot, "member_id")) · \(string(ballot, "verdict")) · \(string(ballot, "summary"))")
+                .foregroundStyle(.secondary)
+            }
+            if !string(round, "writer_summary").isEmpty { Text(string(round, "writer_summary")) }
+            ForEach(Array((round["findings"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, finding in
+              Text([string(finding, "finding_id"), string(finding, "member_id"), string(finding, "location"), string(finding, "rationale")]
+                .filter { !$0.isEmpty }.joined(separator: " · "))
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+        }
+      }
     }
   }
 }

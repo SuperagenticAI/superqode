@@ -231,7 +231,7 @@ struct LearningGuideView: View {
         Text("Start coding").tag("Start coding")
         Text("Review your work").tag("Review your work")
         Text("Harnesses").tag("Harnesses")
-        Text("Super Agent").tag(LearningTopics.superAgent)
+        Text("Create harness").tag(LearningTopics.superAgent)
         Text("Go further").tag("Go further")
       }.pickerStyle(.segmented)
       ScrollView {
@@ -264,6 +264,24 @@ struct LearningGuideView: View {
                 app.selectJob("")
                 dismiss()
               }
+            }
+            DisclosureGroup("What can I build with SuperQode?") {
+              VStack(alignment: .leading, spacing: 14) {
+                if app.project.isEmpty { Text("Open a project to try these examples.").foregroundStyle(.secondary) }
+                lesson("Choose a harness", "Inspect Core for a small toolset, WorkBench for repository tools, PiPy for session trees or RLM for recursive work.")
+                navigate("Explore Harness Studio", section: "Harness Studio")
+                lesson("Give a task to a team", "Try asking Quorum to fix a failing test and check the patch. Use a Superagent for a recurring responsibility and repository memory.")
+                HStack {
+                  navigate("Quorum", section: "Quorum")
+                  navigate("Superagents", section: "Superagents")
+                }
+                lesson("Repeat a checked change", "Try the Factory Studio demo. Use SuperGauge for automated evidence and SuperClaw to inspect security reports. Imported reports alone cannot verify a candidate.")
+                HStack {
+                  navigate("Factory Studio", section: "Factory Studio")
+                  Button("SuperGauge") { dismiss(); app.openTools("gauge") }.disabled(app.project.isEmpty)
+                  navigate("SuperClaw", section: "SuperClaw")
+                }
+              }.padding(.top, 12)
             }
           } else if app.learningTopic == "Review your work" {
             lesson(
@@ -310,7 +328,7 @@ struct LearningGuideView: View {
                 .font(.callout).foregroundStyle(.secondary)
             }
             HStack(spacing: 12) {
-              Button("Open Super Agent") {
+              Button("Create harness") {
                 app.section = "Super Agent"
                 app.showWelcome = false
                 dismiss()

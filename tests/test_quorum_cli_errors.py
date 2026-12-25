@@ -24,9 +24,16 @@ def test_quota_exhausted_codex():
     assert isinstance(err, NativeCLIError)
     assert err.kind == "quota_exhausted"
     assert "Codex subscription usage is exhausted" in str(err)
-    assert "cannot add quota" in str(err)
-    # Raw vendor output stays visible for transparency.
-    assert "exited with code 1" in str(err)
+    assert "usage limit" in err.detail
+    assert "choose another agent" in str(err)
+
+
+def test_grok_weekly_limit_hides_session_and_preserves_reset():
+    err = classify_cli_failure(
+        "grok", 1, "session_id=private\nError: Weekly usage limit reached. It resets in 1 day."
+    )
+    assert err.kind == "quota_exhausted"
+    assert "in 1 day" in str(err) and "session_id" not in str(err)
 
 
 def test_quota_exhausted_claude_and_gemini():
@@ -82,7 +89,7 @@ def test_writer_quota_failure_end_to_end(tmp_path, monkeypatch):
     with pytest.raises(NativeCLIError) as excinfo:
         invoke_native_cli_write("codex", "build", tmp_path)
     assert excinfo.value.kind == "quota_exhausted"
-    assert "choose a different builder/reviewer" in str(excinfo.value)
+    assert "choose another agent" in str(excinfo.value)
 
 
 def test_writer_auth_failure_end_to_end(tmp_path, monkeypatch):
@@ -91,3 +98,57 @@ def test_writer_auth_failure_end_to_end(tmp_path, monkeypatch):
         invoke_native_cli_write("codex", "build", tmp_path)
     assert excinfo.value.kind == "auth_required"
     assert "not signed in" in str(excinfo.value)
+
+
+def test_headless_review_denial(tmp_path, monkeypatch):
+    _stub_cli(tmp_path, monkeypatch, "agy", "unused")
+    (tmp_path / "bin" / "agy").write_text(
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.6.3; exit 0; fi\n'
+        "echo 'agy: no output produced — a tool was auto-denied' >&2\n"
+    )
+    with pytest.raises(RuntimeError, match="denied in headless mode"):
+        invoke_native_cli("antigravity", "review", tmp_path)
+
+
+def test_hanging_cli_with_quota_diagnostic(tmp_path):
+    import sys
+    from superqode.quorum.adapters import _run_cli_process
+
+    with pytest.raises(NativeCLIError) as err:
+        _run_cli_process(
+            [
+                sys.executable,
+                "-c",
+                "import sys,time;print('Free usage limit reached', file=sys.stderr, flush=True);time.sleep(30)",
+            ],
+            cwd=tmp_path,
+            env=dict(os.environ),
+            timeout_s=1,
+            cancel_event=None,
+            label="opencode",
+        )
+    assert err.value.kind == "quota_exhausted"
+    assert "OpenCode" in str(err.value)
+
+
+def test_cli_cannot_consume_desktop_input(monkeypatch, tmp_path):
+    import subprocess
+    import sys
+    from superqode.quorum import adapters
+
+    launch = subprocess.Popen
+
+    def check_input(*args, **kwargs):
+        assert kwargs.get("stdin") == subprocess.DEVNULL
+        return launch(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", check_input)
+    proc = adapters._run_cli_process(
+        [sys.executable, "-c", "import sys; assert sys.stdin.read() == ''"],
+        cwd=tmp_path,
+        env=dict(os.environ),
+        timeout_s=3,
+        cancel_event=None,
+        label="test",
+    )
+    assert proc.returncode == 0

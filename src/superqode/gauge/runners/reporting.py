@@ -20,6 +20,16 @@ def read_report(path: Path, *, started_ns: int, layer: str) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("result report must be a JSON object")
+    for field in (
+        "skipped",
+        "tests_skipped",
+        "journeys_skipped",
+        "contracts_skipped",
+        "disabled",
+        "pending",
+    ):
+        if field in data and data[field] not in (0, [], None):
+            raise ValueError(f"result report has skipped or unexecuted checks ({field})")
     native_playwright = layer == "browser" and "suites" in data
     if native_playwright:
         data = playwright_result(data)
@@ -64,7 +74,14 @@ def playwright_result(data: dict[str, Any]) -> dict[str, Any]:
                 results = [r for t in spec.get("tests") or [] for r in t.get("results") or []]
                 if not results:
                     raise ValueError("Playwright journey has no execution results")
+                if any(
+                    not t.get("results") or t.get("status") == "skipped"
+                    for t in spec.get("tests", [])
+                ):
+                    raise ValueError("Playwright journey was skipped or unexecuted")
                 for result in results:
+                    if result.get("status") in {"skipped", "interrupted", "timedOut", "failed"}:
+                        raise ValueError("Playwright journey did not pass")
                     attachments = [
                         a
                         for a in result.get("attachments") or []

@@ -72,7 +72,7 @@ def search_hub(
     kind: Optional[str] = None,
     sort: str = "downloads",
     limit: int = 25,
-    token: Optional[str] = None,
+    token: str | bool | None = None,
 ) -> List[HubModel]:
     """Search the Hub for downloadable models.
 
@@ -82,7 +82,7 @@ def search_hub(
     _require_hub()
     from huggingface_hub import HfApi
 
-    api = HfApi(**({"token": token} if token else {}))
+    api = HfApi(**({"token": token} if token is not None else {}))
     kwargs: dict[str, Any] = {"sort": sort, "limit": limit, "full": False}
     if query:
         kwargs["search"] = query

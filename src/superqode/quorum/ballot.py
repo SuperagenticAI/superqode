@@ -92,6 +92,7 @@ class BlockingIssue:
     expected: str = ""
     observed: str = ""
     finding_id: str = ""
+    kind: str = ""
 
     def __post_init__(self) -> None:
         self.severity = str(self.severity or "").strip().lower()
@@ -103,8 +104,15 @@ class BlockingIssue:
             ).hexdigest()[:12]
             self.finding_id = f"fnd_{digest}"
 
+    def is_bug(self) -> bool:
+        return self.kind in {"bug", "regression", "defect"} or self.criterion.lower() in {
+            "correctness",
+            "bug",
+            "regression",
+        }
+
     def is_blocking(self) -> bool:
-        return self.severity in {"critical", "high"}
+        return self.severity in {"critical", "high"} or self.is_bug()
 
 
 @dataclass
@@ -276,6 +284,11 @@ def evaluate_quorum(
             parts.append(f"missing seat(s): {', '.join(missing)}")
         if failed:
             parts.append(f"invalid/failed ballot(s): {', '.join(failed)}")
+            parts.extend(
+                f"{b.member_id}: {b.error.splitlines()[0][:240]}"
+                for b in ballots
+                if not b.is_valid and b.error
+            )
         if blocking or rejections or change_requests:
             parts.append(
                 f"also recorded {len(blocking)} blocker(s), {rejections} rejection(s), "
@@ -463,16 +476,24 @@ def parse_ballot_from_text(
         issues.append(
             BlockingIssue(
                 severity=sev,
+                kind=str(item.get("kind") or "").strip().lower(),
                 location=str(item.get("location") or item.get("file") or "general"),
                 rationale=str(item.get("rationale") or item.get("message") or ""),
                 criterion=str(item.get("criterion") or ""),
                 expected=str(item.get("expected") or ""),
                 observed=str(item.get("observed") or ""),
+                finding_id=(
+                    str(item["finding_id"])
+                    if re.fullmatch(
+                        r"(?:fnd_[a-f0-9]{12}|F[1-9][0-9]{0,6})", str(item.get("finding_id") or "")
+                    )
+                    else ""
+                ),
             )
         )
 
     # Contradictory ballot: APPROVE cannot carry critical/high blocking issues.
-    if verdict == "APPROVE" and any(i.is_blocking() for i in issues):
+    if verdict == "APPROVE" and any(i.severity in {"critical", "high"} for i in issues):
         return Ballot(
             member_id=cid,
             phase=phase,
@@ -485,6 +506,9 @@ def parse_ballot_from_text(
             raw_output=raw_text or "",
         )
 
+    # A concrete defect needs repair even when a reviewer downplays its severity.
+    if verdict == "APPROVE" and any(i.is_blocking() for i in issues):
+        verdict = "REQUEST_CHANGES"
     summary = str(data.get("summary") or "").strip()
     if verdict in {"REQUEST_CHANGES", "REJECT"} and not issues and not summary:
         return Ballot(

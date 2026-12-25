@@ -58,7 +58,7 @@ def models():
         ]
     compatible = request("/models", openai=True)
     return [
-        {"key": row["id"], "type": "llm", "loaded_instances": []}
+        {"key": row["id"], "type": "llm", "loaded_instances": [], "openai_only": True}
         for row in compatible.get("data", [])
         if isinstance(row, dict) and isinstance(row.get("id"), str) and 0 < len(row["id"]) <= 4096
     ]

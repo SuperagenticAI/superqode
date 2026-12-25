@@ -261,7 +261,7 @@ class ExoTargets:
                 "provider": "local-openai",
                 "model": model,
                 "interaction_mode": "code",
-                "permission_mode": "full",
+                "permission_mode": "ask",
                 "command_id": params["command_id"],
             },
         )

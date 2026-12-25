@@ -9,6 +9,7 @@ class TaskQueues:
     def __init__(self, service):
         self.service = service
         self.enabled = set()
+        self.devices = {}
         service._write(
             "CREATE TABLE IF NOT EXISTS task_queue(id TEXT PRIMARY KEY, project TEXT, position REAL, request TEXT, state TEXT, job TEXT, error TEXT)"
         )
@@ -52,6 +53,13 @@ class TaskQueues:
                     "context_window",
                     "enable_summarization",
                     "acp_options",
+                    "_companion_grant",
+                    "private_task",
+                    "include_role",
+                    "superagent_id",
+                    "superagent_mode",
+                    "max_tokens",
+                    "reasoning_effort",
                 }
                 request = {key: value for key, value in params.items() if key in fields}
                 if len(json.dumps(request)) > 120_000:
@@ -66,6 +74,7 @@ class TaskQueues:
                 self.enabled.discard(project)
                 return self.list(project)
             if method == "queue.run":
+                self.devices[project] = params.get("_queue_device")
                 self.enabled.add(project)
                 self.advance(project)
                 return self.list(project)
@@ -104,6 +113,54 @@ class TaskQueues:
                 raise ValueError("Unknown task queue action")
             return self.list(project)
 
+    def _validate_grants(self, project, request):
+        # A phone may be revoked or a route downgraded after the queue starts.
+        # Recheck at every launch, including retries after a restart.
+        grant = request.pop("_companion_grant", {})
+        for identity in {grant.get("device"), self.devices.get(project)} - {None}:
+            access = self.service.companion
+            devices = self.service._all(
+                "SELECT * FROM companion_devices WHERE id=? AND revoked IS NULL AND expires>?",
+                (identity, time.time()),
+            )
+            if (
+                not devices
+                or not access.config.get("enabled")
+                or not {"queue", "tasks"} <= set(json.loads(devices[0]["permissions"]))
+            ):
+                raise PermissionError(
+                    "Phone access expired or was revoked. Review this queued task."
+                )
+            profile = next(
+                (
+                    p
+                    for p in access.profiles(devices[0])
+                    if p["project"] == project
+                    and all(p[k] == request.get(k) for k in ("provider", "harness", "model"))
+                    and (identity != grant.get("device") or p["id"] == grant.get("profile"))
+                ),
+                None,
+            )
+            if not profile:
+                raise PermissionError("The phone connection changed. Review this queued task.")
+            p = access.validate_profile(profile)
+            modes = ("ask", "auto-edit", "full")
+            if (
+                grant.get("local_only")
+                and not p.get("local_only")
+                or request.get("acp_options")
+                or (
+                    p["enforces_controls"]
+                    and (
+                        request.get("permission_mode") not in modes
+                        or modes.index(request["permission_mode"])
+                        > modes.index(p.get("companion_permission") or "ask")
+                    )
+                )
+            ):
+                raise PermissionError("Phone permissions changed. Review this queued task.")
+            request["remote_origin"] = {"device": identity, "name": devices[0]["name"]}
+
     def advance(self, project):
         service = self.service
         with service.lock:
@@ -125,11 +182,13 @@ class TaskQueues:
                 return
             item = rows[0]
             try:
+                request = json.loads(item["request"])
+                self._validate_grants(project, request)
                 job = service.start(
                     project,
                     "task",
                     {
-                        **json.loads(item["request"]),
+                        **request,
                         "command_id": "queue-" + item["id"] + "-" + uuid.uuid4().hex,
                     },
                 )

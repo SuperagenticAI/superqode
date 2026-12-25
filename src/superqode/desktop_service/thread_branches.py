@@ -100,7 +100,12 @@ def source_plan(service, params):
 def preview(service, params):
     with service.lock:
         plan = source_plan(service, params)
-        return {**plan, "digest": digest(plan), "fork_id": uuid.uuid4().hex}
+        result = {**plan, "digest": digest(plan), "fork_id": uuid.uuid4().hex}
+        try:
+            Lease(project_lease_path(service.root, service.project(params["project"]))).close()
+        except ValueError as exc:
+            result["blocked_reason"] = str(exc)
+        return result
 
 
 def create(service, params):
@@ -225,8 +230,10 @@ def list_forks(service, project):
     return [
         public(row)
         for row in service._all(
-            "SELECT * FROM thread_forks WHERE source_project=? OR project=? ORDER BY created DESC",
-            (project, project),
+            """SELECT * FROM thread_forks WHERE source_project=? OR project=? OR
+               source_project IN (SELECT source_project FROM thread_forks WHERE project=?)
+               ORDER BY created DESC""",
+            (project, project, project),
         )
     ]
 

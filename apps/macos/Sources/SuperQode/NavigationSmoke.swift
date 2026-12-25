@@ -109,7 +109,7 @@ import Foundation
     @MainActor func measure(passes: Int) async throws -> [String: Any] {
       let sections = [
         "Workspace", "Files", "Review", "Terminal", "Checkpoints", "Workspace",
-        "Harness Hub", "Harness Studio", "Factory Studio", "Super Agent", "Evaluations", "Optimization",
+        "Superagents", "Quorum", "Harness Hub", "Harness Studio", "Factory Studio", "Super Agent", "Evaluations", "Optimization",
         "Models", "Tools", "SuperClaw", "Features", "Threads", "Workspace", "Harness Studio", "Workspace",
       ]
       var worstTick = 0.0
@@ -152,7 +152,6 @@ import Foundation
               throw EngineError(message: "Local AI controls were not ready within 250 ms")
             }
           }
-          timings.append(["section": destination, "input_resume_ms": (ProcessInfo.processInfo.systemUptime - started) * 1000])
           if initialComposer == nil && destination == "Workspace" { initialComposer = mountedComposer() }
           if destination == "Models" {
             let control = mountedModelsSwitcher()
@@ -160,10 +159,33 @@ import Foundation
             else { initialModelsSwitcher = control; modelsSwitcherPreserved = control != nil }
           }
           if destination == "Harness Studio" {
+            if mountedStudioEditor() == nil {
+              func editorButton(_ view: NSView) -> NSButton? {
+                if let button = view as? NSButton,
+                   button.identifier?.rawValue == "harness.studio.tab.Definition" { return button }
+                return view.subviews.lazy.compactMap(editorButton).first
+              }
+              // The tab and editor can mount on separate SwiftUI layout passes.
+              // Click at most once and include both waits in the first-open budget.
+              var requested = false
+              while mountedStudioEditor() == nil && ProcessInfo.processInfo.systemUptime - started < 0.24 {
+                if !requested,
+                  let content = NSApp.windows.first(where: { $0.title == "SuperQode" })?.contentView,
+                  let button = editorButton(content), button.isEnabled {
+                  requested = true
+                  button.performClick(nil)
+                }
+                try await Task.sleep(for: .milliseconds(5))
+              }
+              guard mountedStudioEditor() != nil, ProcessInfo.processInfo.systemUptime - started < 0.25 else {
+                throw EngineError(message: requested ? "Harness editor not ready within 250 ms" : "Harness editor button missing")
+              }
+            }
             let editor = mountedStudioEditor()
             if let initialStudioEditor { studioEditorPreserved = studioEditorPreserved && editor === initialStudioEditor }
             else { initialStudioEditor = editor; studioEditorPreserved = editor != nil }
           }
+          timings.append(["section": destination, "input_resume_ms": (ProcessInfo.processInfo.systemUptime - started) * 1000])
         }
       }
       heartbeat.cancel()

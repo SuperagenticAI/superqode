@@ -16,7 +16,18 @@ WRITES = {
     "files.create": ("edit", {"project", "path", "text"}),
     "images.upload": ("tasks", {"project", "name", "data"}),
     "images.remove": ("tasks", {"project", "id"}),
-    "queue.add": ("queue", {"profile", "prompt", "context_files", "image_ids", "interaction_mode"}),
+    "queue.add": (
+        "queue",
+        {
+            "profile",
+            "prompt",
+            "context_files",
+            "image_ids",
+            "interaction_mode",
+            "superagent_id",
+            "private_task",
+        },
+    ),
     **{
         f"queue.{name}": ("queue", {"project", "id", "direction", "revision"})
         for name in ("run", "pause", "move", "remove", "retry")
@@ -98,6 +109,11 @@ def prepare(access, device, method, request, profile, permissions):
                 "Allow coding tasks and share a connection before adding queued work"
             )
         profile = access.validate_profile(profile)
+        request["_companion_grant"] = {
+            "device": device["id"],
+            "profile": profile["id"],
+            "local_only": profile["local_only"],
+        }
         request.update({k: profile[k] for k in ("harness", "provider", "model")})
         request["prompt"] = text(request.get("prompt"), "a prompt", 32000)
         mode = request.get("interaction_mode", "code")
@@ -107,7 +123,7 @@ def prepare(access, device, method, request, profile, permissions):
             raise ValueError("Choose a supported Code, Plan or Chat mode")
         if profile["enforces_controls"]:
             # The Mac chooses how much a phone task may do without prompts.
-            request["permission_mode"] = profile.get("companion_permission") or "auto-edit"
+            request["permission_mode"] = profile.get("companion_permission") or "ask"
         if "context_files" in request:
             request["context_files"] = context_paths(request["context_files"])
 
@@ -177,7 +193,8 @@ def execute(access, device, method, request, profiles):
                         (
                             p
                             for p in profiles
-                            if all(p[k] == row.get(k) for k in ("harness", "provider", "model"))
+                            if p["project"] == request["project"]
+                            and all(p[k] == row.get(k) for k in ("harness", "provider", "model"))
                         ),
                         None,
                     )
@@ -185,7 +202,9 @@ def execute(access, device, method, request, profiles):
                     # this connection's companion permission to Full. External
                     # agents manage their own permissions and omit the mode.
                     mode = row.get("permission_mode")
-                    allowed_modes = {"auto-edit", "ask"}
+                    allowed_modes = {"ask"}
+                    if profile and profile.get("companion_permission") in {"auto-edit", "full"}:
+                        allowed_modes.add("auto-edit")
                     if profile and profile.get("companion_permission") == "full":
                         allowed_modes.add("full")
                     if (
@@ -201,6 +220,8 @@ def execute(access, device, method, request, profiles):
                         validate_images(service, device, request["project"], row["image_ids"])
             if method == "queue.move" and request.get("direction") not in {"up", "down"}:
                 raise ValueError("Choose Up or Down")
+            if method == "queue.run":
+                request["_queue_device"] = device["id"]
             return service.dispatch(method, request)
     if method.startswith("checkpoints."):
         with service.lock:

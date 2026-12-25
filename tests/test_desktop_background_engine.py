@@ -225,3 +225,83 @@ def test_real_stdio_bridge_disconnect_keeps_daemon_alive(tmp_path):
             client.close()
         except (OSError, ValueError):
             pass
+
+
+def test_superagent_cli_uses_running_engine_and_scoped_checkout(background, tmp_path, monkeypatch):
+    from click.testing import CliRunner
+    from test_quorum_workflow import _init_repo
+    from superqode.commands.superagent import superagent
+
+    state, _ = background
+    root = _init_repo(tmp_path / "repo")
+    other = _init_repo(tmp_path / "other")
+    client = Client(state)
+    try:
+        project = client.call("projects.open", {"path": str(root)})["id"]
+        agent = client.call(
+            "superagents.create", {"project": project, "name": "Atlas", "role": "QA"}
+        )
+
+        def invoke(*args):
+            result = CliRunner().invoke(superagent, ["--state", str(state), *args])
+            assert result.exit_code == 0, (result.output, result.exception)
+            return result.output
+
+        monkeypatch.chdir(root)
+        assert json.loads(invoke("list", "--json"))[0]["id"] == agent["id"]
+        assert json.loads(invoke("preview", agent["id"], "--task", "Check"))["role"] == "QA"
+        assert (
+            "QA"
+            in json.loads(invoke("preview", agent["id"], "--task", "Check", "--include-role"))[
+                "brief"
+            ]
+        )
+        assert json.loads(invoke("attention")) == {"items": [], "unavailable": []}
+        args = (
+            "draft",
+            agent["id"],
+            "--task",
+            "Check",
+            "--check",
+            "pytest",
+            "--request-id",
+            "draft1",
+        )
+        draft = json.loads(invoke(*args))
+        assert draft["status"] == "draft" and json.loads(invoke(*args)) == draft
+        orders = client.call("workorders.snapshot", {"project": project})["items"]
+        assert len(orders) == 1 and orders[0]["superagent_id"] == agent["id"]
+        assert orders[0]["budget"]["max_seconds"] == 600
+        assert "Queued" in invoke(
+            "start",
+            agent["id"],
+            "--task",
+            "Check",
+            "--model",
+            "fixture",
+            "--provider",
+            "ollama",
+            "--queue",
+            "--skip-memory",
+        )
+        request = client.call("queue.list", {"project": project})["items"][0]["request"]
+        assert request["permission_mode"] == "ask" and request["private_task"]
+        assert request["superagent_id"] == agent["id"]
+        assert "Queued" in invoke(
+            "start",
+            agent["id"],
+            "--task",
+            "Review",
+            "--model",
+            "fixture",
+            "--provider",
+            "ollama",
+            "--queue",
+            "--include-role",
+        )
+        queued = client.call("queue.list", {"project": project})["items"]
+        assert any(row["request"].get("include_role") == "QA" for row in queued)
+        monkeypatch.chdir(other)
+        assert CliRunner().invoke(superagent, ["--state", str(state), "list"]).exit_code != 0
+    finally:
+        client.close()

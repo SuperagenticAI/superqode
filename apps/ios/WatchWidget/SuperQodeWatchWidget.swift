@@ -20,9 +20,11 @@ struct GlanceProvider: TimelineProvider {
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<GlanceEntry>) -> Void) {
     let entry = GlanceEntry(date: .now, snapshot: WatchGlance.read())
-    // The Watch app reloads timelines whenever counts change. This fallback
-    // only keeps the "synced … ago" label honest while the phone is unreachable.
-    completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(1800))))
+    // Schedule the stale state even when the phone is unreachable.
+    let expiry = entry.snapshot.synced.addingTimeInterval(WatchGlance.freshness)
+    var entries = [entry]
+    if expiry > entry.date { entries.append(GlanceEntry(date: expiry, snapshot: entry.snapshot)) }
+    completion(Timeline(entries: entries, policy: .after(.now.addingTimeInterval(1800))))
   }
 }
 
@@ -33,6 +35,13 @@ struct GlanceComplicationView: View {
   private var snapshot: WatchGlance.Snapshot { entry.snapshot }
 
   var body: some View {
+    if snapshot.paired && entry.date.timeIntervalSince(snapshot.synced) >= WatchGlance.freshness {
+      if family == .accessoryRectangular || family == .accessoryInline {
+        Label("Refresh on iPhone", systemImage: "clock.badge.exclamationmark")
+      } else {
+        Image(systemName: "clock.badge.exclamationmark").accessibilityLabel("Out of date. Refresh on iPhone.")
+      }
+    } else {
     switch family {
     case .accessoryInline:
       inline
@@ -42,6 +51,7 @@ struct GlanceComplicationView: View {
       corner
     default:
       circular
+    }
     }
   }
 

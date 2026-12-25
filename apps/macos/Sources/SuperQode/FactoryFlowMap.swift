@@ -21,7 +21,7 @@ struct FactoryFlowMap: View {
       HStack(spacing: 8) {
         ForEach(nodes) { node in
           if node.id != nodes.first?.id {
-            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+            Image(systemName: "chevron.right").font(.callout).foregroundStyle(.tertiary)
           }
           Button { onSelect?(node.id) } label: {
             VStack(spacing: 6) {
@@ -35,7 +35,7 @@ struct FactoryFlowMap: View {
                   .foregroundStyle(node.completed ? Color.green : node.id == selection ? Brand.purple : Color.secondary)
                   .symbolEffect(.pulse, options: .repeating, isActive: working && node.id == selection && !reduceMotion)
               }.frame(width: 52, height: 52)
-              Text(node.title).font(.caption.weight(node.id == selection ? .semibold : .regular))
+              Text(node.title).font(.callout.weight(node.id == selection ? .semibold : .regular))
                 .foregroundStyle(node.id == selection ? Color.primary : Color.secondary)
             }.frame(minWidth: 76).padding(.vertical, 4)
               .contentShape(Rectangle())

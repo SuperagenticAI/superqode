@@ -35,7 +35,7 @@ import Foundation
 
   var composerRecovery: ComposerRecovery {
     ComposerRecovery(
-      text: draft, files: contextFiles,
+      skipAgentMemory: skipAgentMemory ? true : nil, text: draft, files: contextFiles,
       images: imageAttachments.map { ["id": string($0, "id"), "name": string($0, "name")] },
       mode: interactionMode, contextWindow: contextWindow, summarize: summarizeContext,
       reviewComments: reviewCommentStore.drafts)
@@ -59,6 +59,7 @@ import Foundation
     defer { restoringComposer = false }
     composerConversationID = conversationID
     let saved = recoverySnapshot.composers[composerKey] ?? ComposerRecovery()
+    skipAgentMemory = saved.skipAgentMemory ?? false
     draftStore.text = saved.text
     contextFiles = saved.files
     imageAttachments = saved.images.map { $0.mapValues { $0 as Any } }
@@ -211,6 +212,7 @@ import Foundation
     // A reply can arrive after navigation. Clear only the accepted payload in its
     // original draft; never clear the text or attachments of another session.
     var saved = key == composerKey ? composerRecovery : recoverySnapshot.composers[key] ?? submitted
+    if saved == submitted { saved.skipAgentMemory = nil }
     if saved.text == submitted.text { saved.text = "" }
     if saved.files == submitted.files { saved.files = [] }
     if saved.images == submitted.images { saved.images = [] }

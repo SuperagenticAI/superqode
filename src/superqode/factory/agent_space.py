@@ -4,7 +4,7 @@ An Agent Space is configured once (stored under ``~/.superqode/agent-spaces/<id>
 and maps each repository to its role, optional default harness/provider/model (allowing
 different subscriptions or local models per repo), and auto-detected verification command.
 Running a goal against an Agent Space discovers the impacted repositories, creates
-isolated Git worktrees (with ``.env`` auto-sync) on a shared trial branch name
+isolated Git worktrees on a shared trial branch name
 ``sq/space-<run_id>``, and tracks one unified multi-repo trial record so the developer's
 main checkouts stay completely untouched until the feature is verified and approved.
 """
@@ -273,7 +273,7 @@ def prepare_space_trial(
     """Create isolated Git worktrees across impacted repos for a unified multi-repo trial.
 
     Each selected repository gets its own isolated worktree on branch
-    ``sq/wt-space-<run_id>`` with ``.env`` files synced automatically so main checkouts
+    ``sq/wt-space-<run_id>`` without copying local credentials so main checkouts
     never conflict while agents build the feature across repos.
     """
     clean_goal = str(goal or "").strip()

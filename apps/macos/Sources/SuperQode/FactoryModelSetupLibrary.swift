@@ -4,7 +4,7 @@ import Combine
 /// Factory-local selections and read-only connection evidence. Credentials stay in Connect.
 @MainActor final class FactoryModelSetupLibrary: ObservableObject {
   @Published var draftingReference = "" { didSet { if oldValue != draftingReference { invalidate() } } }
-  @Published var allowCloud = true { didSet { if oldValue != allowCloud { invalidate() } } }
+  @Published var allowCloud = false { didSet { if oldValue != allowCloud { invalidate() } } }
   @Published private(set) var draftingHarness = "no-tool"
   @Published private(set) var report: [String: Any] = [:]
   @Published private(set) var checking = false
@@ -30,12 +30,35 @@ import Combine
     let saved = selections[identity]
     draftingHarness = saved?.1 ?? "no-tool"
     draftingReference = saved?.0 ?? ""
-    allowCloud = saved?.2 ?? true
+    allowCloud = saved?.2 ?? false
     invalidate()
+  }
+
+  static func localProvider(_ id: String) -> Bool {
+    ["ollama", "lmstudio", "lm-studio", "mlx", "swift-mlx", "apple-foundation", "llamacpp",
+     "llama.cpp", "ds4", "local-openai", "vllm", "sglang", "tgi", "local"].contains(id.lowercased())
+  }
+
+  var localWorker: String {
+    guard Self.localProvider(provider) else { return "" }
+    return provider == "apple-foundation" || draftingHarness == "silicon" ? "silicon" : "core"
+  }
+
+  func bindingControls(_ reference: String) -> [String: Any] {
+    let source = String(reference.prefix { $0 != "/" })
+    var controls: [String: Any] = ["binding": "coder", "model": reference]
+    if Self.localProvider(source) {
+      controls["default_route"] = "private"
+      controls["local_harness"] = source == "apple-foundation" || localWorker == "silicon" ? "silicon" : "core"
+    } else if allowCloud {
+      controls["default_route"] = "best"
+    }
+    return controls
   }
 
   func useConnected(provider: String, model: String, harness: String) {
     guard !provider.isEmpty, provider != "acp", !model.isEmpty else { return }
+    if Self.localProvider(provider) { allowCloud = false }
     draftingHarness = harness
     draftingReference = provider + "/" + model
     invalidate()

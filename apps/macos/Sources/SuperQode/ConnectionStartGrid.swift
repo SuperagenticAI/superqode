@@ -23,8 +23,27 @@ struct ConnectionStartGrid: View {
     Tile(id: "factory", title: "Build your factory", detail: "Describe a factory, then configure and improve it.", symbol: "building.2", page: "factory"),
   ]
 
+  @State private var detected = ""
   var body: some View {
-    tileGrid
+    VStack(alignment: .leading, spacing: 10) {
+      if !detected.isEmpty {
+        Button {
+          app.openConnections("menu:root")
+        } label: {
+          Label("\(detected) installed · Connect your existing account", systemImage: "bolt.circle")
+        }.buttonStyle(.bordered).disabled(app.connectionPickerDisabled)
+        Text("Detection is local. Confirm sign-in with your vendor. Subscription limits apply when you run a task.")
+          .font(.callout).foregroundStyle(.secondary)
+      }
+      tileGrid
+    }
+    .task(id: app.connected) {
+      guard app.connected else { detected = ""; return }
+      guard let result = try? await app.engine.call("quorum.routes", [:]) as? [String: Any],
+            let seats = result["seats"] as? [[String: Any]],
+            let first = seats.first(where: { $0["available"] as? Bool == true }) else { return }
+      detected = string(first, "id").capitalized
+    }
   }
 
   private var tileGrid: some View {

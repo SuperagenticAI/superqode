@@ -1799,8 +1799,12 @@ class LocalModelsMixin:
         identity.truncate(width, overflow="ellipsis")
         t.append(identity)
         t.append("\n  ↑↓ Browse   Enter Connect   Number Jump\n", style=THEME["muted"])
+        if provider_id in {"ollama", "lmstudio", "mlx", "llamacpp"}:
+            window = getattr(selected_model, "context_window", None)
+            hint = "One file at a time" if window and window < 8192 else "Start with related files"
+            t.append(f"  {hint}  ·  :local start for auto setup\n", style=THEME["muted"])
         t.append("  :connect local Back   :local setup Help\n", style=THEME["dim"])
-        t.highlight_words(["↑↓", ":connect local", ":local setup"], THEME["cyan"])
+        t.highlight_words(["↑↓", ":connect local", ":local setup", ":local start"], THEME["cyan"])
         t.highlight_words(["Enter"], f"bold {THEME['pink']}")
         t.highlight_words(["Number"], THEME["orange"])
         return t
@@ -1986,6 +1990,65 @@ class LocalModelsMixin:
         t.append("superqode local doctor --generate harness.yaml\n", style=THEME["cyan"])
         self._show_command_output(log, t)
 
+    async def _local_quick_start(self, log, args="", plan=None):
+        import asyncio
+        import shlex
+        from superqode.local.start import preview, connect, summary
+
+        if getattr(self, "is_busy", False) or getattr(self, "_starting_local", False):
+            log.add_error("Finish the current run before starting a local session.")
+            return
+        self._starting_local = True
+        try:
+            if plan is None:
+                tokens = shlex.split(args)
+                if len(tokens) > 3:
+                    raise ValueError("Use :local start [engine] [model] [harness]")
+                options = dict(zip(("engine", "model", "harness"), tokens))
+                plan = await asyncio.to_thread(preview, **options)
+            log.add_info(summary(plan))
+            if getattr(
+                getattr(getattr(self, "_pure_mode", None), "session", None), "connected", False
+            ):
+                log.add_error(
+                    "Disconnect before switching setups. Your current session is unchanged."
+                )
+                return
+            model = await asyncio.to_thread(connect, plan)
+            pure = self._ensure_pure_mode()
+            if self.is_busy or pure.session.connected:
+                log.add_error(
+                    "A session started during setup. Your current connection is unchanged."
+                )
+                return
+            pure.select_harness(plan["harness"])
+            self._refresh_harness_panel()
+            self._local_explicit_harness = True
+            try:
+                self._connect_local_mode(plan["provider"], model, log)
+            finally:
+                self._local_explicit_harness = False
+        except (ValueError, OSError, RuntimeError) as exc:
+            log.add_error(str(exc))
+        finally:
+            self._starting_local = False
+
+    async def _local_trending(self, args, log):
+        import asyncio
+        from superqode.local.workbench import search
+
+        parts = args.split()
+        kind = "mlx" if "--mlx" in parts else "gguf"
+        query = " ".join(part for part in parts if part not in {"--mlx", "--gguf"})
+        try:
+            rows = await asyncio.to_thread(search, query, source="trending", kind=kind)
+        except Exception:
+            log.add_error("Public catalog unavailable. Use :local models to see installed models.")
+            return
+        log.add_info("Trending on Hugging Face · untested · estimated memory fit")
+        for row in rows:
+            log.add_info(f"{row['id']} · {row['fit']['verdict']}")
+
     def _local_cmd(self, args: str, log: ConversationLog):
         """Handle :local command - Manage local LLM providers."""
         args = args.strip()
@@ -1993,6 +2056,22 @@ class LocalModelsMixin:
         sub = parts[0].lower() if parts else ""
         subargs = parts[1] if len(parts) > 1 else ""
 
+        if sub == "start":
+            self.run_worker(self._local_quick_start(log, subargs))
+            return
+        if sub == "check":
+            try:
+                tokens = shlex.split(subargs)
+            except ValueError as exc:
+                log.add_error(str(exc))
+                return
+            self.run_worker(
+                self._superqode_cli_cmd(["local", "check", *tokens], log, "Sample edit")
+            )
+            return
+        if sub == "trending":
+            self.run_worker(self._local_trending(subargs, log))
+            return
         if sub == "doctor":
             log.add_info("Running the Local Stack Doctor (hardware, engines, models)...")
             self.run_worker(self._run_local_doctor(log))
@@ -2517,14 +2596,14 @@ class LocalModelsMixin:
             self._call_ui(log.add_error, f"Search failed: {exc}")
             return
 
-        # Always look up trusted Hub artifacts so each model lists every engine
-        # it can run on (Ollama + MLX + GGUF), not just the catalog's command.
+        # The local catalog remains offline until the user requests --hub.
         from superqode.local.labs import search_hub_trusted
         from superqode.local.matrix import augment_commands_with_hub
 
         hub_models = []
         try:
-            hub_models = await asyncio.to_thread(search_hub_trusted, query, limit=25)
+            if want_hub:
+                hub_models = await asyncio.to_thread(search_hub_trusted, query, limit=25)
         except Exception:  # noqa: BLE001 - offline / no huggingface_hub
             hub_models = []
         augment_commands_with_hub(hits, hub_models)
@@ -3672,6 +3751,10 @@ class LocalModelsMixin:
             t.append("ollama serve\n", style=THEME["cyan"])
 
         t.append(f"\n  💡 ", style=THEME["muted"])
+        t.append(":local start", style=THEME["success"])
+        t.append(" to use a lightweight native harness\n    ", style=THEME["muted"])
+        t.append(":local trending", style=THEME["success"])
+        t.append(" to browse Hugging Face online\n    ", style=THEME["muted"])
         t.append(":local models", style=THEME["success"])
         t.append(" to see all available models\n", style=THEME["muted"])
 

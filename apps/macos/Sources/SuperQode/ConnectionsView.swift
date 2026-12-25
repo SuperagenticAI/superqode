@@ -982,6 +982,9 @@ enum LocalPickerLayout { case classic, start }
 /// Pick one installed local model and one harness, then start coding.
 /// The `.start` layout is the shared Local AI Start view (see LocalAIStartView.swift).
 struct InstalledLocalModelPicker: View {
+  @State private var reviewerModel = ""
+  @State private var reviewerMilliseconds = 0
+  @State private var qualifying = false
   @EnvironmentObject var app: Workspace
   @DialogDismiss private var dismiss
   let project: String
@@ -1001,6 +1004,9 @@ struct InstalledLocalModelPicker: View {
   @State private var learnMore = false
   @State private var confirmLarge = false
   @State private var hideContinue = false
+  @State private var engineDetails = false
+  @State private var checkMessage = ""
+  @State private var checkPassed = false
   @State private var downloadDraft = LocalQuickStartDraft()
   init(project: String, dismissOnUse: Bool = false, active: Bool = true, preferredHarness: String = "",
     showsPrompt: Bool = false, form: InstalledLocalDraft? = nil,
@@ -1106,6 +1112,7 @@ struct InstalledLocalModelPicker: View {
     if returnsToFactory { return "Use in Factory" }
     if !outgoingPrompt.isEmpty { return "Send" }
     guard let row = selectedRow else { return "Start coding" }
+    if row["requires_load"] as? Bool == true { return "Load and code" }
     if row["advertised"] as? Bool == true { return "Start coding" }
     return "Start and code"
   }
@@ -1118,35 +1125,47 @@ struct InstalledLocalModelPicker: View {
     return string(selectedRow ?? [:], "name", string(selectedRow ?? [:], "model"))
   }
 
+  private func refreshSelection() async {
+    await load()
+    if layout == .start { await loadStart() }
+  }
+
+  private func afterDialog() {
+    Task { await refreshSelection() }
+  }
+
   var body: some View {
+    selectionContent
+      .centeredDialog(isPresented: $showDownload, title: "Download a local model", onDismiss: afterDialog) {
+        LocalQuickStartView(project: project, showInstalled: false, form: downloadDraft).environmentObject(app)
+      }
+      .centeredDialog(
+        isPresented: Binding(get: { serverRequest != nil }, set: { if !$0 { serverRequest = nil } }),
+        title: "Review local operation", onDismiss: afterDialog
+      ) {
+        if let serverRequest { LocalModelActionView(request: serverRequest).environmentObject(app) }
+      }
+      .centeredDialog(isPresented: $learnMore, title: "About Local AI") {
+        LocalAILearnMoreView()
+      }
+  }
+
+  private var selectionContent: some View {
     Group {
       if layout == .start { startLayout } else { classicLayout }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .task(id: project + "\n" + String(active) + "\n" + String(form.refreshToken)) {
       guard active else { return }
-      await load()
-      if layout == .start { await loadStart() }
+      await refreshSelection()
+    }
+    .onChange(of: [selected, harness, project]) { _, _ in checkMessage = "" }
+    .onChange(of: selected) { _, _ in
+      if layout == .start && form.automaticHarness { harness = suggestedHarness }
     }
     .onChange(of: inferenceEngine) { _, _ in
       if selectedRow == nil { selected = "" }
       failure = ""
-    }
-    .centeredDialog(isPresented: $showDownload, title: "Download a local model", onDismiss: {
-      Task { await load(); if layout == .start { await loadStart() } }
-    }) {
-      LocalQuickStartView(project: project, showInstalled: false, form: downloadDraft).environmentObject(app)
-    }
-    .centeredDialog(
-      isPresented: Binding(get: { serverRequest != nil }, set: { if !$0 { serverRequest = nil } }),
-      title: "Review local operation", onDismiss: {
-        Task { await load(); if layout == .start { await loadStart() } }
-      }
-    ) {
-      if let serverRequest { LocalModelActionView(request: serverRequest).environmentObject(app) }
-    }
-    .centeredDialog(isPresented: $learnMore, title: "About Local AI") {
-      LocalAILearnMoreView()
     }
   }
 
@@ -1247,7 +1266,7 @@ struct InstalledLocalModelPicker: View {
       if busy && models.isEmpty {
         ProgressView("Finding local models…").controlSize(.small)
       } else if models.isEmpty {
-        Text("No local models found. Set up DwarfStar, download a model, or connect a local server.")
+        Text("No local models found. Download a model or connect a local server.")
           .foregroundStyle(.secondary)
       } else {
         Picker("Runtime", selection: $form.inferenceEngine) {
@@ -1345,6 +1364,7 @@ struct InstalledLocalModelPicker: View {
   private func readiness(_ row: [String: Any]) -> String {
     let id = string(row, "engine")
     let engine = engineName(id)
+    if row["requires_load"] as? Bool == true { return "\(engine) will load this model before connecting." }
     if row["advertised"] as? Bool == true { return "\(engine) is ready. Start coding connects this model." }
     if engineReady(id) {
       if id == "lmstudio" && row["server_running"] as? Bool == true {
@@ -1374,7 +1394,12 @@ struct InstalledLocalModelPicker: View {
       guard !Task.isCancelled else { return }
       if !project.isEmpty {
         let options = try await app.engine.call("local.models.harnesses", ["project": project]) as? [[String: Any]] ?? []
-        harnesses = options.filter { string($0, "id") != "apple-local" }
+        harnesses = options.filter { option in
+          let id = string(option, "id")
+          if returnsToFactory { return ["core", "silicon"].contains(id) }
+          if layout == .start { return ["core", "silicon", "pipy", "workbench", "rlm"].contains(id) || id == preferredHarness }
+          return id != "apple-local"
+        }
       }
       if !harness.isEmpty && !harnesses.contains(where: { string($0, "id") == harness }) {
         harness = ""
@@ -1441,7 +1466,7 @@ struct InstalledLocalModelPicker: View {
   }
 
   private func reloadModels() async throws {
-    let result = try await app.engine.call("local.models.installed") as? [String: Any] ?? [:]
+    let result = try await app.engine.call("local.models.installed", ["task": returnsToFactory ? "factory" : "code"]) as? [String: Any] ?? [:]
     guard !Task.isCancelled else { return }
     models = result["models"] as? [[String: Any]] ?? []
     engines = result["engines"] as? [[String: Any]] ?? []
@@ -1471,12 +1496,11 @@ struct InstalledLocalModelPicker: View {
         failure = "Finish the current run, then connect this model."
         return false
       }
-      let result = try await app.engine.call("local.models.use", [
-        "project": project,
-        "engine": string(ready, "engine"),
-        "model": string(ready, "model"),
-        "harness": harness,
-      ]) as? [String: Any] ?? [:]
+      let selection: [String: Any] = [
+        "project": project, "engine": string(ready, "engine"),
+        "model": string(ready, "model"), "harness": harness,
+      ]
+      let result = try await app.engine.call("local.models.use", selection.merging(["preview": true]) { _, value in value }) as? [String: Any] ?? [:]
       guard app.projectID == project else { return false }
       let harnessID = string(result, "harness", harness)
       let providerID = string(result, "provider")
@@ -1495,6 +1519,9 @@ struct InstalledLocalModelPicker: View {
           server: string(ready, "engine")
         )
       }
+      guard app.projectID == project, !Task.isCancelled else { return false }
+      // Recheck the selection after warm-up. Failure must leave the old binding intact.
+      _ = try await app.engine.call("local.models.use", selection)
       guard app.projectID == project, !Task.isCancelled else { return false }
       // A coding start leaves the old thread first. Opening it restores that
       // thread's route and leaves Send disabled when this Mac has no connection yet.
@@ -1550,29 +1577,39 @@ struct InstalledLocalModelPicker: View {
 
   /// Start a stopped server, or load an LM Studio weight, then return the advertised model.
   private func bringOnline(_ row: [String: Any]) async throws -> [String: Any] {
-    if row["advertised"] as? Bool == true { return row }
+    if row["advertised"] as? Bool == true {
+      if row["requires_load"] as? Bool == true { return try await loadStudioModel(row) }
+      return row
+    }
     let engine = string(row, "engine")
     let name = engineName(engine)
     guard engineReady(engine) else {
       throw EngineError(
         message: engine == "ds4" ? "Set up DwarfStar to use this model." : "Install \(name) to use this model.")
     }
-    if engine == "mlx" && row["server_running"] as? Bool == true {
-      throw EngineError(message: "Stop the current MLX server before switching models.")
+    if ["mlx", "llama.cpp"].contains(engine) && row["server_running"] as? Bool == true {
+      throw EngineError(message: "Stop the current \(name) server before switching models.")
     }
     if row["server_running"] as? Bool != true {
       progress = "Starting \(name)…"
       try await startServer(engine, model: string(row, "model"))
     }
-    if let match = try await waitForAdvertised(row) { return match }
-    if engine == "lmstudio" {
-      progress = "Loading the model in LM Studio…"
-      try await runLocal([
-        "action": "load", "engine": "lmstudio", "model": string(row, "model"), "context": 8192,
-      ])
-      if let match = try await waitForAdvertised(row) { return match }
+    if let match = try await waitForAdvertised(row) {
+      if match["requires_load"] as? Bool == true { return try await loadStudioModel(match) }
+      return match
     }
     throw EngineError(message: "\(name) started, but this model is not available yet. Refresh and try again.")
+  }
+
+  private func loadStudioModel(_ row: [String: Any]) async throws -> [String: Any] {
+    progress = "Loading the model in LM Studio…"
+    try await runLocal([
+      "action": "load", "engine": "lmstudio", "model": string(row, "model"), "context": suggestedContext,
+    ])
+    guard let match = try await waitForAdvertised(row) else {
+      throw EngineError(message: "LM Studio did not return this model. Refresh and try again.")
+    }
+    return match
   }
 
   private func startServer(_ engine: String, model: String) async throws {
@@ -1589,27 +1626,28 @@ struct InstalledLocalModelPicker: View {
       try await runLocal(request)
       return
     }
-    if engine == "mlx" {
-      guard !model.isEmpty else { throw EngineError(message: "Choose a downloaded MLX model first.") }
-      try await runLocal(["action": "serve", "engine": engine, "kv_cache": "auto", "context": 8192, "model": model])
+    if engine == "mlx" || engine == "llama.cpp" {
+      guard !model.isEmpty else { throw EngineError(message: "Choose a downloaded model first.") }
+      try await runLocal(["action": "serve", "engine": engine, "kv_cache": "auto", "context": suggestedContext, "model": model])
       return
     }
     if engine == "lmstudio" || model.isEmpty {
-      try await runLocal(["action": "serve", "engine": engine, "kv_cache": "auto", "context": 8192, "model": ""])
+      try await runLocal(["action": "serve", "engine": engine, "kv_cache": "auto", "context": suggestedContext, "model": ""])
       return
     }
     do {
       _ = try await app.engine.call("local.models.prepare", [
-        "action": "serve", "engine": engine, "kv_cache": "auto", "context": 8192, "model": model,
+        "action": "serve", "engine": engine, "kv_cache": "auto", "context": suggestedContext, "model": model,
       ])
     } catch {
-      try await runLocal(["action": "serve", "engine": engine, "kv_cache": "auto", "context": 8192, "model": ""])
+      try await runLocal(["action": "serve", "engine": engine, "kv_cache": "auto", "context": suggestedContext, "model": ""])
       return
     }
-    try await runLocal(["action": "serve", "engine": engine, "kv_cache": "auto", "context": 8192, "model": model])
+    try await runLocal(["action": "serve", "engine": engine, "kv_cache": "auto", "context": suggestedContext, "model": model])
   }
 
-  private func runLocal(_ request: [String: Any]) async throws {
+  @discardableResult
+  private func runLocal(_ request: [String: Any]) async throws -> [String: Any] {
     let plan = try await app.engine.call("local.models.prepare", request) as? [String: Any] ?? [:]
     guard !string(plan, "id").isEmpty else { throw EngineError(message: "Could not prepare the local server.") }
     let job = try await app.engine.call("local.models.start", [
@@ -1624,7 +1662,7 @@ struct InstalledLocalModelPicker: View {
       guard !Task.isCancelled else { throw CancellationError() }
       let row = try await app.engine.call("jobs.get", ["id": id]) as? [String: Any] ?? [:]
       let state = string(row, "status")
-      if state == "completed" { return }
+      if state == "completed" { return row["result"] as? [String: Any] ?? [:] }
       if ["failed", "cancelled", "needs_approval"].contains(state) {
         let result = row["result"] as? [String: Any] ?? [:]
         throw EngineError(message: string(result, "error", "Could not finish starting the local server."))
@@ -1646,8 +1684,12 @@ struct InstalledLocalModelPicker: View {
       guard !Task.isCancelled else { throw CancellationError() }
       let advertised = models.filter { string($0, "engine") == engine && $0["advertised"] as? Bool == true }
       if let exact = advertised.first(where: { string($0, "model") == model }) { return exact }
-      let matches = advertised.filter { string($0, "model").lowercased().contains(needle) && !needle.isEmpty }
-      if matches.count == 1 { return matches[0] }
+      if engine == "llama.cpp", let filename = model.split(separator: "/").last,
+        let match = advertised.first(where: { string($0, "model") == String(filename) }) { return match }
+      if engine == "lmstudio", !needle.isEmpty {
+        let matches = advertised.filter { string($0, "model").split(separator: "/").last?.lowercased() == needle }
+        if matches.count == 1 { return matches[0] }
+      }
       if engine == "ds4" {
         if let slugMatch = advertised.first(where: { string($0, "model").lowercased() == slug }) {
           return slugMatch
@@ -1666,8 +1708,7 @@ struct InstalledLocalModelPicker: View {
 }
 
 // MARK: - Local AI Start layout
-// Apple first, then MLX, Ollama, LM Studio and DwarfStar, this Mac, models and a compact harness menu.
-// Connecting reuses startCoding, installSelected and startServer above unchanged.
+// Keep model selection and its coding setup visible before engine settings.
 
 extension InstalledLocalModelPicker {
   private var fitRows: [[String: Any]] {
@@ -1680,13 +1721,13 @@ extension InstalledLocalModelPicker {
     let rows = form.catalog["other_engines"] as? [[String: Any]] ?? []
     return rows.filter { $0["installed"] as? Bool == true || $0["running"] as? Bool == true }
   }
-  /// MLX, Ollama, LM Studio and DwarfStar, using the latest installed-model status first.
+  /// Specialist engines appear when already installed or under Advanced.
   private var mainEngines: [[String: Any]] {
     let catalogRows = form.catalog["engines"] as? [[String: Any]] ?? []
     var rows: [[String: Any]] = []
-    for id in ["mlx", "ollama", "lmstudio", "ds4"] {
+    for id in ["ollama", "lmstudio", "mlx", "llama.cpp", "ds4"] {
       if let row = engines.first(where: { string($0, "id") == id }) ?? catalogRows.first(where: { string($0, "id") == id }) {
-        rows.append(row)
+        if id != "ds4" || row["installed"] as? Bool == true || row["running"] as? Bool == true { rows.append(row) }
       }
     }
     return rows
@@ -1729,6 +1770,7 @@ extension InstalledLocalModelPicker {
     guard let row = selectedRow else {
       return models.isEmpty ? "Add a model above to start coding." : "Choose a model above."
     }
+    if !string(localAdvice, "warning").isEmpty { return string(localAdvice, "warning") }
     if harness.isEmpty { return "Choose a harness." }
     if needsInstall { return nil }
     let engine = string(row, "engine")
@@ -1744,6 +1786,7 @@ extension InstalledLocalModelPicker {
     switch id {
     case "lmstudio": return "LM Studio"
     case "ollama": return "Ollama"
+    case "mlx": return "MLX-LM"
     case "ds4": return "DwarfStar"
     case "apple": return "Apple on-device"
     default: return id
@@ -1755,11 +1798,13 @@ extension InstalledLocalModelPicker {
   }
   private func harnessTitle(_ row: [String: Any]) -> String {
     var title = string(row, "name", string(row, "id"))
-    if row["recommended"] as? Bool == true { title += " (Recommended)" }
+    if string(row, "id") == suggestedHarness { title += " · Suggested" }
     if row["selectable"] as? Bool != true { title += " · needs install" }
     return title
   }
   private func fitRating(_ row: [String: Any]) -> String {
+    if let guidance = row["guidance"] as? [String: Any], let fit = guidance["fit"] as? [String: Any],
+       string(fit, "rating") != "Unknown" { return string(fit, "rating", "Unknown") }
     guard let entry = fitRows.first(where: { $0.projectRowID == row.projectRowID }),
       let fit = entry["fit"] as? [String: Any] else { return "Unknown" }
     return string(fit, "rating", "Unknown")
@@ -1783,22 +1828,28 @@ extension InstalledLocalModelPicker {
         ScrollView {
           VStack(alignment: .leading, spacing: 22) {
             startHeader
-            if let saved = continueSetup { continueCard(saved) }
-            if codeGemLocal { CodeGemAPIView().environmentObject(app) }
-            appleCard
-            if let openAdvanced {
-              HStack(spacing: 12) {
-                nativeButton("local.start.swiftMLX", action: { openAdvanced("swift-mlx") }, title: "Swift MLX") {
-                  Text("Swift MLX")
-                }
-                nativeButton("local.start.exo", action: { openAdvanced("exo") }, title: "Set up exo cluster") {
-                  Text("Set up exo cluster")
-                }
-              }
-            }
-            enginesSection
-            macSection
+            if let saved = continueSetup, !returnsToFactory { continueCard(saved) }
+            if !anyEngineInstalled { enginesSection }
             modelsSection
+            if !form.appleSelected, let row = selectedRow { localGuidance(row) }
+            DisclosureGroup("Engines and Mac settings", isExpanded: $engineDetails) {
+              VStack(alignment: .leading, spacing: 16) {
+                if anyEngineInstalled { enginesSection }
+                macSection
+                if codeGemLocal { CodeGemAPIView().environmentObject(app) }
+                appleCard
+                if let openAdvanced {
+                  HStack(spacing: 12) {
+                    nativeButton("local.start.swiftMLX", action: { openAdvanced("swift-mlx") }, title: "Swift MLX") {
+                      Text("Swift MLX")
+                    }
+                    nativeButton("local.start.exo", action: { openAdvanced("exo") }, title: "Set up exo cluster") {
+                      Text("Set up exo cluster")
+                    }
+                  }
+                }
+              }.padding(.top, 12)
+            }
           }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
         }
         Divider()
@@ -1820,7 +1871,7 @@ extension InstalledLocalModelPicker {
           if !compact {
             Text("Local AI").font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
           }
-          Text("Pick a model on this Mac, then start coding.")
+          Text(returnsToFactory ? "Pick a model for your private Factory." : "Choose a model. SuperQode will suggest a lightweight setup.")
             .font(compact ? .callout : .body).foregroundStyle(.secondary)
         }
         Spacer()
@@ -1949,7 +2000,7 @@ extension InstalledLocalModelPicker {
         }
       }.brandSurface()
       if !mainEngines.isEmpty && !anyEngineInstalled {
-        Text("Install LM Studio or set up DwarfStar to get started. LM Studio can run quietly in the background.")
+        Text("Choose one engine to get started. Review the install here or use the publisher’s instructions.")
           .font(.callout).foregroundStyle(.secondary)
       }
       if !otherEngines.isEmpty {
@@ -2021,11 +2072,17 @@ extension InstalledLocalModelPicker {
         Button(installed ? "Set up LM Studio" : "Install LM Studio") {
           serverRequest = ["action": "install", "engine": "lmstudio"]
         }.disabled(busy)
-      } else if id == "ollama" && !installed && !running {
-        Link("Get Ollama", destination: URL(string: "https://ollama.com/download")!)
+      } else if !installed && !running, let install = row["install"] as? [String: Any], install["automatic"] as? Bool == true {
+        Button("Review install…") { serverRequest = ["action": "install", "engine": id] }.disabled(busy)
+      } else if id == "llama.cpp" && !running && installed {
+        Button("Choose GGUF…") { serverRequest = ["action": "serve", "engine": id] }.disabled(busy)
       } else if canServe && !running {
         Button("Start") { Task { await startEngine(id) } }.disabled(busy || agentBusy)
           .accessibilityIdentifier("local.engine.start." + id)
+      }
+      if !installed && !running && id != "ds4", let install = row["install"] as? [String: Any],
+        let url = URL(string: string(install, "docs_url")), url.scheme == "https" {
+        Link("Manual setup", destination: url)
       }
       if canServe || running {
         engineMenu(id: id, canStop: row["can_stop"] as? Bool == true)
@@ -2100,6 +2157,11 @@ extension InstalledLocalModelPicker {
       HStack {
         Text("Models").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
         Spacer()
+        if let openAdvanced {
+          Button("Browse models…") { openAdvanced("models") }.disabled(busy)
+            .help("Browse recommendations and optionally refresh trending models online.")
+            .accessibilityIdentifier("local.browseModels")
+        }
         Button("Download a model…") { openDownload(choice: "") }.disabled(busy)
       }
       if returnsToFactory {
@@ -2130,9 +2192,96 @@ extension InstalledLocalModelPicker {
           }
         }
       }
-      if !form.appleSelected, let row = selectedRow {
-        Text(readiness(row)).font(.callout).foregroundStyle(.secondary)
+    }
+  }
+
+  private var localAdvice: [String: Any] { selectedRow?["guidance"] as? [String: Any] ?? [:] }
+  private var suggestedHarness: String {
+    let id = string(localAdvice, "harness", "core")
+    return selectable.contains(where: { string($0, "id") == id }) ? id : ""
+  }
+  private var suggestedContext: Int { localAdvice["context"] as? Int ?? 8192 }
+
+  private func localGuidance(_ row: [String: Any]) -> some View {
+    let options = localAdvice["options"] as? [[String: Any]] ?? []
+    let current = options.first { string($0, "id") == harness } ?? [:]
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        HarnessIcon(identity: HarnessIdentity(harnessRow ?? [:]), size: 28)
+        Text(returnsToFactory ? "Factory worker" : "Coding setup").font(.headline)
+        Spacer()
+        Picker("Harness", selection: Binding(
+          get: { form.automaticHarness ? "auto" : harness },
+          set: { value in
+            form.automaticHarness = value == "auto"
+            harness = form.automaticHarness ? suggestedHarness : value
+            failure = ""
+          })) {
+            Text(suggestedHarness.isEmpty ? "Automatic" : "Auto · " + harnessName(suggestedHarness)).tag("auto")
+            Divider()
+            ForEach(harnesses, id: \.projectRowID) { entry in
+              Text(harnessTitle(entry)).tag(string(entry, "id"))
+            }
+          }.labelsHidden().frame(maxWidth: 235).disabled(busy)
+          .accessibilityIdentifier("local.harnessPicker")
       }
+      Text(string(current, "detail", string(localAdvice, "reason"))).font(.callout)
+      if !string(localAdvice, "scope").isEmpty {
+        Label(string(localAdvice, "scope"), systemImage: "doc.text.magnifyingglass")
+          .font(.callout).foregroundStyle(.secondary)
+        Text("Context · \(suggestedContext.formatted()) tokens · " + string(localAdvice, "context_source") + " including instructions, tools and replies.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      if !string(localAdvice, "warning").isEmpty {
+        Text(string(localAdvice, "warning")).font(.callout).foregroundStyle(.orange)
+      }
+      if ["core", "silicon", "pipy", "workbench"].contains(harness) && !returnsToFactory {
+        HStack {
+          Button("Check sample edit") { Task { await checkSample(row) } }
+            .disabled(busy || startBlocker != nil || fitRating(row) == "Too large")
+            .accessibilityIdentifier("local.checkSample")
+          Text("Up to 6 turns · read and edit only · no project files").font(.caption).foregroundStyle(.secondary)
+        }
+        if !checkMessage.isEmpty {
+          Label(checkMessage, systemImage: checkPassed ? "checkmark.circle.fill" : "exclamationmark.triangle")
+            .font(.callout).foregroundStyle(checkPassed ? Color.green : Color.orange)
+        }
+      }
+      if string(row, "engine") == "lmstudio" {
+        Text("If LM Link is enabled, check which device will run the model.").font(.caption).foregroundStyle(.secondary)
+      }
+      if row["advertised"] as? Bool != true || row["requires_load"] as? Bool == true {
+        Text(readiness(row)).font(.caption).foregroundStyle(.secondary)
+      }
+    }.padding(14).frame(maxWidth: .infinity, alignment: .leading).brandSurface()
+  }
+
+  private func checkSample(_ row: [String: Any]) async {
+    let choice = selected
+    let profile = harness
+    guard !busy, startBlocker == nil else { return }
+    busy = true
+    checkMessage = ""
+    failure = ""
+    progress = "Preparing the sample…"
+    defer { busy = false; progress = "" }
+    do {
+      let ready = try await bringOnline(row)
+      guard !Task.isCancelled, app.projectID == project, choice == selected, profile == harness else { return }
+      progress = "Checking a sample edit without opening your project…"
+      let result = try await runLocal([
+        "action": "verify", "check": "native-edit", "engine": string(ready, "engine"),
+        "model": string(ready, "model"), "harness": profile,
+      ])
+      guard !Task.isCancelled, app.projectID == project, choice == selected, profile == harness else { return }
+      let verification = result["verification"] as? [String: Any] ?? [:]
+      checkPassed = string(verification, "status") == "passed"
+      checkMessage = string(verification, "note", "No edit result was returned. Review the model check in Advanced.")
+    } catch is CancellationError {
+      return
+    } catch {
+      checkPassed = false
+      checkMessage = error.localizedDescription
     }
   }
 
@@ -2241,19 +2390,36 @@ extension InstalledLocalModelPicker {
 
   // MARK: Footer
 
-  private var startFooter: some View {
+
+  @ViewBuilder private var startFooter: some View {
+    if !form.appleSelected, let row = selectedRow, string(row, "engine") == "ollama" {
+      let model = string(row, "model")
+      HStack {
+        Text(reviewerModel == model ? "\(model) passed in \(reviewerMilliseconds) ms. Select it in Quorum for 24 hours." :
+          "Test review on a sample defect using Ollama at 127.0.0.1. No project files or downloads.")
+          .font(.callout).foregroundStyle(.secondary)
+        Spacer()
+        Button(qualifying ? "Testing…" : "Test for Quorum") {
+          qualifying = true
+          reviewerModel = ""
+          failure = ""
+          Task {
+            defer { qualifying = false }
+            do {
+              let record = try await app.engine.call("quorum.qualify_local", ["model": model], timeout: .seconds(120)) as? [String: Any]
+              reviewerMilliseconds = record?["elapsed_ms"] as? Int ?? 0
+              reviewerModel = model
+            } catch { failure = error.localizedDescription }
+          }
+        }.disabled(qualifying || busy || agentBusy || !app.connected)
+      }
+    }
     HStack(spacing: 12) {
       if form.appleSelected {
         Label("Harness: " + (appleHarness == "silicon" ? "Silicon Harness" : string(app.harnessRow(appleHarness) ?? [:], "name", appleHarness)),
           systemImage: "apple.logo").font(.callout).foregroundStyle(.secondary)
-      } else if !harnesses.isEmpty {
-        Picker("Harness:", selection: $form.harness) {
-          ForEach(harnesses, id: \.projectRowID) { row in
-            Text(harnessTitle(row)).tag(string(row, "id"))
-          }
-        }
-        .pickerStyle(.menu).fixedSize().disabled(busy)
-        .accessibilityIdentifier("local.harnessPicker")
+      } else if !harness.isEmpty {
+        Text(harnessName(harness)).font(.callout).foregroundStyle(.secondary)
       }
       if !failure.isEmpty {
         Text(failure).font(.callout).foregroundStyle(.orange).lineLimit(3).textSelection(.enabled)
@@ -2293,7 +2459,7 @@ extension InstalledLocalModelPicker {
     guard let row = remembered else { return }
     form.appleSelected = false
     selected = string(row, "id")
-    if let remembered = saved["harness"], !remembered.isEmpty { harness = remembered }
+    if let remembered = saved["harness"], !remembered.isEmpty { form.automaticHarness = false; harness = remembered }
     startSelected()
   }
 
@@ -2387,7 +2553,7 @@ extension InstalledLocalModelPicker {
     preselect()
   }
 
-  /// Harness: the one chosen first in Connect, then the remembered one, then Workbench.
+  /// Respect explicit choices. Otherwise use the model-specific native recommendation.
   /// Model: the remembered one, then the first that Fits, then Apple when nothing else is installed.
   private func preselect() {
     let saved = LocalAISetupMemory.load()
@@ -2396,16 +2562,13 @@ extension InstalledLocalModelPicker {
       form.appleHarness = app.appleHarnessChoice(preferredHarness) != "silicon"
         ? preferredHarness : LocalAISetupMemory.appleHarness(project: project)
     }
-    let ids = harnesses.map { string($0, "id") }
-    if harness.isEmpty || !ids.contains(harness) || (!form.preselected && ids.contains(preferredHarness)) {
-      if ids.contains(preferredHarness) {
-        harness = preferredHarness
-      } else if let remembered = saved["harness"], selectable.contains(where: { string($0, "id") == remembered }) {
-        harness = remembered
-      } else if let row = harnesses.first(where: { $0["recommended"] as? Bool == true }) ?? selectable.first {
-        harness = string(row, "id")
-      }
+    if !form.preselected && !preferredHarness.isEmpty && harnesses.contains(where: { string($0, "id") == preferredHarness }) {
+      harness = preferredHarness
+      form.automaticHarness = false
+    } else if harness.isEmpty || !harnesses.contains(where: { string($0, "id") == harness }) {
+      form.automaticHarness = true
     }
+    defer { if form.automaticHarness { harness = suggestedHarness } }
     guard !form.preselected, !models.isEmpty || appleReady else { return }
     form.preselected = true
     guard selectedRow == nil, !form.appleSelected else { return }
@@ -2417,8 +2580,13 @@ extension InstalledLocalModelPicker {
       selected = string(row, "id")
     } else if engine == "apple" && appleReady {
       form.appleSelected = true
-    } else if let row = sortedModels.first(where: { fitRating($0) == "Fits" })
-      ?? sortedModels.first(where: { fitRating($0) != "Too large" }) {
+    } else if let row = sortedModels.first(where: { row in
+      let id = string(row, "engine")
+      return ["ollama", "lmstudio", "mlx", "llama.cpp"].contains(id)
+        && (row["advertised"] as? Bool == true || engineReady(id))
+        && fitRating(row) != "Too large"
+        && string(row["guidance"] as? [String: Any] ?? [:], "warning").isEmpty
+    }) {
       selected = string(row, "id")
     } else if models.isEmpty && appleReady {
       form.appleSelected = true

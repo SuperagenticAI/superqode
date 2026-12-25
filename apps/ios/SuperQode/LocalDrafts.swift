@@ -20,6 +20,7 @@ struct LocalDraft: Codable, Identifiable, Equatable, Sendable {
   var fileEdit: SavedFileEdit? = nil
   var enqueue: Bool? = nil
   var superagentID: String? = nil
+  var skipAgentMemory: Bool? = nil
   var updated = Date()
   var attempt: SubmissionAttempt?
   var isExperiment: Bool { ["evaluations.start", "optimizations.start"].contains(attempt?.method ?? "") }

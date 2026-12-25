@@ -36,9 +36,14 @@ import Foundation
         throw EngineError(message: "Native Factory navigation control did not appear: " + identifier)
       }
       func click(_ destination: String) async throws {
-        guard let group = FactoryNavigation.groups.first(where: { $0.destinations.contains(destination) }) else { throw EngineError(message: "Unknown Factory page") }
-        if studio.navigation.group.id != group.id || group.destinations.count == 1 { try await press("factory.group." + group.id) }
-        if group.destinations.count > 1 { try await press("factory.tab." + destination) }
+        if find(NSButton.self, matching: { $0.identifier?.rawValue == "factory.pages" }) != nil {
+          try await press("factory.pages")
+        }
+        let identifier = "factory.tab." + destination
+        if find(NSButton.self, matching: { $0.identifier?.rawValue == identifier }) == nil {
+          try await press("factory.sidebar.advanced")
+        }
+        try await press(identifier)
         guard studio.navigation.selection == destination, section == "Factory Studio" else {
           throw EngineError(message: "Factory page changed unexpectedly: " + destination)
         }
@@ -67,7 +72,7 @@ import Foundation
       for _ in 0..<2 {
         for item in FactoryNavigation.tabs { try await click(item.id) }
       }
-      try await press("factory.group.observe")
+      try await click("SuperTrace")
       guard studio.navigation.selection == "SuperTrace" else {
         throw EngineError(message: "Observe did not open SuperTrace")
       }
@@ -87,7 +92,7 @@ import Foundation
       guard studio.navigation.selection == "TraceDestinations", studio.traceDestination == .phoenix else {
         throw EngineError(message: "The Phoenix tile did not open its destination details")
       }
-      try await press("factory.group.observe")
+      try await click("SuperTrace")
       var traceLoaded = false
       if let first = (traceRuns["items"] as? [[String: Any]])?.first {
         let run = string(first, "id")
@@ -153,14 +158,7 @@ import Foundation
         try await click("Stack")
         studio.text = ""; try await settle()
         try await press("factory.setup.next")
-        var continued = false
-        for _ in 0..<100 {
-          if let button = find(NSButton.self, matching: { $0.title == "Continue" }), button.isEnabled {
-            button.performClick(nil); nativeActions += 1; continued = true; break
-          }
-          try await Task.sleep(for: .milliseconds(20))
-        }
-        guard continued else { throw EngineError(message: "Starter confirmation did not appear") }
+        try await press("factory.confirm.action")
         for _ in 0..<100 {
           if !studio.text.isEmpty { break }
           try await Task.sleep(for: .milliseconds(20))
@@ -180,16 +178,16 @@ import Foundation
           var frame = window.frame; frame.size.width = CGFloat(width); frame.size.height = 900
           window.setFrame(frame, display: true); try await settle()
           for group in FactoryNavigation.groups {
-            try await press("factory.group." + group.id)
+            if let first = group.destinations.first { try await click(first) }
             if group.id == "build" { try await click("Stack") }
             if group.id == "run" { try await click("Runs") }
             if group.id == "manage" { try await click("Operations") }
             if group.id == "manage" { await studio.operations.refresh(engine) }
-            for item in FactoryNavigation.groups {
-              guard let button = find(NSButton.self, matching: { $0.identifier?.rawValue == "factory.group." + item.id }) else { throw EngineError(message: "Missing primary navigation") }
-              let rect = button.convert(button.bounds, to: content)
-              guard rect.minX >= content.bounds.minX, rect.maxX <= content.bounds.maxX + 1 else { throw EngineError(message: "Factory navigation overflows at width \(width)") }
+            guard let button = find(NSButton.self, matching: { ["factory.pages", "factory.tab.Stack"].contains($0.identifier?.rawValue ?? "") }) else {
+              throw EngineError(message: "Missing Factory navigation")
             }
+            let rect = button.convert(button.bounds, to: content)
+            guard rect.minX >= content.bounds.minX, rect.maxX <= content.bounds.maxX + 1 else { throw EngineError(message: "Factory navigation overflows at width \(width)") }
             if width == 1280,
               let destination = ProcessInfo.processInfo.environment["SUPERQODE_FACTORY_INSPECT_REPORT"],
               let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {

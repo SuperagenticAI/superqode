@@ -321,6 +321,15 @@ def handle(service, method, params):
             if binding not in data["inference"]["harnesses"]:
                 raise ValueError("Choose an existing factory harness binding")
             data["inference"]["harnesses"][binding]["model"] = controls["model"]
+        if "local_harness" in controls:
+            from superqode.factory.generation import local_worker
+
+            if (
+                controls.get("default_route", "private") != "private"
+                or controls.get("binding", "coder") != "coder"
+            ):
+                raise ValueError("Choose the private coder route for a local Factory")
+            local_worker(data, controls["model"], controls["local_harness"])
         if "default_route" in controls:
             from superqode.session.factory import default_policy
 
@@ -1472,6 +1481,7 @@ def validate_request(root, params, *, service=None):
             "workflow": workflow,
             "allow_cloud": allow_cloud,
             "execution_model": execution_model,
+            "local_harness": params.get("local_harness", "") if action == "rlm-architect" else "",
             "factory_providers": [provider] if provider else [],
         }
     if action not in {"worker", "verify", "apply"}:
@@ -1565,6 +1575,7 @@ async def run(request, emit):
                 model=request.get("model", ""),
                 allow_cloud=bool(request.get("allow_cloud", False)),
                 execution_model=str(request.get("execution_model", "")),
+                local_harness=request.get("local_harness", ""),
             )
         elif action == "verifier-generate":
             result = await generate_verifiers(

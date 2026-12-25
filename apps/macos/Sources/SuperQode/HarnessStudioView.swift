@@ -35,7 +35,7 @@ import SwiftUI
     source = draft["source"] ?? "definition"; provider = draft["provider"] ?? "openai"
     model = draft["model"] ?? ""; localEngine = draft["engine"] ?? "ollama"; expectedFileDigest = draft["file"] ?? ""
   }
-  func load(engine: Engine, reference: String = "core", revision: String = "", savedName: String = "") async {
+  @discardableResult func load(engine: Engine, reference: String = "core", revision: String = "", savedName: String = "") async -> Bool {
     invalidate(); let token = generation; let identity = project
     busy = true; failure = ""
     defer { if generation == token { busy = false } }
@@ -43,14 +43,15 @@ import SwiftUI
       var params: [String: Any] = ["project": identity, "reference": reference]
       if !revision.isEmpty { params["revision"] = revision; params["name"] = savedName }
       let result = try await engine.call("studio.open", params) as? [String: Any] ?? [:]
-      guard generation == token, project == identity, !Task.isCancelled else { return }
+      guard generation == token, project == identity, !Task.isCancelled else { return false }
       text = string(result, "yaml"); name = string(result, "name")
       expectedFileDigest = string(result, "expected_file_digest")
       let selected = result["route"] as? [String: Any] ?? [:]
       source = string(selected, "source", "definition"); provider = string(selected, "provider", "openai")
       model = string(selected, "model"); localEngine = string(selected, "engine", "ollama")
       busy = false; review = [:]; message = revision.isEmpty ? "Preset loaded into the draft." : "Revision loaded. Validate and save to update the project definition."
-    } catch { if generation == token, !Task.isCancelled { failure = error.localizedDescription } }
+    } catch { if generation == token, !Task.isCancelled { failure = error.localizedDescription }; return false }
+    return true
   }
   func validate(engine: Engine) async {
     invalidate(); let token = generation; let identity = project
@@ -89,7 +90,23 @@ struct HarnessStudioView: View {
   @EnvironmentObject var app: Workspace
   @ObservedObject var library: HarnessStudioLibrary
   var active = true
-  @State private var tab = "Definition"
+  @State private var narrowEditor = false
+  @State private var showModel = false
+  @State private var tab = "Start"
+  @State private var inspecting = ""
+  @State private var inspectYAML = ""
+  @State private var pendingPreset = ""
+  @State private var pendingRevision = ""
+  @State private var pendingName = ""
+  @State private var pendingProject = ""
+  @State private var trySample = false
+  @State private var confirmPreset = false
+  private static let starters = [
+    ("core", "Core", "hammer", "Read, write, edit and run commands with a small tool set."),
+    ("workbench", "WorkBench", "wrench.and.screwdriver", "Search across a repository, apply patches and use MCP tools."),
+    ("pipy", "PiPy", "arrow.triangle.branch", "Steer a running task and branch a session to try another approach."),
+    ("rlm", "RLM", "square.stack.3d.up", "Break large investigations into recursive subtasks.")
+  ]
   @State private var preset = "core"
   @State private var reason = ""
   @State private var checkSheet = false
@@ -101,9 +118,10 @@ struct HarnessStudioView: View {
   private var idle: Bool { !app.anyActive && !app.busy && !library.busy }
 
   private static let studioTabs: [(id: String, title: String, icon: String)] = [
-    ("Definition", "Definition", "doc.text"),
-    ("Revisions", "My Harnesses & Revisions", "clock.arrow.circlepath"),
-    ("Evidence", "Check Evidence", "checkmark.shield"),
+    ("Start", "Start", "sparkles"),
+    ("Definition", "Editor", "doc.text"),
+    ("Revisions", "Revisions", "clock.arrow.circlepath"),
+    ("Evidence", "Evidence", "checkmark.shield"),
   ]
 
   private func tabBadgeCount(_ id: String) -> Int {
@@ -118,9 +136,7 @@ struct HarnessStudioView: View {
         ForEach(Self.studioTabs, id: \.id) { item in
           let selected = tab == item.id
           let count = tabBadgeCount(item.id)
-          Button {
-            tab = item.id
-          } label: {
+          nativeButton("harness.studio.tab." + item.id, action: { tab = item.id }, padded: false, title: item.title) {
             HStack(spacing: 6) {
               Image(systemName: item.icon)
                 .font(.system(size: 13, weight: .semibold))
@@ -149,71 +165,159 @@ struct HarnessStudioView: View {
                 .strokeBorder(selected ? Color.qAccent.opacity(0.35) : Color.clear, lineWidth: 1)
             )
           }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("harness.studio.tab." + item.id)
+          .accessibilityAddTraits(selected ? .isSelected : [])
         }
       }
       .padding(4)
       .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
 
-      Spacer()
+    }
+  }
 
-      if !library.catalog.isEmpty {
-        Menu {
-          ForEach(Array(library.catalog.enumerated()), id: \.offset) { _, row in
-            let savedName = string(row, "name", "my-harness")
-            let latestRev = string(row, "latest_revision", string(row, "revision"))
-            Button(savedName) {
-              tab = "Definition"
-              Task {
-                await library.load(
-                  engine: app.engine,
-                  reference: savedName,
-                  revision: latestRev,
-                  savedName: savedName
-                )
-              }
-            }
-          }
-        } label: {
-          HStack(spacing: 6) {
-            Image(systemName: "tray.full")
-              .font(.system(size: 12, weight: .semibold))
-            Text("My Harnesses (\(library.catalog.count))")
-              .font(.system(size: 12.5, weight: .medium))
-          }
-          .padding(.horizontal, 10)
-          .padding(.vertical, 6)
-          .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+  private func choosePreset(_ id: String, revision: String = "", name: String = "", sample: Bool = false) {
+    trySample = sample
+    pendingPreset = id
+    pendingRevision = revision
+    pendingName = name
+    pendingProject = app.projectID
+    if library.text.isEmpty { loadPreset() } else { confirmPreset = true }
+  }
+
+  private func loadPreset() {
+    guard active, pendingProject == app.projectID, pendingProject == library.project else { return }
+    let sample = trySample
+    let ref = pendingPreset
+    let revision = pendingRevision
+    let name = pendingName
+    if ref == "import-file" { importYAML(); return }
+    let project = app.projectID
+    Task {
+      guard project == library.project else { return }
+      guard await library.load(engine: app.engine, reference: ref, revision: revision, savedName: name) else { return }
+      guard active, project == app.projectID, library.failure.isEmpty else { return }
+      if revision.isEmpty { preset = ref }
+      reason = ""
+      tab = "Definition"
+      if sample {
+        await library.validate(engine: app.engine)
+        guard active, project == app.projectID, tab == "Definition", !library.review.isEmpty else { return }
+        if !idle {
+          library.message = "Sample prepared. Wait for the current task to finish, then choose Try on sample."
+        } else if inspection["ok"] as? Bool == true {
+          checkSheet = true
+        } else {
+          library.message = "Review the model and tools, then validate again to prepare a sample."
+          if narrowEditor { showModel = true }
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
       }
+    }
+  }
 
-      Button {
-        app.section = "Factory Studio"
-      } label: {
-        Label("Factory Studio", systemImage: "building.2")
-          .font(.system(size: 12.5, weight: .medium))
-      }
-      .buttonStyle(.bordered)
-      .controlSize(.regular)
-      .disabled(app.projectID.isEmpty)
+  private var start: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        if !library.text.isEmpty {
+          HStack {
+            VStack(alignment: .leading) {
+              Text("Current draft").foregroundStyle(.secondary)
+              Text(library.name).font(.headline).lineLimit(1)
+            }
+            Spacer()
+            Button("Continue editing") { tab = "Definition" }.buttonStyle(BrandButtonStyle())
+          }.padding(16).brandSurface()
+        }
+        Text("Choose a starting point").font(.title2.bold())
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 285), spacing: 14)], spacing: 14) {
+          ForEach(Self.starters, id: \.0) { item in
+            VStack(alignment: .leading, spacing: 10) {
+              Label(item.1, systemImage: item.2).font(.title3.bold())
+              Text(item.3).font(.body).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true).frame(minHeight: 48, alignment: .top)
+              Spacer(minLength: 0)
+              HStack {
+                Button("Inspect") { inspecting = item.0 }
+                  .buttonStyle(.bordered).accessibilityLabel("Inspect " + item.1)
+                  .popover(isPresented: Binding(get: { inspecting == item.0 }, set: { if !$0 { inspecting = "" } })) {
+                    VStack(alignment: .leading, spacing: 10) {
+                      Text(item.1 + " · Preset").font(.title2.bold())
+                      Text("Review the tools and model defaults. Create a draft to validate this route and try it on disposable files.")
+                        .foregroundStyle(.secondary)
+                      ScrollView([.vertical, .horizontal]) {
+                        Text(inspectYAML).font(.body.monospaced()).textSelection(.enabled)
+                      }
+                      HStack {
+                        Button("Create draft") { inspecting = ""; choosePreset(item.0) }
+                        Button("Try on sample…") { inspecting = ""; choosePreset(item.0, sample: true) }
+                          .buttonStyle(BrandButtonStyle())
+                          .accessibilityIdentifier("studio.sample." + item.0)
+                          .disabled(!idle)
+                      }
+                    }.padding(18).frame(width: 480, height: 410)
+                      .task(id: app.projectID + item.0) {
+                        inspectYAML = "Loading…"
+                        do {
+                          let answer = try await app.engine.call("studio.open", [
+                            "project": app.projectID, "reference": item.0
+                          ]) as? [String: Any] ?? [:]
+                          if !Task.isCancelled && inspecting == item.0 { inspectYAML = string(answer, "yaml") }
+                        } catch { if !Task.isCancelled { inspectYAML = error.localizedDescription } }
+                      }
+                  }
+                Button("Start with " + item.1) { choosePreset(item.0) }
+                  .buttonStyle(BrandButtonStyle())
+                  .accessibilityIdentifier("studio.start." + item.0)
+              }.disabled(library.busy)
+            }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).brandSurface()
+          }
+        }
+        Text("Opening a preset makes a draft. Validation checks its configuration without sending a model prompt.")
+          .foregroundStyle(.secondary)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 165))]) {
+          Button("All presets") { tab = "Definition" }
+          Button("Import YAML…") { choosePreset("import-file") }
+          Button("Create harness…") { app.section = "Super Agent" }
+          Button("Saved revisions") { tab = "Revisions" }
+          Button("Open Factory Studio") { app.section = "Factory Studio" }
+        }.buttonStyle(.bordered).controlSize(.large).disabled(library.busy)
+      }.padding(4)
     }
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      PageTitle(eyebrow: "Create · validate · check · version", title: "Harness Studio",
-        subtitle: "Build a project harness, switch between your saved harnesses, inspect routes, and keep check evidence beside the exact definition you tested.")
-      studioNavigationBar
+      PageTitle(eyebrow: "SuperQode", title: "Harness Studio",
+        subtitle: "Choose how your agent works, check its tools and save a reusable revision.")
+      ScrollView(.horizontal) { studioNavigationBar }
+        .fixedSize(horizontal: false, vertical: true)
       if !library.failure.isEmpty { Text(library.failure).foregroundStyle(.orange).textSelection(.enabled) }
-      if !library.message.isEmpty { Text(library.message).font(.caption).foregroundStyle(.secondary) }
-      if preset == "codegem" || app.harness == "codegem" { CodeGemAPIView().environmentObject(app) }
-      if tab == "Definition" { definition }
+      if !library.message.isEmpty { Text(library.message).font(.callout).foregroundStyle(.secondary) }
+      if tab == "Definition" && (preset == "codegem" || app.harness == "codegem") {
+        DisclosureGroup("CodeGem connection") { CodeGemAPIView().environmentObject(app) }
+      }
+      if tab == "Start" { start }
+      else if tab == "Definition" { definition }
       else if tab == "Revisions" { revisions }
       else { evidence }
-    }.padding(28)
+    }.padding(narrowEditor ? 14 : 28)
+      .background(GeometryReader { geometry in
+        Color.clear.onAppear { narrowEditor = geometry.size.width < 810 }
+          .onChange(of: geometry.size.width) { _, width in narrowEditor = width < 810 }
+      })
+      .alert("Replace the current draft?", isPresented: $confirmPreset) {
+        Button("Cancel", role: .cancel) {}
+        Button("Replace draft", role: .destructive) { loadPreset() }
+      } message: { Text("Unsaved edits will be lost. Saved revisions stay available.") }
+      .onChange(of: app.projectID) { _, _ in
+        confirmPreset = false
+        inspecting = ""
+        inspectYAML = ""
+        reason = ""
+        checkSheet = false
+        showModel = false
+        siliconSheet = false
+        pendingProject = ""
+        tab = "Start"
+      }
       .onChange(of: active) { _, visible in
         if !visible {
           if checkSheet { checkSheet = false }
@@ -226,7 +330,7 @@ struct HarnessStudioView: View {
         library.enter(app.projectID)
         guard !app.projectID.isEmpty else { return }
         if library.inspectedCheck != nil { tab = "Evidence" }
-        if library.text.isEmpty { await library.load(engine: app.engine) }
+        if !library.text.isEmpty && tab == "Start" { tab = "Definition" }
         await library.refresh(engine: app.engine)
       }
       .centeredDialog(isPresented: $checkSheet, title: "Review harness check", onDismiss: { Task { await library.refresh(engine: app.engine) } }) {
@@ -246,27 +350,37 @@ struct HarnessStudioView: View {
   private var definition: some View {
     HSplitView {
       VStack(alignment: .leading, spacing: 12) {
+        if narrowEditor {
+          Button("Model and validation details…") { showModel = true }
+            .popover(isPresented: $showModel) { modelDetails.frame(width: 360, height: 450).padding(12) }
+        }
         HStack {
-          TextField("Harness name", text: $library.name).textFieldStyle(.roundedBorder)
           CatalogPopup(label: "Start from", options: app.pickerHarnesses.filter {
             string($0, "desktop_kind").isEmpty
           }.map { CatalogPopupOption(id: string($0, "id"), title: app.harnessPickerTitle($0)) }, selection: $preset)
             .frame(width: 210)
-          Button("Load") { Task { await library.load(engine: app.engine, reference: preset) } }.disabled(library.busy)
-          Button("Import…", action: importYAML).disabled(library.busy)
+          Button("Load") { choosePreset(preset) }.disabled(library.busy)
+          Button("Import…") { choosePreset("import-file") }.disabled(library.busy)
         }
+        TextField("Harness name", text: $library.name).textFieldStyle(.roundedBorder)
         SourceEditor(text: $library.text, path: library.name + ".yaml", editable: true,
           documentID: "harness-studio:" + app.projectID, active: active)
           .brandSurface()
-        Text("Drafts stay in this app session. Save revision persists a snapshot and the project definition.").font(.caption2).foregroundStyle(.secondary)
+        Text("Validate, then enter a reason to save. Unsaved drafts last for this session.").font(.callout).foregroundStyle(.secondary)
         TextField("Reason for this revision", text: $reason).textFieldStyle(.roundedBorder)
-        HStack {
-          Button("Validate definition") { Task { await library.validate(engine: app.engine) } }.disabled(library.busy || library.text.isEmpty || library.source == "agent")
+        ScrollView(.horizontal) { HStack {
+          Button("Validate definition") { Task { await library.validate(engine: app.engine) } }.buttonStyle(.bordered).disabled(library.busy || library.text.isEmpty || library.source == "agent")
           Button("Save revision") { save() }.buttonStyle(BrandButtonStyle()).disabled(!idle || library.review.isEmpty || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-          Button("Review check…") { checkSheet = true }.disabled(!idle || library.review.isEmpty || inspection["ok"] as? Bool != true)
+          Button("Try on sample…") { checkSheet = true }.disabled(!idle || library.review.isEmpty || inspection["ok"] as? Bool != true)
           if library.busy { ProgressView().controlSize(.small) }
         }
-      }.frame(minWidth: 430).padding(.trailing, 16)
+        }.fixedSize(horizontal: false, vertical: true)
+      }.frame(minWidth: 400).padding(.trailing, narrowEditor ? 0 : 16)
+      if !narrowEditor { modelDetails }
+    }
+  }
+
+  private var modelDetails: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           Text("Model source").font(.headline)
@@ -289,7 +403,7 @@ struct HarnessStudioView: View {
                 CatalogPopupOption(id: $0, title: $0)
               }, selection: $library.model, placeholder: "Choose a model")
             }
-            if !serverFailure.isEmpty { Text(serverFailure).font(.caption).foregroundStyle(.orange) }
+            if !serverFailure.isEmpty { Text(serverFailure).font(.callout).foregroundStyle(.orange) }
             Button("Open Local AI") { app.section = "Models" }
           } else if library.source == "provider" {
             CatalogPopup(label: "Provider", options: app.providers.map {
@@ -304,7 +418,7 @@ struct HarnessStudioView: View {
           if isSiliconDraft(library.text) {
             Divider(); Text("Silicon options").font(.headline)
             Text("Turn on MCP, Monty Code Mode or Apple Container checks without editing the YAML by hand.")
-              .font(.caption).foregroundStyle(.secondary)
+              .font(.callout).foregroundStyle(.secondary)
             Button("Silicon options…") { siliconSheet = true }
               .disabled(library.busy || library.text.isEmpty)
               .help("Edit Silicon settings in this draft. You review the changes before they are applied.")
@@ -314,21 +428,20 @@ struct HarnessStudioView: View {
             let capabilities = inspection["capabilities"] as? [String: Any] ?? [:]
             HStack { Pill(title: string(library.review, "backend")); Pill(title: string(capabilities, "availability", "unknown")) }
             ForEach(Array((library.review["routes"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, row in
-              VStack(alignment: .leading, spacing: 3) { Text(string(row, "role")).font(.caption.bold()); Text(string(row, "model")).font(.caption.monospaced()).textSelection(.enabled) }
+              VStack(alignment: .leading, spacing: 3) { Text(string(row, "role")).font(.callout.bold()); Text(string(row, "model")).font(.callout.monospaced()).textSelection(.enabled) }
             }
             let selected = library.review["route"] as? [String: Any] ?? [:]
-            if !string(selected, "endpoint").isEmpty { Text(string(selected, "endpoint")).font(.caption.monospaced()).textSelection(.enabled) }
-            Text("Tools: " + (library.review["tools"] as? [String] ?? []).joined(separator: ", ")).font(.caption)
+            if !string(selected, "endpoint").isEmpty { Text(string(selected, "endpoint")).font(.callout.monospaced()).textSelection(.enabled) }
+            Text("Tools: " + (library.review["tools"] as? [String] ?? []).joined(separator: ", ")).font(.callout)
             if let count = library.review["apple_tool_count"] as? Int {
-              Text("Apple tool budget · \(count) of 5").font(.caption).foregroundStyle(.secondary)
+              Text("Apple tool budget · \(count) of 5").font(.callout).foregroundStyle(.secondary)
             }
             DisclosureGroup("Execution policy") { CodeBlock(text: pretty(library.review["policy"] ?? [:])) }
-            ForEach(library.review["warnings"] as? [String] ?? [], id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
-            Text("Definition digest: " + String(string(library.review, "digest").prefix(12))).font(.caption2.monospaced())
-          } else { Text("Validate to inspect the resolved model route, execution policy and backend capabilities. Validation sends no prompts.").font(.caption).foregroundStyle(.secondary) }
+            ForEach(library.review["warnings"] as? [String] ?? [], id: \.self) { Text($0).font(.callout).foregroundStyle(.orange) }
+            Text("Definition digest: " + String(string(library.review, "digest").prefix(12))).font(.callout.monospaced())
+          } else { Text("Validate to inspect the resolved model route, execution policy and backend capabilities. Validation sends no prompts.").font(.callout).foregroundStyle(.secondary) }
         }.padding(.leading, 16)
       }.frame(minWidth: 260, idealWidth: 320, maxWidth: 400)
-    }
   }
 
   private var revisions: some View {
@@ -342,15 +455,17 @@ struct HarnessStudioView: View {
             ForEach(harness["revisions"] as? [[String: Any]] ?? [], id: \.projectRowID) { version in
               VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                  Text(String(string(version, "id").prefix(12))).font(.caption.monospaced())
+                  Text(String(string(version, "id").prefix(12))).font(.callout.monospaced())
                   if version["current"] as? Bool == true { Pill(title: "Project definition") }
                   if version["intact"] as? Bool != true { Pill(title: "Changed / unavailable") }
                   Spacer()
-                  if let time = version["created"] as? Double { Text(Date(timeIntervalSince1970: time), style: .date).font(.caption) }
+                  if let time = version["created"] as? Double { Text(Date(timeIntervalSince1970: time), style: .date).font(.callout) }
                 }
                 Text(string(version, "reason")).font(.callout)
                 HStack {
-                  Button("Load into draft") { tab = "Definition"; Task { await library.load(engine: app.engine, revision: string(version, "id"), savedName: string(harness, "id")) } }
+                  Button("Load into draft") {
+                    choosePreset("core", revision: string(version, "id"), name: string(harness, "id"))
+                  }
                   Button("Use this revision") { use(version, name: string(harness, "id"), evaluate: false) }
                   Button("Evaluate…") { use(version, name: string(harness, "id"), evaluate: true) }
                 }.disabled(!idle || version["intact"] as? Bool != true)
@@ -364,7 +479,7 @@ struct HarnessStudioView: View {
   private var evidence: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack { Text("Checks tied to a definition digest").font(.headline); Spacer(); Button("Refresh") { Task { await library.refresh(engine: app.engine) } } }
-      Text("A reduced-profile check measures the selected backend/model’s read/edit path. Full harness evaluation and adoption use separate evidence.").font(.caption).foregroundStyle(.secondary)
+      Text("A reduced-profile check measures the selected backend/model’s read/edit path. Full harness evaluation and adoption use separate evidence.").font(.callout).foregroundStyle(.secondary)
       ScrollView {
         VStack(spacing: 12) {
           if library.evidence.isEmpty { Text("Validate a definition, then prepare a read or edit check.").foregroundStyle(.secondary) }
@@ -374,8 +489,8 @@ struct HarnessStudioView: View {
             HStack {
               VStack(alignment: .leading, spacing: 5) {
                 Text(string(row, "title")).font(.headline)
-                Text("Definition " + String(string(row, "source_digest").prefix(12))).font(.caption.monospaced())
-                if let count = summary["attempts"] as? Int { Text("\(summary["passed"] as? Int ?? 0)/\(count) checks passed · includes failed attempts").font(.caption) }
+                Text("Definition " + String(string(row, "source_digest").prefix(12))).font(.callout.monospaced())
+                if let count = summary["attempts"] as? Int { Text("\(summary["passed"] as? Int ?? 0)/\(count) checks passed · includes failed attempts").font(.callout) }
               }
               Spacer()
               Pill(title: string(row, "status"))
@@ -447,6 +562,10 @@ struct HarnessStudioView: View {
         let bytes = try Data(contentsOf: url)
         guard bytes.count <= 250_000, let text = String(data: bytes, encoding: .utf8) else { throw EngineError(message: "Choose a UTF-8 definition smaller than 250 KB.") }
         library.text = text; library.failure = ""
+        library.name = "imported-harness"
+        library.source = "definition"
+        reason = ""
+        tab = "Definition"
       } catch { library.failure = error.localizedDescription }
     }
   }
@@ -485,7 +604,7 @@ struct HarnessStudioCheckView: View {
       if !plan.isEmpty {
         Text(string(plan, "title")).font(.headline)
         Text(string(plan, "scope")).font(.callout).foregroundStyle(.secondary)
-        Text("Definition: " + String(string(plan, "source_digest").prefix(12))).font(.caption.monospaced())
+        Text("Definition: " + String(string(plan, "source_digest").prefix(12))).font(.callout.monospaced())
         CodeBlock(text: pretty(plan["route"] ?? [:])).frame(height: 110)
       }
       if !failure.isEmpty { Text(failure).foregroundStyle(.orange) }
@@ -498,7 +617,7 @@ struct HarnessStudioCheckView: View {
             defer { busy = false }
             do {
               let result = try await app.engine.call("studio.check.start", ["project": project, "plan": string(plan, "plan"), "digest": string(plan, "digest"), "command_id": command]) as? [String: Any] ?? [:]
-              guard !closed else { return }; app.notice = "Harness check started. Inspect it in Harness Studio → Check evidence. Run " + String(string(result, "id").prefix(8)); dismiss()
+              guard !closed else { return }; app.notice = "Harness check started. Inspect it in Harness Studio → Evidence. Run " + String(string(result, "id").prefix(8)); dismiss()
             } catch { failure = error.localizedDescription }
           }
         }.buttonStyle(BrandButtonStyle()).disabled(plan.isEmpty || busy || app.projectID != project || app.anyActive)
@@ -523,21 +642,21 @@ struct HarnessStudioEvidenceView: View {
       let summary = result["summary"] as? [String: Any] ?? [:]
       if let count = summary["attempts"] as? Int {
         Text("\(summary["passed"] as? Int ?? 0)/\(count) attempts passed").font(.headline)
-        if let interval = summary["wilson_95"] as? [Double], interval.count == 2 { Text(String(format: "95%% Wilson interval: %.0f–%.0f%% · limited to this check", interval[0]*100, interval[1]*100)).font(.caption).foregroundStyle(.secondary) }
+        if let interval = summary["wilson_95"] as? [Double], interval.count == 2 { Text(String(format: "95%% Wilson interval: %.0f–%.0f%% · limited to this check", interval[0]*100, interval[1]*100)).font(.callout).foregroundStyle(.secondary) }
         Text("Input tokens: \((summary["tokens_in"] as? Int).map(String.init) ?? "Unknown") · Output tokens: \((summary["tokens_out"] as? Int).map(String.init) ?? "Unknown")")
-          .font(.caption)
+          .font(.callout)
       }
-      Text(string(result, "note", "Preparing recorded evidence…")).font(.caption).foregroundStyle(.secondary)
+      Text(string(result, "note", "Preparing recorded evidence…")).font(.callout).foregroundStyle(.secondary)
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
           ForEach(Array((result["attempts"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { index, attempt in
             DisclosureGroup("Attempt \(index+1) · \(string(attempt, "status"))") { CodeBlock(text: pretty(attempt)) }
           }
-          if result.isEmpty { Text(pretty(detail["events"] ?? [])).font(.caption.monospaced()).textSelection(.enabled) }
+          if result.isEmpty { Text(pretty(detail["events"] ?? [])).font(.callout.monospaced()).textSelection(.enabled) }
         }
       }
       if !failure.isEmpty { Text(failure).foregroundStyle(.orange) }
-      HStack { Text("Execution completion and check quality are separate.").font(.caption).foregroundStyle(.secondary); Spacer()
+      HStack { Text("Execution completion and check quality are separate.").font(.callout).foregroundStyle(.secondary); Spacer()
         Button("Cancel check") { app.perform { _ = try await app.engine.call("jobs.cancel", ["id": job]) } }
           .disabled(!["running", "queued", "needs_approval"].contains(string(detail, "status")))
       }

@@ -111,14 +111,10 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           rg --version
-      - name: Set up Node for pinned Codex protocol checks
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Install isolated Codex CLI
-        run: |
-          npm install --prefix "$RUNNER_TEMP/codex-cli" @openai/codex@0.160.0
-          echo "$RUNNER_TEMP/codex-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Install native Codex CLI
+        env:
+          CODEX_VERSION: "0.160.0"
+        run: python scripts/install_codex_ci.py
       # Cheapest first: a wrong version fails here in seconds, before the
       # number is spent on PyPI where it cannot be withdrawn.
       - name: Validate release metadata

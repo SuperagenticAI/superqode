@@ -13,6 +13,119 @@ def local():
     """Local Agentic Coding: tune SuperQode for the machine in front of you."""
 
 
+@local.command("start")
+@click.option(
+    "--engine", type=click.Choice(["ollama", "lmstudio", "mlx", "llama.cpp"]), default=None
+)
+@click.option("--model", default="", help="An installed model name or exact ID")
+@click.option(
+    "--harness",
+    type=click.Choice(["auto", "core", "silicon", "pipy", "workbench", "rlm"]),
+    default="auto",
+)
+@click.option("--task", type=click.Choice(["code", "search", "factory"]), default="code")
+@click.option(
+    "--preview",
+    "preview_only",
+    is_flag=True,
+    help="Show the setup without starting a server or session",
+)
+@click.option("--json", "json_output", is_flag=True, help="Preview the setup as JSON")
+def local_start(engine, model, harness, task, preview_only, json_output):
+    """Open the terminal with an installed local model and a lightweight native harness."""
+    from superqode.local.start import preview, summary
+
+    try:
+        plan = preview(engine=engine or "", model=model, harness=harness, task=task)
+    except (ValueError, OSError, RuntimeError) as exc:
+        if json_output:
+            click.echo(json.dumps({"error": str(exc)}))
+            raise click.exceptions.Exit(2)
+        raise click.ClickException(str(exc)) from exc
+    if json_output:
+        click.echo(json.dumps(plan, indent=2))
+        return
+    click.echo(summary(plan))
+    if task == "factory":
+        import shlex
+
+        reference = shlex.quote(plan["provider"] + "/" + plan["model"])
+        click.echo(
+            f"sq factory describe --rlm --model {reference} --local-worker {plan['harness']}"
+        )
+        return
+    if not preview_only:
+        from superqode.app import run_textual_app
+
+        run_textual_app(local_start=plan)
+
+
+@local.command("check")
+@click.option(
+    "--engine", type=click.Choice(["ollama", "lmstudio", "mlx", "llama.cpp"]), required=True
+)
+@click.option("--model", required=True, help="Exact model ID on the running local server")
+@click.option(
+    "--harness", type=click.Choice(["core", "silicon", "pipy", "workbench"]), default="core"
+)
+@click.option("--json", "json_output", is_flag=True)
+def local_check(engine, model, harness, json_output):
+    """Try a disposable read/edit task, up to six model turns. No shell or project files."""
+    import tempfile
+    from superqode.local import workbench
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="sq-sample-") as tmp:
+            root = Path(tmp) / "servers"
+            plan = workbench.prepare(
+                dict(
+                    engine=engine,
+                    model=model,
+                    harness=harness,
+                    action="verify",
+                    check="native-edit",
+                ),
+                root,
+            )
+            result = workbench.run(plan, root, lambda *_: None)
+    except (ValueError, OSError, RuntimeError, TimeoutError) as exc:
+        raise click.ClickException(
+            str(exc) or "The sample timed out. Try a smaller model."
+        ) from exc
+    report = result["verification"]
+    if json_output:
+        click.echo(json.dumps(result, indent=2))
+    else:
+        click.echo(f"{harness} · reduced read/edit check · {model}")
+        for check in report["checks"]:
+            click.echo(("✓ " if check["ok"] else "× ") + check["name"])
+        click.echo(report["note"])
+    if report["status"] != "passed":
+        raise click.exceptions.Exit(1)
+
+
+@local.command("trending")
+@click.argument("query", required=False, default="")
+@click.option("--format", "kind", type=click.Choice(["mlx", "gguf"]), default="gguf")
+@click.option("--json", "json_output", is_flag=True)
+def local_trending(query, kind, json_output):
+    """Query the public Hugging Face catalog for trending models. No downloads."""
+    from superqode.local.workbench import search
+
+    try:
+        rows = search(query, source="trending", kind=kind)
+    except Exception as exc:
+        raise click.ClickException(
+            "Catalog unavailable. Use sq local models for installed models."
+        ) from exc
+    if json_output:
+        click.echo(json.dumps(rows, indent=2))
+        return
+    click.echo("Trending on Hugging Face · untested · estimated memory fit")
+    for row in rows:
+        click.echo(f"{row['id']}  {row['fit']['verdict']}")
+
+
 @local.command("install")
 @click.argument(
     "engine", type=click.Choice(["ollama", "lmstudio", "llama.cpp", "sglang", "vllm", "mlx"])
@@ -921,16 +1034,15 @@ def local_search(query, hub, gguf, mlx, json_output):
     ram_gb = hw.available_memory_gb
     hits = search_models(query, tier=tier)
 
-    # Always look up the trusted Hub so each model lists EVERY engine it can run
-    # on (Ollama from the catalog, MLX + GGUF from the Hub), not just Ollama.
-    # Graceful: offline / no huggingface_hub falls back to catalog commands.
+    # A catalog query stays on this device unless the user opts into Hub search.
     hub_models = []
     hub_error = ""
     from superqode.local.labs import search_hub_trusted
 
     kind = "gguf" if gguf else ("mlx" if mlx else None)
     try:
-        hub_models = search_hub_trusted(query, kind=kind, limit=25)
+        if hub:
+            hub_models = search_hub_trusted(query, kind=kind, limit=25)
     except Exception as exc:  # noqa: BLE001 - includes HFNotInstalled / network
         hub_error = str(exc)
     augment_commands_with_hub(hits, hub_models)

@@ -49,15 +49,10 @@ jobs:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --frozen --extra dev --extra codex-sdk
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Install isolated Codex
+      - name: Install native Codex CLI
         env:
           CODEX_VERSION: ${{ matrix.codex }}
-        run: |
-          npm install --prefix "$RUNNER_TEMP/codex-cli" "@openai/codex@$CODEX_VERSION"
-          echo "$RUNNER_TEMP/codex-cli/node_modules/.bin" >> "$GITHUB_PATH"
+        run: python scripts/install_codex_ci.py
       - name: Protocol, approvals and integration contracts without inference
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"

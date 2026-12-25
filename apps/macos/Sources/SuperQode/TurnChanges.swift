@@ -315,8 +315,8 @@ private struct LineCounts: View {
   }
 }
 
-/// Wraps chips onto new lines when the transcript is narrow.
-private struct FlowChips: Layout {
+/// Wraps whole chips onto new lines when space is limited.
+struct FlowChips: Layout {
   var spacing: CGFloat = 6
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let width = proposal.width ?? .infinity

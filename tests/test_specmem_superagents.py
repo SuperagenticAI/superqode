@@ -644,7 +644,7 @@ def test_create_superagent_from_session_and_companion_scope_isolation(tmp_path):
                     dev_id,
                     "hash_" + dev_id,
                     json.dumps([profile_id]),
-                    json.dumps(["read", "tasks"]),
+                    json.dumps(["read", "tasks", "superagents"]),
                     1.0,
                     9_999_999_999.0,
                     None,
@@ -742,10 +742,12 @@ def test_reminders_suppressed_for_superagent_and_portable_import_does_not_resurr
         assert store.count_records(allowed_scopes=scopes) == 0
 
 
-def test_grok_and_antigravity_tool_result_exit_code_extraction():
+def test_grok_and_antigravity_tool_result_exit_code_extraction(monkeypatch):
     from superqode.runtime.vendor_cli import parse_grok_event
     from superqode.runtime import antigravity_cli
 
+    # Event parsing is offline and does not require the vendor executable.
+    monkeypatch.setattr(antigravity_cli, "agy_binary", lambda: "/fixture/agy")
     # Grok: explicit integer exit_code and command preserved on tool_result.
     grok_events = parse_grok_event(
         {
@@ -1143,9 +1145,25 @@ def test_companion_create_update_delete_superagents_with_scope_and_permission_ga
             )
             return service._all("SELECT * FROM companion_devices WHERE id=?", (dev_id,))[0]
 
-        phone_a = register_device("phone_a", prof_a["id"], ["read", "tasks", "approve"])
-        phone_b = register_device("phone_b", prof_b["id"], ["read", "tasks", "approve"])
-        phone_ro = register_device("phone_ro", prof_a["id"], ["read", "tasks"])
+        phone_a = register_device(
+            "phone_a", prof_a["id"], ["read", "tasks", "approve", "superagents"]
+        )
+        phone_b = register_device(
+            "phone_b", prof_b["id"], ["read", "tasks", "approve", "superagents"]
+        )
+        phone_ro = register_device("phone_ro", prof_a["id"], ["read", "tasks", "approve"])
+        admin = register_device("admin", prof_a["id"], ["read", "superagents"])
+        assert not remote_rpc.dispatch(access, phone_ro, "companion.catalog", {}, None)["features"][
+            "superagents_manage"
+        ]
+        with pytest.raises(PermissionError):
+            remote_rpc.dispatch(
+                access, phone_ro, "superagents.create", {"project": proj_a}, "no-create"
+            )
+        with pytest.raises(PermissionError):
+            remote_rpc.dispatch(
+                access, phone_ro, "superagents.memory.forget", {"agent_id": "any"}, "no-forget"
+            )
 
         # Create on a shared Git project; companion serialization hides desktop paths.
         created = remote_rpc.dispatch(
@@ -1254,7 +1272,11 @@ def test_companion_create_update_delete_superagents_with_scope_and_permission_ga
         )
         assert paused["status"] == "paused"
 
-        # Delete needs the approval-grade grant; tasks-only devices are denied.
+        # Neither task approvals nor administration alone grant deletion.
+        with pytest.raises(PermissionError):
+            remote_rpc.dispatch(
+                access, admin, "superagents.delete", {"agent_id": created["id"]}, "no-delete"
+            )
         with pytest.raises(PermissionError):
             remote_rpc.dispatch(
                 access,
@@ -1279,5 +1301,67 @@ def test_companion_create_update_delete_superagents_with_scope_and_permission_ga
         # Catalog advertises the management capability for versioned clients.
         catalog = remote_rpc.dispatch(access, phone_a, "companion.catalog", {}, None)
         assert catalog["features"]["superagents_manage"] is True
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize("switch_off", [True, False])
+def test_delete_previews_and_clears_only_private_owner_even_if_provider_changes(
+    tmp_path, switch_off
+):
+    repo = _init_git_repo(tmp_path / "store")
+    service = DesktopService(tmp_path / "state")
+    call = service.dispatch
+    try:
+        pid = call("projects.open", {"path": str(repo)})["id"]
+        a, b = [
+            call("superagents.create", {"project": pid, "name": name}) for name in ("Atlas", "Rook")
+        ]
+        store = service.superagents.store_for_repo(a["repo_id"])
+        owners = [("agent", a["id"]), ("agent", b["id"]), ("repo", a["repo_id"])]
+        for i, (scope, owner) in enumerate(owners):
+            store.remember(
+                f"Keep decision number {i} in this store",
+                scope=scope,
+                owner_id=owner,
+                kind="decision",
+            )
+        if switch_off:
+            call("superagents.update", {"id": a["id"], "memory_provider": "off"})
+        assert call("superagents.delete.preview", {"id": a["id"]})["private_records"] == 1
+        assert (
+            call("superagents.delete", {"id": a["id"], "clear_memory": True})["cleared_memories"]
+            == 1
+        )
+        assert [store.count_records(allowed_scopes=(owner,)) for owner in owners] == [0, 1, 1]
+    finally:
+        service.close()
+
+
+def test_historical_private_memory_cleanup_requires_deleted_owner_and_current_count(tmp_path):
+    repo = _init_git_repo(tmp_path / "old")
+    service = DesktopService(tmp_path / "state")
+    call = service.dispatch
+    try:
+        pid = call("projects.open", {"path": str(repo)})["id"]
+        first, other = [
+            call("superagents.create", {"project": pid, "name": name}) for name in ("Atlas", "Rook")
+        ]
+        store = service.superagents.store_for_repo(first["repo_id"])
+        for agent in (first, other):
+            store.remember(
+                "Remember this example.", scope="agent", owner_id=agent["id"], kind="decision"
+            )
+        call("superagents.delete", {"id": first["id"], "clear_memory": False})
+        items = call("superagents.retained", {"project": pid})["items"]
+        assert items == [{"name": "Atlas", "id": first["id"], "private_records": 1}]
+        params = dict(project=pid, **items[0])
+        with pytest.raises(ValueError, match="deleted agent"):
+            call("superagents.retained.clear", dict(params, id=other["id"]))
+        with pytest.raises(ValueError, match="changed"):
+            call("superagents.retained.clear", dict(params, private_records=3))
+        assert call("superagents.retained.clear", params)["cleared_memories"] == 1
+        assert call("superagents.retained", {"project": pid})["items"] == []
+        assert store.count_records(allowed_scopes=(("agent", other["id"]),)) == 1
     finally:
         service.close()

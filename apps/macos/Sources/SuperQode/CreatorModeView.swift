@@ -37,8 +37,8 @@ struct CreatorModeView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         PageTitle(
-          eyebrow: "Super Agent",
-          title: "Draft a Super Agent",
+          eyebrow: "Harness Studio",
+          title: "Create harness",
           subtitle: "Describe the job, review what SuperQode writes, then turn the harness on when you want it."
         )
         howTo

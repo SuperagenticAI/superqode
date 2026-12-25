@@ -122,7 +122,9 @@ def list_threads(service, params):
     from .identities import thread_harnesses
 
     used = thread_harnesses(service, [row["conversation_id"] for row in page])
+    bindings = service.thread_bindings([row["conversation_id"] for row in page])
     for row in page:
+        row["superagent_id"] = bindings.get((project, row["conversation_id"]), "")
         row["harnesses_used"] = used.get((project, row["conversation_id"]), [])
     # Parallel-workspace metadata so companions can mirror the Mac's fleet view.
     # Lean projection only: never worktree paths, quoted context or plan digests.
@@ -276,6 +278,7 @@ def _delete_job_records(service, project, ids, conversation):
     for start in range(0, len(ids), 200):
         chunk = ids[start : start + 200]
         marks = ",".join("?" for _ in chunk)
+        service.db.execute(f"DELETE FROM superagent_turn_memory WHERE job_id IN ({marks})", chunk)
         service.db.execute(f"DELETE FROM events WHERE job IN ({marks})", chunk)
         service.db.execute(f"DELETE FROM job_timing WHERE job IN ({marks})", chunk)
         service.db.execute(f"DELETE FROM desktop_notifications WHERE job IN ({marks})", chunk)
@@ -298,6 +301,14 @@ def _delete_job_records(service, project, ids, conversation):
             f"DELETE FROM task_queue WHERE project=? AND id IN ({marks})", (project, *chunk)
         )
     if conversation:
+        service.db.execute(
+            "DELETE FROM superagent_sessions WHERE project_id=? AND conversation_id=?",
+            (project, conversation),
+        )
+        service.db.execute(
+            "DELETE FROM conversation_approvals WHERE project=? AND conversation=?",
+            (project, conversation),
+        )
         service.db.execute(
             "DELETE FROM thread_runs WHERE project=? AND conversation=?",
             (project, conversation),

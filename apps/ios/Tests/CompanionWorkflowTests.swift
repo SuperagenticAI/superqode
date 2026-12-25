@@ -370,8 +370,10 @@ final class CompanionWorkflowTests: XCTestCase {
     var draft = LocalDraft(project: ExploreWorkspace.project)
     draft.prompt = "Run the regression checks"
     draft.superagentID = "atlas"
+    draft.skipAgentMemory = true
     let restored = try JSONDecoder().decode(LocalDraft.self, from: JSONEncoder().encode(draft))
     XCTAssertEqual(restored.superagentID, "atlas")
+    XCTAssertEqual(restored.skipAgentMemory, true)
     // Legacy drafts without the field still decode.
     var legacyJSON = try XCTUnwrap(
       JSONSerialization.jsonObject(with: JSONEncoder().encode(LocalDraft(project: "p"))) as? [String: Any])
@@ -399,6 +401,13 @@ final class CompanionWorkflowTests: XCTestCase {
     let draft = try store.watchDraft(["action": "draft", "project": ExploreWorkspace.project,
                                       "id": try XCTUnwrap(match["id"]), "text": "hello"])
     XCTAssertEqual(draft.parent, "fixture-0")
+  }
+
+  func testIncompleteWatchActionsStayOnPhone() {
+    for text in ["", "  ", "edit…", "run...", "[truncated]", String(repeating: "x", count: 401)] {
+      XCTAssertFalse(WatchBridge.completeApproval(text))
+    }
+    XCTAssertTrue(WatchBridge.completeApproval("Read Sources/Example.swift"))
   }
 
   @MainActor func testWatchSharingIsScopedAndNeverGrantsExecutionByDefault() async throws {
@@ -442,6 +451,38 @@ final class CompanionWorkflowTests: XCTestCase {
     XCTAssertTrue(store.jobs.isEmpty)
     XCTAssertEqual(store.phase, .unpaired)
   }
+  @MainActor func testRevokedQuorumReadClearsCachedGrants() async {
+    let api = WorkflowTransport()
+    let store = CompanionStore(vault: MemoryVault(credential), makeTransport: { _, _ in api })
+    await store.restore()
+    XCTAssertFalse(store.permissions.isEmpty)
+    await api.setRevoked()
+    _ = await store.loadQuorumReceipts(project: ExploreWorkspace.project)
+    XCTAssertEqual(store.phase, .authorizationExpired)
+    XCTAssertTrue(store.permissions.isEmpty)
+    XCTAssertTrue(store.features.isEmpty)
+    XCTAssertTrue(store.suites.isEmpty)
+    XCTAssertFalse(store.canMutate)
+  }
+
+  @MainActor func testRevocationInvalidatesAnOlderRefresh() async {
+    let api = WorkflowTransport()
+    await api.holdProjects()
+    let store = CompanionStore(vault: MemoryVault(credential), makeTransport: { _, _ in api })
+    let pending = Task { await store.restore() }
+    await api.waitForProject()
+    await api.setRevoked()
+    await store.refreshActivity()
+    XCTAssertEqual(store.phase, .authorizationExpired)
+    await api.releaseProjects()
+    await pending.value
+    XCTAssertEqual(store.phase, .authorizationExpired)
+    XCTAssertFalse(store.canMutate)
+    XCTAssertTrue(store.projects.isEmpty)
+    XCTAssertTrue(store.jobs.isEmpty)
+    XCTAssertTrue(store.permissions.isEmpty)
+  }
+
   @MainActor func testRevokedDeviceDisablesActionsWithoutDiscardingAuthorizationSilently() async {
     let vault = MemoryVault(credential)
     let api = WorkflowTransport()

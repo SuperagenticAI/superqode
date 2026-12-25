@@ -125,9 +125,7 @@ def is_exact_polarity_inversion(
     if {cue_a.casefold(), cue_b.casefold()} != {"always", "never"}:
         return False
 
-    positive, negative = (
-        (rest_a, rest_b) if cue_a.casefold() == "always" else (rest_b, rest_a)
-    )
+    positive, negative = (rest_a, rest_b) if cue_a.casefold() == "always" else (rest_b, rest_a)
     positive, negative = positive.strip(), negative.strip()
     if not positive or not negative:
         return False
@@ -1176,6 +1174,7 @@ class SpecMemStore:
         *,
         allowed_scopes: Sequence[tuple[str, str]],
         include_history: bool = False,
+        proposals_only: bool = False,
     ) -> int:
         clause, scope_params = self._scope_clause(allowed_scopes)
         status_filter = (
@@ -1183,6 +1182,8 @@ class SpecMemStore:
             if include_history
             else "status IN ('accepted', 'proposed')"
         )
+        if proposals_only:
+            status_filter = "status = 'proposed'"
         with self._lock:
             self._ensure_open()
             row = self._conn.execute(
@@ -1882,8 +1883,12 @@ class SpecMemStore:
                         ).fetchall():
                             allowed_fts.add(r["id"])
                             _register_tie_key(r["id"], r["source_key"], r["text"])
-                        filtered_fts = [(cid, rank) for cid, rank in cand_ranks if cid in allowed_fts]
-                        filtered_fts.sort(key=lambda pair: (round(pair[1], 12), tie_keys.get(pair[0], ("", ""))))
+                        filtered_fts = [
+                            (cid, rank) for cid, rank in cand_ranks if cid in allowed_fts
+                        ]
+                        filtered_fts.sort(
+                            key=lambda pair: (round(pair[1], 12), tie_keys.get(pair[0], ("", "")))
+                        )
                         fts_ranked = [cid for cid, _ in filtered_fts]
                 except sqlite3.OperationalError:
                     fts_ranked = []

@@ -90,7 +90,7 @@ def test_agent_space_multi_repo_routing_discovery_and_worktrees(tmp_path, monkey
     assert "web" in impacted_ids
     assert "sdk" not in impacted_ids
 
-    # Preparing a trial creates isolated worktrees in dependency waves with .env synced
+    # Preparing a trial creates isolated worktrees in dependency waves without copying ignored secrets
     trial = agent_space.prepare_space_trial(
         "superqode-product",
         "Update checkout flow in Python engine and marketing website download page",
@@ -105,8 +105,8 @@ def test_agent_space_multi_repo_routing_discovery_and_worktrees(tmp_path, monkey
     web_wt = Path(t_by_id["web"]["worktree_path"])
     assert core_wt.is_dir()
     assert web_wt.is_dir()
-    assert (core_wt / ".env").read_text() == "LOCAL_FLAG=core\n"
-    assert (web_wt / ".env").read_text() == "LOCAL_FLAG=web\n"
+    assert not (core_wt / ".env").exists()
+    assert not (web_wt / ".env").exists()
 
     # Runs list contains the trial
     runs = agent_space.list_space_runs("superqode-product")

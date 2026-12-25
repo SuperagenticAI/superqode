@@ -1,8 +1,7 @@
 """Mac-chosen companion permissions and approvals that outlive one turn.
 
-A phone cannot choose or raise its own permission level. The Mac sets it per
-shared connection, and "Allow for this conversation" keeps later turns of the
-same conversation prompt-free even though every turn is a fresh worker process.
+A phone cannot raise the Mac grant. A remembered local approval must never
+elevate a subsequent explicit request, remote turn or queued task.
 """
 
 import io
@@ -41,16 +40,16 @@ def record_starts(service, monkeypatch):
     return recorded
 
 
-def test_companion_permission_defaults_to_auto_edit(companion, monkeypatch):
+def test_companion_permission_defaults_to_ask(companion, monkeypatch):
     service, project, _, profile, access = companion
-    assert profile["companion_permission"] == "auto-edit"
+    assert profile["companion_permission"] == "ask"
     _, device = pair(access, profile)
     recorded = record_starts(service, monkeypatch)
     access.rpc(device, "tasks.start", {"profile": profile["id"], "prompt": "hi"}, "default")
-    assert recorded[0]["permission_mode"] == "auto-edit"
+    assert recorded[0]["permission_mode"] == "ask"
     catalog = access.rpc(device, "companion.catalog", {})
     note = next(p["permission_note"] for p in catalog["profiles"] if p["id"] == profile["id"])
-    assert "Auto-edit" in note
+    assert "Ask" in note
 
 
 def test_mac_can_allow_phone_tasks_to_run_without_prompts(companion, monkeypatch):
@@ -134,7 +133,7 @@ def test_queue_uses_the_mac_permission_and_may_run_full_entries(companion, monke
     assert recorded and recorded[0]["permission_mode"] == "full"
 
 
-def test_queue_still_refuses_full_when_the_mac_kept_auto_edit(companion):
+def test_queue_refuses_full_when_the_mac_kept_ask(companion):
     service, project, _, profile, access = companion
     _, phone = pair(access, profile, ["read", "tasks", "queue"])
     service.dispatch(
@@ -237,7 +236,10 @@ def approve_root(service, scope):
     service.processes.pop("root-run", None)
 
 
-def test_allow_for_this_conversation_covers_later_phone_turns(desktop, monkeypatch):
+@pytest.mark.parametrize(
+    "mode, expected", [("auto-edit", "auto-edit"), ("ask", "ask"), (None, "full")]
+)
+def test_explicit_ceiling_precedes_remembered_permission(desktop, monkeypatch, mode, expected):
     service, project, root = desktop
     request = seed_completed_root(service, project, root)
     approve_root(service, "conversation")
@@ -253,13 +255,12 @@ def test_allow_for_this_conversation_covers_later_phone_turns(desktop, monkeypat
             **request,
             "prompt": "next",
             "parent_id": "root-run",
-            # A phone reply arrives as Auto-edit; the remembered approval wins.
-            "permission_mode": "auto-edit",
+            "permission_mode": mode,
             "command_id": "next-turn",
         },
     )
     sent = json.loads(FakeWorker.last.stdin.getvalue())
-    assert sent["permission_mode"] == "full"
+    assert sent["permission_mode"] == expected
     assert sent["_continuity"]["conversation_id"] == "root-run"
 
 
@@ -297,3 +298,49 @@ def test_session_permission_full_persists_and_ask_clears_it(desktop):
     service.dispatch("jobs.session_permission", {"id": "root-run", "mode": "ask"})
     assert not service._all("SELECT 1 FROM conversation_approvals")
     service.processes.pop("root-run", None)
+
+
+@pytest.mark.parametrize("action", ["revoke", "downgrade"])
+def test_queued_grant_rechecked_at_launch(companion, monkeypatch, action):
+    service, project, _, _, access = companion
+    updated = share(access, project, companion_permission="full")
+    _, phone = pair(access, updated, ["read", "tasks", "queue"])
+    access.rpc(phone, "queue.add", {"profile": updated["id"], "prompt": "queued"}, "queued")
+    if action == "revoke":
+        access.handle("remote.devices.revoke", {"id": phone["id"]})
+    else:
+        share(access, project, companion_permission="ask")
+    starts = record_starts(service, monkeypatch)
+    service.dispatch("queue.run", {"project": project["id"]})
+    assert not starts
+    assert service.task_queues.list(project["id"])["items"][0]["state"] == "failed"
+
+
+def test_queued_engineer_keeps_private_flag_and_respects_later_downgrade(companion, monkeypatch):
+    from test_desktop_thread_branches import commit
+
+    service, project, root, _, access = companion
+    # Start above the Ask default so resetting the grant really is a downgrade.
+    profile = share(access, project, companion_permission="auto-edit")
+    commit(root, "Initial")
+    agent = service.dispatch("superagents.create", {"project": project["id"], "name": "Atlas"})
+    _, phone = pair(access, profile, ["read", "tasks", "queue"])
+    access.rpc(
+        phone,
+        "queue.add",
+        {
+            "profile": profile["id"],
+            "prompt": "Check",
+            "superagent_id": agent["id"],
+            "private_task": True,
+        },
+        "enqueue",
+    )
+    entry = service.task_queues.list(project["id"])["items"][0]
+    assert entry["request"]["private_task"] and entry["request"]["superagent_id"] == agent["id"]
+    assert entry["request"]["permission_mode"] == "auto-edit"
+    recorded = record_starts(service, monkeypatch)
+    share(access, project, companion_permission="ask")
+    service.dispatch("queue.run", {"project": project["id"]})
+    assert not recorded
+    assert service.task_queues.list(project["id"])["items"][0]["state"] == "failed"

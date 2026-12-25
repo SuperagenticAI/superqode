@@ -30,8 +30,14 @@ struct ConnectionReadyPill: View {
       .padding(.horizontal, 7).padding(.vertical, 3)
       .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
       .help("Checking the agent's sign-in and model access.")
-    } else if ready == false || ["connection-failed", "check-required"].contains(state) {
-      fixPill(help: message.isEmpty ? "The last connection check failed. Open Connections to fix sign-in." : message)
+    } else if ready == false || ["connection-failed", "check-required", "authentication-required"].contains(state) {
+      if !authFailure.isEmpty || state == "authentication-required" {
+        fixPill(help: authFailure.isEmpty ? message : authFailure)
+      } else if app.usesLocalCodingModel || app.harness.hasPrefix("local-harness:") {
+        Button("Check Local AI") { app.section = "Models" }.help(message).foregroundStyle(.orange)
+      } else {
+        Button("Recheck", action: check).help(message).foregroundStyle(.orange).disabled(app.active || app.busy)
+      }
     } else if !authFailure.isEmpty && !app.active {
       fixPill(help: authFailure)
     } else if state == "connected" || ready == true {
@@ -49,7 +55,7 @@ struct ConnectionReadyPill: View {
       Button(action: check) {
         HStack(spacing: 4) {
           Image(systemName: "checkmark.circle").font(.caption2)
-          Text("Check login")
+          Text(app.usesLocalCodingModel ? "Check model" : "Check connection")
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)

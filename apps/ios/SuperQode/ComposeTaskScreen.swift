@@ -38,7 +38,7 @@ private struct StagedAttachment: Identifiable, Equatable {
 
 struct ComposeTaskScreen: View {
   let project: String
-  var parent: String? = nil
+  private var parent: String? { draft.parent }
   var superagentID: String? = nil
   var onSubmitted: () -> Void = {}
   @EnvironmentObject private var store: CompanionStore
@@ -72,7 +72,6 @@ struct ComposeTaskScreen: View {
   @FocusState private var editing: Bool
   init(project: String, parent: String? = nil, restored: LocalDraft? = nil, enqueue: Bool = false, superagentID: String? = nil, onSubmitted: @escaping () -> Void = {}) {
     self.project = project
-    self.parent = parent
     self.superagentID = superagentID
     self.onSubmitted = onSubmitted
     let initialProject = restored?.project ?? project
@@ -80,6 +79,14 @@ struct ComposeTaskScreen: View {
     var initial = restored ?? LocalDraft(project: initialProject, parent: parent)
     if restored == nil { initial.enqueue = enqueue; initial.superagentID = superagentID }
     _draft = State(initialValue: initial)
+  }
+  private var boundEngineer: String? {
+    if let selected = draft.superagentID, !selected.isEmpty { return selected }
+    guard draft.enqueue != true, let parent,
+          let turn = store.jobs.first(where: { $0.id == parent && $0.text("project") == activeProject })
+    else { return nil }
+    let id = turn.text("superagent_id")
+    return id.isEmpty ? nil : id
   }
   private var profiles: [RemoteRecord] { store.profiles.filter { $0.text("project") == activeProject } }
   private var profile: RemoteRecord? { profiles.first { $0.id == draft.profile } ?? profiles.first }
@@ -116,7 +123,10 @@ struct ComposeTaskScreen: View {
             .font(.headline).lineLimit(2)
         }
         connectionCard
-        if let agentID = draft.superagentID, !agentID.isEmpty {
+        if draft.mode == "code", let note = profile?.text("permission_note"), !note.isEmpty {
+          Label(note, systemImage: "hand.raised").font(.subheadline).foregroundStyle(.secondary)
+        }
+        if let agentID = boundEngineer {
           superagentBindingCard(agentID)
         }
         let attachmentCount = (draft.contextFiles?.count ?? 0) + (draft.images?.count ?? 0) + stagedAttachments.count
@@ -169,7 +179,7 @@ struct ComposeTaskScreen: View {
         MacWorkspaceBrowserSheet(currentProjectID: activeProject) { pickedID, pickedProfileID in
           showProjectPicker = false
           activeProject = pickedID
-          var next = LocalDraft(project: pickedID, parent: parent)
+          var next = pickedID == draft.project ? draft : LocalDraft(project: pickedID, parent: nil)
           next.prompt = draft.prompt
           next.mode = draft.mode
           next.profile = pickedProfileID
@@ -420,21 +430,35 @@ struct ComposeTaskScreen: View {
   /// Shows which repository Superagent will receive this task and its memory.
   private func superagentBindingCard(_ agentID: String) -> some View {
     let agent = store.superagents.first { $0.id == agentID }
-    return HStack(spacing: 8) {
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
       Image(systemName: "sparkles")
         .foregroundStyle(CompanionTheme.accent)
       VStack(alignment: .leading, spacing: 1) {
         Text(agent?.text("name", "Superagent") ?? "Superagent")
           .font(.subheadline.weight(.semibold)).lineLimit(1)
-        Text(agent?.flag("memory_enabled") == true ? "Memory applies to this task" : "Memory is off")
+        Text(draft.skipAgentMemory == true ? "SpecMem skipped" : agent == nil ? "Memory settings unavailable" : agent?.flag("memory_enabled") == true ? "SpecMem enabled" : "SpecMem off")
           .font(.caption2).foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
       if !frozen && !submitting {
-        Button("Plain session") { draft.superagentID = nil }
+        Button("Plain session") {
+          draft.superagentID = nil
+          draft.parent = nil
+          draft.skipAgentMemory = nil
+        }
           .font(.caption)
           .buttonStyle(.borderless)
           .accessibilityHint("Starts an ordinary session without Superagent memory")
+      }
+      }
+      if agent == nil || agent?.flag("memory_enabled") == true || draft.skipAgentMemory == true {
+        Toggle("Skip SpecMem for this task", isOn: Binding(
+          get: { draft.skipAgentMemory == true }, set: { draft.skipAgentMemory = $0 }
+        )).disabled(frozen || submitting)
+        if draft.skipAgentMemory == true {
+          Text("The transcript and vendor history are separate.").font(.footnote).foregroundStyle(.secondary)
+        }
       }
     }
     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -818,8 +842,11 @@ struct ComposeTaskScreen: View {
     defer { submitting = false }
     if draft.attempt == nil {
       var params: [String: JSONValue] = ["profile": .string(draft.profile), "prompt": .string(draft.prompt), "interaction_mode": .string(draft.mode)]
-      if let parent = draft.parent { params["parent_id"] = .string(parent) }
-      if let agentID = draft.superagentID, !agentID.isEmpty { params["superagent_id"] = .string(agentID) }
+      if draft.enqueue != true, let parent = draft.parent { params["parent_id"] = .string(parent) }
+      if let agentID = draft.superagentID, !agentID.isEmpty {
+        params["superagent_id"] = .string(agentID)
+      }
+      if draft.skipAgentMemory == true { params["private_task"] = .bool(true) }
       if let paths = draft.contextFiles, !paths.isEmpty { params["context_files"] = .array(paths.map(JSONValue.string)) }
       do {
         for index in (draft.images ?? []).indices {

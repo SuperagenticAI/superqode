@@ -154,7 +154,8 @@ def _local_inference() -> Capability:
 def _harnesses() -> Capability:
     from superqode.harness.catalog import list_harnesses
 
-    entries = list_harnesses(Path.cwd())
+    featured = {"core": 0, "workbench": 1, "pipy": 2, "rlm": 3}
+    entries = sorted(list_harnesses(Path.cwd()), key=lambda entry: featured.get(entry.id, 4))
     available = [entry for entry in entries if entry.available]
     return Capability(
         id="harnesses",
@@ -168,7 +169,11 @@ def _harnesses() -> Capability:
             CapabilityItem(
                 name=entry.id,
                 state="ready" if entry.available else "install",
-                detail=entry.description[:70],
+                detail=(
+                    f":harness show {entry.id} · {entry.description[:34]}"
+                    if entry.id in featured
+                    else entry.description[:70]
+                ),
             )
             for entry in entries
         ],
@@ -363,6 +368,38 @@ def _remote() -> Capability:
     )
 
 
+def _project_workflows() -> Capability:
+    settings = Path.cwd() / ".superqode"
+    items = [
+        CapabilityItem("Quorum", "available", ":quorum detect"),
+        CapabilityItem(
+            "Team workflow",
+            "on" if (settings / "workflow.yaml").is_file() else "available",
+            ":quorum workflow preview"
+            if (settings / "workflow.yaml").is_file()
+            else ":quorum workflow init",
+        ),
+        CapabilityItem("Superagents", "available", ":superagent list · local engine"),
+        CapabilityItem("Factory Studio", "available", ":factory start · setup and demo"),
+        CapabilityItem(
+            "SuperGauge",
+            "on" if (settings / "verify.yaml").is_file() else "available",
+            ":help gauge · verification",
+        ),
+        CapabilityItem("SuperClaw", "available", "Open reports on the Mac"),
+    ]
+    return Capability(
+        id="workflows",
+        title="Project workflows",
+        command=":help quorum",
+        summary="Run a team task, inspect checks or build a Factory",
+        total=len(items),
+        active=sum(item.active for item in items),
+        status="local setup",
+        items=items,
+    )
+
+
 def _delivery() -> Capability:
     items = [
         CapabilityItem(name="WorkOrders", state="ready", detail="tasks, leases, recovery"),
@@ -399,6 +436,7 @@ _PROBES: tuple[tuple[str, Callable[[], Capability]], ...] = (
     ("optimization", _optimization),
     ("remote", _remote),
     ("delivery", _delivery),
+    ("workflows", _project_workflows),
 )
 
 

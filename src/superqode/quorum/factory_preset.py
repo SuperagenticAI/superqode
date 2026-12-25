@@ -14,12 +14,6 @@ from typing import Any, Sequence
 
 import yaml
 
-from superqode.factory.authoring import parse as parse_factory_yaml
-from superqode.factory.contracts import validate as validate_contracts
-from superqode.factory.templates import factory_template
-from superqode.factory.workflow import expand as expand_workflow
-from superqode.factory.workflow import validate_composition
-
 from .ballot import canonical_member_id, validate_panel
 from .rubric import normalize_phase
 
@@ -30,14 +24,17 @@ def build_quorum_factory_definition(
     builder: str = "antigravity",
     reviewers: Sequence[str] = ("codex",),
     phases: Sequence[str] = ("plan", "build", "qa", "release"),
+    policy: str = "severity-gated",
     auto_repair: bool = True,
     max_iterations: int = 2,
 ) -> dict[str, Any]:
     """Build a schema-valid Software Factory definition backed by Quorum review stages."""
     builder_id = canonical_member_id(builder) or "antigravity"
-    reviewer_ids = validate_panel(list(reviewers), builder=builder_id, policy="severity-gated")
+    reviewer_ids = validate_panel(list(reviewers), builder=builder_id, policy=policy)
     norm_phases = [normalize_phase(p) for p in phases] or ["build"]
     bounded_iters = min(max(int(max_iterations), 1), 2) if auto_repair else 1
+
+    from superqode.factory.templates import factory_template
 
     definition = factory_template(local=True)
     definition["metadata"]["name"] = str(name or "quorum-superagent").strip() or "quorum-superagent"
@@ -109,7 +106,7 @@ def build_quorum_factory_definition(
         "quorum": {
             "builder": builder_id,
             "members": list(reviewer_ids),
-            "policy": "severity-gated",
+            "policy": policy,
             "phase": "build" if "build" in norm_phases else norm_phases[0],
             "max_review_rounds": 1 if len(reviewer_ids) == 1 else 2,
         },
@@ -161,23 +158,32 @@ def preview_factory_preset(
     builder: str = "antigravity",
     reviewers: Sequence[str] = ("codex",),
     phases: Sequence[str] = ("plan", "build", "qa", "release"),
+    policy: str = "severity-gated",
     auto_repair: bool = True,
     max_iterations: int = 2,
 ) -> dict[str, Any]:
     """Generate and validate a Quorum Factory YAML preset without modifying the repository."""
     root_path = Path(root).resolve()
     target = root_path / ".superqode" / "factory.yaml"
+    if target.resolve() != target:
+        raise ValueError("Review the Factory definition inside the checkout without symlinks.")
     definition = build_quorum_factory_definition(
         name=name,
         builder=builder,
         reviewers=reviewers,
         phases=phases,
+        policy=policy,
         auto_repair=auto_repair,
         max_iterations=max_iterations,
     )
     rendered = yaml.safe_dump(definition, sort_keys=False)
 
     # Validate via real Factory parser, contract validator, and revision loop expander.
+    from superqode.factory.authoring import parse as parse_factory_yaml
+    from superqode.factory.contracts import validate as validate_contracts
+    from superqode.factory.workflow import expand as expand_workflow
+    from superqode.factory.workflow import validate_composition
+
     parsed = parse_factory_yaml(root_path, rendered)
     parsed_data = parsed[0] if isinstance(parsed, tuple) else parsed
     validate_contracts(parsed_data["orchestration"]["stages"])
@@ -199,6 +205,12 @@ def preview_factory_preset(
         "valid": True,
         "path": str(target),
         "existing_custom": existing_custom,
+        "omissions": [
+            "The builder ID identifies the author for review. Select the execution model in Factory Studio.",
+            "Only build voting rules transfer. Factory has separate stage prompts, checks, budgets and human gates.",
+            "Factory supports one repair. Chair, exhaustion, base ref, evidence and prior approvals do not transfer.",
+            "The review route permits vendor subscription calls. Review inference routes before running.",
+        ],
         "expanded_stage_ids": [s["id"] for s in expanded],
         "yaml": rendered,
         "diff": diff_text,
@@ -212,6 +224,7 @@ def save_factory_preset(
     builder: str = "antigravity",
     reviewers: Sequence[str] = ("codex",),
     phases: Sequence[str] = ("plan", "build", "qa", "release"),
+    policy: str = "severity-gated",
     auto_repair: bool = True,
     max_iterations: int = 2,
     confirmed: bool = False,
@@ -230,6 +243,7 @@ def save_factory_preset(
         builder=builder,
         reviewers=reviewers,
         phases=phases,
+        policy=policy,
         auto_repair=auto_repair,
         max_iterations=max_iterations,
     )
@@ -245,3 +259,25 @@ def save_factory_preset(
         **preview,
         "saved": True,
     }
+
+
+def workflow_factory_preview(root, run):
+    """Derive a Factory preset from an agreed workflow without recreating prior authority."""
+    if not run.get("reviewed"):
+        raise ValueError("Finish reviewing the workflow before creating a Factory.")
+    stages = run["config"]["stages"]
+    build = next((stage for stage in stages if stage["kind"] == "build"), None)
+    if not build or any(m.startswith("local-") for m in build["reviewers"]):
+        raise ValueError(
+            "Factory presets need a build and native CLI reviewers. Export the exact workflow instead."
+        )
+    return preview_factory_preset(
+        root,
+        name=run["config"]["name"],
+        builder=build["producers"][0],
+        reviewers=build["reviewers"],
+        policy=build["policy"],
+        phases=[stage["phase"] for stage in stages],
+        auto_repair=build["max_rounds"] > 1,
+        max_iterations=build["max_rounds"],
+    )

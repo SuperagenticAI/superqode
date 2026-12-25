@@ -1118,19 +1118,27 @@ def cli_main(
     # A model-aware harness is directly runnable: when provider/model were not
     # explicitly supplied, inherit its exact curated target. Explicit CLI or
     # environment choices still win.
-    try:
-        from superqode.harness import resolve_harness
+    # These command groups resolve their own routes and never consume the
+    # inferred front-end harness. Keep the interactive and headless paths intact.
+    if (
+        ctx.invoked_subcommand not in {"work", "quorum", "superagent"}
+        or tui
+        or headless_intent
+        or harness_path
+    ):
+        try:
+            from superqode.harness import resolve_harness
 
-        definition = resolve_harness(effective_harness, root=Path.cwd())
-        primary = str(definition.spec.model_policy.primary or "")
-        if (
-            "/" in primary
-            and ctx.get_parameter_source("provider") == ParameterSource.DEFAULT
-            and ctx.get_parameter_source("model_name") == ParameterSource.DEFAULT
-        ):
-            provider, model_name = primary.split("/", 1)
-    except (FileNotFoundError, ValueError):
-        pass
+            definition = resolve_harness(effective_harness, root=Path.cwd())
+            primary = str(definition.spec.model_policy.primary or "")
+            if (
+                "/" in primary
+                and ctx.get_parameter_source("provider") == ParameterSource.DEFAULT
+                and ctx.get_parameter_source("model_name") == ParameterSource.DEFAULT
+            ):
+                provider, model_name = primary.split("/", 1)
+        except (FileNotFoundError, ValueError):
+            pass
     """SuperQode - coding agent harness for developer workflows.
 
     Use the TUI for interactive coding work or headless mode for one-shot tasks.
@@ -2058,6 +2066,26 @@ cli_main.register_lazy(
     "superqode.commands.gauge",
     "gauge",
     "Emit and check Agent Quality Records.",
+    short_help=None,
+    hidden=False,
+)
+
+
+cli_main.register_lazy(
+    "desk",
+    "superqode.commands.desk",
+    "desk",
+    "Local inbox, agent readiness, evidence and paired workspaces.",
+    short_help=None,
+    hidden=False,
+)
+
+
+cli_main.register_lazy(
+    "superagent",
+    "superqode.commands.superagent",
+    "superagent",
+    "List repository engineers, inspect recall and start tasks on the local engine.",
     short_help=None,
     hidden=False,
 )

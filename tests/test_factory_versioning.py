@@ -339,7 +339,7 @@ def test_source_commit_is_blocked_while_project_has_active_work(versioned, tmp_p
                 time.time(),
             ),
         )
-        with pytest.raises(ValueError, match="active project run"):
+        with pytest.raises(ValueError, match="Another thread is still working in this project"):
             service.dispatch(
                 "factory.action.start",
                 {

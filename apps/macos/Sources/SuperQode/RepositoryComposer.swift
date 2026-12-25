@@ -92,19 +92,13 @@ enum ComposerSlashCommands {
 enum PermissionMemory {
   static let storageKey = "nativePermissionModes"
   static let modes = ["ask", "auto-edit", "full"]
-  /// New conversations start on Full. Ask and Auto-edit stay available in the picker.
-  static let fallback = "full"
-  /// One-time move of the old Ask and Auto-edit defaults. A later choice is left alone.
+  static let fallback = "ask"
   static let defaultVersionKey = "nativePermissionDefaultVersion"
-  static let defaultVersion = 3
+  static let defaultVersion = 4
 
   static func migrateDefault(defaults: UserDefaults = .standard) {
     guard defaults.integer(forKey: defaultVersionKey) < defaultVersion else { return }
-    var stored = defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
-    for (key, value) in stored where value == "ask" || value == "auto-edit" {
-      stored[key] = fallback
-    }
-    defaults.set(stored, forKey: storageKey)
+    // A migration must never turn earlier Ask choices into unattended execution.
     defaults.set(defaultVersion, forKey: defaultVersionKey)
   }
 
@@ -122,7 +116,7 @@ enum PermissionMemory {
   }
 
   /// Remember the mode on the conversation that was just created, and put the
-  /// shared new-conversation draft back on Full.
+  /// shared new-conversation draft back on Ask.
   static func commitNewConversation(
     _ mode: String, project: String, conversation: String, defaults: UserDefaults = .standard
   ) {

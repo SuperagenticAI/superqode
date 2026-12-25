@@ -3,7 +3,7 @@ import SwiftUI
 import UserNotifications
 import WatchConnectivity
 
-/// Only the paired phone talks to the Mac. The watch never receives credentials or approval requests.
+/// Only the paired phone talks to the Mac. Credentials remain on the phone.
 @MainActor final class WatchBridge: NSObject, WCSessionDelegate {
   static let shared = WatchBridge()
   func intentStore() async -> CompanionStore? {
@@ -80,6 +80,16 @@ import WatchConnectivity
         if store.watchFactories { await store.refreshFactories() }
         self.publish(force: true)
         replyHandler(store.watchSnapshot)
+        return
+      }
+      if input["action"] == "stopWork" {
+        guard store.watchEnabled, let project=input["projectID"],let run=input["id"],
+              let row=store.workReviews[project]?.first(where:{$0.id == run && $0.text("status") == "running"}),
+              input["revision"] == String(Int(row.raw.number("revision"))) else {
+          replyHandler(["error":"Refresh this run on your iPhone."]);return
+        }
+        let stopped=await store.workAction(project,row,stop:true)
+        replyHandler(stopped ? store.watchSnapshot : ["error":"Check the run on your iPhone."])
         return
       }
       if input["action"] == "search" {
@@ -164,12 +174,13 @@ import WatchConnectivity
             replyHandler(["request": "", "status": job.text("status")]); return
           }
           let tool = pending.object("tool")
+          let preview = tool.text("preview")
           replyHandler([
             "request": requestID,
             "title": String(tool.text("title", tool.text("tool", tool.text("name", "Permission request"))).prefix(200)),
-            "preview": WatchBridge.compactForWatch(tool.text("preview"), maxLength: 400),
+            "preview": String(preview.prefix(400)),
             "status": job.text("status"),
-            "canApprove": store.canApproveFromWatch(id) ? "yes" : "no",
+            "canApprove": store.canApproveFromWatch(id) && WatchBridge.completeApproval(preview) ? "yes" : "no",
           ])
         } catch {
           replyHandler(["request": ""])
@@ -188,7 +199,11 @@ import WatchConnectivity
           // Revalidate the exact pending request on the Mac before deciding; a
           // changed or answered request must never accept a stale Watch tap.
           let job = try await api.rpc("jobs.get", ["id": .string(id), "after": .number(0)]).object
-          guard job.text("pending_request_id") == requestID else {
+          let pending = job.object("pending_approval")
+          let preview = pending.object("tool").text("preview")
+          guard store.canApproveFromWatch(id), job.text("pending_request_id") == requestID,
+            pending.text("request_id") == requestID, WatchBridge.completeApproval(preview),
+            preview == input["preview"] else {
             replyHandler(["error": "This request changed. Refresh on iPhone."]); return
           }
           _ = try await api.rpc("jobs.approve", [
@@ -270,6 +285,12 @@ import WatchConnectivity
   }
 
   /// Strip fenced code blocks and compress whitespace so responses read cleanly on Apple Watch.
+  nonisolated static func completeApproval(_ value: String) -> Bool {
+    let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    return !text.isEmpty && value.count <= 400 && !text.hasSuffix("…")
+      && !text.hasSuffix("...") && !text.localizedCaseInsensitiveContains("truncated")
+  }
+
   nonisolated static func compactForWatch(_ text: String, maxLength: Int = 900) -> String {
     guard !text.isEmpty else { return "" }
     let noCode = text.replacingOccurrences(
@@ -595,6 +616,16 @@ extension CompanionStore {
     guard watchEnabled, paired, !isPreview, reachable else { return [] }
     var alerts: [[String: String]] = []
     for projectID in watchReviewProjects {
+      for run in (workReviews[projectID] ?? []).prefix(3) {
+        alerts.append(["id":run.id,"projectID":projectID,"project":String(projectLabel(projectID).prefix(50)),
+                       "verdict":run.text("status").uppercased(),"revision":String(Int(run.raw.number("revision"))),
+                       "detail":String((run.text("tests")+" "+run.text("grades")).prefix(180)),
+                       "canStop":permissions.contains("cancel") && run.text("status")=="running" ? "yes":"no"])
+      }
+      if (workReviews[projectID] ?? []).isEmpty, let run = quorumWorkflows[projectID]?.first, ["failed", "paused"].contains(run.text("status")) {
+        alerts.append(["id": run.id, "project": String(projectLabel(projectID).prefix(50)),
+                       "verdict": run.text("status").uppercased(), "detail": "Workflow · Open Sessions on iPhone"])
+      }
       guard let latest = quorumReceipts[projectID]?.first, !latest.flag("stale") else { continue }
       let verdict = latest.raw.object("decision").text("verdict", "")
       if verdict == "HOLD" || verdict == "REJECT" || verdict == "PAUSED" {

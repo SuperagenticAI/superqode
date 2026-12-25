@@ -19,20 +19,20 @@ struct FactoryNextStepStrip: View {
             let isCurrent = item.number - 1 == setup.guidedStepIndex
             HStack(spacing: 4) {
               Image(systemName: item.completed ? "checkmark.circle.fill" : isCurrent ? "circle.inset.filled" : "circle")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(
                   item.completed
                     ? Color(red: 0.14, green: 0.64, blue: 0.42)
                     : isCurrent ? Brand.purple : Color.secondary.opacity(0.6)
                 )
               Text(item.title)
-                .font(.system(size: 10.5, weight: isCurrent ? .semibold : .regular))
+                .font(.system(size: 13, weight: isCurrent ? .semibold : .regular))
                 .foregroundStyle(isCurrent ? Color.primary : Color.secondary)
                 .lineLimit(1)
             }
             if item.number < setup.milestones.count {
               Image(systemName: "chevron.right")
-                .font(.system(size: 8, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.tertiary)
             }
           }
@@ -40,10 +40,10 @@ struct FactoryNextStepStrip: View {
         Spacer(minLength: 6)
         Button("Factory tour") { onOpenTour() }
           .buttonStyle(.link)
-          .font(.caption2)
+          .font(.callout)
         Button { onHide() } label: {
           Image(systemName: "xmark")
-            .font(.system(size: 9.5, weight: .semibold))
+            .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
@@ -55,7 +55,7 @@ struct FactoryNextStepStrip: View {
         VStack(alignment: .leading, spacing: 2) {
           HStack(spacing: 6) {
             Text(controlsHaveChanges ? "Configuration edited" : setup.completedBadgeText)
-              .font(.caption2.weight(.semibold))
+              .font(.callout.weight(.semibold))
               .foregroundStyle(
                 controlsHaveChanges
                   ? Brand.orange
@@ -71,7 +71,7 @@ struct FactoryNextStepStrip: View {
                 in: Capsule()
               )
             Text(controlsHaveChanges ? "Apply your configuration changes" : setup.nextTitle)
-              .font(.caption.weight(.semibold))
+              .font(.callout.weight(.semibold))
               .lineLimit(1)
           }
           Text(
@@ -79,7 +79,7 @@ struct FactoryNextStepStrip: View {
               ? "Click Apply controls to draft on Configuration, then save your revision."
               : setup.nextDetail
           )
-          .font(.caption)
+          .font(.callout)
           .foregroundStyle(.secondary)
           .lineLimit(2)
         }
@@ -226,7 +226,7 @@ struct FactoryTourSheet: View {
             .font(.headline.weight(.bold))
             .foregroundStyle(Brand.wordmarkGradient(scheme))
           Text("Interactive walkthrough · \(index + 1) of \(Self.slides.count)")
-            .font(.caption)
+            .font(.callout)
             .foregroundStyle(.secondary)
         }
         Spacer()
@@ -259,7 +259,7 @@ struct FactoryTourSheet: View {
 
             VStack(alignment: .leading, spacing: 3) {
               Text(slide.unit.uppercased())
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .font(.system(size: 13, weight: .bold, design: .monospaced))
                 .foregroundStyle(slide.tint)
               Text(slide.title)
                 .font(.title3.weight(.semibold))
@@ -277,7 +277,7 @@ struct FactoryTourSheet: View {
             ForEach(Array(slide.bullets.enumerated()), id: \.offset) { idx, item in
               HStack(alignment: .top, spacing: 10) {
                 Text("\(idx + 1)")
-                  .font(.caption2.weight(.bold).monospacedDigit())
+                  .font(.callout.weight(.bold).monospacedDigit())
                   .foregroundStyle(.white)
                   .frame(width: 20, height: 20)
                   .background(slide.tint, in: Circle())
@@ -285,7 +285,7 @@ struct FactoryTourSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                   Text(item.0).font(.subheadline.weight(.semibold))
                   Text(item.1)
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -298,11 +298,11 @@ struct FactoryTourSheet: View {
 
           HStack(alignment: .top, spacing: 8) {
             Image(systemName: "lightbulb.fill")
-              .font(.caption)
+              .font(.callout)
               .foregroundStyle(Brand.orange)
               .padding(.top, 1)
             Text(slide.callout)
-              .font(.caption)
+              .font(.callout)
               .foregroundStyle(.secondary)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -340,7 +340,7 @@ struct FactoryTourSheet: View {
             dismiss()
             onJumpToPage(dest)
           }
-          .font(.caption)
+          .font(.callout)
         }
 
         if index > 0 {
@@ -420,7 +420,7 @@ struct FactoryTourSheet: View {
     case 1:
       VStack(alignment: .leading, spacing: 10) {
         HStack {
-          Text("Interactive routing preview").font(.caption.weight(.semibold))
+          Text("Interactive routing preview").font(.callout.weight(.semibold))
           Spacer()
           Picker("Request type", selection: $demoNeedsSpec) {
             Text("Ambiguous feature (needs-spec = true)").tag(true)
@@ -454,17 +454,17 @@ struct FactoryTourSheet: View {
       HStack(spacing: 10) {
         VStack(alignment: .leading, spacing: 4) {
           Label("skills/merge-risk/SKILL.md", systemImage: "shield.checkered")
-            .font(.caption.weight(.semibold)).foregroundStyle(Brand.purple)
+            .font(.callout.weight(.semibold)).foregroundStyle(Brand.purple)
           Text("Alignment · Impact · Verification · Rollback · Error detection")
-            .font(.caption2).foregroundStyle(.secondary)
+            .font(.callout).foregroundStyle(.secondary)
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading).outlinedSurface(radius: 9)
 
         VStack(alignment: .leading, spacing: 4) {
           Label("skills/ui-verification/SKILL.md", systemImage: "photo.on.rectangle.angled")
-            .font(.caption.weight(.semibold)).foregroundStyle(Color(red: 0.14, green: 0.64, blue: 0.42))
+            .font(.callout.weight(.semibold)).foregroundStyle(Color(red: 0.14, green: 0.64, blue: 0.42))
           Text("Walk path · Capture .superqode/factory-proof/ · Record Gotchas")
-            .font(.caption2).foregroundStyle(.secondary)
+            .font(.callout).foregroundStyle(.secondary)
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading).outlinedSurface(radius: 9)
       }
@@ -479,13 +479,13 @@ struct FactoryTourSheet: View {
             SuperGaugeBadge(verdict: .ship, showWordmark: true)
             FactoryMergeRiskBadge(level: .low)
             Label("Visual proof attached", systemImage: "photo.fill")
-              .font(.system(size: 10, weight: .semibold))
+              .font(.system(size: 13, weight: .semibold))
               .foregroundStyle(Brand.purple)
               .padding(.horizontal, 7).padding(.vertical, 3)
               .background(Brand.purple.opacity(0.11), in: Capsule())
           }
           Text("4/4 protected checks passed · OS sandbox isolated · Two-way door rollback · Ready for Touch ID approval.")
-            .font(.caption2).foregroundStyle(.secondary)
+            .font(.callout).foregroundStyle(.secondary)
         }
         Spacer(minLength: 0)
       }
@@ -502,8 +502,8 @@ struct FactoryTourSheet: View {
           ("Omni", "Multi-strategy"),
         ], id: \.0) { name, note in
           VStack(alignment: .leading, spacing: 3) {
-            Text(name).font(.caption.weight(.bold)).foregroundStyle(Brand.purple)
-            Text(note).font(.caption2).foregroundStyle(.secondary)
+            Text(name).font(.callout.weight(.bold)).foregroundStyle(Brand.purple)
+            Text(note).font(.callout).foregroundStyle(.secondary)
           }
           .padding(9).frame(maxWidth: .infinity, alignment: .leading).outlinedSurface(radius: 8)
         }
@@ -515,17 +515,17 @@ struct FactoryTourSheet: View {
 
   private var previewArrow: some View {
     Image(systemName: "arrow.right")
-      .font(.caption2.weight(.bold))
+      .font(.callout.weight(.bold))
       .foregroundStyle(.tertiary)
   }
 
   private func previewNode(_ title: String, _ detail: String, symbol: String, color: Color, dimmed: Bool = false) -> some View {
     VStack(alignment: .leading, spacing: 3) {
       HStack(spacing: 4) {
-        Image(systemName: symbol).font(.caption2.weight(.semibold)).foregroundStyle(color)
-        Text(title).font(.caption.weight(.semibold))
+        Image(systemName: symbol).font(.callout.weight(.semibold)).foregroundStyle(color)
+        Text(title).font(.callout.weight(.semibold))
       }
-      Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+      Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
     }
     .padding(8)
     .frame(maxWidth: .infinity, alignment: .leading)

@@ -137,6 +137,8 @@ def estimate_model_memory_gb(label: str, *, quantized_default: bool = True) -> O
     if not label:
         return None
     low = label.lower()
+    # MLX publishers also use oQ4e / oQ8e and similar quantization names.
+    low = re.sub(r"(?<![a-z0-9])oq([2-8])[eh]?(?![a-z0-9])", r"q\1", low)
     # GGUF names use underscores as separators (30B_Q8_0, Q6_K). Word
     # boundaries keep underscores inside words and silently miss these sizes.
     nums = [float(m) for m in re.findall(r"(\d+(?:\.\d+)?)\s*b(?![a-z0-9])", low)]

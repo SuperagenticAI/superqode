@@ -288,6 +288,7 @@ nav:
     - 🎨 Themes: advanced/themes.md
     - 📋 Session Management: advanced/session-management.md
     - 📤 Session Sharing: advanced/session-sharing.md
+    - Local Workflows: local-workflows.md
     - 🧰 Developer Workflows: developer-workflows.md
     - 🏭 Code Factory Concepts: concepts/code-factory.md
     - 🏭 Building a Code Factory: advanced/software-factory.md
@@ -354,6 +355,7 @@ nav:
       - ⏱️ Sessions: cli-reference/sessions-commands.md
       - 📦 WorkOrders: cli-reference/work-commands.md
       - 🧭 Gauge: cli-reference/gauge-commands.md
+      - Project Desk: cli-reference/desk-commands.md
       - ⚖️ Quorum: cli-reference/quorum-commands.md
       - ✅ Verify: cli-reference/verify-commands.md
       - 🔐 Policy: cli-reference/policy-commands.md

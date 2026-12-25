@@ -34,6 +34,8 @@ from superqode.quorum.engine import (
 from superqode.quorum.spec import QuorumSpec
 from superqode.quorum.workflow import (
     WorkflowConfig,
+    workflow_preflight,
+    apply_workflow,
     default_workflow_config,
     list_workflow_runs,
     load_workflow_config,
@@ -154,22 +156,64 @@ class QuorumDesktopService:
         }
 
     def routes(self, params: dict[str, Any]) -> dict[str, Any]:
+        from superqode.quorum.adapters import MODEL_FAMILY, WRITABLE_CLI_COMMANDS
+
         requested = params.get("seats") or PRIMARY_QUORUM_SEATS
+        if params.get("all_agents"):
+            from superqode.quorum.adapters import detect_native_clis
+
+            requested = list(
+                dict.fromkeys([*PRIMARY_QUORUM_SEATS, *(c.member_id for c in detect_native_clis())])
+            )
+        from superqode.quorum.readiness import status
+
         seats = []
         for seat in requested:
             rv = verify_subscription_route(str(seat))
             seats.append(
                 {
                     "id": rv.member_id,
+                    "family": MODEL_FAMILY.get(rv.member_id, "unknown"),
+                    "builder": rv.member_id in WRITABLE_CLI_COMMANDS,
                     "available": rv.available,
                     "verified": rv.verified,
                     "status": rv.status,
+                    "account": status(rv.member_id),
                     "binary_path": rv.binary_path,
                     "stripped_env_vars": list(rv.stripped_env_vars),
                     "reason": rv.reason,
                     "read_only_enforced": rv.read_only_enforced,
                 }
             )
+        if params.get("include_local"):
+            from superqode.quorum.local_reviewer import qualified
+
+            record = qualified()
+            if record:
+                seats.append(
+                    {
+                        "id": record["id"],
+                        "available": True,
+                        "review_only": True,
+                        "family": record.get("family", "Ollama"),
+                        "builder": False,
+                        "name": "Ollama · " + record["model"],
+                    }
+                )
+            from superqode.quorum.local_writer import qualified as writer
+
+            if writer():
+                w = writer()
+                seats.append(
+                    dict(
+                        id=w["id"],
+                        name="Ollama · " + w["model"],
+                        family=w["family"],
+                        builder=True,
+                        available=True,
+                        writer_only=True,
+                    )
+                )
         return {"seats": seats}
 
     def preview(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -486,6 +530,10 @@ class QuorumDesktopService:
         if not project_id:
             raise ValueError("Choose a project before previewing Save as Factory")
         root = Path(self.service.project(project_id)).resolve()
+        if params.get("run_id"):
+            from superqode.quorum.factory_preset import workflow_factory_preview
+
+            return workflow_factory_preview(root, self.workflow_status(params))
         return preview_factory_preset(
             root,
             name=str(params.get("name") or root.name or "quorum-superagent"),
@@ -546,6 +594,9 @@ class QuorumDesktopService:
             timeout_s=int(params.get("timeout_s") or 180),
             base_ref=str(params.get("base_ref") or "HEAD"),
             mode=str(params.get("mode") or "independent_parallel"),
+            checks_only=params.get("checks_only") is True,
+            challenge=params.get("challenge") is True,
+            serial_reviewers=params.get("serial_reviewers") is not False,
         )
 
     def workflow_preview(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -557,6 +608,9 @@ class QuorumDesktopService:
         return {
             "project": project_id,
             "repo_id": _repo_storage_key(root),
+            **workflow_preflight(
+                root, cfg, state_root=self.state_root if hasattr(self.service, "root") else None
+            ),
             "config": cfg.to_dict(),
             "stages": [stage.to_dict() for stage in cfg.stages],
         }
@@ -594,6 +648,7 @@ class QuorumDesktopService:
                 root,
                 cfg,
                 task,
+                team=params.get("team") if isinstance(params.get("team"), dict) else None,
                 state_root=self.state_root,
                 invoker=invoker,
                 writer_invoker=writer_invoker,
@@ -671,7 +726,17 @@ class QuorumDesktopService:
         if data is None:
             raise ValueError(f"Workflow run not found: {run_id}")
         with self._attempt_lock:
-            data["running"] = run_id in self._active_cancels
+            data["running"] = data["run_id"] in self._active_cancels
+        data["owned_here"] = data["running"]
+        if data.get("status") == "running" and not data["running"]:
+            from .ownership import Lease, project_lease_path
+
+            try:
+                probe = Lease(project_lease_path(self.service.root, root))
+            except ValueError:
+                data["running"] = True
+            else:
+                probe.close()
         if data.get("status") == "running":
             progress_path = (
                 self.state_root / _repo_storage_key(root) / data["run_id"] / "progress.json"
@@ -690,21 +755,35 @@ class QuorumDesktopService:
         if not project_id or not run_id:
             raise ValueError("project and run_id are required")
         safe_id = "".join(c for c in run_id if c.isalnum() or c in "-_")[:80]
-        if not safe_id.startswith("wfr-"):
+        if safe_id != run_id or not safe_id.startswith("wfr-"):
             raise ValueError("Only Quorum workflow runs (wfr-…) can be deleted here")
         with self._attempt_lock:
             if safe_id in self._active_cancels:
                 raise ValueError("This workflow is still running; cancel it before deleting")
         root = Path(self.service.project(project_id)).resolve()
         repo_id = _repo_storage_key(root)
+        # A terminal workflow can share this state without being in _active_cancels.
+        lease = Lease(project_lease_path(self.service.root, root))
+        try:
+            return self._delete_workflow_locked(root, repo_id, safe_id)
+        finally:
+            lease.close()
+
+    def _delete_workflow_locked(self, root: Path, repo_id: str, safe_id: str) -> dict[str, Any]:
         run_dir = self.state_root / repo_id / safe_id
-        if not run_dir.is_dir():
+        if (
+            not run_dir.is_dir()
+            or run_dir.resolve() != run_dir
+            or not load_workflow_run(root, safe_id, state_root=self.state_root)
+        ):
             raise ValueError(f"Workflow run not found: {safe_id}")
         # Remove any registered git worktrees left behind by an interrupted build stage.
         from superqode.quorum.workflow import _remove_build_worktree
 
         worktree_paths: list[Path] = []
         worktrees_dir = run_dir / "worktrees"
+        if worktrees_dir.is_symlink():
+            raise ValueError("Unexpected worktree location")
         if worktrees_dir.is_dir():
             worktree_paths.extend(p for p in worktrees_dir.iterdir() if p.is_dir())
         state_file = run_dir / "state.json"
@@ -721,22 +800,80 @@ class QuorumDesktopService:
                 if stage_id:
                     worktree_paths.append(worktrees_dir / stage_id)
         for worktree in worktree_paths:
+            if worktree.is_symlink() or worktree.resolve().parent != worktrees_dir.resolve():
+                continue
             if worktree.is_dir():
                 try:
                     _remove_build_worktree(root, worktree)
                 except Exception:
                     shutil.rmtree(worktree, ignore_errors=True)
-            # Nested build-review receipts are stored under the worktree's repo key.
-            nested = self.state_root / _repo_storage_key(worktree.resolve())
-            if nested.is_dir() and nested != run_dir:
-                shutil.rmtree(nested, ignore_errors=True)
-        shutil.rmtree(run_dir, ignore_errors=True)
+        shutil.rmtree(run_dir)
         return {"deleted": True, "run_id": safe_id}
 
     def workflow_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
-        return self.cancel(params)
+        from superqode.quorum.workflow import request_workflow_stop
+
+        return request_workflow_stop(
+            self.service.project(params["project"]), params["run_id"], state_root=self.state_root
+        )
 
     def handle(self, action: str, params: dict[str, Any]) -> Any:
+        from superqode.quorum.privacy import policy, public_summary, resolve_id, require_execution
+
+        if action == "privacy":
+            return policy(
+                self.service.project(params["project"]),
+                self.state_root,
+                change=params.get("network"),
+            )
+        if action == "workflow.summary":
+            return public_summary(self.workflow_status(params))
+        if action.startswith("workflow.") and params.get("run_id") and params.get("project"):
+            params = dict(
+                params, run_id=resolve_id(self.service.project(params["project"]), params["run_id"])
+            )
+        if action in {"review", "workflow.run", "workflow.resume"} and params.get("project"):
+            require_execution(self.service.project(params["project"]), self.state_root)
+        if action == "qualify_local":
+            if not params.get("project"):
+                raise ValueError("Choose a project before qualifying a reviewer.")
+            require_execution(self.service.project(params["project"]), self.state_root)
+            from superqode.quorum.local_reviewer import qualify
+
+            return qualify(str(params.get("model", "")))
+        if action == "workflow.apply":
+            return apply_workflow(
+                self.service.project(params["project"]),
+                params["run_id"],
+                params["candidate_digest"],
+                state_root=self.state_root,
+                lease_root=self.service.root,
+            )
+        if action == "workflow.form":
+            from superqode.quorum.formation import form_team
+
+            attempted = 0
+
+            def reserve(number):
+                nonlocal attempted
+                attempted = number
+
+            try:
+                return form_team(
+                    Path(self.service.project(params["project"])),
+                    params.get("task", ""),
+                    params.get("phases", []),
+                    params.get("allowed", []),
+                    planner=params.get("planner", ""),
+                    state_root=self.state_root if params.get("planner") else None,
+                    max_calls=int(params.get("max_calls", 24)),
+                    checks_only=params.get("checks_only") is True,
+                    before_call=reserve,
+                )
+            except (OSError, RuntimeError, ValueError) as exc:
+                if params.get("report_usage") is True:
+                    return {"formation_error": str(exc), "planner_calls": attempted}
+                raise
         if action == "workflow.preview":
             return self.workflow_preview(params)
         if action == "workflow.run":

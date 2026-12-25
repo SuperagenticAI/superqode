@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from superqode.desktop_service.ownership import Lease, project_lease_path
-from superqode.factory.contracts import check_value
 
 from .adapters import Invoker, invoke_native_cli
 from .engine import DEFAULT_MAX_PROMPT_CHARS, QuorumRunResult, run_quorum_review
@@ -82,6 +81,8 @@ def run_quorum_repair_cycle(
     - If initial review pauses (timeout / malformed / coverage / stale), returns
       ``status='paused'`` with ``repairs_executed=0`` and never invokes ``builder_repair``.
     """
+    from superqode.factory.contracts import check_value
+
     root_path = Path(root).resolve()
     capped_repairs = min(max(int(max_repairs), 0), 1) if auto_repair else 0
 
@@ -166,6 +167,9 @@ def run_quorum_repair_cycle(
     )
     lease = Lease(project_lease_path(lease_root, root_path))
     try:
+        from .privacy import require_execution
+
+        require_execution(root_path, state_root)
         builder_repair(
             list(initial_payload["issues"]),
             initial_payload["summary"],

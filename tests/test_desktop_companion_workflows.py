@@ -16,6 +16,7 @@ def test_new_project_views_refuse_unshared_or_missing_projects(companion):
     outside.mkdir()
     other = service.open_project(str(outside))
     for method in [
+        "quorum.list",
         "review.list",
         "review.diff",
         "review.feedback",
@@ -455,3 +456,33 @@ def test_factory_inspection_is_bounded_and_gates_require_approve_permission(comp
             {"project": project["id"], "run": "wo-1"},
             "no-release",
         )
+
+
+def test_phone_workflows_are_read_only_and_minimal(companion, monkeypatch):
+    service, project, _, profile, access = companion
+    _, device = pair(access, profile, ["read"])
+    item = dict(
+        run_id="wfr-example",
+        evidence_stale=True,
+        status="paused",
+        verified=False,
+        applied=False,
+        reviewed=False,
+        release_ready=False,
+        provider_calls=3,
+        max_provider_calls=7,
+        stages=[dict(id="plan", rounds=1, status="paused", reason="sensitive")],
+        task="sensitive",
+        state_path="sensitive",
+        scoped=True,
+    )
+    monkeypatch.setattr(
+        service.quorum, "workflow_list", lambda params: {"items": [item, dict(item, scoped=False)]}
+    )
+    result = access.rpc(device, "quorum.list", {"project": project["id"]})
+    assert len(result["workflows"]) == 1
+    assert result["workflows"][0]["evidence_stale"] and not result["workflows"][0]["apply_pending"]
+    assert "sensitive" not in json.dumps(result["workflows"])
+    assert result["workflows"][0]["stages"][0]["rounds"] == 1
+    with pytest.raises((PermissionError, ValueError)):
+        access.rpc(device, "quorum.workflow.apply", {"project": project["id"]})

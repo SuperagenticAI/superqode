@@ -4,6 +4,7 @@ import UIKit
 private struct PendingSend: Identifiable, Equatable {
   let id: String
   let text: String
+  let skipMemory: Bool
   let connection: [String: JSONValue]?
 }
 
@@ -46,6 +47,8 @@ struct JobScreen: View {
   @State private var showNewThread = false
   @FocusState private var composing: Bool
   @State private var pendingHold = false
+  @State private var checkingAcceptance = false
+  @State private var skipReplyMemory = false
   @State private var connections: [RemoteRecord] = []
   @State private var nextConnection: RemoteRecord?
   @State private var showModels = false
@@ -353,6 +356,7 @@ struct JobScreen: View {
           CompanionCard {
             Label("You", systemImage: "person.crop.circle").font(.caption).foregroundStyle(.secondary)
             Text(item.text).textSelection(.enabled)
+            if item.skipMemory { Text("SpecMem skipped").font(.footnote).foregroundStyle(.secondary) }
             Text(pendingHold && !issue.isEmpty ? issue : (job.active ? "Sends when this turn finishes" : "Sending…"))
               .font(.caption).foregroundStyle(.secondary)
           }
@@ -532,9 +536,18 @@ struct JobScreen: View {
 
   private var replyBar: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if !newerTurn.isEmpty {
+      if !job.text("superagent_id").isEmpty || skipReplyMemory {
+        let engineer = store.superagents.first { $0.id == job.text("superagent_id") }
+        Toggle(isOn: $skipReplyMemory) {
+          Text((engineer?.text("name") ?? "Superagent") + " · Skip SpecMem for this reply")
+            .font(.subheadline)
+        }
+        .accessibilityHint("Skips recall and learning for one reply. The transcript and vendor history are separate.")
+      }
+      if !newerTurn.isEmpty && !checkingAcceptance {
         Button("New turn on Mac · Review before sending") {
           reply = (pending.map(\.text) + [reply]).filter { !$0.isEmpty }.joined(separator: "\n")
+          if pending.contains(where: { $0.skipMemory }) { skipReplyMemory = true }
           pending = []
           pendingHold = false
           issue = ""
@@ -586,11 +599,16 @@ struct JobScreen: View {
         .disabled(!canSendReply)
       }
       if pendingHold && !issue.isEmpty {
-        Button("Try again") {
-          pendingHold = false
-          issue = ""
-          Task { await deliverPending() }
-        }.font(.caption.weight(.semibold))
+        Button(checkingAcceptance ? "Check Mac for this reply" : "Try again") {
+          if checkingAcceptance, let first = pending.first {
+            acting = true
+            Task { await reconcile(first); acting = false }
+          } else {
+            pendingHold = false
+            issue = ""
+            Task { await deliverPending() }
+          }
+        }.disabled(acting).font(.subheadline.weight(.semibold))
       }
     }
     .padding(.horizontal, 12)
@@ -600,7 +618,7 @@ struct JobScreen: View {
   }
 
   private var canSendReply: Bool {
-    loadedTurn == shownID && newerTurn.isEmpty && !acting && !detail.isEmpty && store.canMutate
+    !pendingHold && loadedTurn == shownID && newerTurn.isEmpty && !acting && !detail.isEmpty && store.canMutate
       && store.permissions.contains("tasks")
       && !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
@@ -740,7 +758,8 @@ struct JobScreen: View {
     let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
     guard canSendReply else { return }
     CompanionHaptics.impact(.light)
-    pending.append(PendingSend(id: UUID().uuidString, text: text, connection: replyConnection))
+    pending.append(PendingSend(id: UUID().uuidString, text: text, skipMemory: skipReplyMemory, connection: replyConnection))
+    skipReplyMemory = false
     reply = ""
     pendingHold = false
     issue = ""
@@ -759,6 +778,7 @@ struct JobScreen: View {
         "prompt": .string(item.text), "parent_id": .string(shownID),
         "interaction_mode": .string(mode.isEmpty ? "code" : mode),
       ]
+      if item.skipMemory { params["private_task"] = .bool(true) }
       if store.features.flag("session_replies") {
         if let connection = item.connection { params["reply_connection"] = .object(connection) }
       } else if let profile = projectProfile {
@@ -787,21 +807,26 @@ struct JobScreen: View {
   }
 
   private func reconcile(_ item: PendingSend) async {
+    checkingAcceptance = true
+    pendingHold = true
     guard let api = store.api else { return }
     do {
       let status = try await api.rpc("companion.request_status", ["key": .string(item.id)]).object
       let next = status.object("result").text("id")
       if !next.isEmpty {
+        checkingAcceptance = false
+        pendingHold = false
         pending.removeAll { $0.id == item.id }
         issue = ""
         showTurn(next)
         await store.refreshActivity()
         return
       }
-      pending.removeAll { $0.id == item.id }
-      pending.insert(PendingSend(id: UUID().uuidString, text: item.text, connection: item.connection), at: 0)
-      issue = "That message was not accepted. Try again."
-      pendingHold = true
+      // Retain the original idempotency key even if the first request is still in flight.
+      checkingAcceptance = status.text("state") != "not_recorded"
+      issue = checkingAcceptance
+        ? "The Mac has not confirmed this reply. Check its status before sending again."
+        : "No reply recorded yet. Retry with the same request ID."
     } catch {
       issue = error.localizedDescription
       pendingHold = true

@@ -134,7 +134,7 @@ def test_supergauge2_property_invariant_and_path_adherence_emitted_and_schema_va
             "backend": "seatbelt",
             "returncode": 0,
             "stdout": out,
-            "stderr": "",
+            "stderr": json.dumps({"actual_examples": 250}) if argv[1] != "-c" else "",
         }
 
     monkeypatch.setattr(runner, "_execute_harness_task", execute)

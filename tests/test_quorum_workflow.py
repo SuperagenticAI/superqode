@@ -12,6 +12,7 @@ import pytest
 from superqode.desktop_service.service import DesktopService
 from superqode.quorum.workflow import (
     WorkflowConfig,
+    apply_workflow,
     default_workflow_config,
     list_workflow_runs,
     load_workflow_run,
@@ -309,6 +310,10 @@ def test_build_stage_single_writer_repair_then_approval(tmp_path: Path):
     assert stage["rounds"][1]["verdict"] == "APPROVE"
     assert writer_calls == ["codex", "codex"]
     assert reviewer_calls == ["antigravity", "antigravity"]
+    assert not state["applied"]
+    state = apply_workflow(
+        repo, state["run_id"], state["candidate_digest"], state_root=tmp_path / "state"
+    )
     assert (repo / "app.py").read_text(encoding="utf-8").endswith("return a + b\n")
 
 
@@ -328,6 +333,10 @@ def test_desktop_workflow_rpc_preview_run_list_status(tmp_path: Path):
         )
         assert preview["stages"][0]["id"] == "plan"
         assert preview["config"]["serial_reviewers"] is True
+        parallel = svc.quorum.handle(
+            "workflow.preview", {"project": project, "phases": ["plan"], "serial_reviewers": False}
+        )
+        assert parallel["serial_reviewers"] is False and parallel["minimum_calls"] == 4
 
         def invoker(member: str, prompt: str, cwd: Path, timeout_s: int) -> str:
             if "one participant in an automated" in prompt:
@@ -764,11 +773,15 @@ def test_build_isolation_live_tree_untouched_until_guarded_apply(tmp_path: Path)
     # Builder only ever wrote inside the isolated worktree, never the live repo.
     assert all(cwd != repo for cwd in writer_cwds)
     assert all("a - b" in text for text in live_during_review)
-    # On success the reviewed candidate is applied to the live tree.
+    # A successful review leaves the live tree untouched until explicit apply.
+    assert not state["applied"]
+    state = apply_workflow(
+        repo, state["run_id"], state["candidate_digest"], state_root=tmp_path / "state"
+    )
     assert (repo / "app.py").read_text(encoding="utf-8") == "def add(a, b):\n    return a + b\n"
     stage = state["stages"][0]
     assert stage["applied_paths"] == ["app.py"]
-    assert "APPLIED CHANGES" in stage["artifact"]
+    assert "PROPOSED CHANGES" in stage["artifact"]
     assert "return a + b" in stage["artifact"]
     assert Path(stage["build_diff_path"]).exists()
     # Worktree is cleaned up after a successful apply.
@@ -945,7 +958,7 @@ def test_cancellable_subprocess_terminates_in_flight():
 
 
 def test_cancellable_subprocess_timeout_still_enforced():
-    with pytest.raises(subprocess.TimeoutExpired):
+    with pytest.raises(subprocess.TimeoutExpired) as timed_out:
         _run_cli_process(
             [sys.executable, "-c", "import time; time.sleep(30)"],
             cwd=Path.cwd(),
@@ -954,6 +967,7 @@ def test_cancellable_subprocess_timeout_still_enforced():
             cancel_event=None,
             label="test",
         )
+    assert "time.sleep" not in str(timed_out.value)
 
 
 def test_resume_keeps_provider_call_budget(tmp_path: Path):

@@ -149,20 +149,8 @@ struct SessionsScreen: View {
       }
       if viewMode == "quorum" {
         Section {
-          HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-              .foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 3) {
-              Text("Quorum is experimental")
-                .font(.subheadline.weight(.semibold))
-              Text("Still in development and not ready for regular use. Reviews may pause or produce incomplete results; rely on your own review for important changes.")
-                .font(.caption).foregroundStyle(.secondary)
-            }
-          }
-          .padding(.vertical, 4)
-          .accessibilityElement(children: .combine)
-        } footer: {
-          Text("Start and manage reviews in Quorum on your Mac.")
+          Label("Review progress and stop work on your Mac. Only approved presets can start from this device.", systemImage:"checkmark.shield")
+            .font(.callout).foregroundStyle(.secondary)
         }
         .listRowBackground(Color.orange.opacity(0.08))
         let shared = store.projects.filter {
@@ -289,9 +277,9 @@ struct SessionsScreen: View {
       .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
   }
 
-  /// Management needs the tasks grant and a Mac new enough to expose the capability.
+  /// Superagent administration is separate from starting a task.
   private var canManageSuperagents: Bool {
-    store.permissions.contains("tasks") && store.features.flag("superagents_manage")
+    store.permissions.contains("superagents") && store.features.flag("superagents_manage")
       && !store.toolProjects.isEmpty
   }
 
@@ -386,7 +374,7 @@ private struct CompanionSuperagentMemorySheet: View {
   /// Always render the freshest roster copy so edits made here show immediately.
   private var current: RemoteRecord { store.superagents.first { $0.id == agent.id } ?? agent }
   private var canManage: Bool {
-    store.canMutate && store.permissions.contains("tasks") && store.features.flag("superagents_manage")
+    store.canMutate && store.permissions.contains("superagents") && store.features.flag("superagents_manage")
   }
 
   var body: some View {
@@ -412,7 +400,7 @@ private struct CompanionSuperagentMemorySheet: View {
         .padding(.vertical, 2)
       }.listRowBackground(CompanionTheme.panel)
 
-      if canManage {
+      if store.canMutate && store.permissions.contains("tasks") {
         Section {
           Button {
             onNewSession(current)
@@ -421,6 +409,10 @@ private struct CompanionSuperagentMemorySheet: View {
           }
           .disabled(current.text("status") != "active" && !current.text("status").isEmpty)
           .accessibilityIdentifier("superagent.newsession")
+        }.listRowBackground(CompanionTheme.panel)
+      }
+      if canManage {
+        Section {
           Button {
             editingAgent = true
           } label: {
@@ -596,7 +588,7 @@ private struct CompanionSuperagentMemorySheet: View {
           .font(.caption2)
           .foregroundStyle(CompanionTheme.warning)
       }
-      if store.permissions.contains("tasks") {
+      if canManage {
         HStack(spacing: 14) {
           Button("Correct") {
             editDraft = rec.text("text")
@@ -718,7 +710,7 @@ private struct CompanionSuperagentEditor: View {
 
   private var choices: [RemoteRecord] { store.toolProjects }
   private var canSave: Bool {
-    !busy && store.canMutate && store.permissions.contains("tasks")
+    !busy && store.canMutate && store.permissions.contains("superagents")
       && (agent != nil || !projectID.isEmpty)
   }
 
@@ -822,7 +814,59 @@ private struct QuorumHistory: View {
       } else if store.isPreview {
         Text("Run a review on a paired Mac to see results here.")
       } else if let items = store.quorumReceipts[project] {
-        if items.isEmpty { Text("No reviews yet. Start one on your Mac.").foregroundStyle(.secondary) }
+        HStack {
+          if let stamp=store.workSync[project] { Text("Updated \(stamp,style:.relative) ago").font(.caption) }
+          else { Text("Workflow status unavailable").font(.caption) }
+          Spacer()
+          Button("Refresh"){refreshID=UUID()}
+        }
+        ForEach(store.workReviews[project] ?? []) { row in
+          VStack(alignment:.leading,spacing:5){
+            Text(row.text("status").capitalized+" · "+row.text("tests")).font(.headline)
+            Text("\(Int(row.raw.number("calls")))/\(Int(row.raw.number("limit"))) calls").font(.caption)
+            Text(row.text("grades")).font(.caption)
+            if row.text("status")=="running" && store.permissions.contains("cancel"){
+              Button("Stop",role:.destructive){Task{
+                let ok=await store.workAction(project,row,stop:true)
+                issue=ok ? "Stop requested.":"Refresh to confirm the run status."
+              }}
+            }
+          }
+        }
+        if store.permissions.isSuperset(of:["tasks","review"]) {
+          ForEach(store.workPresets[project] ?? []) { row in
+            Button("Start \(row.id) · up to \(Int(row.raw.number("cap"))) calls") {
+              Task {
+                let ok=await store.workAction(project,row,stop:false)
+                issue=ok ? "Request received.":"Check the Mac before retrying."
+              }
+            }
+          }
+        }
+        let workflows = store.quorumWorkflows[project] ?? []
+        ForEach(workflows) { run in
+          DisclosureGroup {
+            Text(run.id).font(.caption.monospaced())
+            Text(run.flag("reviewed") ? "Reviewers agreed" : "No agreement recorded")
+            Text(run.flag("verified") ? "Automated checks passed" : "No passing verification")
+            if run.flag("evidence_stale") {
+              Label("Verification evidence changed. Review on Mac.", systemImage: "exclamationmark.triangle")
+            }
+            Text(run.flag("apply_pending") ? "Apply unconfirmed. Inspect the Mac." :
+              run.flag("applied") ? "Applied on Mac" : "Not applied")
+            Text(run.flag("release_ready") ? "Release ready" : "Release not cleared")
+            ForEach(run.raw.records("stages")) { stage in
+              Text("\(stage.id.capitalized) · \(stage.text("status")) · \(Int(stage.raw.number("rounds"))) rounds")
+            }
+            Text("Inspect changes and take action on your Mac.").foregroundStyle(.secondary)
+          } label: {
+            VStack(alignment: .leading) {
+              Label("Workflow · \(run.text("status").replacingOccurrences(of: "_", with: " "))", systemImage: "checkmark.shield")
+              Text("\(Int(run.raw.number("provider_calls"))) of \(Int(run.raw.number("max_provider_calls"))) calls").font(.subheadline).foregroundStyle(.secondary)
+            }
+          }
+        }
+        if items.isEmpty && workflows.isEmpty && (store.workReviews[project] ?? []).isEmpty { Text("No reviews yet. Start one on your Mac.").foregroundStyle(.secondary) }
         ForEach(items) { item in
           quorumRow(item)
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -853,6 +897,11 @@ private struct QuorumHistory: View {
       loading = true
       defer { loading = false }
       _ = await store.loadQuorumReceipts(project: project)
+      loading=false
+      while store.reachable && !Task.isCancelled && !store.isPreview {
+        await store.syncWork(project)
+        do { try await Task.sleep(for:.seconds(10)) } catch {return}
+      }
     }
   }
 }

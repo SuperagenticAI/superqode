@@ -240,7 +240,7 @@ def harnesses(service, project):
                 "backend": backend,
                 "group": "superqode",
                 "selectable": supported,
-                "recommended": bool(definition.spec.metadata.get("recommended_start")),
+                "recommended": definition.id == "core" and supported,
                 "install_extra": extra,
                 **picker_fields(definition, root, names),
                 "note": (
@@ -437,13 +437,15 @@ def _plain_install_error(exc) -> str:
     return text[-500:]
 
 
-def installed(service):
-    """Chat models already installed for Ollama or LM Studio, plus engine status."""
+def installed(service, *, task="code"):
+    """Installed chat models, active servers and native harness suggestions."""
     from superqode.local.inventory import installed_chat_models
 
     status = {row["id"]: row for row in servers(service)}
     models = []
+    metadata = {}
     for row in installed_chat_models():
+        metadata[row["engine"], row["model"]] = row.get("metadata")
         engine = status.get(row["engine"], {})
         models.append(
             {
@@ -452,6 +454,10 @@ def installed(service):
                 "server_installed": bool(engine.get("installed") or engine.get("running")),
             }
         )
+    if "llama.cpp" in status:
+        from superqode.local.inventory import gguf_choices
+
+        models.extend(gguf_choices(status["llama.cpp"]))
     if status.get("mlx", {}).get("running"):
         try:
             advertised = available("mlx")["models"]
@@ -512,11 +518,20 @@ def installed(service):
                     "server_installed": True,
                 }
             )
+    from superqode.local.guidance import PRIMARY, rank, recommend
+    from superqode.local.guardrails import build_guardrails
+    from superqode.local.hardware import detect_hardware
+
+    hardware = detect_hardware()
+    limits = build_guardrails(hardware)
+    for model in models:
+        key = (model["engine"], model["model"])
+        model["guidance"] = recommend(
+            {**model, "metadata": metadata.get(key)}, hardware, task=task, guardrails=limits
+        )
     return {
-        "models": models,
-        "engines": [
-            status[name] for name in ("mlx", "ollama", "lmstudio", "ds4") if name in status
-        ],
+        "models": sorted(models, key=rank),
+        "engines": [status[name] for name in (*PRIMARY, "ds4") if name in status],
     }
 
 
@@ -541,32 +556,21 @@ def available(engine):
             "endpoint": endpoint,
             "models": [r["model"] for r in rows],
             "loaded_models": [r["model"] for r in rows if r.get("loaded")],
+            "unloaded_models": [r["model"] for r in rows if r.get("requires_load")],
             "metadata": [r.get("metadata", {}) for r in rows],
             "provider": "lmstudio",
         }
     if engine == "ollama":
-        from superqode.local.inventory import _chat_model, ollama_advertised_models
+        from superqode.local.inventory import ollama_advertised_models
 
         # /api/tags is the installed library the terminal lists. /v1/models can
         # be empty or unavailable while those models are still on disk.
         listed = ollama_advertised_models()
         library = [row["model"] for row in listed]
         loaded = [row["model"] for row in listed if row.get("loaded")]
-        openai_ids = []
-        try:
-            with urllib.request.urlopen(endpoint + "/models", timeout=3) as response:
-                payload = json.loads(response.read(2_000_000))
-            openai_ids = [
-                row["id"]
-                for row in payload.get("data", [])
-                if isinstance(row, dict)
-                and isinstance(row.get("id"), str)
-                and _chat_model(row["id"])
-            ]
-        except (OSError, ValueError, json.JSONDecodeError):
-            if not library:
-                raise
-        models = list(dict.fromkeys([*library, *openai_ids]))
+        # /v1/models lacks placement metadata and can reintroduce an
+        # upstream alias that /api/tags has explicitly identified as remote.
+        models = list(dict.fromkeys(library))
         return {
             "endpoint": endpoint,
             "models": models,
@@ -576,14 +580,24 @@ def available(engine):
     # Fixed loopback endpoints; never inherit a remote host from shell settings.
     with urllib.request.urlopen(endpoint + "/models", timeout=3) as response:
         payload = json.loads(response.read(2_000_000))
+    from superqode.local.inventory import _chat_model, remote_route
+
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        raise ValueError("The local server returned an invalid model list")
     models = [
         row["id"]
-        for row in payload.get("data", [])
-        if isinstance(row, dict) and isinstance(row.get("id"), str) and 0 < len(row["id"]) <= 4096
+        for row in payload["data"]
+        if isinstance(row, dict)
+        and isinstance(row.get("id"), str)
+        and _chat_model(row["id"])
+        and not remote_route(row)
     ]
     if engine == "ds4":
         from superqode.providers.local.ds4 import _contradicts_loaded_shape
+        from superqode.local.engines import identified_server
 
+        if not identified_server(payload, "ds4"):
+            raise ValueError("The service on port 8000 could not be identified as DwarfStar")
         models = [
             row["id"]
             for row in payload.get("data", [])
@@ -613,6 +627,12 @@ def use(service, params):
     model = params.get("model")
     if model not in route["models"] or any(word in model.lower() for word in ("embed", "rerank")):
         raise ValueError("Choose an advertised coding/chat model from this server")
+    if params["engine"] == "ollama":
+        from superqode.local.inventory import check_ollama_placement
+
+        check_ollama_placement(model)
+    if params.get("preview") is True:
+        return {**route, "model": model, "harness": harness["id"]}
     with service.lock:
         service._write(
             "INSERT OR REPLACE INTO local_model_bindings VALUES(?,?,?,?,?)",

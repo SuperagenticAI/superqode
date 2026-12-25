@@ -427,9 +427,9 @@ def _probe(url: str, timeout: float = _PROBE_TIMEOUT) -> bool:
     try:
         request = Request(url, headers={"User-Agent": "SuperQode"}, method="GET")
         with urlopen(request, timeout=timeout) as response:  # noqa: S310
-            return 200 <= response.status < 500
+            return 200 <= response.status < 300
     except HTTPError:
-        return True  # answered, even if with an error status
+        return False
     except (URLError, OSError, ValueError):
         return False
 
@@ -485,7 +485,12 @@ class ServerManager:
         spec = SPECS[engine]
         host = host or spec.default_host
         port = port or spec.default_port
-        return _probe(f"http://{host}:{port}{spec.ready_path}")
+        endpoint = f"http://{host}:{port}{spec.ready_path}"
+        if engine == "ds4":
+            from .engines import _http_json, identified_server
+
+            return identified_server(_http_json(endpoint), engine)
+        return _probe(endpoint)
 
     def status(self, engine: str) -> dict:
         """Return a status dict for one engine (running, managed, pid, url)."""

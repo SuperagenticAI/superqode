@@ -283,7 +283,7 @@ struct WorkspaceNavigationRail: View {
 
 struct DestinationTabs: View {
   @EnvironmentObject private var app: Workspace
-  private let titles = ["Harness Hub": "Discover", "Harness Studio": "My harnesses", "Super Agent": "Super Agent", "Models": "Local AI"]
+  private let titles = ["Harness Hub": "Discover", "Harness Studio": "My harnesses", "Super Agent": "Create harness", "Models": "Local AI"]
   var body: some View {
     let family = WorkspaceNavigationRail.families.first { $0.value.contains(app.section) }?.key
     if family == "MCP" || family == "Evaluations" || app.section == "Recursive agents" {

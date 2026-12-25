@@ -26,13 +26,14 @@ def desktop(tmp_path):
     service.close()
 
 
-def wait_job(service, job_id):
-    for _ in range(200):
+def wait_job(service, job_id, *, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         job = service.dispatch("jobs.get", {"id": job_id})
         if job["status"] not in {"running", "needs_approval"}:
             return job
         time.sleep(0.05)
-    pytest.fail("Job did not finish")
+    pytest.fail(f"Job {job_id} did not finish within {timeout}s")
 
 
 def test_scoped_file_reads_reject_escape_and_symlink(desktop, tmp_path):

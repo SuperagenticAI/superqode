@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The one Local AI Start view used by every entry point: the sidebar Local AI
 /// screen, the welcome screen, the start grid tile, the Connect sheet and the
-/// harness-first path. Order: Apple on-device, MLX, Ollama, LM Studio and
-/// DwarfStar, this Mac, models, then a compact harness menu next to Start coding.
+/// harness-first path. The model drives the suggested native harness.
+/// Engine installation, hardware settings and optional runtimes stay collapsed.
 /// Advanced tools live on the separate Advanced tab.
 struct LocalAIStartView: View {
   let project: String

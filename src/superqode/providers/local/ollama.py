@@ -193,6 +193,10 @@ class OllamaClient(LocalProviderClient):
 
             result = []
             for model_data in models:
+                from superqode.local.inventory import remote_route
+
+                if remote_route(model_data) or "cloud" in str(model_data.get("name", "")).lower():
+                    continue
                 model = self._parse_model(model_data)
                 if _tags_details_are_sparse(model_data.get("details", {})):
                     await self._enrich_from_show(model)
@@ -250,6 +254,10 @@ class OllamaClient(LocalProviderClient):
 
             result = []
             for model_data in models:
+                from superqode.local.inventory import remote_route
+
+                if remote_route(model_data) or "cloud" in str(model_data.get("name", "")).lower():
+                    continue
                 model = self._parse_running_model(model_data)
                 result.append(model)
 

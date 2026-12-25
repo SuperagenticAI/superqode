@@ -9,6 +9,13 @@ import UniformTypeIdentifiers
   @Published var searching = false
   @Published var failure = ""
   private var generation = 0
+  func clearSearch() {
+    generation += 1
+    hits = []
+    searching = false
+    failure = ""
+  }
+
   func search(engine: Engine, query: String, source: String, format: String) async {
     generation += 1
     let token = generation
@@ -246,18 +253,25 @@ struct LocalModelWorkbenchView: View {
             TextField("Search families or enter an Ollama tag", text: $query).textFieldStyle(.roundedBorder).onSubmit { search() }
               .onChange(of: query) { _, value in if value.count > 160 { query = String(value.prefix(160)) } }
             Picker("Source", selection: $source) {
-              Text("Recommended · TUI catalog").tag("recommended")
+              Text("Recommended · offline").tag("recommended")
+              Text("Trending · Hugging Face").tag("trending")
               Text("Hugging Face").tag("hf")
               Text("LM Studio compatible · HF").tag("lmstudio")
             }.frame(maxWidth: 260)
-            if source == "hf" {
+            if source == "hf" || source == "trending" {
               Picker("Format", selection: $format) { Text("GGUF").tag("gguf"); Text("MLX").tag("mlx") }.frame(width: 110)
             }
-            Button("Search", action: search).disabled(library.searching || !app.connected)
+            Button(source == "trending" ? "Refresh online" : "Search", action: search).disabled(library.searching || !app.connected)
+          }
+          .onChange(of: [source, format]) { _, _ in library.clearSearch() }
+          if source == "trending" {
+            Text("Refresh sends only the search and format to the public Hub. Popularity is separate from coding quality. Review the exact file size before downloading.")
+              .font(.caption).foregroundStyle(.secondary)
           }
           HStack {
             Toggle("Likely to fit this device", isOn: $fitsOnly).toggleStyle(.checkbox)
             Spacer()
+            Link("LM Studio library", destination: URL(string: "https://lmstudio.ai/models")!)
             Link("Ollama library", destination: URL(string: "https://ollama.com/search")!)
             Button("Review exact Ollama tag…") { action = ["action": "download", "source": "ollama", "model": query, "engine": "ollama"] }
               .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -309,7 +323,7 @@ struct LocalModelWorkbenchView: View {
       }
       .task(id: active) {
         guard active else { return }
-        if library.hits.isEmpty { await library.search(engine: app.engine, query: query, source: source, format: format) }
+        if library.hits.isEmpty && source == "recommended" { await library.search(engine: app.engine, query: query, source: source, format: format) }
         await library.refresh(engine: app.engine)
         await library.refreshJobs(engine: app.engine)
       }

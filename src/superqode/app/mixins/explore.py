@@ -35,6 +35,25 @@ class ExploreMixin:
                 for index, capability in enumerate(self._explore_capabilities)
                 if query in capability.id or query in capability.title.lower()
             ]
+            if query in {
+                "quorum",
+                "factory",
+                "superagents",
+                "superagent",
+                "supergauge",
+                "superclaw",
+            }:
+                matches = [
+                    i for i, row in enumerate(self._explore_capabilities) if row.id == "workflows"
+                ]
+            if not matches:
+                from superqode.app.capabilities import DETAIL_LIMIT
+
+                matches = [
+                    index
+                    for index, capability in enumerate(self._explore_capabilities)
+                    if any(query in item.name.lower() for item in capability.items[:DETAIL_LIMIT])
+                ]
             if matches:
                 self._explore_index = matches[0]
                 self._explore_expanded = {self._explore_capabilities[matches[0]].id}

@@ -784,13 +784,29 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   }
   @Published var theme = "dark"
   @Published var superagents: [[String: Any]] = []
-  @Published var activeSuperagentID = ""
+  @Published var activeSuperagentID = "" {
+    didSet {
+      if oldValue != activeSuperagentID {
+        includedAgentRole = ""
+      }
+    }
+  }
+  @Published var skipAgentMemory = false {
+    didSet {
+      if skipAgentMemory { includedAgentRole = "" }
+      if oldValue != skipAgentMemory { scheduleDraftSave() }
+    }
+  }
+  @Published var includedAgentRole = ""
   @Published var superagentMode = "inherit"
   @Published var showCreateSuperagent = false
   @Published var createSuperagentSessionID = ""
   @Published var showSuperagentInspector = false
   @Published var inspectedSuperagentID = ""
   @Published var showQuorumReview = false
+  @Published var workflowToOpen = ""
+  @Published var quorumDraft = ""
+  @Published var showProjectDesk = false
   @Published var showQuorumWorkflow = false
   @Published var quorumReceiptsByScope: [String: [String: Any]] = [:]
   @Published var busy = false
@@ -1215,6 +1231,10 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     let wasRestoring = restoringNavigation
     restoringNavigation = true
     defer { restoringNavigation = wasRestoring }
+    activeSuperagentID = ""
+    superagentMode = "inherit"
+    includedAgentRole = ""
+    skipAgentMemory = false
     project = opened
     forkWorkspaces = nextForks
     selectedJob = ""
@@ -1742,13 +1762,11 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     let wasRestoring = restoringNavigation
     restoringNavigation = true
     defer { restoringNavigation = wasRestoring; persistDestination() }
-    if !id.isEmpty {
-      superagentMode = "inherit"
-      if let job = jobs.first(where: { string($0, "id") == id }),
-        let req = job["request"] as? [String: Any] {
-        activeSuperagentID = string(req, "superagent_id")
-      }
-    }
+    superagentMode = "inherit"
+    includedAgentRole = ""
+    activeSuperagentID = jobs.first(where: {
+      !id.isEmpty && string($0, "id") == id && string($0, "project") == projectID
+    }).map { string($0, "superagent_id") } ?? ""
     var nextNavigation = navigationState
     nextNavigation.closeExpandedDrawer()
     if nextNavigation != navigationState { navigationState = nextNavigation }
@@ -1858,6 +1876,10 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         }
         let page = try JobEventPage(result, after: cursor)
         let firstLoad = detail.isEmpty
+        // Staged follow-ups already have a transcript before their first event page.
+        if superagentMode == "inherit", let engineer = result["superagent_id"] as? String {
+          activeSuperagentID = engineer
+        }
         if firstLoad { rememberThreadTab(result) }
         if firstLoad, loadingConversationDraft, let identity = result["conversation_id"] as? String, !identity.isEmpty {
           loadingConversationDraft = false
@@ -2190,6 +2212,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     let submittedKey = composerKey
     let submittedConversation = composerConversationID
     let submittedRecord = composerRecovery
+    let submittedEngineer = activeSuperagentID
     let submittedFiles = contextFiles
     let submittedImages = imageAttachments.map { string($0, "id") }
     let submittedPermission = permissionMode
@@ -2212,14 +2235,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         string(detail, "kind") == "compaction"
         ? string(detail["result"] as? [String: Any] ?? [:], "source_job") : selectedJob
     }
-    if !activeSuperagentID.isEmpty,
-      let agent = activeSuperagent,
-      string(agent, "project_id") == projectID {
-      extra["superagent_id"] = activeSuperagentID
-      extra["superagent_mode"] = "select"
-    } else if superagentMode == "detach" {
-      extra["superagent_mode"] = "detach"
-    }
+    addAgentSettings(to: &extra)
     let submittedProject = projectID
     var params: [String: Any] = [
       "project": submittedProject, "harness": harness, "provider": provider,
@@ -2237,7 +2253,6 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       let id = string(result, "id")
       guard !id.isEmpty else { throw EngineError(message: "The engine did not accept this message.") }
       accepted = true
-      if self.superagentMode == "detach" { self.superagentMode = "inherit" }
       // A newly accepted Superagent turn creates the conversation binding on the
       // engine; re-pull the roster so the thread list labels it right away.
       if params["superagent_id"] != nil { await self.refreshSuperagents() }
@@ -2262,6 +2277,10 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         return
       }
       // Clear only the accepted submission, preserving edits typed while starting.
+      if self.composerRecovery == submittedRecord {
+        self.skipAgentMemory = false
+        self.includedAgentRole = ""
+      }
       if self.draft == submittedDraft { self.draft = ""; self.saveDraft() }
       if self.contextFiles == submittedFiles { self.contextFiles = [] }
       if self.imageAttachments.map({ string($0, "id") }) == submittedImages {
@@ -2276,6 +2295,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         return
       }
       self.selectJob(id, restoreConnection: false, conversationID: continueSession ? submittedConversation : id)
+      self.activeSuperagentID = submittedEngineer
       if continueSession { self.stageFollowUpTurn(id: id, prompt: submittedDraft) }
       await self.refreshDetail()
       // The staged prompt keeps this from looking like the first load, so pull
@@ -2286,13 +2306,35 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
   }
   func queueAction(_ method: String, extra: [String: Any] = [:]) {
+    let project = projectID
+    let submittedKey = composerKey
+    let submitted = composerRecovery
     perform {
       var params = extra
-      params["project"] = self.projectID
+      params["project"] = project
       _ = try await self.engine.call(method, params)
+      if method == "queue.add" && self.composerKey == submittedKey && self.composerRecovery == submitted {
+        self.skipAgentMemory = false
+        self.includedAgentRole = ""
+        self.notice = "Task added to the project queue"
+      }
       await self.refreshJobs()
     }
   }
+  private func addAgentSettings(to request: inout [String: Any]) {
+    if skipAgentMemory { request["private_task"] = true }
+    else if !includedAgentRole.isEmpty && !activeSuperagentID.isEmpty {
+      request["include_role"] = includedAgentRole
+    }
+    if superagentMode == "detach" { request["superagent_mode"] = "detach" }
+    // A continued thread inherits its authoritative engine binding. Only
+    // explicitly select for a new task or a deliberate change of engineer.
+    if !activeSuperagentID.isEmpty && (request["parent_id"] == nil || superagentMode == "select") {
+      request["superagent_id"] = activeSuperagentID
+      request["superagent_mode"] = "select"
+    }
+  }
+
   func enqueueDraft() {
     guard !connectionDisconnected else { notice = "Connect an agent before adding a task."; return }
     guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -2313,6 +2355,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     if !isManaged, !effectiveNativeReasoningEffort.isEmpty {
       extra["reasoning_effort"] = effectiveNativeReasoningEffort
     }
+    addAgentSettings(to: &extra)
     queueAction("queue.add", extra: extra)
     notice = "Adding task to the project queue"
   }
@@ -2513,9 +2556,13 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   /// Tell a live ACP turn about a picker change. The next tool in that turn
   /// uses the new mode. A card that is already on screen stays until it is answered.
   func pushACPSessionPermission() {
-    guard isACP else { return }
     let id = selectedJob
     guard !id.isEmpty, string(detail, "id") == id else { return }
+    if permissionMode != "full", ["completed", "cancelled", "failed", "interrupted"].contains(string(detail, "status")) {
+      perform { _ = try await self.engine.call("jobs.revoke_conversation", ["id": id]) }
+      return
+    }
+    guard isACP else { return }
     let status = string(detail, "status")
     guard status == "running" || status == "needs_approval" else { return }
     let conversation = string(detail, "conversation_id")
@@ -3303,6 +3350,29 @@ private func jobStamp(_ row: [String: Any]) -> Double {
           let channels = [pixel.redComponent, pixel.greenComponent, pixel.blueComponent]
           guard channels.allSatisfy({ appearance == "dark" ? $0 < 0.01 : $0 > 0.99 }) else {
             throw EngineError(message: "Workspace background is not pure black/white in " + appearance)
+          }
+        }
+        if let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 600 }) {
+          let originalFrame = window.frame
+          defer { window.setFrame(originalFrame, display: true); section = "Workspace" }
+          for width in [1024, 1440] {
+            var frame = originalFrame
+            frame.size = NSSize(width: CGFloat(width), height: 900)
+            window.setFrame(frame, display: true)
+            for appearance in ["light", "dark"] {
+              // Let AppKit update popup button colors before mounting the
+              // first destination. Changing both at once can capture stale text.
+              section = "Workspace"
+              theme = appearance
+              try await Task.sleep(for: .milliseconds(500))
+              for destination in ["Threads", "Harness Studio", "Factory Studio", "Superagents", "Quorum"] {
+                section = destination
+                try await Task.sleep(for: .milliseconds(350))
+                let name = destination.lowercased().replacingOccurrences(of: " ", with: "-")
+                try captureWindow(to: URL(fileURLWithPath: args[index + 1])
+                  .appendingPathComponent("\(name)-\(appearance)-\(width).png"))
+              }
+            }
           }
         }
         theme = originalTheme

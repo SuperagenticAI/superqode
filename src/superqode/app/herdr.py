@@ -63,7 +63,8 @@ def start(app) -> None:
 
 def sync(app) -> None:
     sync_mux = getattr(app, "_sync_mux_state", None)
-    if callable(sync_mux):
+    # Textual reactive properties can fire during construction before an event loop exists.
+    if callable(sync_mux) and getattr(app, "is_running", True):
         try:
             sync_mux()
         except Exception:

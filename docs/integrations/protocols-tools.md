@@ -43,7 +43,7 @@ An experimental, non-product packaging sketch for running SuperQode as a tool
 inside a QM-style deploy directory lives at
 [examples/qm-deployment-layer](https://github.com/SuperagenticAI/superqode/tree/main/examples/qm-deployment-layer).
 Treat that as compatibility exploration, not official QM support. Independent
-TypeScript and Python A2A clients for interop checks are documented under
+Python A2A clients for interop checks are documented under
 [A2A Protocol](../providers/a2a.md#interop-clients-in-this-repository).
 
 | First step | Command or URL |

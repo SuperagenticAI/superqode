@@ -408,10 +408,12 @@ class SuperQodeApp(
         approval_mode: str | None = None,
         interaction_mode: str | None = None,
         theme_selection: str | None = None,
+        local_start: dict | None = None,
     ):
         from superqode.theming.terminal import terminal_driver
 
         super().__init__(driver_class=terminal_driver())
+        self._startup_local = local_start
         self._startup_resume = resume or fork_from or ""
         self._startup_fork = bool(fork_from)
         self._startup_interaction_mode = interaction_mode
@@ -732,9 +734,10 @@ class SuperQodeApp(
         # A one-shot timer is dropped when the event loop is already past its
         # delay, which happens on a busy runner. The next frame is reliable.
         # LiteLLM loads when a selected local/BYOK connection needs it.
-        self.call_after_refresh(self._start_models_dev_refresh)
-        self.call_after_refresh(self._start_acp_registry_refresh)
-        self.set_timer(1.2, self._report_catalog_freshness)
+        if not self._startup_local:
+            self.call_after_refresh(self._start_models_dev_refresh)
+            self.call_after_refresh(self._start_acp_registry_refresh)
+            self.set_timer(1.2, self._report_catalog_freshness)
         if os.getenv("SUPERQODE_STARTUP_HEALTH", "").strip().lower() in ("1", "true", "yes"):
             self._run_startup_health_check()
         # Auto-connect a connection profile if requested via --connect.
@@ -744,7 +747,15 @@ class SuperQodeApp(
             self._apply_interaction_mode(
                 self._startup_interaction_mode, self.query_one("#log", ConversationLog)
             )
-        if not self._startup_resume and os.getenv("SUPERQODE_CONNECT", "").strip():
+        if self._startup_local:
+            self.call_after_refresh(
+                lambda: self.run_worker(
+                    self._local_quick_start(
+                        self.query_one("#log", ConversationLog), plan=self._startup_local
+                    )
+                )
+            )
+        elif not self._startup_resume and os.getenv("SUPERQODE_CONNECT", "").strip():
             self.set_timer(1.0, self._run_startup_connect)
 
     def _run_startup_session(self) -> None:

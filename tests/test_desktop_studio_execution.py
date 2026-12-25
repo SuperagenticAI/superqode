@@ -17,6 +17,10 @@ from superqode.local import servers
 @pytest.mark.parametrize(
     "backend,escape",
     [
+        ("sample-core", False),
+        ("sample-silicon", False),
+        ("sample-pipy", False),
+        ("sample-core", True),
         ("builtin", False),
         ("pipy", False),
         ("pipy", True),
@@ -132,6 +136,41 @@ def test_real_backend_read_edit_repeats_and_escape_boundary(desktop, monkeypatch
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
     before = {p.name: p.read_bytes() for p in root.iterdir() if p.is_file()}
     try:
+        if backend.startswith("sample-"):
+            harness = backend.removeprefix("sample-")
+            plan = service.dispatch(
+                "local.models.prepare",
+                {
+                    "engine": "lmstudio",
+                    "model": "fixture-model",
+                    "action": "verify",
+                    "check": "native-edit",
+                    "harness": harness,
+                },
+            )
+            assert not calls
+            started = service.dispatch(
+                "local.models.start",
+                {
+                    "plan": plan["id"],
+                    "expected_digest": plan["digest"],
+                    "command_id": "native-edit-" + harness,
+                },
+            )
+            completed = wait_job(service, started["id"])
+            assert completed["status"] == "completed", completed
+            result = completed["result"]
+            assert result["scope"] == "native-sample-edit" and not result["harness_certified"]
+            report = result["verification"]
+            assert report["harness"] == harness and "trace" not in report
+            assert report["status"] == ("failed" if escape else "passed"), report
+            assert 0 < len(calls) <= 6
+            assert all(
+                {tool["function"]["name"] for tool in row["tools"]} == {"read", "edit"}
+                for row in calls
+            )
+            assert {p.name: p.read_bytes() for p in root.iterdir() if p.is_file()} == before
+            return
         inspected = review(
             service,
             project["id"],
@@ -156,7 +195,8 @@ def test_real_backend_read_edit_repeats_and_escape_boundary(desktop, monkeypatch
             "command_id": "one-studio-check",
         }
         started = service.dispatch("studio.check.start", params)
-        completed = wait_job(service, started["id"])
+        # This job starts a fresh SDK worker and runs two read/edit/check attempts.
+        completed = wait_job(service, started["id"], timeout=30)
         assert completed["status"] == "completed", completed
         result = completed["result"]
         assert result["source_digest"] == inspected["digest"] and result["backend"] == backend

@@ -53,7 +53,7 @@ struct FactoryAgentSpaceSheet: View {
           .controlSize(.small)
       }
 
-      Text("Group your local repos once (for example core + web + SDK). Each repo can use its own CLI subscription or model, and every multi-repo trial runs in isolated Git worktrees with .env auto-sync.")
+      Text("Group your local repos once (for example core + web + SDK). Each repo can use its own CLI subscription or model, and every multi-repo trial runs in isolated Git worktrees without copying local credential files.")
         .font(.callout).foregroundStyle(.secondary)
 
       if !errorText.isEmpty {

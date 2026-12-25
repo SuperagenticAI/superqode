@@ -4038,3 +4038,52 @@ async def test_clicking_a_row_never_types_its_number_into_the_prompt(monkeypatch
             "the click was buffered as typing"
         )
         assert app._awaiting_local_provider is False, "the click selected nothing"
+
+
+async def test_quorum_workflow_colon_commands_and_live_bridge(tmp_path, monkeypatch):
+    """Mount the actual terminal and exercise the same CLI entry point as the shell."""
+    from test_quorum_workflow import _init_repo
+    from superqode.commands.quorum import render_starter_workflow_yaml
+
+    project = _init_repo(tmp_path / "repo")
+    monkeypatch.chdir(project)
+    (project / ".superqode").mkdir()
+    (project / ".superqode/workflow.yaml").write_text(
+        render_starter_workflow_yaml(builder="codex", reviewers=["antigravity"])
+    )
+    app = SuperQodeApp()
+    async with app.run_test(size=(100, 36)) as pilot:
+        log = app.query_one(ConversationLog)
+        output = []
+        original = log.write
+
+        def record(line, *args, **kwargs):
+            output.append(str(line))
+            return original(line, *args, **kwargs)
+
+        monkeypatch.setattr(log, "write", record)
+        # An unavailable vendor returns a nonzero preflight with the same cost breakdown.
+        await app._superqode_cli_cmd(["quorum", "workflow", "preview"], log, "Preview")
+        assert "Minimum 10/24" in "\n".join(output)
+        assert not await app._superqode_cli_cmd(
+            ["quorum", "workflow", "run", "--task", "Review this", "--strict"], log, "Workflow"
+        )
+        assert "Strict mode requires" in "\n".join(output)
+        sent = []
+        monkeypatch.setattr(app, "_run_cli_passthrough", lambda args, *_: sent.append(args))
+        app._dispatch_quorum('workflow run --task "Fix add"', log, "", None)
+        assert sent == [["quorum", "workflow", "run", "--task", "Fix add"]]
+        app._dispatch_superagent('draft atlas --task "Check retries" --check pytest', log, "", None)
+        assert sent[-1] == [
+            "superagent",
+            "draft",
+            "atlas",
+            "--task",
+            "Check retries",
+            "--check",
+            "pytest",
+        ]
+        app._harness_cmd('atif-recover "source file" recovered', log)
+        assert sent[-1] == ["harness", "atif-recover", "source file", "recovered"]
+        await pilot.resize_terminal(78, 24)
+        await pilot.pause()

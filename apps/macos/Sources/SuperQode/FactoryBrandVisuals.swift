@@ -421,8 +421,9 @@ struct FactoryInlineConfirmCard: View {
               .padding(.top, 2)
           }
           HStack(spacing: 10) {
-            Button(confirmTitle, action: onConfirm)
-              .buttonStyle(BrandButtonStyle())
+            nativeButton("factory.confirm.action", action: onConfirm, title: confirmTitle, highlighted: true) {
+              Text(confirmTitle).font(.body.weight(.semibold))
+            }
               .disabled(confirmDisabled)
             Button("Cancel", role: .cancel, action: onCancel)
           }
@@ -513,10 +514,17 @@ struct FactoryConfirmationSheet: View {
         Button("Cancel", role: .cancel, action: onCancel)
           .keyboardShortcut(.cancelAction)
         Spacer()
-        Button(confirmTitle, action: onConfirm)
-          .buttonStyle(BrandButtonStyle())
+        if kind == .export {
+          nativeButton("dialog.done.default", action: onConfirm, title: confirmTitle, highlighted: true) {
+            Text(confirmTitle).font(.body.weight(.semibold))
+          }
           .disabled(confirmDisabled)
-          .keyboardShortcut(.defaultAction)
+        } else {
+          Button(confirmTitle, action: onConfirm)
+            .buttonStyle(BrandButtonStyle())
+            .disabled(confirmDisabled)
+            .keyboardShortcut(.defaultAction)
+        }
       }
     }
     .padding(24)

@@ -42,6 +42,9 @@ struct SendToThreadView: View {
   @State private var search = ""
   @State private var target = ""
   @State private var preview = ""
+  @State private var edits = [String: String]()
+  @State private var excludedAttachments = 0
+  @State private var contextBytes = 0
   @State private var sourceThread = ""
   @State private var sourceTitle = ""
   @State private var sourceHarness = ""
@@ -127,9 +130,12 @@ struct SendToThreadView: View {
         Text("Preview (editable)").font(.headline)
         if loading { ProgressView().controlSize(.small) }
         Spacer()
-        Text("Changing scope refreshes the preview.").font(.caption).foregroundStyle(.secondary)
+        Text("Edits stay with each scope while this sheet is open.").font(.caption).foregroundStyle(.secondary)
       }
-      TextEditor(text: $preview).font(.system(.callout, design: .monospaced))
+      TextEditor(text: Binding(get: { preview }, set: { text in
+        preview = text
+        edits[previewKey] = text
+      })).disabled(loading).font(.system(.callout, design: .monospaced))
         .padding(6).brandSurface().disabled(loading || adding)
         .accessibilityIdentifier("sendToThread.preview")
       if omitted > 0 {
@@ -144,12 +150,13 @@ struct SendToThreadView: View {
       }
       if !destinationFailure.isEmpty { Text(destinationFailure).font(.caption).foregroundStyle(.orange) }
       HStack {
-        Text("Appends to the destination draft. No message is sent. Its agent session stays unchanged.")
+        Text("Copied draft · \(excludedAttachments) attachments left out · \(max(0, contextBytes - preview.utf8.count)) bytes remaining")
+        Text("Existing draft text stays. Review before sending. Permissions reset to Ask on supported connections.")
           .font(.caption).foregroundStyle(.secondary)
         Spacer()
         Button("Send as draft", action: addDraft).buttonStyle(BrandButtonStyle())
           .accessibilityIdentifier("sendToThread.addDraft")
-          .disabled(loading || adding || !failure.isEmpty || preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          .disabled(loading || adding || !failure.isEmpty || preview.utf8.count > contextBytes || preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || app.projectID != request.project || app.busy || app.openingProject)
       }
     }.padding(24).frame(width: 780, height: 710)
@@ -186,7 +193,10 @@ struct SendToThreadView: View {
       if partial && !fromTurn.isEmpty { params["from_turn"] = fromTurn }
       let result = try await app.engine.call("threads.send.preview", params) as? [String: Any] ?? [:]
       guard !Task.isCancelled, !closed, key == previewKey, app.projectID == request.project else { return }
-      preview = string(result, "text")
+      let original = string(result, "text")
+      preview = edits[key] ?? original
+      excludedAttachments = result["attachments_excluded"] as? Int ?? 0
+      contextBytes = original.utf8.count + (result["remaining"] as? Int ?? 0)
       sourceThread = string(result, "source_thread")
       sourceTitle = string(result, "source_title")
       sourceHarness = string(result, "source_harness")
@@ -212,6 +222,7 @@ struct SendToThreadView: View {
           return
         }
         if app.addSharedThreadContext(text, project: request.project, target: latest, targetSummary: summary) {
+          if app.enforcesSessionControls { app.permissionMode = "ask" }
           app.notice = "Context from \"\(sourceTitle)\" added as a draft. Review and send."
           closed = true
           close()

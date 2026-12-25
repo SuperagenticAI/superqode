@@ -27,6 +27,7 @@ import Observation
   var engines: [[String: Any]] = []
   var harnesses: [[String: Any]] = []
   var harness: String = ""
+  var automaticHarness = true
   var selected: String = ""
   var inferenceEngine: String = ""
   var failure: String = ""

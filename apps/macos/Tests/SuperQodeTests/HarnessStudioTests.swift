@@ -2,6 +2,24 @@ import XCTest
 @testable import SuperQode
 
 final class HarnessStudioTests: XCTestCase {
+  @MainActor func testLatePresetCannotOpenSampleInAnotherProject() async {
+    let pipe = Pipe()
+    let engine = Engine(input: pipe.fileHandleForWriting)
+    defer { engine.stop() }
+    let studio = HarnessStudioLibrary()
+    studio.enter("one")
+    let load = Task { await studio.load(engine: engine) }
+    while engine.pendingRequestCount < 1 { await Task.yield() }
+    studio.enter("two")
+    studio.text = "my draft"
+    engine.receive(["id": 1, "result": ["yaml": "stale", "name": "core"]])
+    let loaded = await load.value
+    XCTAssertFalse(loaded)
+    XCTAssertEqual(studio.text, "my draft")
+    XCTAssertFalse(studio.busy)
+    XCTAssertTrue(studio.review.isEmpty)
+  }
+
   @MainActor func testCancelledRefreshDoesNotPublishFailureOrRequestHiddenEvidence() async {
     let pipe = Pipe()
     let engine = Engine(input: pipe.fileHandleForWriting)

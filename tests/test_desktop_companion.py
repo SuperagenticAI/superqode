@@ -332,7 +332,7 @@ def test_idempotency_prevents_duplicate_launch_and_rejects_changed_request(compa
     assert access.rpc(device, "tasks.start", params, "stable") == {"id": "new-run"}
     assert access.rpc(device, "tasks.start", params, "stable") == {"id": "new-run"}
     assert len(recorded) == 1
-    assert recorded[0]["permission_mode"] == "auto-edit"
+    assert recorded[0]["permission_mode"] == "ask"
     assert recorded[0]["remote_origin"]["device"] == device["id"]
     with pytest.raises(ValueError, match="already used"):
         access.rpc(device, "tasks.start", {**params, "prompt": "different"}, "stable")
@@ -1439,3 +1439,33 @@ def test_session_access_is_separate_from_project_tools(desktop, tmp_path, monkey
     assert access.rpc(device, "jobs.get", {"id": "prior"})["id"] == "prior"
     access.handle("remote.devices.sessions", {"id": device["id"], "enabled": False})
     assert access.rpc(device, "jobs.list", {}) == []
+
+
+def test_device_grants_stay_separate_and_show_last_contact(companion, tmp_path):
+    service, project, _, first, access = companion
+    other = tmp_path / "other-private"
+    other.mkdir()
+    other_project = service.open_project(str(other))
+    second = access.handle(
+        "remote.profiles.save",
+        dict(
+            project=other_project["id"],
+            name="Second",
+            harness="core",
+            provider="ollama",
+            model="fixture",
+            local_only=False,
+        ),
+    )
+    one = pair_opt_in(access, profiles=[first["id"]])
+    two = pair_opt_in(access, profiles=[second["id"]], name="Second phone")
+    for device, profile in [(one, first), (two, second)]:
+        catalog = access.rpc(device, "companion.catalog", {})
+        assert [p["id"] for p in catalog["profiles"]] == [profile["id"]]
+        info = next(d for d in access.status()["devices"] if d["id"] == device["id"])
+        assert info["last_seen"] and info["last_seen"] < info["expires"]
+        assert "read" in info["permissions"] and "token_hash" not in info
+    access.handle("remote.devices.revoke", {"id": one["id"]})
+    with pytest.raises(PermissionError):
+        access.rpc(one, "companion.catalog", {})
+    assert access.rpc(two, "companion.catalog", {})["profiles"][0]["id"] == second["id"]

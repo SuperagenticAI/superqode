@@ -181,12 +181,27 @@ def start(project, check_connections, json_output):
     is_flag=True,
     help="Inspect this repository with SuperQode's RLM context engine to build a repo-native Factory draft",
 )
+@click.option(
+    "--local-worker",
+    type=click.Choice(["core", "silicon"]),
+    default=None,
+    help="With --rlm and a local --model, also use it for the private coder stage.",
+)
 @click.option("--apply", "apply_digest", default="", help="Save a reviewed draft by its digest")
 @click.option("--reason", default="", help="Why the reviewed draft is being saved")
 @click.option("--confirm", is_flag=True, help="Confirm saving the reviewed draft")
 @_json
 def describe(
-    project, description, model_ref, workflow, rlm, apply_digest, reason, confirm, json_output
+    project,
+    description,
+    model_ref,
+    workflow,
+    rlm,
+    apply_digest,
+    reason,
+    confirm,
+    json_output,
+    local_worker,
 ):
     """Describe how the team works and draft a FactorySpec to review.
 
@@ -199,6 +214,8 @@ def describe(
     """
     from superqode.factory import authoring
 
+    if local_worker and (not rlm or not model_ref or apply_digest):
+        raise click.UsageError("--local-worker requires --rlm and a local --model while drafting")
     if apply_digest:
         try:
             result = authoring.apply_draft(
@@ -227,6 +244,7 @@ def describe(
                 authoring.architect(
                     project,
                     description or "",
+                    local_harness=local_worker or "",
                     provider=provider,
                     model=model,
                     workflow=workflow or "",

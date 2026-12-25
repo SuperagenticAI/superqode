@@ -246,7 +246,9 @@ def draft_from_description(root, description, workflow=""):
     return _store_draft(root, proposal_from_description(description, workflow=workflow))
 
 
-async def architect(root, description="", *, provider="", model="", gateway=None, workflow=""):
+async def architect(
+    root, description="", *, provider="", model="", gateway=None, workflow="", local_harness=""
+):
     """Inspect the repository via RLMContext/Monty and store a reviewable FactorySpec draft."""
     from .rlm_architect import architect_factory
 
@@ -279,6 +281,8 @@ async def architect(root, description="", *, provider="", model="", gateway=None
         provider=provider,
         model=model,
         gateway=gateway,
+        local_harness=local_harness,
+        execution_model=f"{provider}/{model}" if local_harness else "",
         on_subcall=observe,
     )
     if receipt["calls"]:

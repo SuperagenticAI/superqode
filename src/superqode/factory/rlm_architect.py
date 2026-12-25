@@ -428,6 +428,17 @@ async def _run_bounded_subcalls(
     subcalls: list[dict[str, Any]] = []
     refinements: dict[str, Any] = {}
 
+    from superqode.local.context_contract import LOCAL_CODING_PROVIDERS, requested_context
+
+    window = requested_context(provider, model) if provider in LOCAL_CODING_PROVIDERS else None
+    output = min(1200, max(128, window // 4)) if window else 1200
+    # Budget bytes conservatively for JSON, instructions, replies and framing.
+    # Preserve the complete goal. Drop supporting excerpts first.
+    limit = (
+        min(policy.max_prompt_chars, max(0, (window - output - 600) * 3))
+        if window
+        else policy.max_prompt_chars
+    )
     manifest_summary = {
         name: content[:1400] for name, content in list(signals["manifests"].items())[:4]
     }
@@ -444,6 +455,27 @@ async def _run_bounded_subcalls(
         "manifests": manifest_summary,
     }
 
+    def compact(payload):
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+    def fits(payload):
+        return len(compact(payload).encode("utf-8")) <= limit
+
+    first = {"goal": description, "slice": base_slice}
+    second = {
+        "goal": description,
+        "detected_test_command": signals["detected_test_command"],
+        "ui_preset": signals["ui_preset"],
+        "sensitive_areas": signals["sensitive_areas"],
+        "manifests": manifest_summary,
+    }
+    while manifest_summary and not (fits(first) and fits(second)):
+        manifest_summary.popitem()
+    if not fits(first) or not fits(second):
+        raise ValueError(
+            "The goal and Factory instructions exceed this context. Shorten the goal or choose a larger window."
+        )
+
     tasks = [
         (
             "subcall-1",
@@ -457,9 +489,7 @@ async def _run_bounded_subcalls(
                 "short grounded observations). Never invent files or commands not supported by "
                 "the slice."
             ),
-            json.dumps({"goal": description, "slice": base_slice}, ensure_ascii=False)[
-                : policy.max_prompt_chars
-            ],
+            compact(first),
         ),
         (
             "subcall-2",
@@ -473,16 +503,7 @@ async def _run_bounded_subcalls(
                 "id to concise requirement text, max 4 items), and gotchas (list of up to 3 repo "
                 "verification gotchas)."
             ),
-            json.dumps(
-                {
-                    "goal": description,
-                    "detected_test_command": signals["detected_test_command"],
-                    "ui_preset": signals["ui_preset"],
-                    "sensitive_areas": signals["sensitive_areas"],
-                    "manifests": manifest_summary,
-                },
-                ensure_ascii=False,
-            )[: policy.max_prompt_chars],
+            compact(second),
         ),
     ]
 
@@ -515,7 +536,7 @@ async def _run_bounded_subcalls(
                     ],
                     model=model,
                     provider=provider,
-                    max_tokens=1200,
+                    max_tokens=output,
                     temperature=0.1,
                     tools=[],
                 ),
@@ -582,6 +603,7 @@ def _compose_factory_spec(
     model: str,
     allow_cloud: bool = False,
     execution_model: str = "",
+    local_harness: str = "",
 ) -> tuple[dict[str, Any], list[str], list[str], list[dict[str, str]]]:
     arch = refinements.get("architecture-and-stages") or {}
     verif = refinements.get("verification-and-risk") or {}
@@ -631,7 +653,12 @@ def _compose_factory_spec(
         execution_model.strip()
         and (not existing or current_coder_model in {"", "ollama/qwen3-coder"})
     )
-    if should_bind_execution:
+    if local_harness:
+        from .generation import local_worker
+
+        local_worker(spec, execution_model, local_harness)
+        bound_execution_model = execution_model
+    elif should_bind_execution:
         from superqode.providers.dynamic import resolve_provider_def
         from superqode.providers.model_specs import split_provider_model_ref
 
@@ -806,6 +833,7 @@ async def architect_factory(
     model: str = "",
     allow_cloud: bool = False,
     execution_model: str = "",
+    local_harness: str = "",
     gateway: Any = None,
     use_monty: bool = True,
     on_subcall: Callable[[dict], None] | None = None,
@@ -826,6 +854,21 @@ async def architect_factory(
         elif set(candidate) - {"default_route", "routes"}:
             raise ValueError("A full FactorySpec requires apiVersion and kind")
         base_data = candidate
+
+    if local_harness:
+        from .generation import local_worker
+
+        if allow_cloud:
+            raise ValueError("A local Factory selection cannot enable cloud access")
+        # Reject invalid requests before any optional model call.
+        from copy import deepcopy
+
+        preview = (
+            deepcopy(base_data) if base_data and "apiVersion" in base_data else factory_template()
+        )
+        local_worker(preview, execution_model, local_harness)
+        if provider or model:
+            check_generation_route(preview, provider, model)
 
     policy = ContextPolicy(
         max_files=2000,
@@ -877,6 +920,14 @@ async def architect_factory(
     usage = ArchitectUsage()
 
     if allow_live_subcalls:
+        if local_harness and gateway is None:
+            from superqode.local.start import check_quick_endpoint
+
+            check_quick_endpoint(provider)
+        if local_harness and provider == "ollama" and gateway is None:
+            from superqode.local.inventory import check_ollama_placement
+
+            await asyncio.to_thread(check_ollama_placement, model)
         refinements, subcalls, usage = await _run_bounded_subcalls(
             signals=signals,
             description=goal,
@@ -897,6 +948,7 @@ async def architect_factory(
         model=model if allow_live_subcalls else "",
         allow_cloud=allow_cloud,
         execution_model=execution_model,
+        local_harness=local_harness,
     )
     if route_note:
         assumptions.insert(0, route_note)

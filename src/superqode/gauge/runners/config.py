@@ -97,7 +97,7 @@ class PerformanceSuiteConfig:
 @dataclass
 class SecuritySuiteConfig:
     enabled: bool = False
-    engine: str = "gitleaks"  # gitleaks | semgrep | owasp-zap | npm-audit | pip-audit | custom
+    engine: str = "gitleaks"  # gitleaks | semgrep | owasp-zap | pip-audit | custom
     command: str = ""
     timeout_s: int = 180
     report_path: str = ""
@@ -273,7 +273,7 @@ tier: T1
 target:
   base_url: "http://127.0.0.1:3000"
   # Optional: boot your real app locally before verification runs
-  # start_command: "npm run dev -- --port 3000"
+  # start_command: "python3 -m http.server 3000"
   # health_url: "http://127.0.0.1:3000/health"
   startup_timeout_s: 30
 
@@ -289,8 +289,8 @@ api:
 # Layer 2: Consumer-Driven Contract Tests (Pact / OpenAPI — contracts AI cannot break)
 contract:
   enabled: false
-  engine: pact
-  # command: "python scripts/contract-adapter.py"
+  engine: custom
+  # command: "python3 contracts/test_api.py"
   # report_path: ".superqode/verify-proof/contract-result.json"
   contract_paths:
     - "pacts/**"
@@ -299,10 +299,9 @@ contract:
 # Layer 3: Real Browser E2E (Playwright or Selenium)
 browser:
   enabled: false
-  engine: playwright
-  # command: "npx playwright test --reporter=json"
-  # report_path: "playwright-report/results.json"
-  # Use the generated SuperGauge runtime-listener fixture with the JSON reporter.
+  engine: selenium
+  # command: "python3 e2e/test_smoke.py"
+  # report_path: ".superqode/results/browser.json"
   proof_dir: ".superqode/verify-proof/browser"
   fail_on_page_error: true
   fail_on_console_error: true

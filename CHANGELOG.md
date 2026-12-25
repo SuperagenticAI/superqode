@@ -5,6 +5,17 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.51.0] - 2026-12-25
+
+- **Quorum** starts with a goal and an installed team. Manual selection is the default. Preview a template, permissions and call limits before starting. Automatic team selection and recursive planning are optional. Two eligible agents can propose independently, critique, grade and vote on the same revision. Blocking findings require repair and fresh review within the run budget. Inspect the candidate before applying it.
+- **Project Desk** brings decisions, worktrees and run evidence together. Use `sq desk` to check what needs attention. SuperTrace records proposals, grades and votes. Review, protected checks and delivery each have their own status.
+- **Local AI** recommends Core or Silicon using the task and context budget. Use `sq local start --preview` to check fit, `sq local check` for a disposable edit, or `sq local trending` to request public catalog results. Quick start supports Ollama, LM Studio, llama.cpp and MLX. Regular search stays local unless you request an online source.
+- **Harness Studio and Superagents** add starter exercises, repository-specific recall previews, per-turn memory controls and WorkOrder drafts. Use `sq superagent attention` to find pending approvals, proposed memories and review decisions.
+- **Factory** can draft with a local model and bind a private Core or Silicon coding worker. Review the draft before activating it.
+- **Companion** defaults new sharing to a selected project. New controlled phone tasks default to Ask. Explicit permission limits override previous approvals. Managing engineers and memory requires its own grant. iPhone and Watch can show shared Quorum activity. Access depends on explicit grants and your own network.
+- **Python tooling** replaces the Node-based interoperability examples and CI installer. The optional browser checks use Selenium.
+- **Apple builds** target macOS 0.8.55 (132) and iOS and watchOS 0.2.7 (20). Apple downloads are distributed separately.
+
 ## [2.50.5] - 2026-12-23
 
 - **Mac controls how much a phone task may do**. Each shared connection gains a Mac-only `companion_permission` setting — **Auto-edit** (default, unchanged) or **Full**. Tasks and queued work started from the iPhone now run under that setting instead of a hardcoded auto-edit, so with Full both edits and shell commands run without prompts. The queue guard that previously refused any Full entry from a phone now allows it only when the Mac set that connection to Full; a phone can never raise its own permission, and phone-originated saves keep the Mac's choice. Remote Access → Project access gains a "Phone task permissions" picker, and each shared profile row shows its current level. No iOS changes required.

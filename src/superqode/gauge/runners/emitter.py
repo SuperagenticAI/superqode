@@ -101,6 +101,25 @@ def candidate_snapshot(root: Path, config: VerifyConfig, out_dir: Path) -> dict[
     return {"format": "supergauge.candidate/1", "files": entries}
 
 
+def required_verification_layers(config: VerifyConfig) -> list[str]:
+    """Validate suite selection without starting a server or executing commands."""
+    enabled = [name for name in LAYERS if getattr(config, name).enabled]
+    required = config.required_layers or enabled
+    if (
+        not required
+        or any(name not in LAYERS for name in required)
+        or len(set(required)) != len(required)
+    ):
+        raise ValueError(
+            "required_layers must name at least one unique supported verification layer"
+        )
+    if any(name not in enabled for name in required):
+        raise ValueError("Every required verification layer must be enabled")
+    if any(name not in required for name in enabled):
+        raise ValueError("Every enabled verification layer must be required")
+    return list(required)
+
+
 def run_verification_suite(
     root: str | Path,
     config: VerifyConfig,
@@ -117,20 +136,7 @@ def run_verification_suite(
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     before = candidate_snapshot(root_path, config, out_dir)
-    enabled = [name for name in LAYERS if getattr(config, name).enabled]
-    required = config.required_layers or enabled
-    if (
-        not required
-        or any(name not in LAYERS for name in required)
-        or len(set(required)) != len(required)
-    ):
-        raise ValueError(
-            "required_layers must name at least one unique supported verification layer"
-        )
-    if any(name not in enabled for name in required):
-        raise ValueError("Every required verification layer must be enabled")
-    if any(name not in required for name in enabled):
-        raise ValueError("Every enabled verification layer must be required")
+    required = required_verification_layers(config)
     layers = [check_tests_preserved(root_path, config.preserved_paths)]
     runners = {
         "api": run_api_checks,

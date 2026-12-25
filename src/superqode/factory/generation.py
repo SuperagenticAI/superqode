@@ -31,6 +31,27 @@ def proposal_from_description(description, workflow="", *, privacy_blocked=False
     return proposal
 
 
+def local_worker(data, reference, harness):
+    """Apply one explicit private model/template selection to a reviewed draft."""
+    from superqode.local.inventory import _chat_model
+    from superqode.session.factory import classify_model_ref
+
+    ref = classify_model_ref(reference)
+    if "LOCAL" not in ref["tags"] or not _chat_model(ref["model"]):
+        raise ValueError("Choose a local chat model for this Factory")
+    if harness not in ("core", "silicon"):
+        raise ValueError("Choose Core or Silicon for the local Factory worker")
+    if ref["provider"] == "apple-foundation" and harness != "silicon":
+        raise ValueError("Use Silicon with the Apple on-device model")
+    if data.get("routes", {}).get("private", {}).get("allow_cloud", False) is not False:
+        raise ValueError("Review the customized private route before using a local worker")
+    binding = data["inference"]["harnesses"].get("coder")
+    if not isinstance(binding, dict) or "path" in binding:
+        raise ValueError("Keep your custom harness. Choose its model in Factory configuration.")
+    binding.update(model=reference, template=harness)
+    data["default_route"] = "private"
+
+
 def check_generation_route(data, provider, model):
     from superqode.session.factory import default_policy, classify_model_ref
 

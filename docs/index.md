@@ -15,7 +15,7 @@ hide:
 
 <p class="sq-tagline">Discover, build, run, evaluate and optimize coding-agent harnesses from one terminal. Interoperable over ACP, A2A, MCP and UHP. Coding models still write the code; <strong>Jev</strong> supplies typed decisions that the <strong>SystemOne</strong> harness validates through explicit policies.</p>
 
-<p>Terminal-first · Jev · SystemOne · Any agent · Any model · Open source</p>
+<p>Try <a href="cli-reference/desk-commands/">Project Desk</a> in the development checkout. Preview a team and inspect its checks on Mac or from the CLI.</p>
 
 <p class="sq-badges">
   <a href="https://pypi.org/project/superqode/"><img src="https://img.shields.io/pypi/v/superqode?style=flat-square&color=7c3aed" alt="PyPI version"></a>

@@ -2,6 +2,28 @@ import XCTest
 @testable import SuperQode
 
 final class FactoryModelSetupTests: XCTestCase {
+  @MainActor func testNativeFactorySelectionResetsCloudConsentAndKeepsWorker() {
+    let setup = FactoryModelSetupLibrary()
+    setup.enter("project")
+    setup.allowCloud = true
+    setup.useConnected(provider: "ollama", model: "small", harness: "silicon")
+    XCTAssertFalse(setup.allowCloud)
+    XCTAssertEqual(setup.localWorker, "silicon")
+    let edit = setup.bindingControls("ollama/small")
+    XCTAssertEqual(edit["default_route"] as? String, "private")
+    XCTAssertEqual(edit["local_harness"] as? String, "silicon")
+    setup.enter("other")
+    XCTAssertFalse(setup.allowCloud)
+    XCTAssertTrue(setup.draftingReference.isEmpty)
+    setup.useConnected(provider: "lmstudio", model: "a/b", harness: "rlm")
+    XCTAssertEqual(setup.model, "a/b")
+    XCTAssertEqual(setup.localWorker, "core")
+    setup.enter("project")
+    XCTAssertEqual(setup.localWorker, "silicon")
+    setup.useConnected(provider: "apple-foundation", model: "system-on-device", harness: "core")
+    XCTAssertEqual(setup.localWorker, "silicon")
+  }
+
   @MainActor func testLocalDraftReplyCannotReplaceAnotherProjectsEditor() async {
     let pipe = Pipe(); let engine = Engine(input: pipe.fileHandleForWriting); defer { engine.stop() }
     let studio = FactoryStudioLibrary(); studio.enter("first")

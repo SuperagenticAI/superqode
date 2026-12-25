@@ -1,6 +1,6 @@
 [project]
 name = "superqode"
-version = "2.50.5"
+version = "2.51.0"
 description = "The harness layer for coding agents"
 readme = "README.md"
 license = "Apache-2.0"
@@ -192,7 +192,6 @@ linters = [
 ]
 ui-testing = [
     "selenium>=4.27.0",
-    "playwright>=1.49.0",
 ]
 performance = [
     "locust>=2.33.0",

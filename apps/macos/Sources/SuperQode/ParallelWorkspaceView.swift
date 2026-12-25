@@ -41,7 +41,7 @@ struct ParallelWorkspaceView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       PageTitle(eyebrow: "Run agents side by side", title: "New parallel workspace",
-        subtitle: "A separate working directory and Git branch on this Mac. Start another agent here while your current thread keeps working.")
+        subtitle: "A separate working directory and Git branch on this Mac. Create it when the source is idle, then run both agents independently.")
       TextField("Task name", text: $title).textFieldStyle(.roundedBorder)
       TextField("New Git branch", text: $branch).textFieldStyle(.roundedBorder)
       Text("Files start at the repository's committed HEAD. Pending edits, ignored files, credentials and agent sessions are not copied. Nothing leaves your Mac.")
@@ -77,6 +77,10 @@ struct ParallelWorkspaceView: View {
         let preview = try await app.engine.call("threads.fork.preview",
           ["project": project, "title": name, "branch": ref]) as? [String: Any] ?? [:]
         guard !closed, app.projectID == project else { return }
+        if !string(preview, "blocked_reason").isEmpty {
+          failure = string(preview, "blocked_reason")
+          return
+        }
         let result = try await app.engine.call("threads.fork.create", [
           "project": project,
           "title": string(preview, "title"), "branch": string(preview, "branch"),
@@ -97,8 +101,7 @@ struct ParallelWorkspacesSidebarSection: View {
 
   private var siblings: [[String: Any]] {
     app.forkWorkspaces.filter {
-      string($0, "source_project") == app.projectID
-        && string($0, "project") != app.projectID
+      string($0, "project") != app.projectID
         && string($0, "state") == "ready"
     }
   }

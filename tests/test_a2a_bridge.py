@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shutil
+import sys
 import socket
 import subprocess
 import threading
@@ -1292,21 +1292,7 @@ def test_shortlist_reply_metadata_is_camel_case(tmp_path: Path):
     assert metadata["superqodeShortlist"]["kind"] == "superqode.harness-shortlist"
 
 
-def test_independent_node_typescript_client_interoperates(tmp_path: Path):
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node is not installed")
-
-    version = subprocess.run([node, "--version"], check=False, capture_output=True, text=True)
-    major = 0
-    if version.returncode == 0 and version.stdout.startswith("v"):
-        try:
-            major = int(version.stdout[1:].split(".", 1)[0])
-        except ValueError:
-            major = 0
-    if major < 22:
-        pytest.skip("Node 22+ is required for --experimental-strip-types")
-
+def test_independent_python_client_interoperates(tmp_path: Path):
     import uvicorn
 
     with socket.socket() as listener:
@@ -1338,16 +1324,15 @@ def test_independent_node_typescript_client_interoperates(tmp_path: Path):
             / "examples"
             / "qm-deployment-layer"
             / "interop"
-            / "a2a-client.mts"
+            / "a2a-client.py"
         )
         completed = subprocess.run(
             [
-                node,
-                "--experimental-strip-types",
+                sys.executable,
                 str(script),
                 base_url,
                 "interop-secret",
-                "from-typescript",
+                "from-python",
             ],
             check=False,
             capture_output=True,
@@ -1363,7 +1348,7 @@ def test_independent_node_typescript_client_interoperates(tmp_path: Path):
     assert result["agent"] == "SuperQode"
     assert result["state"] == "TASK_STATE_COMPLETED"
     assert result["fetchedState"] == "TASK_STATE_COMPLETED"
-    assert result["artifactText"] == "echo:from-typescript"
+    assert result["artifactText"] == "echo:from-python"
 
 
 def test_a2a_cli_gates_remote_binding_by_what_it_exposes():

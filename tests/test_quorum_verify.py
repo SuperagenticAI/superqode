@@ -142,7 +142,7 @@ def test_blind_round_1_and_anonymized_round_2(tmp_path: Path):
                         "blocking_issues": [
                             {
                                 "severity": "high",
-                                "location": "checkout.ts:88",
+                                "location": "checkout.py:88",
                                 "rationale": "missing 401 check",
                             }
                         ],
@@ -339,18 +339,20 @@ def test_preserved_tests_detects_skip_tampering(tmp_path: Path):
     subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(tmp_path), check=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=str(tmp_path), check=True)
 
-    spec_file = tmp_path / "e2e" / "checkout.spec.ts"
+    spec_file = tmp_path / "e2e" / "test_checkout.py"
     spec_file.parent.mkdir(parents=True)
-    spec_file.write_text("test('checkout', async () => {});\n", encoding="utf-8")
+    spec_file.write_text("def test_checkout(): assert True\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=str(tmp_path), check=True)
     subprocess.run(
         ["git", "commit", "-m", "init"], cwd=str(tmp_path), check=True, capture_output=True
     )
 
-    seal_tests(tmp_path, ["e2e/**", "**/*.spec.ts"], actor="test-reviewer")
-    # Agent tampers by adding test.skip(
-    spec_file.write_text("test.skip('checkout', async () => {});\n", encoding="utf-8")
-    res = check_tests_preserved(tmp_path, ["e2e/**", "**/*.spec.ts"])
+    seal_tests(tmp_path, ["e2e/**", "**/test_*.py"], actor="test-reviewer")
+    # A skipped test still changes the sealed baseline.
+    spec_file.write_text(
+        "import pytest\n@pytest.mark.skip\ndef test_checkout(): assert True\n", encoding="utf-8"
+    )
+    res = check_tests_preserved(tmp_path, ["e2e/**", "**/test_*.py"])
     assert res.passed is False
     assert "unauthorized edits" in res.summary
 
@@ -384,12 +386,12 @@ def test_cli_init_and_verify(tmp_path: Path, monkeypatch):
 
 
 def test_human_seal_blocks_agent_cheating_and_author_proposal_approval(tmp_path: Path):
-    # 1. Scaffold Playwright + Pact + MCP + CI templates
+    # 1. Scaffold Python browser, contract, MCP and CI templates
     written = scaffold_qa_stack(
         tmp_path, stacks=["web", "pact", "a11y"], include_mcp=True, include_ci=True
     )
-    assert "e2e/supergauge.fixture.ts" in written
-    assert "contracts/api.pact.spec.ts" in written
+    assert "e2e/supergauge_fixture.py" in written
+    assert "contracts/test_api.py" in written
     assert ".mcp.json" in written
     assert ".claude/commands/quorum-verify.md" in written
     assert ".github/workflows/supergauge-verify.yml" in written
@@ -397,13 +399,13 @@ def test_human_seal_blocks_agent_cheating_and_author_proposal_approval(tmp_path:
     # 2. Human seals the test & Pact contract baseline
     patterns = VerifyConfig().preserved_paths
     seal_payload = seal_tests(tmp_path, patterns, actor="Shashi <qa@example.com>")
-    assert "contracts/api.pact.spec.ts" in seal_payload["files"]
+    assert "contracts/test_api.py" in seal_payload["files"]
     assert verify_test_seal(tmp_path).passed is True
 
     # 3. Simulate an AI coding agent secretly modifying the Pact contract to cheat
-    pact_file = tmp_path / "contracts" / "api.pact.spec.ts"
+    pact_file = tmp_path / "contracts" / "test_api.py"
     original_pact = pact_file.read_text(encoding="utf-8")
-    pact_file.write_text("// weakened by agent\n", encoding="utf-8")
+    pact_file.write_text("# weakened by agent\n", encoding="utf-8")
 
     # Deterministic SuperGauge preservation gate MUST catch the tamper and REJECT
     preserved = check_tests_preserved(tmp_path, patterns)
@@ -421,9 +423,9 @@ def test_human_seal_blocks_agent_cheating_and_author_proposal_approval(tmp_path:
                 "summary": "Add checkout E2E regression test",
                 "files": [
                     {
-                        "path": "e2e/checkout.spec.ts",
+                        "path": "e2e/test_checkout.py",
                         "rationale": "Verifies real checkout flow without mocks",
-                        "content": "import { test } from './supergauge.fixture';\ntest('checkout', async () => {});\n",
+                        "content": "from urllib.request import urlopen\ndef test_checkout():\n    with urlopen('http://127.0.0.1:3000/checkout') as result:\n        assert result.status == 200\n",
                     }
                 ],
             }
@@ -433,21 +435,21 @@ def test_human_seal_blocks_agent_cheating_and_author_proposal_approval(tmp_path:
         tmp_path, author_member="codex", diff_text="+checkout()", invoker=fake_author
     )
     assert not (
-        tmp_path / "e2e" / "checkout.spec.ts"
+        tmp_path / "e2e" / "test_checkout.py"
     ).exists()  # Guardrail: NOT written to repo yet!
-    assert (proposal.proposal_dir / "files" / "e2e" / "checkout.spec.ts").exists()
+    assert (proposal.proposal_dir / "files" / "e2e" / "test_checkout.py").exists()
 
     # 5. Human explicitly approves & promotes the proposal -> file enters repo AND is sealed!
     outcome = approve_proposal(tmp_path, proposal.proposal_id, actor="Shashi <qa@example.com>")
-    assert "e2e/checkout.spec.ts" in outcome["promoted_files"]
-    assert (tmp_path / "e2e" / "checkout.spec.ts").exists()
+    assert "e2e/test_checkout.py" in outcome["promoted_files"]
+    assert (tmp_path / "e2e" / "test_checkout.py").exists()
     seal_after = verify_test_seal(tmp_path)
     assert seal_after.passed is True
     assert seal_after.checked_count >= 3
 
     # 6. Doctor reports healthy seal + MCP
     checks = {c.name: c for c in run_doctor(tmp_path)}
-    assert checks["Playwright MCP (.mcp.json)"].ok is True
+    assert checks["Python QA MCP (.mcp.json)"].ok is True
     assert checks["Human Test & Contract Seal"].ok is True
 
 

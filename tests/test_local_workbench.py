@@ -189,6 +189,7 @@ def test_local_endpoint_selection_requires_advertised_model_and_eligible_harness
     from superqode.desktop_service import local_models
 
     service, project, _ = desktop
+    monkeypatch.setattr("superqode.local.inventory.check_ollama_placement", lambda model: {})
     monkeypatch.setattr(
         local_models,
         "available",

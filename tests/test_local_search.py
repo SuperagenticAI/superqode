@@ -170,7 +170,7 @@ def test_search_cli_shows_all_engines(monkeypatch):
             _FakeHubModel("unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF", 90, gguf=True),
         ],
     )
-    result = CliRunner().invoke(local, ["search", "qwen3-coder"])
+    result = CliRunner().invoke(local, ["search", "qwen3-coder", "--hub"])
     assert result.exit_code == 0
     assert "ollama pull" in result.output
     assert "mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit" in result.output

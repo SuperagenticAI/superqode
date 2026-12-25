@@ -779,6 +779,21 @@ final class WorkspaceSessionTests: XCTestCase {
     XCTAssertTrue(app.forwardHistory.isEmpty)
   }
 
+  @MainActor func testMemoryChoiceStaysWithDraftAndDoesNotRestoreRole() async {
+    let app = workspace()
+    app.selectJob("a")
+    app.draft = "Private follow-up"
+    app.includedAgentRole = "QA"
+    app.skipAgentMemory = true
+    XCTAssertTrue(app.includedAgentRole.isEmpty)
+    app.selectJob("b")
+    XCTAssertFalse(app.skipAgentMemory)
+    app.selectJob("a")
+    XCTAssertEqual(app.draft, "Private follow-up")
+    XCTAssertTrue(app.skipAgentMemory)
+    XCTAssertTrue(app.includedAgentRole.isEmpty)
+  }
+
   @MainActor func testLegacyProjectDraftMigratesOnlyToNewTaskAndOnlyOnce() async {
     let app = workspace()
     app.preferences.set(["project": "Legacy draft"], forKey: "nativeDrafts")
@@ -937,7 +952,7 @@ final class WorkspaceSessionTests: XCTestCase {
     let createdKey = WorkspaceRecoverySnapshot.key(project: "project", conversation: "accepted")
     XCTAssertEqual(PermissionMemory.mode(for: createdKey, defaults: app.preferences), "full")
     app.selectJob("")
-    XCTAssertEqual(app.permissionMode, "full")
+    XCTAssertEqual(app.permissionMode, "ask")
     XCTAssertEqual(app.draft, "")
   }
 
@@ -959,8 +974,8 @@ final class WorkspaceSessionTests: XCTestCase {
 
     XCTAssertEqual(app.composerConversationID, "")
     XCTAssertEqual(app.draft, "Next task typed while sending")
-    XCTAssertEqual(app.permissionMode, "full")
-    XCTAssertEqual(PermissionMemory.mode(for: app.composerKey, defaults: app.preferences), "full")
+    XCTAssertEqual(app.permissionMode, "ask")
+    XCTAssertEqual(PermissionMemory.mode(for: app.composerKey, defaults: app.preferences), "ask")
   }
 
   @MainActor func testRejectedSendDoesNotResetPermissionOrDiscardDraft() async {
@@ -1014,7 +1029,7 @@ final class WorkspaceSessionTests: XCTestCase {
     XCTAssertEqual(app.draft, "Same goal")
     XCTAssertEqual(app.contextFiles, ["tracked.txt"])
     XCTAssertEqual(app.imageAttachments.first?["id"] as? String, "staged-image")
-    XCTAssertEqual(app.permissionMode, "full")
+    XCTAssertEqual(app.permissionMode, "ask")
     XCTAssertEqual(app.recoverySnapshot.composers[sourceKey]?.text, "")
     XCTAssertEqual(app.recoverySnapshot.composers[sourceKey]?.files, ["uncommitted.txt"])
     XCTAssertEqual(app.recoverySnapshot.composers[sourceKey]?.images, [])

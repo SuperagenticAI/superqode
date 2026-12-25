@@ -4,6 +4,10 @@ This page maps SuperQode product capabilities to their implementation surfaces
 and detailed documentation. It tracks the public user-facing surfaces in the
 current codebase.
 
+## Start on Mac or in the terminal
+
+In the development checkout, [Project Desk](cli-reference/desk-commands.md) brings decisions, local worktrees, team comparisons and verification receipts together. [Quorum](cli-reference/quorum-commands.md) uses manual selection by default. The companion connects through your own Tailscale network.
+
 ## Product scope
 
 SuperQode is the terminal-first harness layer for coding agents. It supports organization-owned HarnessSpecs, native harnesses, established open-source and proprietary agents, local and hosted models, persistent sessions, repository delivery, evaluation, governance, and guarded optimization.

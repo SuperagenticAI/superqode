@@ -3206,6 +3206,17 @@ class DialogsMixin:
         )
         text.append("  Developer Workflows\n\n", style=f"bold {THEME['gold']}")
         prefix = ":" + " ".join(query.strip().lstrip(":/").lower().split()) if query.strip() else ""
+        if not prefix or prefix in {":quorum", ":factory", ":superagent", ":harness", ":gauge"}:
+            from superqode.app.mixins.clickable_commands import command_link
+
+            text.append(
+                "  Explore project workflows ↗",
+                style=f"bold {THEME['cyan']} {command_link('explore')}",
+            )
+            text.append(
+                "\n  :harness show core · :factory start · :help gauge\n", style=THEME["muted"]
+            )
+            text.append("  :quorum workflow preview · :superagent list\n\n", style=THEME["muted"])
         values = (
             [
                 value

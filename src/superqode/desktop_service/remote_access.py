@@ -24,6 +24,7 @@ PERMISSIONS = {
     "evaluate",
     "optimize",
     "approve",
+    "superagents",
     "cancel",
     "steer",
     "review",
@@ -209,6 +210,8 @@ class RemoteAccess:
             """CREATE TABLE IF NOT EXISTS companion_devices(
               id TEXT PRIMARY KEY,name TEXT,token_hash TEXT UNIQUE,profiles TEXT,
               permissions TEXT,created REAL,expires REAL,revoked REAL,principal TEXT);
+            CREATE TABLE IF NOT EXISTS companion_contact(
+              device TEXT PRIMARY KEY, last_seen REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS companion_factories(
               device TEXT,project TEXT,revision TEXT,name TEXT,stages INTEGER,mode TEXT,
               PRIMARY KEY(device,project));
@@ -286,6 +289,7 @@ class RemoteAccess:
                     {
                         **row,
                         "profiles": json.loads(row["profiles"] or "[]"),
+                        "permissions": json.loads(row["permissions"] or "[]"),
                         "auto_share": row["id"] in self._auto_share_ids(),
                         "excluded_projects": [
                             key.split("\n", 1)[1]
@@ -295,7 +299,7 @@ class RemoteAccess:
                         "all_sessions": row["id"] in self.config.get("session_devices", []),
                     }
                     for row in self.service._all(
-                        "SELECT id,name,created,expires,revoked,principal,profiles FROM companion_devices ORDER BY created DESC"
+                        "SELECT id,name,created,expires,revoked,principal,profiles,permissions,last_seen FROM companion_devices LEFT JOIN companion_contact ON device=id ORDER BY created DESC"
                     )
                 ],
             }
@@ -377,7 +381,7 @@ class RemoteAccess:
             "native": bool(native),
             "enforces_controls": bool(native and native.get("enforces_session_controls")),
             # Mac-chosen permission level for tasks started from a phone.
-            "companion_permission": (saved or {}).get("companion_permission") or "auto-edit",
+            "companion_permission": (saved or {}).get("companion_permission") or "ask",
         }
 
     def handle(self, method, params):
@@ -737,19 +741,17 @@ class RemoteAccess:
         # Companion task permissions are a Mac-only choice. A phone can never
         # raise its own permission level; saves from the phone keep the Mac's.
         if source == "phone":
-            profile["companion_permission"] = (existing or {}).get(
-                "companion_permission"
-            ) or "auto-edit"
+            profile["companion_permission"] = (existing or {}).get("companion_permission") or "ask"
         else:
             requested_permission = params.get("companion_permission")
             if requested_permission is None:
                 profile["companion_permission"] = (existing or {}).get(
                     "companion_permission"
-                ) or "auto-edit"
-            elif requested_permission in {"auto-edit", "full"}:
+                ) or "ask"
+            elif requested_permission in {"ask", "auto-edit", "full"}:
                 profile["companion_permission"] = requested_permission
             else:
-                raise ValueError("Choose Auto-edit or Full for tasks started from a phone")
+                raise ValueError("Choose Ask, Auto-edit or Full for tasks started from a phone")
         unchanged = existing and all(
             existing.get(key) == profile[key]
             for key in (
@@ -1340,4 +1342,9 @@ class RemoteAccess:
             )
             if not current:
                 raise PermissionError("This device is no longer authorized")
-            return self.clean(dispatch(self, current[0], method, params, key))
+            result = self.clean(dispatch(self, current[0], method, params, key))
+            self.service._write(
+                "INSERT INTO companion_contact VALUES(?,?) ON CONFLICT(device) DO UPDATE SET last_seen=excluded.last_seen WHERE last_seen < excluded.last_seen - 30",
+                (device["id"], time.time()),
+            )
+            return result

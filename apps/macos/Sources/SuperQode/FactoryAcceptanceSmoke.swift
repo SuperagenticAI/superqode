@@ -35,7 +35,9 @@ import Foundation
         }
         throw EngineError(message: "Native acceptance control unavailable: " + identifier)
       }
-      try await press("factory.group.build"); try await press("factory.tab.Acceptance")
+      try await Task.sleep(for: .milliseconds(100))
+      if find({ $0.identifier?.rawValue == "factory.pages" }) != nil { try await press("factory.pages") }
+      try await press("factory.tab.Acceptance")
       let library = studio.acceptance
       library.checksText = try String(contentsOf: root.appendingPathComponent(".superqode/native-acceptance-fixture.json"), encoding: .utf8)
       try await press("factory.verifier.prepare")

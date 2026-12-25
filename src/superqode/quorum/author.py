@@ -60,7 +60,7 @@ def _parse_proposal_json(raw_text: str) -> tuple[list[ProposedFile], str]:
         if not isinstance(item, dict):
             continue
         rel = str(item.get("path") or "").strip().lstrip("/")
-        if not rel or ".." in Path(rel).parts:
+        if not rel.endswith(".py") or ".." in Path(rel).parts:
             continue
         files.append(
             ProposedFile(
@@ -76,26 +76,29 @@ def author_blind_tests(
     root: str | Path,
     *,
     author_member: str = "codex",
-    focus: str = "playwright,api,pact",
+    focus: str = "selenium,api,contract",
     diff_text: str | None = None,
     base_ref: str = "HEAD",
     timeout_s: int = 180,
     invoker: Invoker = invoke_native_cli,
 ) -> TestProposal:
     """Ask an independent native CLI to propose real un-mocked tests into a staging proposal dir."""
+    from .privacy import require_execution
+
     root_path = Path(root).resolve()
+    require_execution(root_path)
     diff = diff_text if diff_text is not None else capture_git_diff(root_path, base_ref)
 
     prompt = (
         "You are an independent Blind QA Test Author. Do NOT mock backend services or weaken assertions.\n"
         f"Target test layers: {focus}.\n"
-        "Based on the git diff below, propose concrete, repo-owned test files "
-        "(e.g., Playwright E2E under e2e/, Pact/Contract tests under contracts/, or live API specs).\n"
+        "Based on the git diff below, propose concrete, repo-owned Python test files only "
+        "(e.g., Python Selenium E2E under e2e/, Pact/Contract tests under contracts/, or live API specs).\n"
         "Respond ONLY with a single JSON object:\n"
         "{\n"
         '  "summary": "what real user/API/contract risks these tests catch",\n'
         '  "files": [\n'
-        '    {"path": "e2e/feature.spec.ts", "rationale": "...", "content": "..."}\n'
+        '    {"path": "e2e/test_feature.py", "rationale": "...", "content": "..."}\n'
         "  ]\n"
         "}\n\n"
         f"GIT DIFF:\n```diff\n{diff[:25_000]}\n```\n"
@@ -103,6 +106,8 @@ def author_blind_tests(
 
     raw = invoker(author_member, prompt, root_path, timeout_s)
     files, summary = _parse_proposal_json(raw)
+    if not files:
+        raise ValueError("The agent did not return any Python test files.")
 
     ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     proposal_id = f"prop-{ts}-{secrets.token_hex(3)}"
@@ -154,7 +159,7 @@ def approve_proposal(
     promoted: list[str] = []
     for entry in manifest.get("files") or []:
         rel = str(entry.get("path") or "").strip().lstrip("/")
-        if not rel or ".." in Path(rel).parts:
+        if not rel.endswith(".py") or ".." in Path(rel).parts:
             continue
         src = staged_root / rel
         if not src.exists():

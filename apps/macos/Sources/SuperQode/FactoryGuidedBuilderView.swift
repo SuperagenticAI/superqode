@@ -48,7 +48,7 @@ struct FactoryGuidedBuilderView: View {
           VStack(alignment: .leading, spacing: 6) {
             Text("Your Factory").font(.headline)
             Text(studio.description.isEmpty ? "Configure a small, verifiable workflow." : studio.description)
-              .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+              .font(.callout).foregroundStyle(.secondary).lineLimit(1)
           }
           Spacer(minLength: 12)
           Button { onDemo() } label: { Label("Watch a demo", systemImage: "play.rectangle") }
@@ -129,6 +129,8 @@ struct FactoryGuidedBuilderView: View {
         .font(.largeTitle.weight(.semibold))
         .multilineTextAlignment(.center)
         .accessibilityAddTraits(.isHeader)
+      Text("Describe the job and how to check it. Review the draft before running a trial.")
+        .font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
       VStack(spacing: 8) {
         ZStack(alignment: .topLeading) {
           TextEditor(text: $studio.description)
@@ -160,7 +162,7 @@ struct FactoryGuidedBuilderView: View {
       .frame(maxWidth: 700)
     }
     .padding(.horizontal, 16)
-    .frame(maxWidth: .infinity, minHeight: 365)
+    .frame(maxWidth: .infinity)
   }
 
   private var modelPicker: some View {
@@ -169,7 +171,7 @@ struct FactoryGuidedBuilderView: View {
       Label(reference.isEmpty ? "Choose model" : reference, systemImage: "cpu")
         .lineLimit(1).truncationMode(.middle)
     }
-    .controlSize(.small).disabled(!idle)
+    .controlSize(.large).buttonStyle(.bordered).disabled(!idle)
     .help("Choose the model that drafts your Factory")
   }
 
@@ -182,7 +184,7 @@ struct FactoryGuidedBuilderView: View {
         onBuild()
       }
     } label: {
-      Label("Build Factory", systemImage: "arrow.up")
+      Label(studio.modelSetup.draftingReference.isEmpty || studio.modelSetup.draftingBlocked ? "Continue" : "Draft Factory", systemImage: "arrow.right")
     }
     .buttonStyle(BrandButtonStyle())
     .keyboardShortcut(.return, modifiers: .command)
@@ -198,7 +200,7 @@ struct FactoryGuidedBuilderView: View {
       }
       if app.isManaged {
         Label("Factory stages use direct cloud API or local model connections.", systemImage: "info.circle")
-          .font(.caption).foregroundStyle(.orange)
+          .font(.callout).foregroundStyle(.orange)
       }
       if connected, studio.modelSetup.draftingReference != connectedRef {
         Button {
@@ -218,10 +220,16 @@ struct FactoryGuidedBuilderView: View {
           Button("Clear") { studio.modelSetup.draftingReference = "" }.disabled(!idle)
         }
       }.padding(10).background(Brand.purple.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+      if !studio.modelSetup.localWorker.isEmpty {
+        Label("Private Factory · " + studio.modelSetup.localWorker.capitalized
+          + " worker. Drafting uses small repository excerpts. Review the stages before running.",
+          systemImage: "lock.shield")
+          .font(.caption).foregroundStyle(.secondary)
+      }
       if studio.modelSetup.isPrivacyBlocked {
         HStack(spacing: 10) {
           Label("This saved draft uses a private local-only route. Switch it to best to use cloud models.", systemImage: "cloud")
-            .font(.caption).foregroundStyle(.secondary)
+            .font(.callout).foregroundStyle(.secondary)
           Spacer(minLength: 8)
           Button("Switch to cloud (best)") {
             studio.modelSetup.allowCloud = true
@@ -238,7 +246,7 @@ struct FactoryGuidedBuilderView: View {
       } else if studio.modelSetup.draftingBlocked {
         HStack(spacing: 10) {
           Label(string(studio.modelSetup.drafting, "message"), systemImage: "exclamationmark.triangle.fill")
-            .font(.caption).foregroundStyle(.orange)
+            .font(.callout).foregroundStyle(.orange)
           Spacer(minLength: 8)
           Button("Connect API key") {
             awaitingConnectionPick = true
@@ -253,23 +261,22 @@ struct FactoryGuidedBuilderView: View {
         .accessibilityIdentifier("factory.journey.build")
       if studio.modelSetup.draftingReference.isEmpty {
         Text("Draft from repository uses local inspection without an inference call.")
-          .font(.caption).foregroundStyle(.secondary)
+          .font(.callout).foregroundStyle(.secondary)
       }
     }
   }
   @ViewBuilder private var connectionCards: some View {
-    connection("Connect cloud model", symbol: "cloud", source: "source:key")
     connection("Connect local model", symbol: "desktopcomputer", source: "source:local")
+    connection("Connect cloud model", symbol: "cloud", source: "source:key")
   }
   private func bindModelToFactory(provider: String, model: String, harness: String) {
-    studio.modelSetup.allowCloud = true
     studio.modelSetup.useConnected(provider: provider, model: model, harness: harness)
     let reference = provider + "/" + model
     guard !studio.text.isEmpty else { return }
     let identity = studio.project; let source = studio.version
     Task {
       guard studio.project == identity, studio.version == source else { return }
-      await studio.edit(engine: app.engine, controls: ["default_route": "best", "binding": "coder", "model": reference])
+      await studio.edit(engine: app.engine, controls: studio.modelSetup.bindingControls(reference))
       if studio.project == identity {
         await studio.validate(engine: app.engine)
         await studio.modelSetup.inspect(engine: app.engine, yaml: studio.text, checkConnections: true)
@@ -283,12 +290,12 @@ struct FactoryGuidedBuilderView: View {
       if primaryExecutionModel == "ollama/qwen3-coder" || brokenExecution != nil {
         HStack(spacing: 10) {
           Label(
-            brokenExecution.map { string($0, "message") } ?? "Execution model is still ollama/qwen3-coder. Connect a cloud model before running.",
+            brokenExecution.map { string($0, "message") } ?? "Choose an installed local model or another connection before running.",
             systemImage: "exclamationmark.triangle.fill"
           )
-            .font(.caption).foregroundStyle(.orange)
+            .font(.callout).foregroundStyle(.orange)
           Spacer(minLength: 8)
-          Button("Connect cloud model") { awaitingConnectionPick = true; app.openConnections("source:key", returningTo: "Factory Studio") }
+          Button("Connect local model") { awaitingConnectionPick = true; app.openConnections("source:local", returningTo: "Factory Studio") }
             .controlSize(.small).disabled(!idle)
         }.padding(10).background(Brand.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
       }
@@ -309,7 +316,7 @@ struct FactoryGuidedBuilderView: View {
           Button("Validate only") { onValidate() }.disabled(!idle)
         }
         Label(setup.validated ? "Definition checked" : "Validation makes no model calls", systemImage: setup.validated ? "checkmark.circle" : "bolt.slash")
-          .font(.caption).foregroundStyle(.secondary)
+          .font(.callout).foregroundStyle(.secondary)
       }
     }
   }
@@ -345,7 +352,7 @@ struct FactoryGuidedBuilderView: View {
               brokenExecution.map { string($0, "message") } ?? ("Execution model: " + primaryExecutionModel),
               systemImage: (primaryExecutionModel.hasPrefix("ollama/") || brokenExecution != nil) ? "exclamationmark.triangle.fill" : "cpu"
             )
-              .font(.caption.weight(.medium))
+              .font(.callout.weight(.medium))
               .foregroundStyle((primaryExecutionModel == "ollama/qwen3-coder" || brokenExecution != nil) ? Color.orange : Color.secondary)
             Spacer()
             if primaryExecutionModel == "ollama/qwen3-coder" || brokenExecution != nil {
@@ -365,7 +372,7 @@ struct FactoryGuidedBuilderView: View {
             .disabled(!idle || trialGoal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           if !setup.hasProtectedChecks {
             Button("Optional: add SuperGauge probes") { studio.navigation.select("Acceptance") }
-              .buttonStyle(.link).font(.caption).disabled(!idle)
+              .buttonStyle(.link).font(.callout).disabled(!idle)
           }
         }
       }
@@ -414,10 +421,10 @@ struct FactoryGuidedBuilderView: View {
         Image(systemName: symbol).foregroundStyle(Brand.purple)
         VStack(alignment: .leading, spacing: 5) {
           Text(title).font(.subheadline.bold())
-          Text(value).font(.caption).foregroundStyle(.secondary)
+          Text(value).font(.callout).foregroundStyle(.secondary)
         }
         Spacer(minLength: 0)
-        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+        Image(systemName: "chevron.right").font(.callout).foregroundStyle(.secondary)
       }.padding(16).frame(maxWidth: .infinity, minHeight: 65, alignment: .leading)
     }.buttonStyle(ConnectionChoiceStyle(selected: false)).disabled(!idle)
   }
@@ -474,7 +481,7 @@ struct FactoryOriginFields: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text("Where did this come from?")
-        .font(.caption.weight(.semibold))
+        .font(.callout.weight(.semibold))
         .foregroundStyle(.secondary)
       LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 8)], spacing: 8) {
         ForEach(FactoryOrigin.choices) { choice in
@@ -486,9 +493,9 @@ struct FactoryOriginFields: View {
             }
           } label: {
             HStack(spacing: 6) {
-              Image(systemName: choice.symbol).font(.caption)
+              Image(systemName: choice.symbol).font(.callout)
               Text(choice.title)
-                .font(.caption.weight(.medium))
+                .font(.callout.weight(.medium))
                 .lineLimit(1)
               Spacer(minLength: 0)
             }

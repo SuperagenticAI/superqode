@@ -60,7 +60,7 @@ def list_ollama_models() -> List[LocalModel]:
     out: List[LocalModel] = []
     for item in _ollama_models("/api/tags"):
         name = str(item.get("model") or item.get("name") or "").strip()
-        if not name:
+        if not _chat_model(name) or remote_route(item):
             continue
         size = item.get("size")
         out.append(
@@ -219,6 +219,33 @@ def _inside(path: Path, root: Path) -> bool:
     return True
 
 
+def remote_route(item: dict) -> bool:
+    return bool(item.get("remote_host") or item.get("remote_model") or item.get("remote"))
+
+
+def check_ollama_placement(model):
+    """Confirm the selected alias again immediately before use, without inference."""
+    from .servers import SPECS
+
+    port = SPECS["ollama"].default_port
+    payload = json.dumps({"model": model}).encode()
+    request = Request(
+        f"http://127.0.0.1:{port}/api/show",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urlopen(request, timeout=4) as response:
+            info = json.loads(response.read(4_000_000))
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            "Ollama could not confirm this model. Start the server and refresh."
+        ) from exc
+    if not _chat_model(model) or not isinstance(info, dict) or not info or remote_route(info):
+        raise ValueError("Choose an installed Ollama model without an upstream route.")
+    return info
+
+
 def ollama_advertised_models() -> List[dict]:
     """Models the local Ollama server will run by name.
 
@@ -230,13 +257,16 @@ def ollama_advertised_models() -> List[dict]:
             payload = _get_json(base + "/api/tags")
         except (HTTPError, URLError, OSError, ValueError, json.JSONDecodeError):
             continue
-        loaded = set()
+        loaded = {}
+        remote = set()
         try:
             running = _get_json(base + "/api/ps")
             for item in running.get("models", []) if isinstance(running, dict) else []:
                 name = str(item.get("model") or item.get("name") or "").strip()
                 if name:
-                    loaded.add(name)
+                    if remote_route(item):
+                        remote.add(name)
+                    loaded[name] = item.get("context_length")
         except (HTTPError, URLError, OSError, ValueError, json.JSONDecodeError):
             pass
         rows = []
@@ -244,7 +274,7 @@ def ollama_advertised_models() -> List[dict]:
             if not isinstance(item, dict):
                 continue
             name = str(item.get("model") or item.get("name") or "").strip()
-            if not _chat_model(name):
+            if not _chat_model(name) or remote_route(item) or name in remote:
                 continue
             size = item.get("size")
             rows.append(
@@ -253,6 +283,7 @@ def ollama_advertised_models() -> List[dict]:
                     "model": name,
                     "name": name,
                     "loaded": name in loaded,
+                    "metadata": {"loaded_context": loaded.get(name), "size_bytes": size},
                     "advertised": True,
                     "on_disk": True,
                     "size_gb": round(size / (1024**3), 1)
@@ -291,6 +322,25 @@ def ollama_disk_models(limit: int = 200) -> List[dict]:
             continue
         if not _chat_model(name):
             continue
+        # Manifest names alone don't distinguish a remote alias from local weights.
+        try:
+            if path.stat().st_size > 2_000_000:
+                continue
+            manifest = json.loads(path.read_bytes())
+            if not isinstance(manifest, dict) or remote_route(manifest):
+                continue
+            layers = manifest.get("layers", [])
+            if not isinstance(layers, list) or any(
+                not isinstance(layer, dict) or remote_route(layer) for layer in layers
+            ):
+                continue
+            size = sum(
+                layer["size"]
+                for layer in layers
+                if type(layer.get("size")) is int and layer["size"] > 0
+            )
+        except (OSError, ValueError):
+            continue
         rows.append(
             {
                 "engine": "ollama",
@@ -299,7 +349,8 @@ def ollama_disk_models(limit: int = 200) -> List[dict]:
                 "loaded": False,
                 "advertised": False,
                 "on_disk": True,
-                "size_gb": None,
+                "size_gb": round(size / 1024**3, 1) if size else None,
+                "metadata": {"size_bytes": size or None},
             }
         )
         if len(rows) >= limit:
@@ -338,7 +389,7 @@ def lmstudio_advertised_models() -> List[dict]:
         if not isinstance(row, dict):
             continue
         key = row.get("key")
-        if not isinstance(key, str) or not _chat_model(key):
+        if not isinstance(key, str) or not _chat_model(key) or remote_route(row):
             continue
         size = row.get("size_bytes") or row.get("size")
         rows.append(
@@ -347,6 +398,7 @@ def lmstudio_advertised_models() -> List[dict]:
                 "model": key,
                 "name": key.split("/")[-1] or key,
                 "loaded": bool(row.get("loaded_instances")),
+                "requires_load": row.get("loaded_instances") == [] and not row.get("openai_only"),
                 "advertised": True,
                 "on_disk": True,
                 "size_gb": round(size / (1024**3), 1) if isinstance(size, (int, float)) else None,
@@ -452,6 +504,54 @@ def mlx_disk_models() -> List[dict]:
             )
             break
     return rows
+
+
+def gguf_choices(status):
+    """Keep GGUF files separate from a running server's selected model."""
+    import hashlib
+
+    from .servers import discover_gguf_models, SPECS
+
+    rows = []
+    running = bool(status.get("running"))
+    if running:
+        try:
+            models = _get_json(f"http://127.0.0.1:{SPECS['llama.cpp'].default_port}/v1/models")
+        except (OSError, ValueError):
+            models = {}
+        for row in models.get("data", []) if isinstance(models, dict) else []:
+            if (
+                isinstance(row, dict)
+                and not remote_route(row)
+                and _chat_model(str(row.get("id") or ""))
+            ):
+                rows.append((str(row["id"]), str(row["id"]), True, None))
+    else:
+        for item in discover_gguf_models():
+            path = Path(item["path"])
+            if path.is_symlink() or not _chat_model(path.name) or "-of-" in path.name:
+                continue
+            try:
+                if not path.is_file():
+                    continue
+                size = path.stat().st_size
+            except OSError:
+                continue
+            rows.append((str(path), path.name, False, round(size / 1024**3, 2)))
+    return [
+        {
+            "engine": "llama.cpp",
+            "model": model,
+            "name": name,
+            "id": hashlib.sha256(("llama.cpp\n" + model).encode()).hexdigest()[:24],
+            "advertised": served,
+            "on_disk": not served,
+            "size_gb": size,
+            "server_installed": bool(status.get("installed") or running),
+            "server_running": running,
+        }
+        for model, name, served, size in rows
+    ]
 
 
 def installed_chat_models() -> List[dict]:

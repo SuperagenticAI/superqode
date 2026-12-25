@@ -154,17 +154,14 @@ async def test_client_refuses_unconfirmed_activation():
                 await client.send_supergauge_record(_record())
 
 
-def test_independent_node_consumer(tmp_path):
-    import shutil
+def test_independent_python_consumer(tmp_path):
+    import sys
     import socket
     import subprocess
     import threading
     import time
     import uvicorn
 
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("Node is not installed")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -183,9 +180,9 @@ def test_independent_node_consumer(tmp_path):
         assert listener.started
         record_path = tmp_path / "record.json"
         record_path.write_text(json.dumps(_record()) + "\n")
-        script = Path(__file__).parents[1] / "examples/a2a/supergauge-client.mjs"
+        script = Path(__file__).parents[1] / "examples/a2a/supergauge-client.py"
         result = subprocess.run(
-            [node, str(script), origin, str(record_path)],
+            [sys.executable, str(script), origin, str(record_path)],
             capture_output=True,
             text=True,
             timeout=20,

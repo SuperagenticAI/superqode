@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum SuperTraceSource: String, CaseIterable {
-  case factory, coding, checks, imported
+  case factory, coding, quorum, checks, imported
 
   var title: String {
     switch self {
     case .factory: "Factory runs"
     case .coding: "Coding sessions"
+    case .quorum: "Quorum"
     case .checks: "Harness checks"
     case .imported: "Imported traces"
     }
@@ -40,7 +41,9 @@ struct FactoryObserveView: View {
       ZStack {
         FactorySuperTraceView(library: library, active: active && isFactory)
           .modifier(FactoryPaneVisibility(active: active && isFactory))
-        if library.traceSource == .imported {
+        if library.traceSource == .quorum {
+          QuorumTraceView(library: library, active: active)
+        } else if library.traceSource == .imported {
           SuperTraceImportView(library: library, active: active)
         } else if !isFactory {
           SuperTraceSessionView(library: library, active: active, source: library.traceSource)

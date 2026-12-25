@@ -2,16 +2,20 @@ import SwiftUI
 
 struct FactoryNavigationHeader: View {
   let navigation: FactoryNavigation
+  var onNavigate: () -> Void = {}
   var badges: FactorySidebarBadges = FactorySidebarBadges()
   @Environment(\.colorScheme) private var scheme
   @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("factorySidebarShowAdvanced") private var showAdvanced = false
 
   private static let primaryItems: [(id: String, title: String, icon: String)] = [
+    ("Stack", "Quick Setup", "wand.and.stars"),
     ("Blueprint", "Visual Factory", "square.grid.2x2"),
     ("Runs", "Runs & Trials", "play.circle"),
     ("Inbox", "Inbox", "tray"),
-    ("Stack", "Quick Setup", "wand.and.stars"),
+    ("Configuration", "Configuration", "slider.horizontal.3"),
+    ("Definition", "Definition & diff", "doc.text"),
     ("Workflow", "Workflow", "point.3.connected.trianglepath.dotted"),
     ("Acceptance", "Acceptance Checks", "checkmark.seal"),
     ("SuperTrace", "SuperTrace", "waveform.path.ecg"),
@@ -27,7 +31,7 @@ struct FactoryNavigationHeader: View {
   private func trailingBadge(for destination: String) -> some View {
     if destination == "Inbox", badges.inboxCount > 0 {
       Text("\(badges.inboxCount)")
-        .font(.system(size: 10, weight: .bold).monospacedDigit())
+        .font(.system(size: 13, weight: .bold).monospacedDigit())
         .foregroundStyle(.white)
         .padding(.horizontal, 5.5)
         .padding(.vertical, 1.5)
@@ -35,7 +39,7 @@ struct FactoryNavigationHeader: View {
     } else if destination == "Runs" {
       if badges.pendingGates > 0 {
         Text("\(badges.pendingGates)")
-          .font(.system(size: 10, weight: .bold).monospacedDigit())
+          .font(.system(size: 13, weight: .bold).monospacedDigit())
           .foregroundStyle(.white)
           .padding(.horizontal, 5.5)
           .padding(.vertical, 1.5)
@@ -69,7 +73,7 @@ struct FactoryNavigationHeader: View {
         VStack(alignment: .leading, spacing: 6) {
           ForEach(Self.primaryItems, id: \.id) { item in
             let selected = navigation.selection == item.id
-            nativeButton("factory.tab." + item.id, action: { navigation.select(item.id) }, padded: false,
+            nativeButton("factory.tab." + item.id, action: { navigation.select(item.id); onNavigate() }, padded: false,
               title: item.title + (selected ? ", selected" : "")) {
               HStack(spacing: 8) {
                 Image(systemName: item.icon)
@@ -77,12 +81,12 @@ struct FactoryNavigationHeader: View {
                   .foregroundStyle(selected ? Color.qAccent : Color.secondary)
                   .frame(width: 18)
                 Text(item.title)
-                  .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                  .font(.system(size: 14, weight: selected ? .semibold : .medium))
                 Spacer(minLength: 4)
                 trailingBadge(for: item.id)
               }
               .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(.horizontal, 8).padding(.vertical, 7)
+              .padding(.horizontal, 8).padding(.vertical, 9)
               .background(selected ? Color.qAccent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
             }
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -90,22 +94,22 @@ struct FactoryNavigationHeader: View {
 
           Divider().padding(.vertical, 6)
 
-          Button {
-            withAnimation(.easeInOut(duration: 0.15)) {
+          nativeButton("factory.sidebar.advanced", action: {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
               showAdvanced.toggle()
             }
-          } label: {
+          }, padded: false, title: "All Studio Tools") {
             HStack(spacing: 6) {
               Image(systemName: advancedExpanded ? "chevron.down" : "chevron.right")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 14)
               Text("All Studio Tools")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
               Spacer()
               Text("\(advancedCount)")
-                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                .font(.system(size: 13, weight: .semibold).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1.5)
@@ -115,7 +119,6 @@ struct FactoryNavigationHeader: View {
             .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
           .accessibilityIdentifier("factory.sidebar.advanced")
           .onChange(of: navigation.selection) { _, next in
             if !Self.primaryIDs.contains(next) && !showAdvanced {
@@ -130,16 +133,16 @@ struct FactoryNavigationHeader: View {
                 if !extras.isEmpty {
                   VStack(alignment: .leading, spacing: 2) {
                     Text(group.title.uppercased())
-                      .font(.system(size: 10, weight: .semibold))
+                      .font(.system(size: 13, weight: .semibold))
                       .foregroundStyle(.tertiary)
                       .padding(.horizontal, 10).padding(.top, 2)
                     ForEach(extras, id: \.self) { destination in
                       let item = FactoryNavigation.tabs.first { $0.id == destination }!
                       let selected = navigation.selection == item.id
-                      nativeButton("factory.tab." + item.id, action: { navigation.select(item.id) }, padded: false,
+                      nativeButton("factory.tab." + item.id, action: { navigation.select(item.id); onNavigate() }, padded: false,
                         title: item.title + (selected ? ", selected" : "")) {
                         HStack(spacing: 6) {
-                          Text(item.title).font(.system(size: 12, weight: selected ? .semibold : .regular))
+                          Text(item.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
                           Spacer(minLength: 4)
                           trailingBadge(for: item.id)
                         }
@@ -158,7 +161,7 @@ struct FactoryNavigationHeader: View {
         }
         .padding(.trailing, 4)
       }
-      Text("Visual setup. Runs on your Mac.").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
+      Text("Visual setup. Runs on your Mac.").font(.callout).foregroundStyle(.secondary).padding(.horizontal, 8)
     }.accessibilityLabel("Factory navigation")
   }
 }

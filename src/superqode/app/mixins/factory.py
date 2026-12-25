@@ -55,6 +55,10 @@ class FactoryMixin:
                 ':factory describe --rlm ["<goal>"]',
                 "inspect this repo via RLM and build a tailored Factory draft",
             ),
+            (
+                ":factory describe --rlm --model ollama/MODEL --local-worker core",
+                "use a local model for drafting and the private coder stage",
+            ),
             (":factory describe --apply DIGEST --confirm", "save a reviewed draft"),
             (":factory check [--application]", "readiness, with build, start and health runs"),
             (

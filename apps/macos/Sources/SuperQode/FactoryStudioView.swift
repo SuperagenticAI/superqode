@@ -26,6 +26,9 @@ struct FactoryStudioView: View {
   @State private var network = false
   @State private var syncedControls: FactoryControlDraft?
   @State private var runDetailTab = ProcessInfo.processInfo.arguments.contains("--factory-acceptance-inspect") ? "checks" : "pipeline"
+  @State private var compactStudio = false
+  @State private var showPages = false
+  @State private var showTemplates = false
   @State private var showTour = false
   @State private var showAgentSpaces = false
   @State private var showPresentation = false
@@ -72,38 +75,13 @@ struct FactoryStudioView: View {
   }
   var body: some View {
     HStack(alignment: .top, spacing: 20) {
-      FactoryNavigationHeader(navigation: library.navigation, badges: sidebarBadges).frame(width: 214)
-      Divider()
+      if !compactStudio {
+        FactoryNavigationHeader(navigation: library.navigation, badges: sidebarBadges).frame(width: 214)
+        Divider()
+      }
       VStack(alignment: .leading, spacing: 14) {
       headerBar
-      if library.navigation.destinations.count > 1 {
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 6) {
-            ForEach(library.navigation.destinations, id: \.id) { dest in
-              let selected = tab == dest.id
-              Button {
-                library.navigation.select(dest.id)
-              } label: {
-                Text(dest.title)
-                  .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                  .foregroundStyle(selected ? Color.qAccent : Color.secondary)
-                  .padding(.horizontal, 11)
-                  .padding(.vertical, 5)
-                  .background(
-                    selected ? Color.qAccent.opacity(0.14) : Color.primary.opacity(0.04),
-                    in: RoundedRectangle(cornerRadius: 7)
-                  )
-                  .overlay(
-                    RoundedRectangle(cornerRadius: 7)
-                      .strokeBorder(selected ? Color.qAccent.opacity(0.35) : Color.clear, lineWidth: 1)
-                  )
-              }
-              .buttonStyle(.plain)
-            }
-          }
-        }
-      }
-      if showNextStepGuide && tab != "Stack" && tab != "OFS" && library.navigation.group.id != "observe" {
+      if showNextStepGuide && !showingInlineConfirm && tab != "Stack" && tab != "OFS" && library.navigation.group.id != "observe" {
         FactoryNextStepStrip(
           setup: setup,
           controlsHaveChanges: controlsHaveChanges,
@@ -224,13 +202,28 @@ struct FactoryStudioView: View {
           if library.navigation.mounted.contains("Acceptance") { ScrollView { FactoryAcceptanceSetupView(studio: library, library: library.acceptance, active: active && tab == "Acceptance") }.modifier(FactoryPaneVisibility(active: active && tab == "Acceptance")) }
           if library.navigation.mounted.contains("Definition") { definition.modifier(FactoryPaneVisibility(active: active && tab == "Definition")) }
         }
-        if controlsHaveChanges { HStack { Text("Configuration has unapplied edits.").font(.caption).foregroundStyle(.orange); Button("Review configuration") { library.navigation.select("Configuration") } } }
+        if controlsHaveChanges { HStack { Text("Configuration has unapplied edits.").font(.callout).foregroundStyle(.orange); Button("Review configuration") { library.navigation.select("Configuration") } } }
         }.modifier(FactoryPaneVisibility(active: active && FactoryNavigation.buildPages.contains(tab)))
         }
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       }
-    }.padding(20)
+    }.padding(compactStudio ? 14 : 20)
+      .overlay(alignment: .topLeading) {
+        if compactStudio && showPages {
+          ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.12).onTapGesture { showPages = false }
+            FactoryNavigationHeader(navigation: library.navigation, onNavigate: { showPages = false }, badges: sidebarBadges)
+              .frame(width: 224).padding(14).background(.regularMaterial)
+              .onExitCommand { showPages = false }
+          }
+        }
+      }
+      .onChange(of: compactStudio) { _, _ in showPages = false }
+      .background(GeometryReader { geometry in
+        Color.clear.onAppear { compactStudio = geometry.size.width < 965 }
+          .onChange(of: geometry.size.width) { _, width in compactStudio = width < 965 }
+      })
       .task(id: app.projectID + "\n" + String(active)) {
         guard active else { return }
         await Task.yield()
@@ -277,45 +270,47 @@ struct FactoryStudioView: View {
   }
 
   private var headerBar: some View {
-    HStack(spacing: 10) {
-      FactoryGroupMark(id: library.navigation.group.id, selected: true, size: 26)
-      Text(library.navigation.pageTitle).font(.title2.bold())
-      Spacer()
-      if FactoryNavigation.buildPages.contains(tab) && tab != "Stack" {
-        Button("Check definition") {
-          let ticket = library.navigation.ticket()
-          activeAction = "validate"
-          Task {
-            defer { if activeAction == "validate" { activeAction = "" } }
-            await library.validate(engine: app.engine)
-            if library.navigation.isCurrent(ticket), !controlsHaveChanges { syncControls() }
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 10) {
+        if compactStudio {
+          nativeButton("factory.pages", action: { showPages.toggle() }, title: "All Factory Studio pages") {
+            Label(tab == "Stack" ? "Quick Setup" : library.navigation.pageTitle, systemImage: "sidebar.left")
+          }.fixedSize().help("All Factory Studio pages")
+        } else {
+          FactoryGroupMark(id: library.navigation.group.id, selected: true, size: 26)
+          Text(tab == "Stack" ? "Quick Setup" : library.navigation.pageTitle).font(.title2.bold())
+        }
+        Spacer()
+        nativeButton("factory.tour.open", action: { showTour = true }, title: "Factory Tour") {
+          Label("Tour", systemImage: "book.pages")
+        }.fixedSize()
+        nativeButton("factory.presentation.open", action: { showPresentation = true }, title: "Factory Demo") {
+          Label("Demo", systemImage: "play.rectangle")
+        }.fixedSize()
+        Menu("More") {
+          Button("Agent Spaces") { showAgentSpaces = true }.accessibilityIdentifier("factory.spaces.open")
+          if tab != "Stack" {
+            Button(showNextStepGuide ? "Hide guide" : "Show guide") { showNextStepGuide.toggle() }
+              .accessibilityIdentifier("factory.guide.toggle")
           }
-        }.disabled(!idle || library.text.isEmpty)
-        Button("Save changes…") { requestConfirmation("save") }
-          .disabled(!idle || library.review.isEmpty || controlsHaveChanges || setup.saved)
+        }.fixedSize()
+        FactorySoundToggleButton()
+      }.controlSize(.regular)
+      if FactoryNavigation.buildPages.contains(tab) && tab != "Stack" {
+        HStack {
+          Button("Check definition") {
+            let ticket = library.navigation.ticket()
+            activeAction = "validate"
+            Task {
+              defer { if activeAction == "validate" { activeAction = "" } }
+              await library.validate(engine: app.engine)
+              if library.navigation.isCurrent(ticket), !controlsHaveChanges { syncControls() }
+            }
+          }.disabled(!idle || library.text.isEmpty)
+          Button("Save changes…") { requestConfirmation("save") }.buttonStyle(BrandButtonStyle())
+            .disabled(!idle || library.review.isEmpty || controlsHaveChanges || setup.saved)
+        }
       }
-      Button { showAgentSpaces = true } label: {
-        Label("Agent Spaces", systemImage: "square.stack.3d.up")
-      }
-      .help("Group multiple repositories into one Agent Space with isolated worktrees")
-      .accessibilityIdentifier("factory.spaces.open")
-      Button { showTour = true } label: {
-        Label("Tour", systemImage: "book.pages")
-      }
-      .help("Walk through how to build a Software Factory before running anything")
-      .accessibilityIdentifier("factory.tour.open")
-      if tab != "Stack" {
-      Button { showNextStepGuide.toggle() } label: {
-        Label(showNextStepGuide ? "Guide" : "Show guide", systemImage: showNextStepGuide ? "checklist.checked" : "checklist")
-      }
-      .help(showNextStepGuide ? "Hide the Next-Step progress strip" : "Show the Next-Step progress strip")
-      .accessibilityIdentifier("factory.guide.toggle")
-      }
-      if tab != "Stack" || library.canApplyProposal {
-        Button { showPresentation = true } label: { Label("Demo", systemImage: "play.rectangle") }
-          .accessibilityIdentifier("factory.presentation.open")
-      }
-      FactorySoundToggleButton()
     }
   }
 
@@ -339,7 +334,7 @@ struct FactoryStudioView: View {
               } else {
                 VStack(alignment: .leading, spacing: 10) {
                   Text("A proposal is ready to review.").font(.subheadline.bold())
-                  ForEach(library.proposal["assumptions"] as? [String] ?? [], id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+                  ForEach(library.proposal["assumptions"] as? [String] ?? [], id: \.self) { Text($0).font(.callout).foregroundStyle(.secondary) }
                   Button("Open proposal in editor") { library.text = string(library.proposal, "yaml"); library.proposal = [:]; library.navigation.select("Definition") }
                 }.padding(14).brandSurface()
               }
@@ -394,16 +389,21 @@ struct FactoryStudioView: View {
             onDemo: { showPresentation = true }
           )
           }
-          VStack(alignment: .leading, spacing: 12) {
-            HStack {
-              Text("Workflow templates").font(.headline)
-                .accessibilityAddTraits(.isHeader)
-              Spacer()
-              nativeButton("factory.setup.next", action: advanceSetup, title: setup.action) {
-                Text(setup.action).font(.caption.weight(.semibold))
-              }.disabled(!idle || (controlsHaveChanges && setup.hasDraft))
+          if !library.canApplyProposal {
+            VStack(alignment: .leading, spacing: 14) {
+              HStack {
+                Button { showTemplates.toggle() } label: {
+                  Label(showTemplates ? "Hide templates" : "Browse workflow templates",
+                        systemImage: showTemplates ? "chevron.up" : "square.grid.2x2")
+                }.buttonStyle(.bordered).controlSize(.large)
+                Spacer()
+                let title = setup.hasDraft ? setup.action : "Use starter template"
+                nativeButton("factory.setup.next", action: advanceSetup, title: title, highlighted: true) {
+                  Text(title).font(.body.weight(.semibold))
+                }.disabled(!idle || controlsHaveChanges)
+              }
+              if showTemplates { workflowGrid }
             }
-            workflowGrid
           }
           DisclosureGroup("Setup and recovery") {
             VStack(alignment: .leading, spacing: 14) {
@@ -447,12 +447,18 @@ struct FactoryStudioView: View {
   ]
 
   private var workflowGrid: some View {
-    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+    LazyVGrid(columns: [GridItem(.adaptive(minimum: 245), spacing: 12)], spacing: 12) {
       ForEach(Self.workflowCards) { card in
         Button { chooseWorkflow(card.id) } label: {
-          ConnectionCardLabel(title: card.title, subtitle: card.detail) {
-            FactoryWorkflowMark(id: card.id).frame(width: 36, height: 36)
-          }
+          HStack(alignment: .top, spacing: 12) {
+            FactoryWorkflowMark(id: card.id).frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 8) {
+              Text(card.title).font(.headline)
+              Text(card.detail).font(.body).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+              Label("Use template", systemImage: "arrow.right.circle").foregroundStyle(Color.qAccent)
+            }
+          }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(ConnectionChoiceStyle(selected: preset == card.id))
         .disabled(!idle)
@@ -477,7 +483,7 @@ struct FactoryStudioView: View {
       VStack(alignment: .leading, spacing: 14) {
           FactoryModelSetupView(studio: library, models: library.modelSetup, idle: idle, executionOnly: true)
           Text("Harness, model & permissions").font(.headline)
-          Text("Validate the definition to load its current bindings.").font(.caption).foregroundStyle(.secondary)
+          Text("Validate the definition to load its current bindings.").font(.callout).foregroundStyle(.secondary)
           VStack(alignment: .leading, spacing: 12) {
           TextField("Factory name", text: $factoryName).textFieldStyle(.roundedBorder)
           Picker("Harness binding", selection: $binding) {
@@ -489,7 +495,7 @@ struct FactoryStudioView: View {
               Button("Use connected model for this binding") {
                 modelRef = "\(app.provider)/\(app.model)"
               }
-              .font(.caption)
+              .font(.callout)
               .help("Fill from your currently connected SuperQode workspace model")
             }
           }
@@ -507,13 +513,13 @@ struct FactoryStudioView: View {
           }.disabled(!idle || library.review.isEmpty)
           Button("Discard field edits") { syncControls() }.disabled(!controlsHaveChanges)
           }
-          if controlsHaveChanges { Text("Configuration fields have unapplied changes. Apply them to the draft before saving.").font(.caption).foregroundStyle(.secondary) }
+          if controlsHaveChanges { Text("Configuration fields have unapplied changes. Apply them to the draft before saving.").font(.callout).foregroundStyle(.secondary) }
           }.disabled(!idle || library.review.isEmpty)
           Divider()
           DisclosureGroup("Built-in Factory skills (Merge Risk & UI Verification)") {
             VStack(alignment: .leading, spacing: 10) {
               Text("Scaffold reusable Markdown skills under skills/ and bind them to your factory draft so agents self-mitigate merge risk and record visual proof.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(.secondary)
               HStack(spacing: 8) {
                 Button {
                   Task { await library.scaffoldSkill(engine: app.engine, skill: "merge-risk") }
@@ -542,7 +548,7 @@ struct FactoryStudioView: View {
           Divider()
           DisclosureGroup("Advanced: release signing") {
           Text("Enroll a user-presence protected Secure Enclave key on this Mac, then review and save its public key in the factory policy before preparing a trial.")
-            .font(.caption).foregroundStyle(.secondary)
+            .font(.callout).foregroundStyle(.secondary)
           Button { requestConfirmation("enroll") } label: {
             Label("Enroll this Mac & add public key…", systemImage: "touchid")
           }.disabled(!idle || library.text.isEmpty)
@@ -558,7 +564,7 @@ struct FactoryStudioView: View {
       VStack(alignment: .leading, spacing: 14) {
         HStack {
           Text("Stages and dependencies").font(.headline); Spacer()
-          nativeButton("factory.workflow.acceptance", action: { library.navigation.select("Acceptance") }, title: "Acceptance & verification") { Text("Acceptance & verification").font(.caption) }
+          nativeButton("factory.workflow.acceptance", action: { library.navigation.select("Acceptance") }, title: "Acceptance & verification") { Text("Acceptance & verification").font(.callout) }
         }
         if let loop = library.review["revision_loop"] as? [String: Any], !loop.isEmpty {
           Text("Bounded revision loop").font(.subheadline)
@@ -572,7 +578,7 @@ struct FactoryStudioView: View {
             VStack(alignment: .leading, spacing: 8) {
               HStack(spacing: 8) {
                 Text("\(index + 1)")
-                  .font(.caption2.weight(.bold).monospacedDigit())
+                  .font(.callout.weight(.bold).monospacedDigit())
                   .foregroundStyle(.white)
                   .frame(width: 20, height: 20)
                   .background(gated ? Color.orange : Brand.purple, in: Circle())
@@ -580,7 +586,7 @@ struct FactoryStudioView: View {
                 Pill(title: string(stage, "role"))
                 if gated {
                   Label("Human gate", systemImage: "lock.fill")
-                    .font(.caption2.weight(.semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(.orange)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -588,7 +594,7 @@ struct FactoryStudioView: View {
                 }
                 Spacer(minLength: 4)
                 Label(string(stage, "harness"), systemImage: "cpu")
-                  .font(.caption2.monospaced())
+                  .font(.callout.monospaced())
                   .foregroundStyle(.secondary)
                   .padding(.horizontal, 7)
                   .padding(.vertical, 3)
@@ -596,10 +602,10 @@ struct FactoryStudioView: View {
               }
               if !deps.isEmpty {
                 Label("After: " + deps.joined(separator: ", "), systemImage: "arrow.turn.down.right")
-                  .font(.caption)
+                  .font(.callout)
                   .foregroundStyle(.secondary)
               }
-              Text(string(stage, "goal")).font(.caption).textSelection(.enabled)
+              Text(string(stage, "goal")).font(.callout).textSelection(.enabled)
               if stage["inputs"] != nil || stage["outputs"] != nil {
                 DisclosureGroup("Input and output contracts") { CodeBlock(text: pretty(["inputs": stage["inputs"] ?? [:], "outputs": stage["outputs"] ?? [:]])) }
               }
@@ -609,7 +615,7 @@ struct FactoryStudioView: View {
                 let eq = when["equals"].map { String(describing: $0) } ?? ""
                 let target = field.isEmpty ? input : "\(input).\(field)"
                 Label("Conditional: runs when \(target) = \(eq)", systemImage: "arrow.triangle.branch")
-                  .font(.caption.monospaced())
+                  .font(.callout.monospaced())
                   .foregroundStyle(Brand.purple)
                   .padding(.horizontal, 8)
                   .padding(.vertical, 3)
@@ -630,7 +636,7 @@ struct FactoryStudioView: View {
                 VStack(spacing: 0) {
                   Rectangle().fill(Brand.purple.opacity(0.35)).frame(width: 2, height: 12)
                   Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Brand.purple.opacity(0.65))
                 }
                 .padding(.leading, 22)
@@ -650,7 +656,7 @@ struct FactoryStudioView: View {
   private var workflowExperiment: some View {
     VStack(alignment: .leading, spacing: 14) {
         Text("Whole-workflow instruction experiment").font(.headline)
-        Text("Save and validate the Factory first. Select an entry, dependent or reviewer stage; only its goal changes. Inputs, outputs, branches, loops, checks and gates remain fixed. Preparing and running the exported paired suite are separate actions.").font(.caption).foregroundStyle(.secondary)
+        Text("Save and validate the Factory first. Select an entry, dependent or reviewer stage; only its goal changes. Inputs, outputs, branches, loops, checks and gates remain fixed. Preparing and running the exported paired suite are separate actions.").font(.callout).foregroundStyle(.secondary)
         Picker("Stage to compare", selection: $experimentStage) {
           Text("Choose a stage").tag("")
           ForEach(stages.map { string($0, "id") }, id: \.self) { Text($0).tag($0) }
@@ -663,7 +669,7 @@ struct FactoryStudioView: View {
           Task { if await library.workflowExperiment(app.engine, stage: stage, goal: goal, workGoal: task) { follow(ticket, to: "Suites") } }
         }.disabled(!idle || experimentStage.isEmpty || experimentGoal.isEmpty || experimentTask.isEmpty || library.review.isEmpty)
         Text("Continuous outcomes prepares investigations and follow-up signals. Scheduling and deployment are separate actions.")
-          .font(.caption).foregroundStyle(.secondary)
+          .font(.callout).foregroundStyle(.secondary)
     }
   }
   private var definition: some View {
@@ -694,7 +700,7 @@ struct FactoryStudioView: View {
           .disabled(!idle || library.text.isEmpty)
           .accessibilityIdentifier("factory.definition.next")
       }
-      Text(definitionNextDetail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      Text(definitionNextDetail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
   }
 
@@ -743,7 +749,7 @@ struct FactoryStudioView: View {
           CodeBlock(text: string(library.review, "diff", "Validate the draft to compare it with the saved definition."))
           warnings
           if !library.review.isEmpty { DisclosureGroup("Governance & snapshot") {
-            Text("Snapshot: \(string(library.review, "snapshot_digest"))").font(.caption.monospaced()).textSelection(.enabled)
+            Text("Snapshot: \(string(library.review, "snapshot_digest"))").font(.callout.monospaced()).textSelection(.enabled)
             CodeBlock(text: pretty(library.review["governance"]))
           } }
         }.padding(.leading, 12)
@@ -752,7 +758,7 @@ struct FactoryStudioView: View {
   }
   private var warnings: some View {
     VStack(alignment: .leading, spacing: 6) {
-      ForEach(library.review["warnings"] as? [String] ?? [], id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
+      ForEach(library.review["warnings"] as? [String] ?? [], id: \.self) { Text($0).font(.callout).foregroundStyle(.orange) }
     }
   }
   private var runs: some View {
@@ -790,10 +796,10 @@ struct FactoryStudioView: View {
       }
       if !idle {
         Text("Waiting for the current task to finish before starting a new trial.")
-          .font(.caption2).foregroundStyle(.secondary)
+          .font(.callout).foregroundStyle(.secondary)
       } else if library.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && library.expectedFileDigest.isEmpty {
         HStack(spacing: 8) {
-          Text("No factory set up in this project yet.").font(.caption).foregroundStyle(.secondary)
+          Text("No factory set up in this project yet.").font(.callout).foregroundStyle(.secondary)
           Button("Quick Setup") { library.navigation.select("Stack") }.controlSize(.small)
         }
       }
@@ -803,7 +809,7 @@ struct FactoryStudioView: View {
             .controlSize(.small)
         }
         HStack(spacing: 6) {
-          Text("Try a starter goal:").font(.caption2).foregroundStyle(.secondary)
+          Text("Try a starter goal:").font(.callout).foregroundStyle(.secondary)
           ForEach([
             "Audit tests and fix one failing check",
             "Review a core module and propose one focused cleanup",
@@ -823,11 +829,11 @@ struct FactoryStudioView: View {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
           Text("Trials")
-            .font(.caption.weight(.semibold))
+            .font(.callout.weight(.semibold))
             .foregroundStyle(.secondary)
           if !library.runs.isEmpty {
             Text("\(library.runs.count)")
-              .font(.caption2.weight(.semibold).monospacedDigit())
+              .font(.callout.weight(.semibold).monospacedDigit())
               .foregroundStyle(.secondary)
               .padding(.horizontal, 6)
               .padding(.vertical, 1.5)
@@ -838,7 +844,7 @@ struct FactoryStudioView: View {
             Task { await library.refresh(engine: app.engine); await library.inspect(engine: app.engine) }
           } label: {
             Image(systemName: "arrow.clockwise")
-              .font(.system(size: 11, weight: .semibold))
+              .font(.system(size: 13, weight: .semibold))
           }
           .buttonStyle(.plain)
           .help("Refresh runs")
@@ -850,7 +856,7 @@ struct FactoryStudioView: View {
             Text("No trials yet")
               .font(.subheadline.weight(.medium))
             Text("Enter a goal above to pin a new trial without making model calls.")
-              .font(.caption)
+              .font(.callout)
               .foregroundStyle(.secondary)
           }
           .padding(12)
@@ -885,7 +891,7 @@ struct FactoryStudioView: View {
         Text("Select a trial to inspect its pipeline")
           .font(.headline)
         Text("Track stage progress, SuperGauge checks, diffs and delivery approvals here.")
-          .font(.caption)
+          .font(.callout)
           .foregroundStyle(.secondary)
       }
       .frame(maxWidth: .infinity)
@@ -908,13 +914,13 @@ struct FactoryStudioView: View {
               .fixedSize(horizontal: false, vertical: true)
             if !string(origin, "kind").isEmpty {
               Text(FactoryOrigin.line(string(origin, "kind"), locator: string(origin, "locator")))
-                .font(.caption)
+                .font(.callout)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
               if !string(origin, "note").isEmpty {
                 Text(string(origin, "note"))
-                  .font(.caption2)
+                  .font(.callout)
                   .foregroundStyle(.secondary)
                   .lineLimit(3)
                   .fixedSize(horizontal: false, vertical: true)
@@ -924,7 +930,7 @@ struct FactoryStudioView: View {
               FactoryStatusBadge(status: orderStatus)
               if !tasks.isEmpty {
                 Text("\(doneCount)/\(tasks.count) stages")
-                  .font(.caption2.weight(.semibold).monospacedDigit())
+                  .font(.callout.weight(.semibold).monospacedDigit())
                   .foregroundStyle(.secondary)
                   .padding(.horizontal, 7)
                   .padding(.vertical, 3.5)
@@ -1060,11 +1066,11 @@ struct FactoryStudioView: View {
 
       if waitingGate {
         Label("Approve the waiting human gate below — remaining stages and SuperGauge will continue automatically.", systemImage: "hand.raised.fill")
-          .font(.caption.weight(.medium))
+          .font(.callout.weight(.medium))
           .foregroundStyle(.orange)
       } else if verifyPhasePrimary && !hasProtected {
         Label("All stages completed. Add protected probes in Acceptance checks (then commit and prepare a fresh trial) to run SuperGauge verification.", systemImage: "lock.shield")
-          .font(.caption)
+          .font(.callout)
           .foregroundStyle(.orange)
       }
     }
@@ -1074,7 +1080,7 @@ struct FactoryStudioView: View {
     VStack(alignment: .leading, spacing: 12) {
       if tasks.isEmpty {
         Text("No stage tasks recorded for this trial yet.")
-          .font(.caption)
+          .font(.callout)
           .foregroundStyle(.secondary)
           .padding(12)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -1122,7 +1128,7 @@ struct FactoryStudioView: View {
                     .fill(currentStatus.isComplete ? Color(red: 0.14, green: 0.64, blue: 0.42).opacity(0.55) : Color.primary.opacity(0.16))
                     .frame(width: 2, height: 10)
                   Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(currentStatus.isComplete ? Color(red: 0.14, green: 0.64, blue: 0.42).opacity(0.75) : Color.secondary.opacity(0.55))
                 }
                 .padding(.leading, 24)
@@ -1156,13 +1162,13 @@ struct FactoryStudioView: View {
             Text("Verified candidate diff").font(.headline)
             Spacer()
             Text(String(candidateID.prefix(16)))
-              .font(.caption2.monospaced())
+              .font(.callout.monospaced())
               .foregroundStyle(.secondary)
           }
           CodeBlock(text: string(library.detail, "candidate_diff"))
           if library.detail["diff_truncated"] as? Bool == true {
             Text("Diff exceeds the native review limit. Review the complete candidate with the CLI before approval.")
-              .font(.caption)
+              .font(.callout)
               .foregroundStyle(.orange)
           }
           HStack(spacing: 8) {
@@ -1175,14 +1181,14 @@ struct FactoryStudioView: View {
               .disabled(!idle)
           }
           Text("Delivery applies this patch to the working tree only — it never commits, pushes or deploys.")
-            .font(.caption)
+            .font(.callout)
             .foregroundStyle(.secondary)
         }
         .padding(12)
         .brandSurface(radius: 12)
       } else {
         Text("Run stages and verify with SuperGauge to inspect the candidate diff here.")
-          .font(.caption)
+          .font(.callout)
           .foregroundStyle(.secondary)
           .padding(12)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -1195,13 +1201,13 @@ struct FactoryStudioView: View {
     VStack(alignment: .leading, spacing: 10) {
       VStack(alignment: .leading, spacing: 4) {
         Text("Pinned snapshot")
-          .font(.caption.weight(.semibold))
+          .font(.callout.weight(.semibold))
           .foregroundStyle(.secondary)
         Text(string(factory, "snapshot_digest", "Unavailable"))
-          .font(.caption.monospaced())
+          .font(.callout.monospaced())
           .textSelection(.enabled)
         Text("Editing the draft definition never alters this run's pinned inputs.")
-          .font(.caption2)
+          .font(.callout)
           .foregroundStyle(.secondary)
       }
       .padding(10)
@@ -1261,10 +1267,10 @@ struct FactoryStudioView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
         Text("Saved factory revisions").font(.headline)
-        Text("Load a revision into the draft, review its diff and save it explicitly to restore it.").font(.caption).foregroundStyle(.secondary)
+        Text("Load a revision into the draft, review its diff and save it explicitly to restore it.").font(.callout).foregroundStyle(.secondary)
         ForEach(library.revisions, id: \.description) { row in
           HStack {
-            Text(String(string(row, "digest").prefix(20))).font(.caption.monospaced())
+            Text(String(string(row, "digest").prefix(20))).font(.callout.monospaced())
             Pill(title: row["intact"] as? Bool == true ? "Intact" : "Modified", color: row["intact"] as? Bool == true ? .green : .orange)
             Spacer()
             Button("Load into draft") {
@@ -1384,7 +1390,7 @@ struct FactoryStudioView: View {
       }
       var badges = [FactoryConfirmBadge(label: "On-Demand · Read-Only Scan", symbol: "sparkles", color: Brand.purple),
                     FactoryConfirmBadge(label: "\(draftingProvider)/\(draftingModel)", symbol: "cpu", color: Brand.pink)]
-      if library.modelSetup.isPrivacyBlocked || library.modelSetup.allowCloud {
+      if library.modelSetup.allowCloud {
         badges.append(FactoryConfirmBadge(label: "Route: best", symbol: "cloud", color: Brand.orange))
       }
       return badges
@@ -1466,7 +1472,7 @@ struct FactoryStudioView: View {
           let chosenModel = !draftingReference.isEmpty ? draftingReference
             : (!app.provider.isEmpty && app.provider != "acp" && app.provider != "agent" && !app.model.isEmpty ? app.provider + "/" + app.model : "")
           if !chosenModel.isEmpty {
-            await library.edit(engine: app.engine, controls: ["default_route": "best", "binding": "coder", "model": chosenModel])
+            await library.edit(engine: app.engine, controls: library.modelSetup.bindingControls(chosenModel))
           } else if library.modelSetup.allowCloud {
             await library.edit(engine: app.engine, controls: ["default_route": "best"])
           }
@@ -1486,16 +1492,12 @@ struct FactoryStudioView: View {
           journeyStep = .review
         }
       case "rlm-architect":
-        let wasEmptyDraft = library.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if library.modelSetup.isPrivacyBlocked {
-          library.modelSetup.allowCloud = true
-          if !wasEmptyDraft {
-            await library.edit(engine: app.engine, controls: ["default_route": "best"])
-          }
+        guard !library.modelSetup.isPrivacyBlocked else {
+          library.failure = "Choose a local model or explicitly change the Factory route."
+          return
         }
         guard await checkDraftingSelection(draftingReference) else { return }
-        let chosenExecution = !draftingReference.isEmpty ? draftingReference
-          : (!app.provider.isEmpty && app.provider != "acp" && app.provider != "agent" && !app.model.isEmpty ? app.provider + "/" + app.model : "")
+        let chosenExecution = draftingReference
         await library.start(
           engine: app.engine, action: action, provider: draftingProvider, model: draftingModel,
           workflow: "", allowCloud: library.modelSetup.allowCloud,

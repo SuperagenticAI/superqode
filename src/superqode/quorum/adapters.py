@@ -9,13 +9,14 @@ and rejects any non-zero exit code even when stdout looks valid.
 
 from __future__ import annotations
 
+import re
 import hashlib
 import os
 import shutil
 import signal
 import subprocess
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -81,7 +82,7 @@ WRITABLE_CLI_COMMANDS: dict[str, list[str]] = {
         "--permission-mode",
         "bypassPermissions",
     ],
-    "codex": ["codex", "exec", "--skip-git-repo-check", "--full-auto", "{prompt}"],
+    "codex": ["codex", "exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "{prompt}"],
     "claude": ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits"],
     "copilot": ["copilot", "-p", "{prompt}", "--allow-all-tools", "-s"],
     "kiro": ["kiro-cli", "chat", "--no-interactive", "{prompt}"],
@@ -271,7 +272,7 @@ def classify_cli_failure(member_id: str, returncode: int, detail: str) -> Native
 
     SuperQode is a thin wrapper over the user's own subscription CLI: it cannot
     add quota or sign in for the user, so the message says exactly what happened
-    and what the user can do. The raw CLI output is preserved for transparency.
+    and what the user can do. Raw diagnostics stay in the exception detail.
     """
     cid = canonical_member_id(member_id)
     vendor = _VENDOR_NAMES.get(cid, cid.capitalize())
@@ -281,12 +282,9 @@ def classify_cli_failure(member_id: str, returncode: int, detail: str) -> Native
         raw += f": {detail[:300]}"
     text = detail.lower()
     if any(marker in text for marker in _QUOTA_MARKERS):
-        message = (
-            f"Your {vendor} subscription usage is exhausted — the {binary} CLI reported a "
-            "usage/quota limit. SuperQode only wraps your own CLI subscription and cannot "
-            "add quota. Wait for the vendor's usage window to reset, upgrade your plan, or "
-            "choose a different builder/reviewer."
-        )
+        reset = re.search(r"resets? in (\d+ (?:days?|hours?|minutes?))\b", text)
+        when = f"Try again in {reset[1]}" if reset else "Wait for the limit to reset"
+        message = f"{vendor} subscription usage is exhausted. {when} or choose another agent."
         kind = "quota_exhausted"
     elif any(marker in text for marker in _AUTH_MARKERS):
         message = (
@@ -304,8 +302,6 @@ def classify_cli_failure(member_id: str, returncode: int, detail: str) -> Native
     else:
         message = raw
         kind = "cli_error"
-    if kind != "cli_error":
-        message += f" CLI output: {raw}"
     return NativeCLIError(message, kind=kind, member_id=cid, returncode=returncode, detail=detail)
 
 
@@ -348,6 +344,9 @@ def _run_cli_process(
         argv,
         cwd=str(cwd),
         env=env,
+        # Prompt is already in argv. Never let an agent consume desktop RPC frames
+        # or wait for EOF on the long-lived Swift engine connection.
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -365,8 +364,13 @@ def _run_cli_process(
                 raise InvocationCancelled(f"{label} invocation was cancelled") from None
             if time.monotonic() >= deadline:
                 _terminate_process_group(proc)
-                proc.communicate()
-                raise subprocess.TimeoutExpired(argv, timeout_s) from None
+                _, stderr = proc.communicate()
+                if stderr:
+                    failure = classify_cli_failure(label, proc.returncode, stderr)
+                    if failure.kind in {"quota_exhausted", "auth_required", "rate_limited"}:
+                        raise failure from None
+                # argv includes the full prompt and may contain source code.
+                raise subprocess.TimeoutExpired(label, timeout_s) from None
 
 
 @dataclass
@@ -432,6 +436,23 @@ def verify_subscription_route(
     credential files; it only strips paid API-key env vars before invoking the
     user's preauthenticated official CLI.
     """
+    if member_id.startswith("local-"):
+        if member_id.startswith("local-write-"):
+            from .local_writer import qualified
+        else:
+            from .local_reviewer import qualified
+
+        record = qualified()
+        ready = bool(record and member_id == record["id"])
+        return RouteVerification(
+            member_id=member_id,
+            verified=ready,
+            status="available" if ready else "unavailable",
+            read_only_enforced=True,
+            reason="Ollama · " + record["model"]
+            if ready
+            else "Qualify a local Ollama reviewer first.",
+        )
     _ = probe_auth  # Unused; auth is always vendor-owned.
     cid = canonical_member_id(member_id)
     template = NATIVE_CLI_COMMANDS.get(cid)
@@ -482,6 +503,11 @@ def verify_subscription_route(
                 read_only_enforced=True,
             )
 
+    from .readiness import reason, status
+
+    problem = reason(cid)
+    if problem:
+        return RouteVerification(cid, False, status(cid), binary_path=binary_path, reason=problem)
     return RouteVerification(
         member_id=cid,
         verified=True,
@@ -557,6 +583,12 @@ def invoke_native_cli(
     - Detects any file writes inside ``cwd`` and raises ``IsolationViolationError``.
     """
     cid = canonical_member_id(member_id)
+    if cid.startswith("local-"):
+        from .local_reviewer import invoke
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise InvocationCancelled("Review cancelled")
+        return invoke(cid, prompt, timeout_s)
     template = NATIVE_CLI_COMMANDS.get(cid)
     if template is None:
         raise ValueError(
@@ -575,6 +607,12 @@ def invoke_native_cli(
                 f"Reviewer {cid!r} route is unverified ({check.status}): {check.reason}"
             )
 
+    if cid == "antigravity":
+        prompt = (
+            "Headless read-only session. Do not invoke shell commands or tools. "
+            "Use only the supplied evidence and return the requested response directly. "
+            "Report insufficient evidence if needed.\n" + prompt
+        )
     before_tree = snapshot_directory_digest(cwd)
     argv = [part.replace("{prompt}", prompt) for part in template]
     proc = _run_cli_process(
@@ -596,7 +634,17 @@ def invoke_native_cli(
 
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()[:400]
-        raise classify_cli_failure(cid, proc.returncode, detail)
+        failure = classify_cli_failure(cid, proc.returncode, detail)
+        if failure.kind in {"quota_exhausted", "auth_required", "rate_limited"}:
+            from .readiness import record
+
+            record(cid, failure.kind)
+        raise failure
+    if cid == "antigravity" and not proc.stdout.strip() and "auto-denied" in (proc.stderr or ""):
+        raise RuntimeError(
+            "Antigravity needed a tool that was denied in headless mode. "
+            "Choose another reviewer or check Antigravity permissions."
+        )
     return proc.stdout.strip()
 
 
@@ -616,6 +664,10 @@ def invoke_native_cli_write(
     - Fails closed on non-zero exit or timeout. Never commits, pushes or stages Git.
     """
     cid = canonical_member_id(member_id)
+    if cid.startswith("local-write-"):
+        from .local_writer import invoke
+
+        return invoke(cid, prompt, cwd, timeout_s, cancel_event)
     template = WRITABLE_CLI_COMMANDS.get(cid)
     if template is None:
         raise ValueError(
@@ -644,5 +696,10 @@ def invoke_native_cli_write(
     )
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()[:400]
-        raise classify_cli_failure(cid, proc.returncode, detail)
+        failure = classify_cli_failure(cid, proc.returncode, detail)
+        if failure.kind in {"quota_exhausted", "auth_required", "rate_limited"}:
+            from .readiness import record
+
+            record(cid, failure.kind)
+        raise failure
     return proc.stdout.strip()

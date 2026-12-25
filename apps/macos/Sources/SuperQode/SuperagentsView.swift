@@ -31,7 +31,9 @@ import SwiftUI
     let project = string(agent, "project_id")
     return groupedRecentRuns(jobs.filter { row in
       string(row, "project") == project && string(row, "kind") == "task" &&
-        conversations.contains(string(row, "conversation_id", string(row, "id")))
+        (row["superagent_id"] == nil
+          ? conversations.contains(string(row, "conversation_id", string(row, "id")))
+          : string(row, "superagent_id") == string(agent, "id"))
     })
   }
 
@@ -40,6 +42,10 @@ import SwiftUI
   /// list can label Superagent sessions without extra engine calls.
   func superagent(forConversation conversationID: String) -> [String: Any]? {
     guard !conversationID.isEmpty else { return nil }
+    if let row = jobs.first(where: { string($0, "conversation_id") == conversationID }),
+       row["superagent_id"] != nil {
+      return superagents.first { string($0, "id") == string(row, "superagent_id") }
+    }
     return superagents.first { agent in
       (agent["conversation_ids"] as? [String] ?? []).contains(conversationID)
     }
@@ -47,7 +53,7 @@ import SwiftUI
 
   /// Every conversation currently bound to a Superagent in the open project.
   var superagentConversationIDs: Set<String> {
-    Set(superagents.flatMap { $0["conversation_ids"] as? [String] ?? [] })
+    Set(jobs.filter { !string($0, "superagent_id").isEmpty }.map { string($0, "conversation_id") })
   }
 
   func selectSuperagent(_ agent: [String: Any], session: [String: Any]? = nil) {
@@ -76,7 +82,7 @@ import SwiftUI
       }
       self.selectJob(job, targetSection: "Workspace")
       self.activeSuperagentID = id
-      self.superagentMode = "select"
+      self.superagentMode = job.isEmpty ? "select" : "inherit"
     }
   }
 
@@ -144,6 +150,77 @@ struct SuperagentsHubView: View {
   @State private var recentReceipts: [[String: Any]] = []
   @State private var recentWorkflows: [[String: Any]] = []
   @State private var loadingQuorum = false
+  @State private var goal = ""
+
+  private func previewTask() {
+    app.quorumDraft = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+    app.showQuorumWorkflow = true
+  }
+
+  private var quickTask: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Label("What would you like to change?", systemImage: "checkmark.shield")
+        .font(.title3.bold())
+      HStack {
+        TextField("Fix a bug, add a feature or review a plan", text: $goal)
+          .textFieldStyle(.roundedBorder).onSubmit { previewTask() }
+          .accessibilityIdentifier("quorum.goal")
+        Button("Preview team") { previewTask() }.buttonStyle(.borderedProminent)
+      }
+      HStack {
+        Text("Preview is free. You choose when agents start.").foregroundStyle(.secondary)
+        Spacer()
+        Button("Project Desk") { app.showProjectDesk=true }.buttonStyle(.link)
+        Button("Open CLI run…") {
+          let panel = NSAlert()
+          panel.messageText = "Open a Quorum run"
+          panel.informativeText = "Paste the run ID or reference from this project."
+          let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 330, height: 26))
+          panel.accessoryView = field
+          panel.window.initialFirstResponder = field
+          panel.addButton(withTitle: "Open")
+          panel.addButton(withTitle: "Cancel")
+          guard panel.runModal() == .alertFirstButtonReturn else { return }
+          let id = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+          guard !id.isEmpty else { return }
+          app.workflowToOpen = id
+          app.showQuorumWorkflow = true
+        }.buttonStyle(.link)
+      }.font(.callout)
+    }.padding(16).outlinedSurface(radius: 12)
+      .onChange(of: app.projectID) { _, _ in goal = "" }
+  }
+  @State private var retained: [[String: Any]] = []
+  @State private var pendingCleanup: [String: Any]?
+
+  private var retainedMemory: some View {
+    DisclosureGroup("Private memory from deleted agents · \(retained.count)") {
+      ForEach(Array(retained.enumerated()), id: \.offset) { _, row in
+        HStack {
+          Text("\(string(row, "name")) · \(row["private_records"] as? Int ?? 0) private records")
+          Spacer()
+          Button("Clear…", role: .destructive) { pendingCleanup = row }
+        }
+      }
+    }.padding(12).outlinedSurface(radius: 12)
+      .alert("Clear retained private memory?", isPresented: Binding(
+        get: { pendingCleanup != nil }, set: { if !$0 { pendingCleanup = nil } }
+      ), presenting: pendingCleanup) { row in
+        Button("Cancel", role: .cancel) {}
+        Button("Clear", role: .destructive) {
+          let project = app.projectID
+          app.perform {
+            _ = try await app.engine.call("superagents.retained.clear", [
+              "id": string(row, "id"), "project": project, "private_records": row["private_records"] as? Int ?? 0
+            ])
+            await loadHubData()
+          }
+        }
+      } message: { row in
+        Text("Remove \(row["private_records"] as? Int ?? 0) private records for \(string(row, "name"))? Shared decisions, other agents, exports and backups stay intact.")
+      }
+  }
+
   @State private var pendingDeleteAgent: [String: Any]?
   @State private var pendingDeleteWorkflow: [String: Any]?
   @State private var pendingDeleteReceipt: [String: Any]?
@@ -156,23 +233,39 @@ struct SuperagentsHubView: View {
 
   private func loadHubData() async {
     guard app.connected else { recentReceipts = []; recentWorkflows = []; quorumSeats = []; return }
-    guard quorumOnly else { await app.refreshSuperagents(); return }
-    guard !app.projectID.isEmpty else { return }
+    guard quorumOnly else {
+      let project = app.projectID
+      retained = []
+      await app.refreshSuperagents()
+      guard !project.isEmpty, project == app.projectID else { return }
+      do {
+        let data = try await app.engine.call("superagents.retained", ["project": project]) as? [String: Any]
+        if project == app.projectID { retained = data?["items"] as? [[String: Any]] ?? [] }
+      } catch { if project == app.projectID { app.error = error.localizedDescription } }
+      return
+    }
+    let project = app.projectID
+    recentReceipts = []
+    recentWorkflows = []
+    guard !project.isEmpty else { return }
     loadingQuorum = true
     historyError = ""
     defer { loadingQuorum = false }
     do {
-      let routes = try await app.engine.call("quorum.routes", [:]) as? [String: Any]
+      let routes = try await app.engine.call("quorum.routes", ["all_agents": true, "include_local": true]) as? [String: Any]
       quorumSeats = routes?["seats"] as? [[String: Any]] ?? []
       let list = try await app.engine.call("quorum.list", [
         "project": app.projectID, "limit": 12,
       ]) as? [String: Any]
+      guard app.projectID == project, !Task.isCancelled else { return }
       recentReceipts = list?["items"] as? [[String: Any]] ?? []
       let workflows = try? await app.engine.call("quorum.workflow.list", [
         "project": app.projectID, "limit": 8,
       ]) as? [String: Any]
+      guard app.projectID == project, !Task.isCancelled else { return }
       recentWorkflows = workflows?["items"] as? [[String: Any]] ?? []
     } catch {
+      guard app.projectID == project, !Task.isCancelled else { return }
       recentReceipts = []
       historyError = error.localizedDescription
     }
@@ -219,50 +312,62 @@ struct SuperagentsHubView: View {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
+  private var hubTitle: some View {
+    HStack(spacing: 16) {
+      feature.badge(48)
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 10) {
+          Text(feature.rawValue).font(.system(size: 26, weight: .bold)).accessibilityAddTraits(.isHeader)
+        }
+        Text(quorumOnly
+          ? "Review an existing diff or give agents one task to plan, build and check."
+          : "Open a repository agent to continue a session, start a new one, or inspect its memory.")
+          .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  @ViewBuilder private var hubActions: some View {
+    if app.connected && !app.projectID.isEmpty {
+      HStack(spacing: 8) {
+        if quorumOnly {
+          Button { app.showQuorumWorkflow = true } label: {
+            Label("Run a task together", systemImage: "arrow.triangle.branch")
+          }.buttonStyle(.borderedProminent)
+          Button { app.showQuorumReview = true } label: {
+            Label("Review current changes", systemImage: "checkmark.shield")
+          }.buttonStyle(.bordered)
+        } else {
+          Button { app.showQuorumReview = true } label: {
+            Label("Quorum Review", systemImage: "checkmark.shield")
+          }.buttonStyle(.bordered)
+          Button { app.openCreateSuperagent() } label: {
+            Label("New Superagent", systemImage: "plus")
+          }.buttonStyle(.borderedProminent)
+        }
+      }
+    }
+  }
+
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
-        HStack(spacing: 16) {
-          feature.badge(48)
-          VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 10) {
-              Text(feature.rawValue).font(.system(size: 26, weight: .bold)).accessibilityAddTraits(.isHeader)
-              if quorumOnly { QuorumExperimentalBadge() }
-            }
-            Text(quorumOnly
-              ? "Get an independent review of your changes from one CLI or a panel."
-              : "Open a repository agent to continue a session, start a new one, or inspect its memory.")
-              .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 16) {
+            hubTitle
+            Spacer(minLength: 12)
+            hubActions.fixedSize()
           }
-          Spacer(minLength: 12)
-          if app.connected && !app.projectID.isEmpty {
-            HStack(spacing: 8) {
-              if quorumOnly {
-                Button { app.openCreateSuperagent() } label: {
-                  Label("New Superagent", systemImage: "plus")
-                }.buttonStyle(.bordered)
-                Button { app.showQuorumWorkflow = true } label: {
-                  Label("Workflow", systemImage: "arrow.triangle.branch")
-                }.buttonStyle(.bordered)
-                Button { app.showQuorumReview = true } label: {
-                  Label("Review changes", systemImage: "checkmark.shield")
-                }.buttonStyle(.borderedProminent)
-              } else {
-                Button { app.showQuorumReview = true } label: {
-                  Label("Quorum Review", systemImage: "checkmark.shield")
-                }.buttonStyle(.bordered)
-                Button { app.openCreateSuperagent() } label: {
-                  Label("New Superagent", systemImage: "plus")
-                }.buttonStyle(.borderedProminent)
-              }
-            }
+          VStack(alignment: .leading, spacing: 12) {
+            hubTitle
+            hubActions.fixedSize()
           }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(18)
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.09)))
 
-        if quorumOnly { QuorumExperimentalBanner() }
 
         if !app.connected {
           Label("Waiting for the local service…", systemImage: "clock")
@@ -279,6 +384,7 @@ struct SuperagentsHubView: View {
           }.buttonStyle(.borderedProminent)
         }
 
+        if !quorumOnly && !retained.isEmpty && app.connected { retainedMemory }
         if app.projectID.isEmpty && app.connected && (quorumOnly || app.superagents.isEmpty) {
           VStack(spacing: 18) {
             if quorumOnly {
@@ -296,9 +402,10 @@ struct SuperagentsHubView: View {
             }
           }.padding(20).outlinedSurface(radius: 14)
         } else if quorumOnly && app.connected {
+          quickTask
           VStack(alignment: .leading, spacing: 10) {
             HStack {
-              Text("Reviewers").font(.headline)
+              Text("Your coding agents").font(.headline)
               Spacer()
               if loadingQuorum {
                 ProgressView().controlSize(.small)
@@ -306,16 +413,14 @@ struct SuperagentsHubView: View {
                 Button("Refresh") { Task { await loadHubData() } }.buttonStyle(.borderless)
               }
             }
-            Text("Sign in through each CLI before starting a review.").foregroundStyle(.secondary)
+            Text(quorumSeats.contains { $0["available"] as? Bool == true } ? "Detected on this Mac. Each agent uses its own sign-in." : "Install and sign in to two coding agents, then refresh.").foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 10)]) {
-            ForEach(Array(quorumSeats.enumerated()), id: \.offset) { _, seat in
+            ForEach(Array(quorumSeats.filter { $0["available"] as? Bool == true }.enumerated()), id: \.offset) { _, seat in
               let id = string(seat, "id")
               let available = (seat["available"] as? Bool ?? seat["verified"] as? Bool) == true
               let status = string(seat, "status", "unavailable")
               HStack(spacing: 8) {
-                Circle()
-                  .fill(available ? Color.green : Color.orange)
-                  .frame(width: 8, height: 8)
+                HarnessIcon(identity: HarnessIdentity(seat), size: 28).opacity(available ? 1 : 0.45)
                 VStack(alignment: .leading, spacing: 1) {
                   Text(id.capitalized).font(.system(size: 12.5, weight: .semibold))
                   Text(available ? "CLI available" : status.replacingOccurrences(of: "_", with: " ").capitalized)
@@ -329,34 +434,6 @@ struct SuperagentsHubView: View {
             }
             }
 
-            Divider().padding(.top, 4)
-
-            HStack(spacing: 10) {
-              Button {
-                app.showQuorumReview = true
-              } label: {
-                Label("Start Quorum Review", systemImage: "checkmark.shield")
-                  .font(.system(size: 13, weight: .semibold))
-              }
-              .buttonStyle(.borderedProminent)
-              .controlSize(.large)
-              .disabled(!app.connected || app.projectID.isEmpty)
-
-              Button {
-                app.showQuorumWorkflow = true
-              } label: {
-                Label("Automated Workflow", systemImage: "arrow.triangle.branch")
-                  .font(.system(size: 13, weight: .semibold))
-              }
-              .buttonStyle(.bordered)
-              .controlSize(.large)
-              .disabled(!app.connected || app.projectID.isEmpty)
-
-              Text("Or run Plan → Build → Verify stages automatically with independent proposals, cross-review, and bounded consensus gates.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
           }.padding(16).outlinedSurface(radius: 12)
           if !historyError.isEmpty {
             Text(historyError).foregroundStyle(.orange)
@@ -413,6 +490,9 @@ struct SuperagentsHubView: View {
                       .font(.caption).foregroundStyle(memEnabled ? Color.primary : Color.secondary)
                   }
 
+                  if string(agent, "project_id") == app.projectID && string(agent, "status") == "active" {
+                    EngineerWorkOrders(agentID: id, project: app.projectID).id([id, app.projectID])
+                  }
                   Divider()
 
                   if !sessions.isEmpty {
@@ -466,7 +546,13 @@ struct SuperagentsHubView: View {
                     Spacer(minLength: 4)
 
                     Button(role: .destructive) {
-                      pendingDeleteAgent = agent
+                      app.perform {
+                        let preview = try await app.engine.call("superagents.delete.preview",
+                          ["id": string(agent, "id")]) as? [String: Any] ?? [:]
+                        var snapshot = agent
+                        snapshot["private_records"] = preview["private_records"]
+                        pendingDeleteAgent = snapshot
+                      }
                     } label: {
                       Image(systemName: "trash")
                         .font(.system(size: 12))
@@ -521,16 +607,21 @@ struct SuperagentsHubView: View {
                   }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                 } label: {
                   HStack(spacing: 12) {
-                    Text(status == "completed" ? "Complete" : status == "completed_with_dissent" ? "Dissent" : status == "paused" ? "Paused" : status == "running" ? "Running" : "Failed")
+                    Text(status == "completed" ? (run["evidence_stale"] as? Bool == true ? "Stale" : run["verified"] as? Bool == true ? "Verified" : run["reviewed"] as? Bool == true ? "Reviewed" : "Completed") : status == "completed_with_dissent" ? "Dissent" : status == "paused" ? "Paused" : status == "running" ? "Running" : "Failed")
                       .font(.caption.weight(.bold))
-                      .foregroundStyle(status.hasPrefix("completed") ? .green : status == "paused" ? .orange : status == "running" ? Color.qAccent : .red)
+                      .foregroundStyle(run["verified"] as? Bool == true ? .green : status == "paused" ? .orange : status == "running" ? Color.qAccent : .red)
                       .frame(width: 72, alignment: .leading)
                     VStack(alignment: .leading, spacing: 2) {
                       Text(string(run, "task", "Workflow")).font(.callout.weight(.semibold)).lineLimit(1)
                       if !reason.isEmpty { Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                     }
                     Spacer()
-                    Text("\(calls)/\(maxCalls) calls").font(.caption).foregroundStyle(.secondary)
+                    let planning = run["planner_calls"] as? Int ?? 0
+                    Text("\(calls + planning)/\(maxCalls + planning) calls").font(.caption).foregroundStyle(.secondary)
+                    Button { app.openSessionTrace(string(run, "run_id"), source: .quorum) } label: {
+                      Image(systemName: "waveform.path.ecg")
+                    }.help("Open in SuperTrace").accessibilityLabel("Open in SuperTrace")
+                    Button("Open") { app.workflowToOpen = string(run, "run_id"); app.showQuorumWorkflow = true }
                     Button {
                       pendingDeleteWorkflow = run
                     } label: {
@@ -619,7 +710,7 @@ struct SuperagentsHubView: View {
       }
       .padding(28)
     }
-    .task(id: app.connected && !app.showQuorumReview && !app.showQuorumWorkflow) {
+    .task(id: "\(app.projectID)-\(app.connected)-\(app.showQuorumReview)-\(app.showQuorumWorkflow)") {
       if !app.showQuorumReview && !app.showQuorumWorkflow { await loadHubData() }
     }
     .alert(
@@ -637,7 +728,7 @@ struct SuperagentsHubView: View {
         app.deleteSuperagent(id)
       }
     } message: { agent in
-      Text("Delete \"\(string(agent, "name", "Superagent"))\" and its saved SpecMem memory? Your Git repository and code files will not be touched.")
+      Text("Delete \"\(string(agent, "name", "Superagent"))\" and its \(agent["private_records"] as? Int ?? 0) private memory records? Shared decisions, other agents, transcripts, exports and Git files stay in place.")
     }
     .alert(
       "Delete workflow run?",
@@ -754,8 +845,58 @@ struct SuperagentsSidebarSection: View {
   }
 }
 
+private struct EngineerBrief: View {
+  @ObservedObject var draftStore: DraftStore
+  @EnvironmentObject var app: Workspace
+  let id: String
+  let role: String
+  @State private var brief = ""
+  @State private var reasons: [String] = []
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Next turn · \(app.connectionDisplayName)").font(.headline)
+      Text("Permissions · \(app.enforcesSessionControls ? app.permissionMode : "Managed by agent")")
+      if !role.isEmpty {
+        Toggle("Include responsibility for this turn", isOn: Binding(
+          get: { app.includedAgentRole == role },
+          set: { app.includedAgentRole = $0 ? role : "" }
+        )).disabled(app.skipAgentMemory)
+        Text(role).foregroundStyle(.secondary)
+      }
+      ScrollView {
+        Text(brief).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+        ForEach(Array(reasons.enumerated()), id: \.offset) { _, reason in
+          Text(reason).foregroundStyle(.secondary)
+        }
+      }.frame(maxHeight: 220)
+      Text("SpecMem rechecks this draft at send time. Resumed sessions may skip duplicate context. Vendor history and local transcripts are separate.")
+        .font(.callout).foregroundStyle(.secondary)
+    }.frame(width: 410).padding(18)
+      .task(id: [id, app.projectID, app.includedAgentRole, String(app.skipAgentMemory), draftStore.text]) {
+        reasons = []
+        guard !app.skipAgentMemory else { brief = "SpecMem recall and learning are off for this turn."; return }
+        brief = "Checking context…"
+        do {
+          try await Task.sleep(nanoseconds: 180_000_000)
+          let result = try await app.engine.call("superagents.turn_preview", [
+            "project": app.projectID, "superagent_id": id, "prompt": app.draft, "include_role": app.includedAgentRole
+          ]) as? [String: Any] ?? [:]
+          guard !Task.isCancelled else { return }
+          let text = string(result, "brief")
+          brief = text.isEmpty ? "No matching memory for this draft." : text
+          let info = result["explain"] as? [String: Any] ?? [:]
+          reasons = (info["items"] as? [[String: Any]] ?? []).map {
+            ([$0["kind"] as? String ?? "Memory"] + ($0["match_reasons"] as? [String] ?? [])).joined(separator: " · ")
+          }
+        } catch { if !Task.isCancelled { brief = error.localizedDescription } }
+      }
+  }
+}
+
 /// Compact strip shown above the Mac composer when a Superagent is active.
 struct SuperagentActiveBanner: View {
+  @State private var showBrief = false
   @EnvironmentObject var app: Workspace
 
   var body: some View {
@@ -767,27 +908,38 @@ struct SuperagentActiveBanner: View {
       let memCount = agent["memory_count"] as? Int ?? 0
       HStack(spacing: 8) {
         SuperagentAvatar.badge(for: agent, size: 18)
-        Text("\(name) · \(repoName)")
-          .font(.system(size: 11.5, weight: .semibold))
-          .lineLimit(1)
-        Text(memEnabled ? "Memory (\(memCount))" : "Memory · Off")
-          .font(.system(size: 11))
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
+        VStack(alignment: .leading, spacing: 1) {
+          Text("\(name) · \(repoName)").font(.callout.weight(.semibold)).lineLimit(1)
+          Text(memEnabled ? "\(memCount) memories" : "Memory off")
+            .font(.callout).foregroundStyle(.secondary)
+        }
         Spacer(minLength: 4)
-        Button("Memory") { app.openSuperagentInspector(id) }
-          .buttonStyle(.bordered)
-          .controlSize(.mini)
-        Button("Quorum") { app.showQuorumReview = true }
-          .buttonStyle(.bordered)
-          .controlSize(.mini)
-          .help("Experimental: review latest change with an independent subscription CLI. Not ready for regular use.")
-        Button("Plain Session") { app.detachToPlainSession() }
-          .buttonStyle(.borderless)
-          .font(.system(size: 11))
-          .foregroundStyle(.secondary)
-          .help("Start a clean ordinary session without Superagent memory")
+        if memEnabled || !string(agent, "role").isEmpty {
+          Button("Context…") { showBrief = true }
+            .popover(isPresented: $showBrief) {
+              EngineerBrief(draftStore: app.draftStore, id: id, role: string(agent, "role")).environmentObject(app)
+            }
+        }
+        if memEnabled || app.skipAgentMemory {
+          Toggle("Skip memory", isOn: $app.skipAgentMemory)
+            .toggleStyle(.checkbox)
+            .help("Skip SpecMem recall and learning for this turn. Vendor history and the local transcript are separate.")
+        }
+        Menu {
+          Button("Manage memory…") { app.openSuperagentInspector(id) }
+          Divider()
+          Button("Review current changes…") { app.showQuorumReview = true }
+          Button("Run a task together…") { app.showQuorumWorkflow = true }
+          Divider()
+          Button("Start plain session") { app.detachToPlainSession() }
+        } label: {
+          Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .accessibilityLabel("Superagent actions")
+        .help("Manage memory, use Quorum or start a plain session")
       }
+      .onChange(of: id) { _, _ in showBrief = false; app.includedAgentRole = "" }
       .padding(.horizontal, 10)
       .padding(.vertical, 6)
       .background(Color.qAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
@@ -1741,7 +1893,7 @@ struct QuorumPairReviewSheet: View {
     error = ""
     defer { loadingPreview = false }
     do {
-      let routeRes = try await app.engine.call("quorum.routes", [:]) as? [String: Any] ?? [:]
+      let routeRes = try await app.engine.call("quorum.routes", ["all_agents": true]) as? [String: Any] ?? [:]
       seats = routeRes["seats"] as? [[String: Any]] ?? []
       preview = try await app.engine.call("quorum.preview", [
         "project": app.projectID,
@@ -1950,7 +2102,6 @@ struct QuorumPairReviewSheet: View {
           HStack(spacing: 8) {
             Text("Quorum · Review latest change")
               .font(.title3.bold())
-            QuorumExperimentalBadge()
           }
           Text(panelMode
             ? "Panel mode: multiple independent subscription CLIs review a frozen snapshot with 5-criterion scoring."
@@ -1967,7 +2118,6 @@ struct QuorumPairReviewSheet: View {
 
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
-          QuorumExperimentalBanner()
           // Mode (Pair / Panel) and Phase (Plan / Build / QA / Release) controls.
           HStack(spacing: 12) {
             Picker("Mode", selection: $panelMode) {
@@ -2021,7 +2171,7 @@ struct QuorumPairReviewSheet: View {
               : "Reviewer")
               .font(.caption.weight(.semibold))
               .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 145))]) {
               ForEach(Array(seats.enumerated()), id: \.offset) { _, seat in
                 let id = string(seat, "id")
                 let available = (seat["available"] as? Bool ?? seat["verified"] as? Bool) == true
@@ -2032,9 +2182,7 @@ struct QuorumPairReviewSheet: View {
                   toggleReviewer(id)
                 } label: {
                   HStack(spacing: 6) {
-                    Circle()
-                      .fill(available ? Color.green : Color.orange)
-                      .frame(width: 7, height: 7)
+                    HarnessIcon(identity: HarnessIdentity(seat), size: 24).opacity(available ? 1 : 0.45)
                     VStack(alignment: .leading, spacing: 1) {
                       Text(id.capitalized).font(.caption.weight(.semibold))
                       Text(isWriter ? "Author" : available ? "Available" : status.replacingOccurrences(of: "_", with: " ").capitalized)
@@ -2284,6 +2432,82 @@ struct QuorumPairReviewSheet: View {
       }
       .padding(16)
       .frame(width: 540)
+    }
+  }
+}
+
+
+/// Drafts are explicit local contracts. Worker admission and execution remain in Tools.
+private struct EngineerWorkOrders: View {
+  @EnvironmentObject private var app: Workspace
+  let agentID: String
+  let project: String
+  @State private var expanded = false
+  @State private var goal = ""
+  @State private var check = ""
+  @State private var minutes = 10
+  @State private var request = UUID().uuidString
+  @State private var busy = false
+  @State private var orders = [[String: Any]]()
+  @State private var failure = ""
+  @State private var receipt = ""
+
+  var body: some View {
+    DisclosureGroup("WorkOrders", isExpanded: $expanded) {
+      VStack(alignment: .leading, spacing: 10) {
+        ForEach(Array(orders.prefix(3).enumerated()), id: \.offset) { _, item in
+          Text("\(string(item, "status").capitalized) · \(string(item, "goal"))")
+            .lineLimit(2)
+        }
+        TextField("Goal for this engineer", text: $goal, axis: .vertical).lineLimit(2...4)
+        TextField("Acceptance command", text: $check)
+        Stepper("Time limit · \(minutes) min", value: $minutes, in: 1...60)
+        Text("Core · 1 worker · 1 attempt · 30 tool calls")
+        Text("Saves a draft in .superqode/workorders. The engineer is linked by ID. No memory is copied and no commands run until you start work separately.")
+          .foregroundStyle(.secondary)
+        if !failure.isEmpty { Text(failure).foregroundStyle(.orange) }
+        if !receipt.isEmpty {
+          Text(receipt).textSelection(.enabled)
+        }
+        HStack {
+          Button("Save draft") { save() }.buttonStyle(.borderedProminent)
+            .disabled(goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              || check.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          Button("Open WorkOrders") { app.openTools("work") }
+        }
+      }
+      .textFieldStyle(.roundedBorder).padding(.top, 8).disabled(busy)
+      .onChange(of: [goal, check, String(minutes)]) { _, _ in request = UUID().uuidString }
+    }
+    .task(id: expanded) { if expanded { await refresh() } }
+  }
+
+  private func refresh() async {
+    do {
+      let data = try await app.engine.call("workorders.snapshot", ["project": project]) as? [String: Any]
+      if !Task.isCancelled {
+        orders = (data?["items"] as? [[String: Any]] ?? []).filter { string($0, "superagent_id") == agentID }
+      }
+    } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+  }
+
+  private func save() {
+    guard project == app.projectID, !busy else { return }
+    busy = true
+    failure = ""
+    receipt = ""
+    Task {
+      defer { busy = false }
+      do {
+        let data = try await app.engine.call("superagents.draft_workorder", [
+          "project": project, "agent_id": agentID, "goal": goal, "check": check,
+          "max_seconds": minutes * 60, "request_id": request
+        ]) as? [String: Any] ?? [:]
+        receipt = "\(string(data, "status").capitalized) · \(string(data, "work_order_id"))"
+        goal = ""
+        check = ""
+        await refresh()
+      } catch { failure = error.localizedDescription }
     }
   }
 }

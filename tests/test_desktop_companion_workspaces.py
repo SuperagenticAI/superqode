@@ -157,7 +157,7 @@ def test_managed_runtime_status_rpc(companion, tmp_path, monkeypatch):
             sys.path.remove(str(sp))
 
 
-def test_desktop_worktree_isolation_and_env_sync(companion, tmp_path):
+def test_desktop_worktree_isolation_and_explicit_env_copy(companion, tmp_path):
     import subprocess
 
     service, _, _, _, _ = companion
@@ -177,8 +177,21 @@ def test_desktop_worktree_isolation_and_env_sync(companion, tmp_path):
     wt_path = Path(created["path"])
     assert wt_path.is_dir()
     assert created["branch"].startswith("sq/wt-parallel-codex")
-    assert ".env" in created["copied_configs"]
-    assert (wt_path / ".env").read_text() == "SAMPLE_FLAG=1\n"
+    assert not created["copied_configs"]
+    assert not (wt_path / ".env").exists()
+    (repo / ".npmrc").write_text("synthetic")
+    (repo / ".env.local").symlink_to(repo / ".env")
+    selected = service.dispatch(
+        "worktree.create",
+        {"project": pid, "name": "selected", "copy_files": [".env", ".env.local"]},
+    )
+    copied = Path(selected["path"])
+    assert selected["copied_configs"] == [".env"]
+    assert (copied / ".env").read_text() == "SAMPLE_FLAG=1\n"
+    assert (copied / ".env").stat().st_mode & 0o777 == 0o600
+    assert not (copied / ".env.local").exists() and not (copied / ".npmrc").exists()
+    with pytest.raises(ValueError):
+        service.dispatch("worktree.create", {"project": pid, "copy_files": ["../.env"]})
 
     listed = service.dispatch("worktree.list", {"project": pid})
     assert any(w["path"] == str(wt_path) for w in listed["worktrees"])

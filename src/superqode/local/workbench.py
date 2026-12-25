@@ -88,11 +88,13 @@ def search(query, source="recommended", kind="gguf", *, token=None):
     if (
         not isinstance(query, str)
         or len(query) > 160
-        or source not in {"recommended", "hf", "lmstudio"}
+        or source not in {"recommended", "hf", "lmstudio", "trending"}
         or kind not in {"gguf", "mlx"}
     ):
         raise ValueError("Choose a model source/format and a search under 160 characters")
     if source == "recommended":
+        from .context_contract import STARTERS
+
         rows = []
         hardware = detect_hardware()
         for hit in search_models(query, tier=hardware.tier, inventory=[]):
@@ -107,7 +109,7 @@ def search(query, source="recommended", kind="gguf", *, token=None):
                             "format": "ollama",
                             "role": hit.role,
                             "engines": ["ollama"],
-                            "fit": fit(hit.name),
+                            "fit": fit(parts[2] if parts[2] in STARTERS else hit.name),
                             "origin": "Shared TUI recommendation catalog; availability is checked when pulling.",
                         }
                     )
@@ -172,6 +174,12 @@ def search(query, source="recommended", kind="gguf", *, token=None):
     if source == "lmstudio":
         kind = "gguf"
 
+    if source == "trending":
+        # Public metadata only. Never include saved connection keys, local
+        # paths, project names or model inventory in a discovery request.
+        models = search_hub(query, kind=kind, sort="trending_score", limit=24, token=False)
+    else:
+        models = search_hub(query, kind=kind, limit=24, **({"token": token} if token else {}))
     return [
         {
             "id": model.id,
@@ -182,14 +190,19 @@ def search(query, source="recommended", kind="gguf", *, token=None):
             "downloads": model.downloads,
             "gated": model.gated,
             "fit": fit(model.id),
-            "origin": "Hugging Face catalog"
+            "origin": (
+                "Trending on Hugging Face · untested"
+                if source == "trending"
+                else "Hugging Face catalog"
+            )
             + (" · LM Studio-compatible GGUF artifacts" if source == "lmstudio" else ""),
         }
-        for model in search_hub(
-            query,
-            kind="gguf" if source == "lmstudio" else kind,
-            limit=24,
-            **({"token": token} if token else {}),
+        for model in models
+        if source != "trending"
+        or (
+            re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", model.id)
+            and model.pipeline_tag in {"", "text-generation", "image-text-to-text"}
+            and not any(word in model.id.lower() for word in ("embed", "rerank", "mmproj"))
         )
     ]
 
@@ -292,7 +305,7 @@ def prepare(params, registry_dir, *, token=None):
         ):
             raise ValueError("Choose a model advertised by this local server")
         check = params.get("check", "readiness")
-        if check not in {"readiness", "core-read", "quickstart"}:
+        if check not in {"readiness", "core-read", "quickstart", "native-edit"}:
             raise ValueError("Choose model readiness probes or the Core read-tool check")
         plan.update(
             model=model,
@@ -302,6 +315,16 @@ def prepare(params, registry_dir, *, token=None):
             command="Run shared local readiness probes (chat, tool-call shapes, patch format and context recall)",
             note="Sends several bounded prompts to the selected server. Tool calls are inspected, not executed; no project files are read or edited. This checks the model endpoint, not a complete harness coding workflow.",
         )
+        if check == "native-edit":
+            harness = params.get("harness", "core")
+            if harness not in ("core", "silicon", "pipy", "workbench"):
+                raise ValueError("Choose Core, Silicon, PiPy or Workbench for a reduced edit check")
+            plan.update(
+                harness=harness,
+                title=f"Sample edit · {harness} · {model}",
+                command="Read a generated marker and edit a sample file in a disposable directory",
+                note="At most six turns. Only read and edit are enabled. No project, shell or generated code execution. This tests a reduced profile.",
+            )
         if check == "core-read":
             plan.update(
                 title=f"Core read-tool check · {model}",
@@ -615,7 +638,11 @@ def run(plan, registry_dir, emit, *, owner_job=None):
             raise ValueError(
                 "The server no longer advertises this model. Load it and review the check again."
             )
-        if plan.get("check") in {"core-read", "quickstart"}:
+        if plan.get("check") == "native-edit":
+            from .coding_check import sample_edit
+
+            report = sample_edit(plan, Path(registry_dir).parent, emit)
+        elif plan.get("check") in {"core-read", "quickstart"}:
             import asyncio
             from .coding_check import run as run_coding_check
 
@@ -678,7 +705,9 @@ def run(plan, registry_dir, emit, *, owner_job=None):
             ).to_dict()
         result = {
             "verification": report,
-            "scope": "local-coding-readiness"
+            "scope": "native-sample-edit"
+            if plan.get("check") == "native-edit"
+            else "local-coding-readiness"
             if plan.get("check") == "quickstart"
             else "core-read-tool"
             if plan.get("check") == "core-read"

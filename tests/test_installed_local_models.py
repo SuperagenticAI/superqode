@@ -129,9 +129,9 @@ def test_local_harness_list_keeps_native_runners_and_hides_acp_agents(desktop):
     rows = local_models.harnesses(service, project["id"])
     assert any(row["id"] == "core" and row["selectable"] for row in rows)
     assert rows
-    # Workbench is the recommended start and is listed first.
-    assert rows[0]["id"] == "workbench" and rows[0]["recommended"] is True
-    assert "Web search and MCP are enabled" in rows[0]["description"]
+    assert rows[0]["id"] == "core" and rows[0]["recommended"] is True
+    workbench = next(row for row in rows if row["id"] == "workbench")
+    assert "Web search and MCP are enabled" in workbench["description"]
     assert sum(1 for row in rows if row["recommended"]) == 1
     ready = [row["selectable"] for row in rows[1:]]
     assert ready == sorted(ready, reverse=True)
@@ -185,6 +185,7 @@ def test_warmup_stays_on_the_local_machine_and_finishes_in_the_background(deskto
 
 
 def test_use_binds_whichever_native_harness_was_selected(desktop, monkeypatch):
+    monkeypatch.setattr("superqode.local.inventory.check_ollama_placement", lambda model: {})
     service, project, _ = desktop
     monkeypatch.setattr(
         local_models,

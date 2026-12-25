@@ -119,6 +119,9 @@ import UserNotifications
         .keyboardShortcut("s", modifiers: [.command, .control])
       }
       CommandMenu("Agent Space") {
+        Button("Project Desk…") { workspace.showProjectDesk=true }
+          .keyboardShortcut("i",modifiers:[.command,.option])
+          .disabled(workspace.projectID.isEmpty || !workspace.connected)
         Button("Command Palette…", action: workspace.presentCommandPalette)
           .keyboardShortcut("k").disabled(workspace.showCommandPalette)
         Button("All Features…") { workspace.showWelcome = false; workspace.section = "Features" }
@@ -255,7 +258,7 @@ struct RootView: View {
   var body: some View {
     GeometryReader { viewport in
       Group {
-        if app.showWelcome { WelcomeView() } else { workspaceShell }
+        if app.showWelcome { WelcomeView() } else { workspaceShell(width: viewport.size.width) }
       }.frame(width: viewport.size.width, height: viewport.size.height, alignment: .topLeading)
         .clipped()
     }
@@ -301,6 +304,25 @@ struct RootView: View {
     }
     .sheet(isPresented: $app.showQuorumReview) {
       QuorumPairReviewSheet().environmentObject(app)
+    }
+    .task(id: app.connected ? app.projectID : "") {
+      let project = app.projectID
+      guard app.connected, !project.isEmpty else { return }
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(60)) } catch { return }
+        guard app.connected, project == app.projectID else { return }
+        do {
+          _ = try await app.engine.call("desk.schedule", ["op": "poll", "project": project])
+        } catch {
+          if !Task.isCancelled, app.connected, project == app.projectID {
+            app.error = "Check the local schedule in Project Desk. " + error.localizedDescription
+            return
+          }
+        }
+      }
+    }
+    .sheet(isPresented: $app.showProjectDesk) {
+      ProjectDesk().environmentObject(app)
     }
     .sheet(isPresented: $app.showQuorumWorkflow) {
       QuorumWorkflowSheet().environmentObject(app)
@@ -348,7 +370,11 @@ struct RootView: View {
           app.showWelcome = true
         }
       } label: {
-        Label(factoryMode ? "Threads" : "Home", systemImage: factoryMode ? "bubble.left.and.bubble.right" : "house")
+        ViewThatFits(in: .horizontal) {
+          Label(factoryMode ? "Threads" : "Home", systemImage: factoryMode ? "bubble.left.and.bubble.right" : "house").fixedSize()
+          Image(systemName: factoryMode ? "bubble.left.and.bubble.right" : "house")
+        }
+        .accessibilityLabel(factoryMode ? "Threads" : "Home")
       }
       .help(factoryMode ? "Return to Threads workspace" : "Return to Welcome").accessibilityIdentifier("workspace.home")
       HStack(spacing: 2) {
@@ -376,7 +402,6 @@ struct RootView: View {
                 Text(dest.title)
                   .font(.system(size: 12.5, weight: isCurrent ? .semibold : .medium))
                   .lineLimit(1)
-                if dest.section == "Quorum" { QuorumExperimentalBadge(compact: true) }
               }
               .foregroundStyle(isCurrent ? Color.qAccent : (disabled ? Color.secondary.opacity(0.5) : Color.primary))
               .padding(.horizontal, 10)
@@ -406,7 +431,7 @@ struct RootView: View {
               app.section = dest.section
             } label: {
               if dest.section == "Quorum" {
-                Label("Quorum (Experimental)", systemImage: dest.icon)
+                Label("Quorum", systemImage: dest.icon)
               } else {
                 Label(dest.title, systemImage: dest.icon)
               }
@@ -416,7 +441,12 @@ struct RootView: View {
         } label: {
           Text(Self.topLevelDestinations.first { $0.section == activeSection }?.title ?? Sections.title(for: activeSection))
             .lineLimit(1)
-        }.fixedSize().accessibilityLabel("Switch workspace")
+        }
+        // AppKit can retain the previous appearance when two destinations
+        // share a menu title (the workspace and the Threads library).
+        .id(app.theme + ":" + activeSection)
+        .fixedSize()
+        .accessibilityLabel("Switch workspace")
       }
       if factoryMode {
         Menu {
@@ -434,7 +464,10 @@ struct RootView: View {
           .menuStyle(.borderlessButton).fixedSize().disabled(app.openingProject || app.restoringNavigation)
           .accessibilityLabel("Factory project")
       } else if !app.project.isEmpty {
-        Text(string(app.project, "name", "")).font(.system(size: 12)).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+        ViewThatFits(in: .horizontal) {
+          Text(string(app.project, "name", "")).font(.system(size: 12)).lineLimit(1).foregroundStyle(.secondary)
+          Color.clear.frame(width: 0, height: 0)
+        }
       }
       Spacer()
       Button(action: app.presentCommandPalette) {
@@ -481,15 +514,18 @@ struct RootView: View {
       }.padding(12).background(Color.qAccent.opacity(0.1))
     }
   }
-  private var workspaceShell: some View {
+  private func workspaceShell(width: CGFloat) -> some View {
+    // Reserve room for the toolbar and editor. Restore the preferred column
+    // width automatically when the window grows again.
+    let sidebarLimit = min(440, max(200, Double(width) - 768))
     let isFactory = app.section == "Factory Studio"
     return ZStack(alignment: .topLeading) {
       HStack(spacing: 0) {
         if !app.threadsSidebarCollapsed {
-          SidebarView().frame(width: CGFloat(min(max(sidebarWidth, 200), 440))).background(Color.qPanel)
+          SidebarView().frame(width: CGFloat(min(max(sidebarWidth, 200), sidebarLimit))).background(Color.qPanel)
             .disabled(app.openingProject || app.restoringNavigation)
             .transition(.move(edge: .leading).combined(with: .opacity))
-          sidebarResizeHandle
+          sidebarResizeHandle(limit: sidebarLimit)
         }
         VStack(spacing: 0) {
           topToolbar(factoryMode: false)
@@ -604,7 +640,7 @@ struct RootView: View {
     // animation retains both pages and animates all their layout work per click.
   }
   /// Divider between the threads column and the content. Drag to resize; double-click resets.
-  private var sidebarResizeHandle: some View {
+  private func sidebarResizeHandle(limit: Double) -> some View {
     Divider()
       .overlay(
         Color.clear.frame(width: 7).contentShape(Rectangle())
@@ -614,9 +650,9 @@ struct RootView: View {
           .gesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .global)
               .onChanged { value in
-                let start = sidebarDragStart ?? min(max(sidebarWidth, 200), 440)
+                let start = sidebarDragStart ?? min(max(sidebarWidth, 200), limit)
                 if sidebarDragStart == nil { sidebarDragStart = start }
-                sidebarWidth = min(max(start + value.translation.width, 200), 440)
+                sidebarWidth = min(max(start + value.translation.width, 200), limit)
               }
               .onEnded { _ in sidebarDragStart = nil }
           )
@@ -1155,6 +1191,24 @@ struct CodingComposer: View {
   @State private var focusRequest = 0
   @State private var blurRequest = 0
   @State private var dictationRequest = 0
+  @State private var worktreeOptions = false
+  @State private var worktreeFiles = Set<String>()
+
+  private func newWorktree(_ names: [String] = []) {
+    let project = app.projectID
+    worktreeFiles.removeAll()
+    worktreeOptions = false
+    app.perform {
+      let res = try await app.engine.call("worktree.create",
+        ["project": project, "copy_files": names]) as? [String: Any] ?? [:]
+      guard app.projectID == project, let path = res["path"] as? String, !path.isEmpty else { return }
+      app.openProjectInAgentSpace(path)
+      let copied = (res["copied_configs"] as? [String] ?? []).filter { names.contains($0) }
+      app.notice = copied.isEmpty ? "Opened worktree without copying credentials."
+        : "Copied to this worktree: " + copied.joined(separator: ", ")
+    }
+  }
+
   @State private var editorFocused = false
   /// Height of the workbench column, used to cap the message box.
   var availableHeight: CGFloat = 800
@@ -1405,22 +1459,31 @@ struct CodingComposer: View {
         AntigravityQuotaBadge()
         WebSearchInUse()
         if app.connected && !app.projectID.isEmpty {
-          Button {
-            app.perform {
-              let res = try await app.engine.call("worktree.create", ["project": app.projectID]) as? [String: Any] ?? [:]
-              if let wtPath = res["path"] as? String, !wtPath.isEmpty {
-                app.openProjectInAgentSpace(wtPath)
-                let branch = string(res, "branch")
-                app.notice = "Opened isolated Git worktree (\(branch)). Local .env files synced."
-              }
-            }
+          Menu {
+            Button("Choose local files…") { worktreeFiles = []; worktreeOptions = true }
           } label: {
             Label("Worktree", systemImage: "arrow.triangle.branch")
               .font(.system(size: 11, weight: .medium))
+          } primaryAction: { newWorktree() }
+          .menuStyle(.borderlessButton).fixedSize()
+          .help("Create a worktree without copying local credentials")
+          .popover(isPresented: $worktreeOptions) {
+            VStack(alignment: .leading, spacing: 12) {
+              Text("Copy into the new worktree").font(.headline)
+              Text("Agents there can read these files until you remove them. Only select files this task needs.")
+                .fixedSize(horizontal: false, vertical: true)
+              ForEach([".env", ".env.local", ".npmrc"], id: \.self) { name in
+                Toggle(name, isOn: Binding(get: { worktreeFiles.contains(name) }, set: { value in
+                  if value { worktreeFiles.insert(name) } else { worktreeFiles.remove(name) }
+                }))
+              }
+              HStack {
+                Button("Cancel") { worktreeOptions = false }
+                Button("Create worktree") { newWorktree(worktreeFiles.sorted()) }
+              }
+            }.frame(width: 270).padding()
           }
-          .buttonStyle(.borderless)
-          .foregroundStyle(.secondary)
-          .help("Spawn an isolated Git worktree for parallel agent work without file collisions (copies local .env configs).")
+          .onChange(of: app.projectID) { _, _ in worktreeFiles = []; worktreeOptions = false }
           .accessibilityIdentifier("composer.worktree")
         }
         Spacer(minLength: 0)

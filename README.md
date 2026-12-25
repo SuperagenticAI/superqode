@@ -42,6 +42,14 @@
   <img src="assets/SuperQode_landing.jpg" alt="SuperQode for macOS showing Agent Space, Factory Studio, SuperTrace, SuperClaw, and paired iPhone &amp; Watch" width="960">
 </p>
 
+## Try the local-first workflow in this checkout
+
+Give Quorum one goal. Pick a team, preview the call limit, then follow independent proposals, votes and checks in SuperTrace. Use **Agent Space → Project Desk** on Mac or `sq desk` in a Git checkout to see what needs attention. Pair your own devices through Tailscale if you want remote access.
+
+[Get started with screenshots](docs/cli-reference/desk-commands.md)
+
+These instructions describe the development checkout. The download above is the published beta.
+
 ## Watch the demo (Mac, iPhone &amp; Apple Watch)
 
 See private, zero-cloud **Coding Harnesses and Software Factories** running on real Mac, iPhone, and Apple Watch hardware over your own Tailscale network:
@@ -77,6 +85,7 @@ The **public beta** supports Apple Silicon Macs running macOS 14 or later. Some 
 - **Bring your connection:** connect existing agents, subscription-backed routes, provider keys or supported local models. Availability depends on the selected runtime and account.
 - **Continue across agents:** keep your local conversation when changing agents, with bounded context handoffs and compatible session resume where supported.
 - **Factory Studio:** build a software factory, configure its harness and model, compare an improvement, and export it. On the welcome guide, **Build your factory** opens Factory Studio.
+- **[Local workflows](docs/local-workflows.md)** · Inspect harnesses, assign a repository engineer or have Quorum review and verify a change before you apply it.
 - **Harness Hub:** explore shared harness definitions and choose the setup for your task.
 - **Evaluate:** compare baseline and candidate results, per-task outcomes, cost and regressions.
 - **Optimize:** run bounded optimization, review candidate diffs and adopt a validated harness revision.

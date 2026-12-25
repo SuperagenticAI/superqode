@@ -51,7 +51,7 @@ enum ExploreWorkspace {
     RemoteRecord(raw: ["id": .string(failedRun), "project": .string(project), "kind": .string("task"),
       "title": .string("Check the local connection"), "status": .string("failed"), "harness": .string("core"), "updated": .number(1_798_998_000)]),
   ]
-  static let permissions: [String] = ["read", "tasks", "evaluate", "approve", "cancel", "steer", "edit", "queue", "restore"]
+  static let permissions: [String] = ["read", "tasks", "superagents", "evaluate", "approve", "cancel", "steer", "edit", "queue", "restore"]
   static var catalog: JSONValue {
     .object(["protocol": .number(1), "device": .object(["name": .string("Sample device")]),
       "permissions": .array(permissions.map(JSONValue.string)), "profiles": .array([.object(profileRecord.raw)]),

@@ -400,7 +400,9 @@ def test_lmstudio_compatible_listing_does_not_invent_loaded_context(monkeypatch)
         return {"data": [{"id": "fixture"}]}
 
     monkeypatch.setattr(api, "request", request)
-    assert api.models() == [{"key": "fixture", "type": "llm", "loaded_instances": []}]
+    assert api.models() == [
+        {"key": "fixture", "type": "llm", "loaded_instances": [], "openai_only": True}
+    ]
     assert calls == [("/models", {}), ("/models", {"openai": True})]
 
 

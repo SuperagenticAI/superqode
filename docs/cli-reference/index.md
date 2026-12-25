@@ -51,6 +51,7 @@ superqode [OPTIONS] COMMAND [ARGS]...
 | `profiles` | [Profiles and Tools Commands](profiles-commands.md) |
 | `providers` | [Provider Commands](provider-commands.md) |
 | `pydantic-coder` | [Pydantic Coder Commands](pydantic-coder-commands.md) |
+| `desk` | [Project Desk](desk-commands.md) |
 | `quorum` | [Quorum Commands](quorum-commands.md) |
 | `runtime` | [Runtime Commands](runtime-commands.md) |
 | `sandbox` | [Sandbox Commands](sandbox-commands.md) |

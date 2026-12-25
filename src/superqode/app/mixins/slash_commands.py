@@ -1312,6 +1312,9 @@ class SlashCommandMixin:
     def _dispatch_gauge(self, args, log, cmd, c):
         self._run_cli_group("gauge", args, log, "Gauge command")
 
+    def _dispatch_superagent(self, args, log, cmd, c):
+        self._run_cli_group("superagent", args, log, "Superagent command")
+
     def _dispatch_quorum(self, args, log, cmd, c):
         self._run_cli_group("quorum", args, log, "Quorum command")
 

@@ -160,6 +160,13 @@ def send_preview(service, params, root):
         "text": text,
         "digest": hashlib.sha256(text.encode("utf-8")).hexdigest(),
         "omitted_messages": omitted,
+        "attachments_excluded": sum(
+            len(n["request"].get("image_ids") or []) + len(n["request"].get("context_files") or [])
+            for n in selected_nodes
+        ),
+        "permission": "ask",
+        "mode": "Copied draft",
+        "remaining": max(0, HANDOFF_BYTES - len(text.encode("utf-8"))),
         "turns": len(selected_nodes),
         "source_title": title,
         "source_harness": harness,

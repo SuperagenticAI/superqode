@@ -15,6 +15,7 @@ Security & lock invariants:
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -853,12 +854,46 @@ class SuperagentService:
             )
         return self.get({"id": row["id"]})
 
+    def retained_memory(self, params: dict[str, Any], *, clear: bool = False) -> dict[str, Any]:
+        """Inspect retained private records of deleted agents in this project only."""
+        project = str(params.get("project") or "").strip()
+        if not project:
+            raise ValueError("Choose a project to inspect private memory.")
+        self.service.project(project)
+        rows = self.service._all(
+            "SELECT id, name, repo_id FROM superagents WHERE project_id = ? AND status = 'deleted'",
+            (project,),
+        )
+        items = []
+        for row in rows:
+            owner = str(row["id"])
+            if clear and owner != params.get("id"):
+                continue
+            store = self.store_for_repo(row["repo_id"])
+            count = store.count_records(allowed_scopes=(("agent", owner),), include_history=True)
+            if clear:
+                if not count or params.get("private_records") != count:
+                    raise ValueError("Private memory changed. Preview the records again.")
+                return {"cleared_memories": store.clear_owner(scope="agent", owner_id=owner)}
+            if count:
+                items.append({"id": owner, "name": row["name"], "private_records": count})
+        if clear:
+            raise ValueError("Choose a deleted agent in this project.")
+        return {"items": items}
+
+    def deletion_preview(self, params: dict[str, Any]) -> dict[str, Any]:
+        row = self._get_row(_resolve_canonical_agent_id(params))
+        count = self.store_for_repo(row["repo_id"]).count_records(
+            allowed_scopes=(("agent", row["id"]),), include_history=True
+        )
+        return {"id": row["id"], "private_records": count}
+
     def delete(self, params: dict[str, Any]) -> dict[str, Any]:
         """Delete a Superagent identity without touching the Git repository."""
         row = self._get_row(_resolve_canonical_agent_id(params))
         clear_memory = bool(params.get("clear_memory", True))
         removed_memories = 0
-        if clear_memory and row["memory_provider"] == "specmem":
+        if clear_memory:
             store = self.store_for_repo(str(row["repo_id"]))
             removed_memories = store.clear_owner(scope="agent", owner_id=str(row["id"]))
         with self.service.lock:
@@ -889,6 +924,88 @@ class SuperagentService:
             return capture_repo_snapshot(target, repo_id=agent["repo_id"], anchor_paths=anchors)
         except ValueError:
             return None
+
+    def draft_workorder(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Create a bounded, manual contract. Never copy the role or memory into it."""
+        from superqode.workorders import (
+            WorkOrder,
+            WorkOrderBudget,
+            WorkOrderStore,
+            WorkOrderTask,
+            generate_work_order_id,
+        )
+
+        row = self._get_row(str(params["agent_id"]))
+        project = str(params["project"])
+        if row["project_id"] != project or row["status"] != "active":
+            raise ValueError("Select an active Superagent in this project.")
+        root = self.service.project(project)
+        self._working_path_for_params(row, params)
+        path = (root / ".superqode/workorders/store.sqlite3").resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("WorkOrder storage must stay inside this project")
+        goal = str(params.get("goal") or "").strip()
+        check = str(params.get("check") or "").strip()
+        seconds = int(params.get("max_seconds", 600))
+        request = str(params.get("request_id") or "").strip()
+        if not goal or not check or not request or not 60 <= seconds <= 3600:
+            raise ValueError(
+                "Include a goal, acceptance command, request ID and 1–60 minute limit."
+            )
+        order = WorkOrder(
+            work_order_id=generate_work_order_id(),
+            goal=goal,
+            repository=str(root),
+            harness="core",
+            acceptance_tests=(check,),
+            budget=WorkOrderBudget(max_seconds=seconds, max_workers=1, max_tool_calls=30),
+            tasks=(
+                WorkOrderTask(
+                    task_id="primary",
+                    title="Implementation",
+                    goal=goal,
+                    harness="core",
+                    acceptance_tests=(check,),
+                    max_attempts=1,
+                ),
+            ),
+            metadata={"superagent_id": row["id"]},
+        )
+        saved = WorkOrderStore(path).create(order, request_id=request, actor="superagent-draft")
+        return {"work_order_id": saved.work_order_id, "status": saved.status.value}
+
+    def remember_decision(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Save a user-authored conclusion only against a verified local receipt."""
+        agent = self._get_row(_resolve_canonical_agent_id(params))
+        project = str(params.get("project") or "")
+        if not project or agent["project_id"] != project:
+            raise ValueError("Choose an engineer in the workflow project.")
+        run_id = str(params.get("run_id") or "")
+        receipt = self.service.quorum.workflow_status({"project": project, "run_id": run_id})
+        digest = str(receipt.get("candidate_digest") or "")
+        if (
+            not digest
+            or digest != params.get("candidate_digest")
+            or not receipt.get("verified")
+            or not receipt.get("reviewed")
+            or receipt.get("running")
+        ):
+            raise ValueError("Review the verified candidate again before saving a decision.")
+        scope = str(params.get("scope") or "agent").strip().lower()
+        note = str(params.get("content") or "").strip()
+        if not note:
+            raise ValueError("Enter a decision to remember.")
+        note_hash = hashlib.sha256(note.encode()).hexdigest()
+        return self.memory_remember(
+            {
+                "agent_id": agent["id"],
+                "scope": scope,
+                "kind": "decision",
+                "source_provider": "quorum",
+                "content": f"{note}\nQuorum {run_id} · candidate {digest}",
+                "source_key": f"quorum:{agent['id']}:{scope}:{run_id}:{digest}:{note_hash}",
+            }
+        )
 
     def memory_remember(self, params: dict[str, Any]) -> dict[str, Any]:
         row = self._get_row(_resolve_canonical_agent_id(params))
@@ -1148,16 +1265,13 @@ class SuperagentService:
             return None
         agent_id = str(params.get("superagent_id") or "").strip()
         if not agent_id and mode != "select" and params.get("parent_id"):
-            try:
-                conv_id, _ = self._resolve_root_conversation(str(params["parent_id"]))
-                linked = self.service._all(
-                    "SELECT agent_id FROM superagent_sessions WHERE conversation_id = ?",
-                    (conv_id,),
-                )
-                if linked:
-                    agent_id = str(linked[0]["agent_id"])
-            except Exception:
-                return None
+            conv_id, _ = self._resolve_root_conversation(str(params["parent_id"]))
+            linked = self.service._all(
+                "SELECT agent_id FROM superagent_sessions WHERE conversation_id = ?",
+                (conv_id,),
+            )
+            if linked:
+                agent_id = str(linked[0]["agent_id"])
         if not agent_id:
             return None
         agent = self._get_row(agent_id)
@@ -1207,22 +1321,25 @@ class SuperagentService:
                 [[s, o] for s, o in scopes], ensure_ascii=False
             )
 
-        if not memory_active:
-            return {
-                "agent": agent,
-                "memory_active": False,
-                "envelope": None,
-                "explain": None,
-                "worker_env": worker_env,
-            }
-
+        # Slash commands and private turns are always passed through verbatim.
         prompt = str(params.get("prompt") or "").strip()
-        # Never prepend memory context ahead of slash commands (/plan, /review, etc.).
-        if prompt.startswith("/"):
+        suppress = private_task or prompt.startswith("/")
+        requested_role = "" if suppress else str(params.get("include_role") or "").strip()
+        if requested_role and requested_role != str(agent["role"]).strip():
+            raise ValueError("The engineer role changed. Review the brief again.")
+        if not memory_active or suppress:
             return {
                 "agent": agent,
-                "memory_active": True,
-                "envelope": None,
+                "memory_active": memory_active,
+                "envelope": {
+                    "agent_id": str(agent["id"]),
+                    "agent_name": str(agent["name"]),
+                    "brief": f"Repository responsibility (user preference): {requested_role}",
+                    "item_ids": [],
+                    "generation": 0,
+                }
+                if requested_role
+                else None,
                 "explain": None,
                 "worker_env": worker_env,
             }
@@ -1266,6 +1383,11 @@ class SuperagentService:
             "generation": recalled.generation,
             "estimated_tokens": recalled.estimated_tokens,
         }
+        if requested_role:
+            brief = (
+                f"Repository responsibility (user preference): {requested_role}\n{brief}".strip()
+            )
+        explain["brief_digest"] = hashlib.sha256(brief.encode()).hexdigest()
         envelope = (
             {
                 "agent_id": str(agent["id"]),
@@ -1552,6 +1674,19 @@ class SuperagentService:
     ) -> Any:
         """Dispatch `superagents.*` RPCs (optionally constrained to `allowed_projects`)."""
         companion = allowed_projects is not None
+        if action == "draft_workorder" and not companion:
+            return self.draft_workorder(params)
+        if action == "remember_decision" and not companion:
+            return self.remember_decision(params)
+        if action == "turn_preview" and not companion:
+            context = self.prepare_turn_context(str(params["project"]), params)
+            if not context:
+                raise ValueError("Select an engineer in this repository.")
+            return {
+                "brief": (context.get("envelope") or {}).get("brief", ""),
+                "explain": context.get("explain") or {},
+                "role": str(context["agent"]["role"]),
+            }
         if allowed_projects is not None:
             if action == "list":
                 return self.list(params, allowed_projects=allowed_projects)
@@ -1606,6 +1741,10 @@ class SuperagentService:
             if companion:
                 return self.get({"id": updated["id"]}, companion=True)
             return updated
+        if action in {"retained", "retained.clear"} and not companion:
+            return self.retained_memory(params, clear=action == "retained.clear")
+        if action == "delete.preview" and not companion:
+            return self.deletion_preview(params)
         if action == "delete":
             return self.delete(params)
         if action == "memory.remember":

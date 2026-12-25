@@ -3747,6 +3747,7 @@ class ConnectMixin:
             key_session is None
             and getattr(self._pure_mode, "_harness_spec", None) is None
             and current_harness_id == "core"
+            and not getattr(self, "_local_explicit_harness", False)
             and explicit_env_harness in {"", "core", "codegem"}
             and getattr(self._pure_mode, "runtime_name", "builtin") == "builtin"
             and hasattr(self._pure_mode, "select_harness")

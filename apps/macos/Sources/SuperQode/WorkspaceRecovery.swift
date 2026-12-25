@@ -21,6 +21,7 @@ struct WorkspaceDestination: Codable, Equatable {
 }
 
 struct ComposerRecovery: Codable, Equatable {
+  var skipAgentMemory: Bool? = nil
   var text: String = ""
   var files: [String] = []
   var images: [[String: String]] = []

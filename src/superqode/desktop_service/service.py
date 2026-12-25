@@ -19,6 +19,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
+from typing import Any
 
 from .redaction import redact
 from .routes import acp_routes, resolve_acp_route
@@ -173,6 +174,14 @@ class DesktopService:
         from .superagents import SuperagentService, ensure_tables as ensure_superagent_tables
 
         ensure_superagent_tables(self.db)
+        # Older releases removed the thread but left its authority and provenance.
+        self.db.executescript("""
+            DELETE FROM conversation_approvals WHERE NOT EXISTS (
+              SELECT 1 FROM jobs WHERE jobs.id=conversation AND jobs.project=conversation_approvals.project);
+            DELETE FROM superagent_sessions WHERE NOT EXISTS (
+              SELECT 1 FROM jobs WHERE jobs.id=conversation_id AND jobs.project=project_id);
+            DELETE FROM superagent_turn_memory WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=job_id);
+        """)
         from .artifacts import ensure_tables as ensure_artifact_tables
 
         ensure_artifact_tables(self.db)
@@ -185,6 +194,9 @@ class DesktopService:
 
         reconcile(self)
         self.processes: dict[str, subprocess.Popen] = {}
+        self._write(
+            "CREATE INDEX IF NOT EXISTS jobs_project_command ON jobs(project, json_extract(request,'$.command_id'))"
+        )
         self._threads: set[threading.Thread] = set()
         self._closing = False
         self._closed = False
@@ -231,6 +243,18 @@ class DesktopService:
                 self._threads.discard(thread)
                 raise
         return thread
+
+    def thread_bindings(self, conversations):
+        if not conversations:
+            return {}
+        marks = ",".join("?" for _ in conversations)
+        return {
+            (row["project_id"], row["conversation_id"]): row["agent_id"]
+            for row in self._all(
+                f"SELECT project_id,conversation_id,agent_id FROM superagent_sessions WHERE conversation_id IN ({marks})",
+                conversations,
+            )
+        }
 
     def job_summaries(self, identity=None, *, include_metadata=True, identities=None):
         """Keep individual run records, with a stable conversation identity for recent rows."""
@@ -318,6 +342,7 @@ class DesktopService:
             if identities and include_metadata
             else {}
         )
+        bindings = self.thread_bindings(identities) if include_metadata else {}
         used = {}
         if include_metadata:
             from .threads import index_runs
@@ -338,6 +363,7 @@ class DesktopService:
                 summary["conversation_title"] = saved["title"]
             summary.update(pinned=bool(saved.get("pinned")), archived=bool(saved.get("archived")))
             if row["kind"] == "task" and include_metadata:
+                summary["superagent_id"] = bindings.get((row["project"], root["id"]), "")
                 summary["harnesses_used"] = used.get((row["project"], root["id"]), [])
                 summary["harness"] = row["harness"] or "core"
             result.append(summary)
@@ -656,9 +682,12 @@ class DesktopService:
                 )
             job_id = uuid.uuid4().hex
             key = str(params.get("command_id") or job_id)
-            for old in self._all("SELECT id,request FROM jobs WHERE project=?", (project_id,)):
-                if json.loads(old["request"]).get("command_id") == key:
-                    return {"id": old["id"]}
+            prior = self._all(
+                "SELECT id FROM jobs WHERE project=? AND json_extract(request,'$.command_id')=? LIMIT 1",
+                (project_id, key),
+            )
+            if prior:
+                return {"id": prior[0]["id"]}
             # A stopped process may still be reaping; keep its project writer lease.
             active = next(
                 (
@@ -713,7 +742,22 @@ class DesktopService:
             params.pop("_superagent_memory", None)
             params.pop("_continuity", None)
             if prepared_superagent is not None:
-                params["superagent_id"] = prepared_superagent["agent"]["id"]
+                prepared = prepared_superagent["agent"]
+                current = self.superagents._get_row(str(prepared["id"]))
+                if any(
+                    current[key] != prepared[key]
+                    for key in (
+                        "status",
+                        "repo_id",
+                        "memory_enabled",
+                        "memory_provider",
+                        "role",
+                    )
+                ):
+                    raise ValueError(
+                        "The engineer changed during recall. Review the context and retry."
+                    )
+                params["superagent_id"] = prepared["id"]
             params.pop("_acp_resume_protocol_version", None)
             params.pop("_mcp", None)
             if mcp is None:
@@ -887,21 +931,30 @@ class DesktopService:
                             "Ask, Auto-edit, and Full apply to a SuperQode harness that can "
                             "enforce them. This agent uses its own permissions."
                         )
-                # "Allow for this conversation" (or switching a run to Full) keeps
-                # later turns of the same conversation prompt-free, including
-                # replies sent from a phone that cannot choose a mode itself.
-                if (
-                    enforced
-                    and not mcp
-                    and params.get("interaction_mode", "code") == "code"
-                    and params.get("permission_mode") in (None, "ask", "auto-edit")
-                ):
+                # Only an omitted local mode inherits a grant. A deliberate
+                # downgrade or a Mac-controlled phone ceiling always wins.
+                if enforced and not mcp and params.get("interaction_mode", "code") == "code":
                     conversation = (params.get("_continuity") or {}).get("conversation_id")
-                    if conversation and self._all(
-                        "SELECT 1 FROM conversation_approvals WHERE project=? AND conversation=?",
-                        (project_id, str(conversation)),
+                    if (
+                        conversation
+                        and not params.get("remote_origin")
+                        and not str(params.get("command_id", "")).startswith(
+                            ("queue-", "companion:")
+                        )
                     ):
-                        params["permission_mode"] = "full"
+                        scope = (project_id, str(conversation))
+                        if params.get("permission_mode") in {"ask", "auto-edit"}:
+                            self._write(
+                                "DELETE FROM conversation_approvals WHERE project=? AND conversation=?",
+                                scope,
+                            )
+                        elif params.get("permission_mode") is None and self._all(
+                            "SELECT 1 FROM conversation_approvals WHERE project=? AND conversation=?",
+                            scope,
+                        ):
+                            params["permission_mode"] = "full"
+                if enforced and not mcp and not params.get("permission_mode"):
+                    params["permission_mode"] = "ask"
                 if params.get("interaction_mode") == "chat" and external:
                     raise ValueError("Direct chat requires a local or BYOK model connection")
                 window = int(params.get("context_window") or 0)
@@ -1156,7 +1209,11 @@ class DesktopService:
                             endpoint.removesuffix("/v1") if provider.id == "ollama" else endpoint
                         )
                         if provider.id == "ollama":
+                            from superqode.local.inventory import check_ollama_placement
+
+                            check_ollama_placement(params["model"])
                             credential_env["OLLAMA_HOST"] = endpoint.removesuffix("/v1")
+                            credential_env["OLLAMA_API_BASE"] = endpoint.removesuffix("/v1")
                 if params.get("provider") == "local-openai" and kind != "check":
                     from .local_runtimes import environment as runtime_environment
 
@@ -1310,15 +1367,10 @@ class DesktopService:
                             (str(params["parent_id"]), str(prepared_superagent["agent"]["id"])),
                         )
                         if prev_rows:
-                            prev_ids = [
-                                str(item.get("id") or "")
-                                for item in (
-                                    json.loads(prev_rows[0]["supplied_json"]).get("items") or ()
-                                )
-                            ]
-                            if prev_ids == list(envelope.get("item_ids") or []):
-                                skip_duplicate = True
-                    if not skip_duplicate:
+                            previous = json.loads(prev_rows[0]["supplied_json"])
+                            digest = (prepared_superagent.get("explain") or {}).get("brief_digest")
+                            skip_duplicate = bool(digest and digest == previous.get("brief_digest"))
+                    if not skip_duplicate or params.get("include_role"):
                         worker_params["_superagent_memory"] = envelope
                 process = subprocess.Popen(
                     [sys.executable, "-u", "-m", "superqode.desktop_service.worker"],
@@ -1518,6 +1570,23 @@ class DesktopService:
             )
 
     def _dispatch(self, method: str, params: dict):
+        if method.startswith("desk."):
+            from superqode.desk.api import handle
+            from superqode.quorum.engine import host_quorum_root
+
+            marker = host_quorum_root.set(self.root.resolve() / "quorum")
+            try:
+                return handle(
+                    self.project(params["project"]),
+                    method[5:],
+                    {k: v for k, v in params.items() if k != "project"},
+                )
+            finally:
+                host_quorum_root.reset(marker)
+        if method == "attention.list":
+            from .attention import decisions
+
+            return decisions(self, params["project"])
         if method.startswith("superagents."):
             return self.superagents.handle(method.removeprefix("superagents."), params)
         if method.startswith("quorum."):
@@ -1538,7 +1607,9 @@ class DesktopService:
             return list_job_artifacts(
                 self, job_id=str(params.get("job") or params.get("job_id") or "")
             )
-        if method == "artifacts.read":
+        if method == "artifacts.read" and (
+            "path" not in params or "id" in params or "artifact_id" in params
+        ):
             from .artifacts import read_artifact
 
             return read_artifact(
@@ -1726,7 +1797,10 @@ class DesktopService:
             store = WorkOrderStore.read_only(path)
             return {
                 "items": [
-                    build_cockpit_snapshot(store, item.work_order_id)
+                    {
+                        **build_cockpit_snapshot(store, item.work_order_id),
+                        "superagent_id": item.metadata.get("superagent_id", ""),
+                    }
                     for item in store.list(limit=100)
                 ]
             }
@@ -2243,7 +2317,7 @@ class DesktopService:
             if method == "local.models.warm.status":
                 return local_models.warm_status(self, params)
             if method == "local.models.installed":
-                return local_models.installed(self)
+                return local_models.installed(self, task=params.get("task", "code"))
             if method == "local.models.available":
                 return local_models.available(params["engine"])
             if method == "local.models.use":
@@ -2368,6 +2442,7 @@ class DesktopService:
             for field in ("mcp_task_id", "mcp_attempt", "mcp_events"):
                 if summary.get(field) is not None:
                     row[field] = summary[field]
+            row["superagent_id"] = summary.get("superagent_id", "")
             row["conversation_id"] = summary["conversation_id"]
             row["conversation_title"] = summary["conversation_title"]
             row["pinned"] = summary["pinned"]
@@ -2565,6 +2640,12 @@ class DesktopService:
                     # "Allow for this conversation" outlives this worker process:
                     # later turns in the same conversation start in Full.
                     self._remember_conversation_approval(job_id)
+                return {"ok": True}
+        if method == "jobs.revoke_conversation":
+            with self.lock:
+                if params["id"] in self.processes:
+                    raise ValueError("Change the running session permission first")
+                self._forget_conversation_approval(params["id"])
                 return {"ok": True}
         if method == "jobs.session_permission":
             with self.lock:

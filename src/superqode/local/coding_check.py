@@ -115,3 +115,64 @@ async def run(provider, model, endpoint, directory, emit):
             "tokens_out": result.tokens_out,
             "note": "Actual Core tool execution on disposable data. This checks the reduced read-only profile; other harnesses, project editing, shell execution and full coding quality remain unverified.",
         }
+
+
+def sample_edit(plan, directory, emit):
+    """One bounded run using the Studio file boundary and independent edit oracle."""
+    from superqode.harness.templates import get_harness_template
+    from superqode.harness.verification import attempt
+    from superqode.providers.registry import PROVIDERS
+
+    provider = plan["provider"]
+    endpoint = plan["endpoint"]
+    source = get_harness_template(plan["harness"])
+    definition = PROVIDERS[provider]
+    if not definition.base_url_env:
+        raise ValueError("This engine has no local endpoint binding.")
+    overrides = {definition.base_url_env: endpoint}
+    if provider == "ollama":
+        from .inventory import check_ollama_placement, ollama_advertised_models
+
+        if not any(row["model"] == plan["model"] for row in ollama_advertised_models()):
+            raise ValueError("Refresh Ollama and choose an installed model.")
+        check_ollama_placement(plan["model"])
+        base = endpoint.removesuffix("/v1")
+        overrides.update(
+            {definition.base_url_env: base, "OLLAMA_HOST": base, "OLLAMA_API_BASE": base}
+        )
+    keys = [*overrides, "SUPERQODE_SEARCH_ROOTS", "SUPERQODE_TOOL_OUTPUT_DIR"]
+    previous = {key: os.environ.get(key) for key in keys}
+    try:
+        os.environ.update(overrides)
+        report = asyncio.run(
+            attempt(source, provider, plan["model"], directory, "edit", emit, local_sample=True)
+        )
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    checks = report["checks"]
+    passed = report["status"] == "passed" and not report.get("error")
+    if passed:
+        note = "Sample edit passed using only read and edit. Project tests have not run."
+    elif not checks[0]["ok"]:
+        note = "The model could not read the sample. Try another model with tool support."
+    elif not all(check["ok"] for check in checks[2:]):
+        note = (
+            "The model read the file but did not make the exact edit. Try a different coding model."
+        )
+    elif not checks[1]["ok"]:
+        note = "The edit was correct, but the final reply did not match the requested marker. Review changes carefully."
+    else:
+        note = "The model stopped before completing the check. Check the local server and retry."
+    return {
+        "status": "passed" if passed else "failed",
+        "harness": plan["harness"],
+        "checks": checks,
+        "profile_digest": report["profile_digest"],
+        "tool_calls": report["tool_calls"],
+        "iterations": report["iterations"],
+        "note": note,
+    }

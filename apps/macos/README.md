@@ -1,5 +1,7 @@
 # SuperQode for macOS
 
+**From this checkout**, open a Git project and press **⌥⌘I** for [Project Desk](../../docs/cli-reference/desk-commands.md). Type a goal, preview the team, and confirm when ready. Return here for decisions, diffs and protected checks. The CLI shares this state with the Mac.
+
 The harness layer for coding agents. A native workspace for coding, reviewing changes, exploring Harness Hub, evaluating results and improving harnesses.
 
 Normal launch stays on Welcome until you open a folder or choose a recent project.
@@ -109,15 +111,39 @@ No SuperQode account, App Store installation or separate Python installation is 
 
 The welcome page and **Help → Getting Started & Learning** guide you through coding, review and more advanced capabilities. The Home button returns to Welcome without closing your project or discarding drafts.
 
+## Start a Quorum task
+
+Open a Git project, choose **Quorum**, type a goal and select **Preview team**.
+Check the two agent cards, privacy summary and call range. Choose **Start Quorum**
+when ready. Manual is the default. Automatic and recursive planning are optional.
+A run leaves a separate candidate for you to inspect and apply.
+
+Use **Privacy** to prevent new Quorum agent and check launches for this repository.
+You can still preview teams and inspect traces. Local inference alone cannot
+guarantee that tools stay offline. This setting is scoped to Quorum. See the
+[CLI guide](../../docs/cli-reference/quorum-commands.md) for reopening, stopping
+and sharing a summary of the same run.
+
 ## Composer controls and isolated drafts
 
-For a harness that enforces SuperQode controls, choose **Code**, **Plan** or
-**Chat** beside the composer. Plan inspects without writes, shell or network;
-Chat answers without tools. In Code, new conversations start on **Full**, which
-runs tools without a prompt. **Ask** prompts for changes, and **Auto-edit**
-permits edits while keeping shell approval. A harness that turns a tool off stays
-off. These are tool policies, not an OS sandbox. Unsupported agent/backend controls
-are hidden and rejected by the engine. The next new conversation returns to Full.
+For supported harnesses choose **Code**, **Plan** or **Chat** beside the composer.
+New Code conversations start in **Ask**. Edits and commands require approval.
+**Auto-edit** allows edits while keeping command approval. **Full** permits
+enabled tools without prompts. Explicit choices for existing conversations
+are preserved. Plan inspects without writes, shell or network tools. Chat
+answers without tools. External tools and agent processes can have their own
+permissions. These controls do not provide operating system isolation.
+
+The Worktree button leaves ignored `.env`, `.env.local` and `.npmrc` files behind.
+Use **Worktree → Choose local files** to include specific files once. An agent
+in that checkout can read those copies. Version hints may travel automatically.
+Git still checks out tracked files, including any credentials committed to Git.
+
+In **Superagents**, deleting an agent previews its private memory count even
+after memory was turned off. **Private memory from deleted agents** appears
+when an earlier deletion left records behind. Inspect the count and confirm
+each cleanup individually. Shared decisions, transcripts, exports and backups
+have independent lifetimes.
 
 Use `@` to attach an available project file, paste an image, or drop supported
 files into the composer. **Tasks → Isolate draft in a worktree** creates a branch

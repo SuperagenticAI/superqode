@@ -13,21 +13,25 @@ import Foundation
       // Let the mounted page finish its initial read before reviewing this fixture.
       try await Task.sleep(for: .milliseconds(250))
       await studio.load(engine: engine); await studio.validate(engine: engine)
-      func find(_ id: String) -> NSButton? {
+      func find(_ id: String, label: String? = nil) -> NSButton? {
         func walk(_ view: NSView) -> NSButton? {
-          if let button = view as? NSButton, button.identifier?.rawValue == id { return button }
+          if let button = view as? NSButton, button.identifier?.rawValue == id,
+            label == nil || button.accessibilityLabel() == label { return button }
           return view.subviews.lazy.compactMap(walk).first
         }
         return NSApp.windows.lazy.compactMap { $0.contentView.flatMap(walk) }.first
       }
-      func press(_ id: String) async throws {
+      func press(_ id: String, label: String? = nil) async throws {
         for _ in 0..<120 {
-          if let button = find(id), button.isEnabled { button.performClick(nil); try await Task.sleep(for: .milliseconds(100)); return }
+          if let button = find(id, label: label), button.isEnabled { button.performClick(nil); try await Task.sleep(for: .milliseconds(100)); return }
           try await Task.sleep(for: .milliseconds(25))
         }
         throw EngineError(message: "Native export control unavailable: " + id)
       }
-      try await press("factory.group.export")
+      try await Task.sleep(for: .milliseconds(100))
+      if find("factory.pages") != nil { try await press("factory.pages") }
+      if find("factory.tab.Export") == nil { try await press("factory.sidebar.advanced") }
+      try await press("factory.tab.Export")
       await studio.portable.refresh(engine)
       guard !studio.review.isEmpty, !studio.portable.preview.isEmpty else {
         throw EngineError(message: "Export review unavailable: " + studio.failure + studio.portable.failure)
@@ -35,16 +39,7 @@ import Foundation
       try await press("factory.export.create")
       // Save destinations and native panels remain under the user's control.
       // This labelled controller confirms only an export into its disposable project.
-      func confirm(_ view: NSView) -> NSButton? {
-        if let button = view as? NSButton, button.title == "Export", button.isEnabled { return button }
-        return view.subviews.lazy.compactMap(confirm).first
-      }
-      var confirmed = false
-      for _ in 0..<120 {
-        if let button = NSApp.windows.lazy.compactMap({ $0.contentView.flatMap(confirm) }).first { button.performClick(nil); confirmed = true; break }
-        try await Task.sleep(for: .milliseconds(25))
-      }
-      guard confirmed else { throw EngineError(message: "Native export confirmation did not appear") }
+      try await press("dialog.done.default", label: "Create package")
       for _ in 0..<160 { if !studio.portable.package.isEmpty || !studio.portable.failure.isEmpty { break }; try await Task.sleep(for: .milliseconds(25)) }
       guard !studio.portable.package.isEmpty, studio.portable.failure.isEmpty else { throw EngineError(message: "Native export failed: " + studio.portable.failure) }
       let destination = URL(fileURLWithPath: string(project, "path")).appendingPathComponent(".superqode/native-portable-copy-" + UUID().uuidString + ".zip")
@@ -56,8 +51,8 @@ import Foundation
         for width in [1440, 1280, 1024] {
           var frame = window.frame; frame.size.width = CGFloat(width); frame.size.height = 900
           window.setFrame(frame, display: true); try await Task.sleep(for: .milliseconds(100))
-          for group in FactoryNavigation.groups {
-            guard let button = find("factory.group." + group.id) else { throw EngineError(message: "Factory sidebar tool is missing") }
+          do {
+            guard let button = find("factory.pages") ?? find("factory.tab.Export") else { throw EngineError(message: "Factory sidebar tool is missing") }
             let rect = button.convert(button.bounds, to: content)
             guard rect.minX >= 0, rect.maxX <= content.bounds.maxX + 1 else { throw EngineError(message: "Factory sidebar overflows its window") }
           }

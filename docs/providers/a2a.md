@@ -652,7 +652,7 @@ The TUI also provides `:a2a connect`, `:a2a discover`, `:a2a call`, and workflow
 Prefer the [official A2A CLI](#official-a2a-cli) for a standardized external client. For harness-to-harness and cross-language checks against a live or local A2A server that stay in this repository:
 
 - **Python smoke client:** `examples/a2a/smoke_client.py`. Discover from a base URL (for example the public Agent Card host), follow the interface URL, send a message, print task state.
-- **TypeScript client:** `examples/qm-deployment-layer/interop/a2a-client.mts`. Dependency-free Node client used for independent wire tests (Node 22+).
+- **Python client:** `examples/qm-deployment-layer/interop/a2a-client.py`. Independent standard-library wire test.
 
 Example (from the SuperQode repo root):
 

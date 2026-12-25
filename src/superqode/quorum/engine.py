@@ -43,6 +43,9 @@ _SECRET_BASENAMES = frozenset(
     {
         ".env",
         ".env.local",
+        ".npmrc",
+        ".pypirc",
+        ".netrc",
         ".env.production",
         ".env.development",
         "id_rsa",
@@ -86,10 +89,24 @@ def _repo_storage_key(root: Path) -> str:
     return "dir_" + hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
 
 
+from contextvars import ContextVar
+
+host_quorum_root = ContextVar("host_quorum_root", default=None)
+
+
 def default_quorum_state_root() -> Path:
-    env_root = os.environ.get("SUPERQODE_STATE_ROOT", "").strip()
+    if host_quorum_root.get() is not None:
+        return host_quorum_root.get()
+    env_root = (
+        os.environ.get("SUPERQODE_STATE_ROOT", "").strip()
+        or os.environ.get("SUPERQODE_STATE_DIR", "").strip()
+    )
     if env_root:
         return Path(env_root).expanduser().resolve() / "quorum"
+    import sys
+
+    if sys.platform == "darwin":
+        return (Path.home() / "Library/Application Support/SuperQode/quorum").resolve()
     return (Path.home() / ".superqode" / "quorum").resolve()
 
 
@@ -482,6 +499,7 @@ def _build_review_prompt(
     round_num: int,
     phase: str = "build",
     anonymized_peer_notes: str = "",
+    assignment: str = "",
 ) -> str:
     from .rubric import get_phase_rubric
 
@@ -499,15 +517,18 @@ def _build_review_prompt(
         f"You are an independent QA & code reviewer in Phase '{phase}', Round {round_num} of a cross-model Quorum.\n"
         f"Your dedicated review lens: {lens}.\n"
         f"Choose one label per criterion. Use PENDING for insufficient evidence.\n{instructions}\n"
+        "Report every reproducible bug as kind bug, even at low severity, and REQUEST_CHANGES. "
+        "Give a failing example with expected and observed behavior. Put optional polish only in proposed_edits.\n"
         "Do NOT modify any files. Respond ONLY with a single JSON object matching this exact schema:\n"
         "{\n"
         '  "verdict": "APPROVE" | "REQUEST_CHANGES" | "REJECT",\n'
-        '  "blocking_issues": [{"severity": "critical|high|medium|low", "location": "file:line", "rationale": "..."}],\n'
+        '  "blocking_issues": [{"kind": "bug|risk", "severity": "critical|high|medium|low", "location": "file:line", "rationale": "...", "criterion": "A1", "expected": "...", "observed": "...", "finding_id": "reuse prior ID or leave empty"}],\n'
         f'  "criteria": {criteria},\n'
         '  "proposed_edits": ["concrete fix or missing real test"],\n'
         '  "summary": "short crisp summary"\n'
         "}\n"
         f"{peer_block}\n"
+        f"{assignment}\n"
         "CANDIDATE DIFF TO REVIEW:\n"
         f"```diff\n{diff_text}\n```\n"
     )
@@ -559,7 +580,7 @@ def _build_receipt(
     )
 
     findings: list[dict[str, Any]] = []
-    seen_finding_ids: set[str] = set()
+    seen_finding_ids: set[tuple[str, str]] = set()
     # Preserve all blocking findings across rounds alongside final-round findings.
     for round_idx, rnd in enumerate(result.ballots_by_round, start=1):
         is_final = round_idx == len(result.ballots_by_round)
@@ -567,9 +588,10 @@ def _build_receipt(
             for issue in ballot.blocking_issues:
                 if not is_final and not issue.is_blocking():
                     continue
-                if issue.finding_id in seen_finding_ids:
+                key = (ballot.member_id, issue.finding_id)
+                if key in seen_finding_ids:
                     continue
-                seen_finding_ids.add(issue.finding_id)
+                seen_finding_ids.add(key)
                 findings.append(
                     {
                         "finding_id": issue.finding_id,
@@ -721,6 +743,7 @@ def run_quorum_review(
     invoker: Invoker = invoke_native_cli,
     serial_reviewers: bool = False,
     progress: Any = None,
+    assignment: str = "",
 ) -> QuorumRunResult:
     """Run blind parallel Round 1 + optional anonymized peer Round 2 across native CLIs.
 
@@ -735,6 +758,9 @@ def run_quorum_review(
     root_path = Path(root).resolve()
     repo_id = _repo_storage_key(root_path)
     base_state = Path(state_root).resolve() if state_root else default_quorum_state_root()
+    from .privacy import require_execution
+
+    require_execution(root_path, base_state)
     run_id = _new_run_id()
     run_dir = base_state / repo_id / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -816,6 +842,12 @@ def run_quorum_review(
                     },
                 )
                 workers = 1 if serial_reviewers else max(1, len(canonical_members))
+
+                def checked_review(member, prompt, folder, timeout):
+                    # Serial reviewers may wait in the executor queue.
+                    require_execution(root_path, base_state)
+                    return invoker(member, prompt, folder, timeout)
+
                 with ThreadPoolExecutor(max_workers=workers) as pool:
                     futures = {}
                     for idx, member in enumerate(canonical_members):
@@ -831,11 +863,12 @@ def run_quorum_review(
                             lens=spec.lens_for(member, idx),
                             round_num=round_num,
                             phase=phase,
+                            assignment=assignment,
                             anonymized_peer_notes=peer_notes if round_num > 1 else "",
                         )
                         before_snap = snapshot_directory_digest(member_cwd)
                         futures[
-                            pool.submit(invoker, member, prompt, member_cwd, spec.timeout_s)
+                            pool.submit(checked_review, member, prompt, member_cwd, spec.timeout_s)
                         ] = (member, member_cwd, before_snap)
 
                     for future in as_completed(futures):
@@ -852,14 +885,17 @@ def run_quorum_review(
                             TimeoutError,
                             FuturesTimeoutError,
                             subprocess.TimeoutExpired,
-                        ) as exc:
+                        ):
                             ballot = Ballot(
                                 member_id=member,
                                 phase=phase,
                                 round_num=round_num,
                                 verdict="ERROR",
                                 status="timeout",
-                                error=f"Reviewer timed out: {exc}",
+                                error=(
+                                    f"Reviewer timed out after {spec.timeout_s}s. "
+                                    "Check the agent's usage limits or choose another reviewer."
+                                ),
                                 summary=f"Timed out after {spec.timeout_s}s",
                             )
                         except UnverifiedRouteError as exc:
@@ -1082,6 +1118,9 @@ def run_quorum_verify(
     root_path = Path(root).resolve()
     repo_id = _repo_storage_key(root_path)
     base_state = Path(state_root).resolve() if state_root else default_quorum_state_root()
+    from .privacy import require_execution
+
+    require_execution(root_path, base_state)
     if skip_review:
         run_id = _new_run_id()
         run_dir = base_state / repo_id / run_id
@@ -1109,6 +1148,7 @@ def run_quorum_verify(
             else ""
         )
 
+    require_execution(root_path, base_state)
     verification = run_verification_suite(
         root_path,
         verify_config,

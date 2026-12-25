@@ -454,6 +454,10 @@ def test_explore_opens_a_category_by_number(tmp_path, monkeypatch):
 
     stub.action_toggle_explore_row()
     assert stub._explore_expanded == set()
+    for name in ("quorum", "factory", "factory studio", "superagent", "supergauge", "superclaw"):
+        stub._explore_cmd(name, log)
+        assert stub._explore_expanded == {"workflows"}
+    assert not (tmp_path / ".superqode" / "workflow.yaml").exists()
 
 
 def test_capability_inventory_counts_real_agents_and_ready_features(tmp_path, monkeypatch):

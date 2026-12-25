@@ -1657,6 +1657,30 @@ class CommandImplMixin:
         ]
         display_command = " ".join(shlex.quote(part) for part in command)
         log.add_info(f"Starting {label}:\n  {display_command}")
+        if command_parts[:2] == ["quorum", "workflow"] and command_parts[2:3] in (
+            ["run"],
+            ["resume"],
+        ):
+            process = await asyncio.create_subprocess_exec(
+                *command,
+                cwd=Path.cwd(),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                limit=8 * 1024 * 1024,
+            )
+            try:
+                async for line in process.stdout:
+                    log.write(
+                        Text(line.decode(errors="replace"), style=THEME["text"], overflow="fold")
+                    )
+                code = await process.wait()
+            finally:
+                if process.returncode is None:
+                    process.terminate()
+                    await process.wait()
+            if code:
+                log.add_error("Workflow stopped. Inspect the receipt before continuing.")
+            return code == 0
 
         def _run() -> subprocess.CompletedProcess[str]:
             return subprocess.run(
@@ -5542,6 +5566,7 @@ class CommandImplMixin:
             return
 
         cli_backed_harness_subcommands = {
+            "atif-recover",
             "audit-candidate",
             "auto-bench",
             "candidates",

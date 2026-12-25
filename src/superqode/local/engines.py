@@ -45,9 +45,9 @@ def _http_ok(url: str) -> bool:
     try:
         request = Request(url, headers={"User-Agent": "SuperQode"}, method="GET")
         with urlopen(request, timeout=PROBE_TIMEOUT) as response:  # noqa: S310
-            return 200 <= response.status < 500
+            return 200 <= response.status < 300
     except HTTPError:
-        return True  # server answered, even if with an error status
+        return False
     except (URLError, OSError, ValueError):
         return False
 
@@ -141,6 +141,27 @@ def detect_llama_cpp() -> EngineStatus:
     return status
 
 
+def identified_server(payload, engine: str) -> bool:
+    """A generic OpenAI listener on port 8000 isn't an engine identity."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        return False
+    rows = [r for r in payload["data"] if isinstance(r, dict) and r.get("id")]
+    if engine == "ds4":
+        from superqode.providers.local.ds4 import DEFAULT_DS4_MODELS, DS4_SHAPE_MODEL_IDS
+
+        aliases = set(dict(DEFAULT_DS4_MODELS)) | set(DS4_SHAPE_MODEL_IDS.values())
+        return any(
+            str(row.get("owned_by", "")).lower() in {"ds4", "ds4.c", "dwarfstar"}
+            or (
+                not row.get("owned_by")
+                and row["id"] in aliases
+                and row.get("name") in DS4_SHAPE_MODEL_IDS
+            )
+            for row in rows
+        )
+    return any(str(r.get("owned_by", "")).lower() == engine for r in rows)
+
+
 def detect_python_engine(module: str, engine: str, default_port: int) -> EngineStatus:
     status = EngineStatus(engine=engine, endpoint=f"http://localhost:{default_port}/v1")
     if find_spec(module) is not None:
@@ -151,7 +172,8 @@ def detect_python_engine(module: str, engine: str, default_port: int) -> EngineS
             status.version = md.version(module)
         except Exception:
             pass
-    if _http_json(f"http://localhost:{default_port}/v1/models") is not None:
+    payload = _http_json(f"http://localhost:{default_port}/v1/models")
+    if payload is not None and (default_port != 8000 or identified_server(payload, engine)):
         status.running = True
     return status
 
@@ -168,7 +190,7 @@ def detect_ds4() -> EngineStatus:
             status.installed = True
             status.notes.append(f"local build at {candidate}")
             break
-    if _http_json("http://localhost:8000/v1/models") is not None:
+    if identified_server(_http_json("http://localhost:8000/v1/models"), "ds4"):
         status.running = True
     if status.installed:
         status.notes.append(

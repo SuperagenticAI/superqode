@@ -126,7 +126,8 @@ final class EngineFrames {
         message: "Local engine is missing. Build the bundled runtime before opening SuperQode.")
     }
     let state =
-      stateDirectory ?? ProcessInfo.processInfo.environment["SUPERQODE_STATE_DIR"]
+      stateDirectory ?? ProcessInfo.processInfo.environment["SUPERQODE_STATE_ROOT"]
+      ?? ProcessInfo.processInfo.environment["SUPERQODE_STATE_DIR"]
       ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("SuperQode").path
     let child = Process()
@@ -151,6 +152,7 @@ final class EngineFrames {
     // would let an unsigned copy replace signed modules such as pydantic.
     env["PYTHONPATH"] = backend
     env["SUPERQODE_STATE_DIR"] = state
+    env["SUPERQODE_STATE_ROOT"] = state
     env["SUPERQODE_APP"] = "1"
     if developmentSource { env["SUPERQODE_SKIP_CLI_PUBLISH"] = "1" }
     if let executable = Bundle.main.executableURL {

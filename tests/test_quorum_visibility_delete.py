@@ -267,6 +267,17 @@ def test_workflow_delete_cleans_leftover_build_worktree(tmp_path):
             encoding="utf-8",
         )
         assert worktree.is_dir()
+        from superqode.desktop_service.ownership import Lease, project_lease_path
+
+        lease = Lease(project_lease_path(svc.root, repo))
+        try:
+            with pytest.raises(ValueError, match="owns this workspace"):
+                svc.dispatch(
+                    "quorum.workflow.delete", {"project": project, "run_id": "wfr-interrupted"}
+                )
+            assert worktree.is_dir()
+        finally:
+            lease.close()
         deleted = svc.dispatch(
             "quorum.workflow.delete", {"project": project, "run_id": "wfr-interrupted"}
         )

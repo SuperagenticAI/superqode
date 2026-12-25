@@ -14,6 +14,8 @@ enum WatchGlance {
   static let runningKey = "glance.running"
   static let syncedKey = "glance.synced"
   static let pairedKey = "glance.paired"
+  static let timelineKey = "glance.timeline"
+  static let freshness: TimeInterval = 15 * 60
 
   struct Snapshot {
     var needsYou = 0
@@ -43,9 +45,8 @@ enum WatchGlance {
     return snapshot
   }
 
-  /// Store the latest counts. WidgetKit reloads are budgeted, so ask for a
-  /// refresh only when a visible value changed; the timestamp alone updates
-  /// the relative "synced … ago" label without a reload.
+  /// Renew the timeline even when the counts have stayed constant,
+  /// otherwise a healthy connection would still expire after 15 minutes.
   static func publish(needsYou: Int, running: Int, synced: Date) {
     guard let defaults else { return }
     let changed = defaults.integer(forKey: needsYouKey) != needsYou
@@ -55,6 +56,10 @@ enum WatchGlance {
     defaults.set(running, forKey: runningKey)
     defaults.set(synced.timeIntervalSince1970, forKey: syncedKey)
     defaults.set(true, forKey: pairedKey)
-    if changed { WidgetCenter.shared.reloadAllTimelines() }
+    let last = defaults.double(forKey: timelineKey)
+    if changed || abs(synced.timeIntervalSince1970 - last) >= freshness / 2 {
+      defaults.set(synced.timeIntervalSince1970, forKey: timelineKey)
+      WidgetCenter.shared.reloadAllTimelines()
+    }
   }
 }

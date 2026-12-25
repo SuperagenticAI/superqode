@@ -39,8 +39,13 @@ import WatchKit
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.orange)
                   let verdict = item["verdict"]
-                  Text(verdict == "REJECT" ? "Rejected" : verdict == "PAUSED" ? "Paused" : "On hold")
+                  Text(verdict?.capitalized ?? "On hold")
                     .font(.footnote.weight(.semibold))
+                  if item["canStop"] == "yes" {
+                    Button("Stop",role:.destructive) {
+                      link.send(item.merging(["action":"stopWork"]){_,new in new}){ _ in link.refresh() }
+                    }
+                  }
                   Text(item["detail"] ?? "Open on iPhone")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -396,6 +401,9 @@ private struct ReplyScreen: View {
     guard !trial, !isNewSession, let id = row["id"], !id.isEmpty, !deciding else { return }
     link.send(["action": "approval", "id": id]) { reply in
       let request = reply["request"] as? String ?? ""
+      if request != approvalRequest || (reply["preview"] as? String ?? "") != approvalPreview {
+        confirmDecision = nil
+      }
       approvalRequest = request
       approvalTitle = reply["title"] as? String ?? ""
       approvalPreview = reply["preview"] as? String ?? ""
@@ -405,9 +413,9 @@ private struct ReplyScreen: View {
   }
 
   private func decide(_ allow: Bool) {
-    guard !approvalRequest.isEmpty, !deciding else { return }
+    guard canApprove, !approvalRequest.isEmpty, !deciding else { return }
     deciding = true
-    link.send(["action": "approve", "id": row["id"] ?? "", "request": approvalRequest,
+    link.send(["action": "approve", "id": row["id"] ?? "", "request": approvalRequest, "preview": approvalPreview,
                "allow": allow ? "yes" : "no"]) { reply in
       deciding = false
       if reply["decided"] as? Bool == true {
@@ -494,7 +502,7 @@ private struct ReplyScreen: View {
       Label(approvalTitle.isEmpty ? "Waiting for approval" : approvalTitle, systemImage: "hand.raised.fill")
         .font(.caption.weight(.semibold)).foregroundStyle(.orange)
       if !approvalPreview.isEmpty {
-        Text(approvalPreview).font(.caption2.monospaced()).lineLimit(6)
+        Text(approvalPreview).font(.callout.monospaced()).fixedSize(horizontal: false, vertical: true)
           .foregroundStyle(.secondary)
       }
       if deciding {
@@ -642,7 +650,7 @@ private struct ReplyScreen: View {
   /// Share only counts with the watch-face complication. Titles, diffs and
   /// memory bodies stay inside the app; the face shows when the sync happened.
   private func publishGlance() {
-    let needsYou = rows.filter { $0["status"] == "needs_approval" }.count + quorum.count
+    let needsYou = rows.filter { $0["status"] == "needs_approval" }.count + quorum.filter { ["HOLD", "REJECT", "PAUSED", "RECONCILE", "FAILED", "INTERRUPTED"].contains($0["verdict"] ?? "") }.count
     let running = rows.filter { ["running", "queued", "in_progress"].contains($0["status"] ?? "") }.count
     WatchGlance.publish(needsYou: needsYou, running: running, synced: date)
   }
