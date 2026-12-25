@@ -3680,7 +3680,8 @@ async def test_pinned_hosts_lead_the_model_hosts_section(monkeypatch):
     from superqode.providers.registry import PROVIDERS
 
     # Configured providers have their own Ready section ahead of Model Hosts.
-    # Exercise the category ordering independently of the developer's keys.
+    # Ignore saved credentials as well as environment keys for this ordering check.
+    monkeypatch.setattr("superqode.providers.credentials.provider_api_key", lambda _: None)
     for provider in PROVIDERS.values():
         for variable in provider.env_vars:
             monkeypatch.delenv(variable, raising=False)
@@ -4064,7 +4065,9 @@ async def test_quorum_workflow_colon_commands_and_live_bridge(tmp_path, monkeypa
         monkeypatch.setattr(log, "write", record)
         # An unavailable vendor returns a nonzero preflight with the same cost breakdown.
         await app._superqode_cli_cmd(["quorum", "workflow", "preview"], log, "Preview")
-        assert "Minimum 10/24" in "\n".join(output)
+        # Mutual planning includes peer assessment and a vote on the shared plan.
+        assert "Minimum 13/24" in "\n".join(output)
+        assert "Both agents grade" in "\n".join(output)
         assert not await app._superqode_cli_cmd(
             ["quorum", "workflow", "run", "--task", "Review this", "--strict"], log, "Workflow"
         )
