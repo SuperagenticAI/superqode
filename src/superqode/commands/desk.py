@@ -130,7 +130,10 @@ def attach(id, new):
     from superqode.desk.terminal import terminal
 
     root = Path.cwd()
-    data = terminal(root, dict(op="new" if new else "attach", id=id))
+    try:
+        data = terminal(root, dict(op="new" if new else "attach", id=id))
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
     if "exit" in data:
         raise click.ClickException("Terminal exited.")
     lease = data["lease"]

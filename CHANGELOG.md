@@ -5,6 +5,11 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.51.1] - 2026-12-25
+
+- **Windows CLI compatibility** restores command discovery for Project Desk and Quorum. Workspace writers use native Windows file locking. Persistent terminals explain when a macOS or Linux host is required.
+- Includes the [2.51.0 release](https://github.com/SuperagenticAI/superqode/releases/tag/v2.51.0) with Quorum, Project Desk, local AI and Superagent improvements.
+
 ## [2.51.0] - 2026-12-25
 
 - **Quorum** starts with a goal and an installed team. Manual selection is the default. Preview a template, permissions and call limits before starting. Automatic team selection and recursive planning are optional. Two eligible agents can propose independently, critique, grade and vote on the same revision. Blocking findings require repair and fresh review within the run budget. Inspect the candidate before applying it.

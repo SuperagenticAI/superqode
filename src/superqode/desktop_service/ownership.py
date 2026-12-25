@@ -1,11 +1,11 @@
 """OS-backed engine and project writer leases; never replay interrupted work."""
 
-import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -16,15 +16,33 @@ class Lease:
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        self.fd = os.open(self.path, flags, 0o600)
         try:
-            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if os.name == "nt":
+                from superqode.platform_locks import acquire_nonblocking
+
+                # Windows lacks O_NOFOLLOW. Reject links and replaced paths
+                # before taking the lock or writing any lease metadata.
+                entry = self.path.lstat()
+                if not stat.S_ISREG(entry.st_mode) or not os.path.samestat(
+                    entry, os.fstat(self.fd)
+                ):
+                    raise ValueError("Workspace lease must be a regular file")
+                with os.fdopen(self.fd, "r+b", closefd=False) as handle:
+                    acquire_nonblocking(handle)
+            else:
+                import fcntl
+
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            os.close(self.fd)
-            self.fd = None
+            self.close()
             raise ValueError(
                 "Another engine or worker still owns this workspace. Wait for it to stop before retrying."
             ) from None
+        except BaseException:
+            self.close()
+            raise
 
     def record(self, **data):
         os.lseek(self.fd, 0, os.SEEK_SET)

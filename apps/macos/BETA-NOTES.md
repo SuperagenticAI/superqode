@@ -2,7 +2,7 @@
 
 ## 0.8.55 (build 132)
 
-This version targets Python engine 2.51.0. Publication is manual.
+This version targets Python engine 2.51.1. Publication is manual.
 
 - Start with a local model and a suggested native harness. Check an edit on a sample file, or choose a private Factory worker.
 - Use Project Desk to find decisions, inspect test evidence and reopen a run. Preview an installed Quorum team and a call budget before starting. Automatic team selection is optional.

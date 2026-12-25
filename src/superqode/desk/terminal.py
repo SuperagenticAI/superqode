@@ -1,9 +1,7 @@
 """Opt-in local PTY owner. UNIX socket in a private folder, no TCP listener."""
 
-import fcntl
 import json
 import os
-import pty
 import secrets
 import select
 import signal
@@ -12,7 +10,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import termios
 import time
 from pathlib import Path
 
@@ -43,6 +40,8 @@ def _call(path, params):
 
 
 def terminal(root, p):
+    if os.name == "nt":
+        raise ValueError("Persistent terminals require a macOS or Linux host.")
     op = p.get("op", "list")
     folder = directory(root) / "terminals"
     if op == "list":
@@ -97,6 +96,10 @@ def terminal(root, p):
 
 
 def serve(root, id):
+    import fcntl
+    import pty
+    import termios
+
     path = _address(root, id)
     owner = Lease(path.with_suffix(".owner"))
     with (

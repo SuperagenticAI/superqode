@@ -12,7 +12,7 @@ import click
 from superqode.main import cli_main
 
 
-EXPECTED_COMMAND_COUNT = 493
+EXPECTED_COMMAND_COUNT = 551
 # Rebaselined for `superqode update` (261 -> 262: exactly one command added),
 # and again for the `copilot-cli` / `grok-cli` subscription runtimes, which
 # widen the --runtime choice list without adding a Click command. The same work
@@ -232,12 +232,14 @@ EXPECTED_COMMAND_COUNT = 493
 # Both Click renderers still expose 491 commands.
 # Rebaselined for signed SuperGauge records: factory release-record (491 -> 492), gauge gate --verify-signature, and factory verify --repeats (opt-in default 1).
 # ATIF v2 adds harness atif-recover and the run flags --atif-v2 and --atif-messages.
+# 493 -> 551 adds Quorum workflow and review commands (19), Project Desk (30),
+# local setup and checks (3), and Superagent (6). All prior paths are retained.
 # Rendered with Click 8.3.1 and verified against both 8.4.2 and 8.5.1.
-EXPECTED_HELP_TREE_SHA256 = "9ec282cfdf8174e0b1c06616c62f9857234fce5b18fe6923d9e0beeac7530f5b"
-# Click 8.5 renders optional group commands as [COMMAND] and case-insensitive
+EXPECTED_HELP_TREE_SHA256 = "d64ca5f3c455ae6abe2746766911ddbb9b22be90e03fbe4cf77421c200b090c8"
+# Click 8.4.2 and 8.5 render optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "22378d709978d5fc4a61a029d2e0c2e4a547050b430de1a86d8cd2d9014db22b"
+    "85b6097708a1af38e0a57cb73c9a5752015a9a02b0474be5ed8b8b6e4a2676d2"
 )
 
 
@@ -283,6 +285,22 @@ def test_cli_help_tree_is_stable_after_lazy_command_loading():
     second = _render_help_tree()
 
     assert first == second
+
+
+def test_project_writer_lease_excludes_concurrent_cli_runs(tmp_path):
+    import pytest
+
+    from superqode.desktop_service.ownership import Lease
+
+    path = tmp_path / "writer.lock"
+    owner = Lease(path)
+    try:
+        owner.record(pid=123)
+        with pytest.raises(ValueError, match="owns this workspace"):
+            Lease(path)
+    finally:
+        owner.close()
+    Lease(path).close()
 
 
 def test_codex_passthrough_preserves_arguments_and_exit_code(monkeypatch):

@@ -433,6 +433,12 @@ private struct ReplyScreen: View {
 
   private var sendAction: String { trial ? "trial" : isNewSession ? "new" : "send" }
   private var sendTitle: String { trial ? "Start trial" : isNewSession ? "Start" : "Send" }
+  private var sendConfirmation: String {
+    let name = row["name"] ?? ""
+    let title = row["title"] ?? ""
+    return "\(name) · \(title)\n\(text)"
+  }
+
   private var speakTitle: String {
     trial ? "Speak a goal" : isNewSession ? "Speak a prompt" : "Speak a reply"
   }
@@ -474,7 +480,7 @@ private struct ReplyScreen: View {
       Button(sendTitle) { if !invalid && !sending { transfer(sendAction) } }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text((row["name"] ?? "") + " · " + (row["title"] ?? "") + "\n" + text)
+      Text(sendConfirmation)
     }
     .confirmationDialog(
       confirmDecision == true ? "Approve this action on your Mac?" : "Deny this action?",
