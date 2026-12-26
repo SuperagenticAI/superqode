@@ -55,6 +55,7 @@ Every `SUPERQODE_*` variable in one place. Most behavior is configurable per-har
 
 | Variable | Values | Default | Effect |
 |---|---|---|---|
+| `SUPERQODE_ACCEPTANCE_DIR` | absolute path | unset | Require [independent acceptance](../advanced/independent-acceptance.md) for Factory releases. Set this on the trusted release service during challenge issuance, authorization and apply. Missing or mismatched evidence blocks release. |
 | `SUPERQODE_EXEC_POLICY` | path | unset | Explicit exec-policy YAML, prepended to project (`.superqode/execpolicy.yaml`) and user (`~/.superqode/execpolicy.yaml`) rules. |
 | `SUPERQODE_SHELL_ENV_POLICY` | `inherit`/`filter-secrets` | `inherit` | Strip secret-looking env vars (`*KEY*`, `*TOKEN*`, `*SECRET*`, `*PASSWORD*`, ...) from spawned shell commands. |
 | `SUPERQODE_SHELL_ENV_ALLOW` | names (`,`-sep) | unset | Exceptions kept when filtering secrets. |
