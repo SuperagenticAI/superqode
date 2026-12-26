@@ -1,9 +1,6 @@
 name: Recover GitHub release
 
 on:
-  push:
-    branches: [main]
-    paths: [".github/workflows/github-release.yml"]
   workflow_dispatch:
     inputs:
       tag:

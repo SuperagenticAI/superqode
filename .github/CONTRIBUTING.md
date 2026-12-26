@@ -37,7 +37,7 @@ Use uv 0.13.0 for the current toolchain. It defaults to Python 3.15 for new
 unconstrained environments, so specify a supported interpreter. The hosted
 installer selects Python 3.13, which also supports the MLX extra.
 
-Run the same focused runtime contracts used by the compatibility workflow in
+Run the focused runtime contracts locally in
 Python's development mode. Keep candidate environments outside the checkout:
 
 ```bash
@@ -69,8 +69,7 @@ python3 scripts/check_python_compatibility.py --python 3.15 --extra dev \
 
 Add `--wheels-only` to identify packages requiring a local compiler. Check
 optional integrations individually with `--extra <name>` because several
-extras have declared conflicts. The manual Python compatibility workflow
-uploads Python 3.14 and 3.15 dependency reports as advisory checks.
+extras have declared conflicts. Run Python 3.14 and 3.15 probes locally when needed.
 
 Optional developer tools:
 
@@ -117,3 +116,42 @@ Use GitHub Issues for bugs and feature requests. Include:
 - Steps to reproduce
 - Expected vs actual behavior
 - Environment details (OS, Python version, provider)
+
+## Local verification and publishing
+
+Run checks in a trusted checkout before tagging. The release workflow builds
+and publishes to PyPI and GitHub on a v-prefixed tag or manual dispatch.
+There is no test switch, scheduled suite or post-release test job.
+Docs changes on main publish the site. Run these checks locally as applicable.
+
+```bash
+uv sync --locked --extra dev --extra a2a
+uv run ruff check .
+uv run ruff format --check .
+uv run python scripts/check_release_metadata.py
+uv run python scripts/check_public_docs_style.py
+uv run python scripts/command_reference.py --check
+uv run pytest
+```
+
+For Codex integration, use a locally installed CLI and the SDK extra.
+
+```bash
+SUPERQODE_REQUIRE_CODEX_INTEGRATION=1 uv run --extra dev --extra codex-sdk pytest \
+  tests/test_codex_cli_integration.py tests/test_runtime_codex_cli.py \
+  tests/test_runtime_codex_sdk.py tests/test_codex_integration_contracts.py tests/test_codex_cli_ui.py
+```
+
+On macOS with Xcode and a booted iPhone simulator, set DEVICE_ID to its UDID.
+
+```bash
+apps/macos/SwiftMCP/check.sh
+swift test --build-system native --package-path apps/macos -c release
+python3 apps/ios/scripts/audit-parity.py --check
+xcodebuild test -project apps/ios/SuperQodeCompanion.xcodeproj -scheme SuperQodeCompanion \
+  -destination "platform=iOS Simulator,id=$DEVICE_ID"
+```
+
+For Factory checks see [worker operations](../examples/factory/CUSTOMER-OPERATIONS.md).
+Keep [independent browser verification](../docs/advanced/independent-acceptance.md)
+on a trusted worker with its own private suite and credentials.

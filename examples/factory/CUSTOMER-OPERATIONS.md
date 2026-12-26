@@ -31,10 +31,13 @@ the filter persists across exec. A network namespace alone is insufficient.
 Failure exits nonzero. Missing isolation prerequisites or a
 failed protected probe cannot establish worker readiness. Passing probes says
 nothing about model availability, private network configuration or task quality.
-The optional target-host checks in
-[the dispatch-only workflow](../../.github/workflows/factory-operations.yml)
-exercise both sandbox probes and the fresh gated worker on Ubuntu and macOS.
-Creating this workflow does not run it or certify Linux.
+Run the target-host checks locally on a dedicated Ubuntu or macOS worker
+with the sandbox prerequisites installed. Use an isolated checkout and home.
+
+```sh
+SUPERQODE_VERIFY_NATIVE=1 uv run --locked --extra dev python -m pytest \
+  tests/test_factory_operations.py tests/test_factory_versioning.py -q
+```
 
 ## Prepare a bounded worker service
 

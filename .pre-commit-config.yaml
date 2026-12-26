@@ -1,11 +1,7 @@
-# Mirrors the gating checks in .github/workflows/ci.yml and publish.yml, so a
-# commit that passes locally passes in CI.
-#
+# Run these checks locally before publication.
 #   pre-commit install --install-hooks
 #
-# Lint, formatting and release metadata run on commit. Tests are not hooked:
-# they belong in CI on a pull request, where a failure can be read and fixed
-# without standing between you and a push.
+# Run tests separately as described in .github/CONTRIBUTING.md.
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
@@ -42,7 +38,7 @@ repos:
 
   - repo: local
     hooks:
-      # publish.yml runs this against the tag. Running it whenever a
+      # Running this whenever a
       # version-carrying file changes catches a stale uv.lock or ACP registry
       # at commit time instead of halfway through a release, where the version
       # number has already been spent.
