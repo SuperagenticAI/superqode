@@ -32,12 +32,7 @@ final class CompanionExperienceTests: XCTestCase {
 
   func testContinueOpensTheSelectedSession() {
     let app = XCUIApplication()
-    app.launchArguments = ["--design-preview", "sessions"]
-    app.launch()
-    let session = app.buttons["session.sample-approval"]
-    XCTAssertTrue(session.waitForExistence(timeout: 10))
-    session.tap()
-    XCTAssertTrue(openApprovalCard(app))
+    XCTAssertTrue(openSampleApproval(app))
   }
 
   func testSessionsShowsAgentAndQuorumDestinationsBeforeSetup() {
@@ -149,10 +144,8 @@ final class CompanionExperienceTests: XCTestCase {
   }
   func testApprovalDetailsStayCollapsedUntilRequested() {
     let app = XCUIApplication()
-    app.launchArguments = ["--design-preview", "approval", "-companionAppearance", "dark"]
-    app.launch()
-    guard openApprovalCard(app) else {
-      XCTFail("The approval disclosure should be reachable from the toolbar")
+    guard openSampleApproval(app) else {
+      XCTFail("Could not open the sample session and jump to its approval")
       return
     }
     let details = app.buttons["approval.action-details"]
@@ -160,15 +153,24 @@ final class CompanionExperienceTests: XCTestCase {
     XCTAssertEqual(details.value as? String, "Collapsed")
     XCTAssertFalse(raw.exists)
     details.tap()
-    XCTAssertEqual(details.value as? String, "Expanded")
     XCTAssertTrue(raw.waitForExistence(timeout: 5), "Expanding the disclosure should reveal the payload")
+    XCTAssertEqual(details.value as? String, "Expanded")
     XCTAssertTrue(shown(raw).contains("\"arguments\""))
     let approve = app.buttons["Approve once"]
     XCTAssertTrue(approve.exists)
     XCTAssertFalse(approve.isEnabled)
   }
 
-  private func openApprovalCard(_ app: XCUIApplication) -> Bool {
+  private func openSampleApproval(_ app: XCUIApplication) -> Bool {
+    // Wait for Sessions before navigating. A preview push during cold launch
+    // can leave the test on Activity with no conversation toolbar.
+    app.launchArguments = ["--design-preview", "sessions", "-companionAppearance", "dark"]
+    app.launch()
+    let session = app.buttons["session.sample-approval"]
+    guard session.waitForExistence(timeout: 15),
+          session.wait(for: \.isHittable, toEqual: true, timeout: 5) else { return false }
+    session.tap()
+
     // The conversation loads its rows lazily. On a compact display the card
     // may not be in the accessibility tree until the toolbar scrolls to it.
     let jump = app.buttons["Jump to approval"]
