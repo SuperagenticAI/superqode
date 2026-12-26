@@ -1,6 +1,6 @@
 # Open Factory Spec adoption audit
 
-Research date: 10 December 2026. This is an assessment and proposed implementation plan; it does not add OFS support.
+This assessment records the state on 10 December 2026, before the adapter shipped. See [Open Factory Spec execution](open-factory-spec.md) for current validation, planning and execution support.
 
 SuperQode already implements much of the software-factory architecture described in Warp's announcement. Its current FactorySpec is **not OFS v0.1 compatible**. Adoption needs both a format adapter and additional execution semantics. Existing governance, protected verification, durable WorkOrders, evaluation and improvement provide a substantial foundation.
 
@@ -28,7 +28,7 @@ The announcement's four engineering goals are already reflected in SuperQode:
 | Extend it | Harness bindings, skills, model routing, workflow stages, backend adapters | Substantial extensibility within explicitly supported contracts |
 | Improve it | Held-in/held-out evaluation, paired trials, guarded instruction/skill/route/workflow experiments, adoption reviews | Substantial implementation; distinct from OFS's scorer and benchmark file contracts |
 
-Evidence: [definition](../../src/superqode/factory/definition.py), [snapshot](../../src/superqode/factory/snapshot.py), [versioning](../../src/superqode/factory/versioning.py), [portable export](../../src/superqode/factory/portable.py), [trials](../../src/superqode/factory/trials.py), [experiments](../../src/superqode/factory/experiments.py), [improvement](../../src/superqode/factory/improvement.py).
+Evidence: [definition](https://github.com/SuperagenticAI/superqode/blob/main/src/superqode/factory/definition.py), [snapshot](https://github.com/SuperagenticAI/superqode/blob/main/src/superqode/factory/snapshot.py), [versioning](https://github.com/SuperagenticAI/superqode/blob/main/src/superqode/factory/versioning.py), [portable export](https://github.com/SuperagenticAI/superqode/blob/main/src/superqode/factory/portable.py), [trials](https://github.com/SuperagenticAI/superqode/blob/main/src/superqode/factory/trials.py), [experiments](https://github.com/SuperagenticAI/superqode/blob/main/src/superqode/factory/experiments.py), [improvement](https://github.com/SuperagenticAI/superqode/blob/main/src/superqode/factory/improvement.py).
 
 Local Git history records the versioned customer-operated Factory implementation on 22 November 2026 (`c6618256`), with protected verification, intake and architecture documentation added that day. This establishes that relevant implementation predates this OFS announcement. It does not establish OFS conformance from SuperQode's first day or priority over other implementations.
 

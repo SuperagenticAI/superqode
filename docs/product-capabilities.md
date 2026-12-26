@@ -18,6 +18,12 @@ The primary interfaces are the CLI and TUI. Headless commands, local APIs, brows
 
 | Capability | Implementation surface | Documentation |
 | --- | --- | --- |
+| Model discovery and setup | Offline catalogue, live search, installation, memory estimates, loading and sample edits | [Local AI](local/index.md), [Model library](local/library.md) |
+| Native workspace | Connections, background tasks, worktrees, checkpoints and review | [macOS](apps/macos.md) |
+| Companion access | Device pairing, project grants, task permissions, watch status and confirmations | [iPhone and iPad](apps/companion.md), [Watch](apps/watch.md) |
+| Repository engineers | Roles, memory, task previews, drafts and queues | [Superagents](cli-reference/superagent-commands.md) |
+| Project decisions | Preview fingerprints, event cursors, evidence and receipts | [Project Desk](cli-reference/desk-commands.md), [Quorum](cli-reference/quorum-commands.md) |
+| Command discovery | Registered CLI options and interactive shortcuts | [CLI reference](cli-reference/index.md), [Terminal commands](command-directory/terminal.md) |
 | Harness authoring | `harness init`, wizard, templates, inheritance, compile, explain, and doctor | [Harness System](advanced/harness-system.md) |
 | Native harnesses | Core, Workbench, coding, no-tool, and model-family policy profiles | [Harness Engineering](harness-engineering.md) |
 | Harness ownership | Repository-owned YAML, version control, inspectable policy, and portable execution | [Bring Your Own Harness](getting-started/bring-your-own-harness.md) |

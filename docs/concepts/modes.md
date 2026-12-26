@@ -770,7 +770,7 @@ enabling shell or write access in important repositories.
 
 ### Native local runtime profiles
 
-On macOS, **Local AI → Quick Start → Runtimes & performance** saves explicit loopback profiles
+On macOS, **Local AI → Advanced → Engines & performance** saves explicit loopback profiles
 for vLLM Metal, oMLX, Jan and other compatible inference servers. The provider ID
 is `local-openai`; each project binding selects its own endpoint and optional
 session/Keychain key. Run the generated-data tool check before selecting a

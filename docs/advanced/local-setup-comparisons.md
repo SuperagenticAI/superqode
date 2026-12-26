@@ -1,6 +1,6 @@
 # Hardware setup presets and local comparisons
 
-Open **Local AI → Quick Start → Download or set up a model** for **Fast**,
+Open **Local AI → Start → Download a model** for **Fast**,
 **Balanced** and **Capable** starting points. Presets reuse fitting installed
 weights before suggesting a download, including installed Gemma models with
 known sizes. The curated download catalog currently favours Qwen artifacts.

@@ -202,3 +202,9 @@ Displays the JSON state, ballots, and SuperGauge record path for the latest or a
 ```bash
 sq quorum status [<run-id>]
 ```
+
+## Control scaffolding and verification
+
+Inspect the checkout before running `sq quorum setup`. Use `--no-ci` to omit the generated GitHub Actions gate and `--no-mcp` to skip the QA MCP and Claude command integration. Review generated files before committing. Pass `--verify-config PATH` to `sq quorum verify` for a specific verification configuration. Use `--skip-review` for deterministic verification alone.
+
+`sq quorum run --no-input` makes the default noninteractive behaviour explicit. Running the workflow and applying its result are separate actions. See [Quorum options](../command-directory/delivery.md#sq-quorum) and [repository network controls](../configuration/environment-variables.md#project-desk-and-quorum).

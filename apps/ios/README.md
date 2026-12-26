@@ -1,5 +1,7 @@
 # SuperQode iOS companion
 
+See [device setup and permissions](../../docs/apps/companion.md) and [Apple Watch](../../docs/apps/watch.md).
+
 In this checkout, shared projects show [Quorum activity](../../docs/cli-reference/desk-commands.md#use-your-own-tailscale), latest grades, call use and test status. Tap Refresh after reconnecting. Watch shows a snapshot from the phone. Stop needs cancellation access. To launch an approved preset on the phone, enable it on the Mac with phone access and grant both review and task permissions. Live delivery depends on connectivity and app state.
 
 The companion controls SuperQode running on your own Mac over private Tailscale HTTPS. It uses no hosted SuperQode backend. The Mac keeps execution, provider credentials, project files and recorded job history. Prompts and results travel between authorized devices over the private connection. Cloud agents still use their configured providers.

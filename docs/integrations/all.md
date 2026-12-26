@@ -19,6 +19,7 @@ are documented on the linked category page.
 | Apple Container | Experimental macOS-native container status integration | [Sandboxes](sandboxes.md) |
 | Apple Foundation Models | Route supported utility work to an on-device Apple model | [Models and inference](models-inference.md) |
 | Arize Phoenix | Export harness traces through an OTEL collector path | [Observability](observability.md) |
+| ATIF | Install `superqode[atif]` for optional local trajectory capture | [ATIF export](../advanced/atif.md) |
 | AutoResearch | Edit and evaluate optimization candidates through Claude Code | [Optimization](optimization.md) |
 | Claude Code over ACP | Connect an authenticated Claude Code agent | [Coding agents](coding-agents.md) |
 | CocoIndex Code | Add AST-aware semantic code search | [Protocols and tools](protocols-tools.md) |

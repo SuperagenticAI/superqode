@@ -60,7 +60,7 @@ asset; review/save/commit that draft before preparing its experiment.
 
 Provide meaningful held-in and held-out cases plus a disposable fixture.
 Prepare the plan, then edit/import a candidate or explicitly run the selected
-native evaluator–optimizer, optional GEPA, MetaHarness or Omni portfolio search. Keep final held-out comparison
+native evaluator-optimizer, optional GEPA, MetaHarness or Omni portfolio search. Keep final held-out comparison
 separate from search. Adoption requires native comparison evidence, strict
 improvement, no regressions and complete required accounting. It proposes a
 draft; it never activates a Factory automatically.

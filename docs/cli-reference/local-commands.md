@@ -1,11 +1,11 @@
 # Local Commands
 
-The `superqode local` command group is the local-first toolkit: detect hardware, find and serve models, generate a transparent starter harness, and check readiness. It is built for Local Agentic Coding (open models on your own hardware, no token bills).
+The `superqode local` command group is the local-first toolkit: detect hardware, find and serve models, generate a transparent starter harness, and check readiness. Local inference uses your hardware. Connected services and delegated calls can incur charges.
 
-New to local models? Start with the [Local Providers](../providers/local.md) guide, then use this page as the command reference.
+Start with the [Local AI walkthrough](../local/index.md). For runtime-specific installation and endpoints see [Local providers](../providers/local.md).
 
 !!! warning "Local Model Safety"
-    Local model servers can put sustained load on CPU, GPU, memory, battery, disk, and cooling systems. Use local models responsibly. If your hardware is constrained, choose a smaller model, reduce context, reduce concurrency, or use a hosted/BYOK provider. Run `superqode local doctor`, `superqode local guardrails`, and `superqode local health` where available before long sessions.
+    Local model servers can put sustained load on CPU, GPU, memory, battery, disk, and cooling systems. Use local models responsibly. If your hardware is constrained, choose a smaller model, reduce context, reduce concurrency, or use a hosted/BYOK provider. Run `superqode local doctor`, `superqode local guardrails`, and `superqode local airplane health` before sustained workloads.
 
 ```bash
 superqode local COMMAND [OPTIONS]
@@ -15,6 +15,9 @@ superqode local COMMAND [OPTIONS]
 
 | Command | Purpose |
 | --- | --- |
+| `start` | Preview a local configuration or open an interactive session |
+| `check` | Test reading and editing on a disposable fixture |
+| `trending` | Query the public Hugging Face catalogue without downloading weights |
 | `setup` | TUI-first guide for model download, serving, context, harness, and smoke |
 | `install` | Install a missing runtime with platform-specific guidance and next steps |
 | `init` | Generate a starter harness for this repo (doctor + smoke + write) |
@@ -39,6 +42,26 @@ superqode local COMMAND [OPTIONS]
 | `airplane` | Prepare and verify strict offline local coding sessions |
 
 ---
+
+## Discover, check and start
+
+See the [first session guide](../local/index.md) for prerequisites and the [command tables](../command-directory/models.md#sq-local) for all options.
+
+```bash
+sq local trending qwen --format gguf --json
+sq local models
+sq local start --task code --preview
+sq local check --engine ollama --model qwen3:8b --harness core
+sq local start --engine ollama --model qwen3:8b --harness core
+```
+
+- **Trending** sends an optional query to Hugging Face. Choose `gguf` (default) or `mlx`. Results carry estimated fit and remain untested. If the catalogue fails, inspect installed models locally.
+- **Start** selects installed weights on Ollama, LM Studio, MLX or llama.cpp. Use `--task code` or `--task search` and choose `auto`, `core`, `silicon`, `pipy`, `workbench` or `rlm` for the harness. Both `--preview` and `--json` stop before launch. The Factory task prints a suggested `sq factory describe` invocation with a local worker. It does not launch a worker.
+- **Check** requires the running engine and exact model ID. Choose Core (default), Silicon, PiPy or Workbench. The model gets up to six turns on generated files, without shell access or project files. Inspect the individual checks with `--json`. A failed verification returns a nonzero status.
+
+If several installed models match, specify both the engine and exact ID. Quick start checks endpoint overrides against the default HTTP loopback port. For alternate ports, use a [custom local profile](../advanced/local-runtime-workspace.md) and verify the endpoint before sending a prompt.
+
+Use `--minimal` on doctor or init to inherit the coding template when generating a harness. Airplane preparation builds a search index by default. Use `--no-index` to skip it or `--index` to request it explicitly.
 
 ## Advanced model evidence
 

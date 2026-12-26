@@ -360,6 +360,8 @@ the promotion registry and the event ledger it already holds. See
 
 ## Local and Open Models
 
+Follow the [Local AI guide](docs/local/index.md) to select an engine, check a sample edit and start a session. On [macOS](docs/apps/macos.md), browse the [Model library](docs/local/library.md) or configure access for [iPhone and iPad](docs/apps/companion.md) and [Apple Watch](docs/apps/watch.md).
+
 SuperQode is tuned for the cases where context, tool calling, and search decide
 whether an agent works at all:
 

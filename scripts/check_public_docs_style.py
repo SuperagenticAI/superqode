@@ -6,7 +6,12 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PUBLIC_FILES = (ROOT / "README.md", ROOT / "mkdocs.yml", ROOT / "pyproject.toml")
+PUBLIC_FILES = (
+    ROOT / "README.md",
+    ROOT / "CHANGELOG.md",
+    ROOT / "mkdocs.yml",
+    ROOT / "pyproject.toml",
+)
 PROHIBITED_DASHES = {
     chr(0x2013): "en dash",
     chr(0x2014): "em dash",
@@ -37,7 +42,8 @@ def iter_public_files() -> list[Path]:
     """
     docs = sorted(
         path
-        for path in (ROOT / "docs").rglob("*.md")
+        for directory in ("docs", "apps", "examples", "deploy", "install")
+        for path in (ROOT / directory).rglob("*.md")
         if not any(part.startswith(".") for part in path.relative_to(ROOT).parts)
     )
     return [*PUBLIC_FILES, *docs]

@@ -13,7 +13,7 @@ Brand-new Cloud Run service. Do not edit or retarget the A2A service,
 6. Service name: `superqode-uhp`.
 7. Region: `us-central1` (domain mapping). Keep A2A on `europe-west1`.
 8. Autoscaling: min 0, **max 1**.
-9. Request timeout: 300–900 seconds. CPU only during request.
+9. Request timeout: 300 to 900 seconds. CPU only during request.
 10. Secrets: `SUPERQODE_UHP_API_KEY` from Secret Manager, exposed as env
     `SUPERQODE_UHP_API_KEY`. Do **not** add `GEMINI_API_KEY`, `GOOGLE_API_KEY`,
     or any other model key. The bind is Google `gemini-flash-latest`; callers

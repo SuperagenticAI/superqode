@@ -210,7 +210,7 @@ superqode models convert-mlx HF_PATH [OPTIONS]
 | `--q-bits` | Quantization bits: `4` or `8` |
 | `--no-quantize` | Skip quantization (keep float16/float32) |
 | `--out` | Output directory |
-| `--upload` | Upload result to Hugging Face Hub |
+| `--upload REPO_ID` | Publish to a Hugging Face repository with a write token |
 
 ### Examples
 
@@ -222,7 +222,7 @@ superqode models convert-mlx Qwen/Qwen3-8B --q-bits 4
 superqode models convert-mlx Qwen/Qwen3-8B --no-quantize --out ./mlx-model
 
 # Convert and upload
-superqode models convert-mlx Qwen/Qwen3-8B --q-bits 8 --upload
+superqode models convert-mlx Qwen/Qwen3-8B --q-bits 8 --upload YOUR_ACCOUNT/Qwen3-8B-8bit-mlx
 ```
 
 ---

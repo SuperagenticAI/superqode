@@ -9,6 +9,18 @@ SuperQode provides a CLI for your portable coding agent harness: coding sessions
 
 ---
 
+## Command directory
+
+For project engineers, see [Superagents](superagent-commands.md). Use these tables to check the spelling, arguments and options for each command.
+
+- [Sessions, root flags and setup](../command-directory/sessions.md)
+- [Models, providers, local inference and agents](../command-directory/models.md)
+- [Tools, services, permissions and traces](../command-directory/tools.md)
+- [Desk, Quorum, WorkOrders and verification](../command-directory/delivery.md)
+- [Factory workflows and operations](../command-directory/factory.md)
+- [Harness lifecycle and evaluation](../command-directory/harness.md)
+- [Interactive terminal commands](../command-directory/terminal.md)
+
 ## Command Structure
 
 ```bash

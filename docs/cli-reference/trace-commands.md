@@ -38,7 +38,7 @@ superqode trace search --status error --since 1h
 superqode trace wrap -- npx -y @modelcontextprotocol/server-filesystem .
 
 # Proxy a Streamable HTTP MCP server
-superqode trace proxy --target http://127.0.0.1:8000/mcp --listen 127.0.0.1:8787
+superqode trace proxy --target http://127.0.0.1:8000/mcp --host 127.0.0.1 --port 8787
 
 # Start the local read-only MCP server for coding agents
 superqode trace mcp-server
