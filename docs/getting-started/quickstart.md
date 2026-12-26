@@ -8,6 +8,8 @@ description: Install SuperQode, connect an agent or model, and create a first ha
 This guide covers the shortest path from installation to a working coding
 session. A custom harness is optional for the first session.
 
+For on-device inference, follow [Local AI](../local/index.md). For the native app, start with [macOS](../apps/macos.md) and [companion access](../apps/companion.md).
+
 ## 1. Install SuperQode
 
 Run the installer:

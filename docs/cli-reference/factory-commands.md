@@ -410,7 +410,7 @@ identities. A snapshot does not capture running services, provider internals,
 installed dependencies or external-system state. Model identifiers are pinned as
 configured; provider aliases may still change upstream.
 
-See the [Fix and verify example](../../examples/factory/README.md) for the current
+See the [Fix and verify example](https://github.com/SuperagenticAI/superqode/blob/main/examples/factory/README.md) for the current
 foundation and its boundaries.
 
 ## factory submit
@@ -768,7 +768,7 @@ The engine rejects stale source, branch or HEAD reviews and uses the existing
 durable job lifecycle. It does not push or deploy. Commit sources before preparing
 a trial so its application baseline includes that commit.
 
-See the [source-control contract](../../examples/factory/README.md#version-sources-from-the-native-app)
+See the [source-control contract](https://github.com/SuperagenticAI/superqode/blob/main/examples/factory/README.md#version-sources-from-the-native-app)
 for supported paths and limits. Existing CLI workflows remain available; no global
 exception for `.superqode` was added to the general commit flow.
 
@@ -798,7 +798,7 @@ harness and skill proposals also create an immutable component. Saving, source c
 verification and signed release are separate actions. Historical comparisons can
 be reopened without applying them to a changed Factory.
 
-See [improvement contracts](../../examples/factory/README.md#export-and-optimizer-contracts)
+See [improvement contracts](https://github.com/SuperagenticAI/superqode/blob/main/examples/factory/README.md#export-and-optimizer-contracts)
 for the graded-suite format, optional engine requirements, wall-time enforcement
 and current limits. Workflow-topology/dependent-stage search, typed reviewer
 experiments and skill-trigger/script optimization need further Factory adapters.
@@ -826,7 +826,7 @@ sq factory suite-run --project . SUITE_ID --live
 Preparation makes no model calls. Execution uses the same paired WorkOrders,
 protected verifier and scorecard as native **Factory Studio → Trial suites**.
 Human gates pause the suite and require explicit decisions. No suite operation
-signs or applies a candidate. See the [suite contract](../../examples/factory/README.md#reusable-trial-suites)
+signs or applies a candidate. See the [suite contract](https://github.com/SuperagenticAI/superqode/blob/main/examples/factory/README.md#reusable-trial-suites)
 for supported revision inputs, fixture limits, budgets and evidence semantics.
 
 ## factory status
@@ -992,7 +992,7 @@ reviewed `--cutoff` and `--apply-digest`. Deployment startup is a separate expli
 It prepares fresh target-local work; it never imports source-machine queues or
 approvals. Nothing installs or enables a service automatically.
 
-See [operations contracts, upgrade procedure and limits](../../examples/factory/CUSTOMER-OPERATIONS.md).
+See [operations contracts, upgrade procedure and limits](https://github.com/SuperagenticAI/superqode/blob/main/examples/factory/CUSTOMER-OPERATIONS.md).
 Runtime images use the separate encrypted checkpoint protocol described below.
 Validate Linux execution on the actual Linux host before enabling its worker.
 
@@ -1059,7 +1059,7 @@ reported inference spend and latency measures evaluation duration. Efficiency
 results describe the selected workload and do not establish statistical significance.
 Optional engines never install
 themselves. Source installations can use `uv sync --extra optimization`.
-See [shared accounting](../../examples/factory/OPTIMIZER-METERING.md).
+See [shared accounting](https://github.com/SuperagenticAI/superqode/blob/main/examples/factory/OPTIMIZER-METERING.md).
 
 MCP startup makes no model calls. Live search, comparison and bounded workers
 require both `--allow-execution` at startup and confirmation of the specific
@@ -1107,13 +1107,13 @@ returns task text and source digests, withholding protected probe contents.
 `sq factory campaign enqueue`, `sq factory campaign run`,
 `sq factory campaign worker` and `sq factory campaign stop` operate saved,
 opted-in policies. Queuing makes no model calls. Execution requires `--live` and
-the exact campaign digest. See [automation](../../examples/factory/AUTOMATION.md)
+the exact campaign digest. See [automation](https://github.com/SuperagenticAI/superqode/blob/main/examples/factory/AUTOMATION.md)
 for aggregate reservations, cooldowns, deduplication and stopping rules.
 
 `sq factory intake receive` authenticates a project-local body/header pair.
 `sq factory intake serve` provides a loopback receiver for a customer HTTPS
 proxy. GitHub, Linear and generic monitoring adapters only queue work. See
-[signed intake](../../examples/factory/INTAKE.md) for scope/signature contracts.
+[signed intake](https://github.com/SuperagenticAI/superqode/blob/main/examples/factory/INTAKE.md) for scope/signature contracts.
 
 ### Work origin
 
@@ -1126,7 +1126,7 @@ The first planning stage of the run receives one labelled line with the kind and
 the locator. `sq factory compile` takes the same three options.
 
 Set `body: omit` on a GitHub or Linear intake source to start work from the issue
-title and link only. See [signed intake](../../examples/factory/INTAKE.md).
+title and link only. See [signed intake](https://github.com/SuperagenticAI/superqode/blob/main/examples/factory/INTAKE.md).
 
 Schedules are a local intake source:
 
@@ -1160,7 +1160,7 @@ requires the recovery digest and actual host probes via `--probe`.
 `sq factory operations retire` requires its exact `--digest` and cancels pending
 work while retaining evidence. `sq factory operations reactivate` requires that
 receipt and `--probe`; it does not restart cancelled orders. See the
-[operator contract](../../examples/factory/CUSTOMER-OPERATIONS.md).
+[operator contract](https://github.com/SuperagenticAI/superqode/blob/main/examples/factory/CUSTOMER-OPERATIONS.md).
 
 ## Current Behavior
 
@@ -1192,7 +1192,7 @@ sq factory workflow show
 sq factory workflow archetype parallel-review-qa --owner your-handle
 sq factory workflow add-stage security-audit --role review --goal "Audit auth changes" --after implement
 sq factory workflow connect verify --after implement,security-audit
-sq factory workflow set-gate security-audit --enabled
+sq factory workflow set-gate security-audit --on
 sq factory workflow remove-stage security-audit
 sq factory graph
 sq factory studio
@@ -1204,7 +1204,7 @@ and one-click rollback:
 ```bash
 sq factory inbox
 sq factory deliver WORK_ID
-sq factory pr WORK_ID
+sq factory pr --help
 sq factory pr open WORK_ID
 sq factory ship WORK_ID --owner your-handle
 sq factory revert WORK_ID
@@ -1221,3 +1221,13 @@ sq factory learn propose WORK_ID
 sq factory discover "Trace auth token change across services"
 sq factory bench --tasks .superqode/factory-benchmarks/tasks.yaml
 ```
+
+## Preserve evidence across a release
+
+Use the [Factory option tables](../command-directory/factory.md) for exact identifiers and required arguments. Keep intake, improvement and release credentials separate.
+
+1. For `sq factory intake receive`, point `--headers` at the project-relative JSON headers for the original delivery. Preserve the original payload for verification. Keep private headers out of source control.
+2. For `sq factory campaign enqueue`, identify the campaign and its digest separately from the source and `--source-digest`. Preserve the request key across identical retries. Include `--parent` when linking a child operation.
+3. For `sq factory improve prepare`, associate the reviewed SuperTrace case with `--source-case`, its exact `--source-case-digest` and the held-in reproduction task in `--source-case-task`. Keep the final evaluation split independent.
+4. Check the release signature and repository policy before delivery. With `sq factory deliver`, select the source `--branch` and `--target-branch` deliberately. Use `--no-push --no-open-pr` to suppress both remote steps. Local changes may still occur. Review `--require-approval` before changing approval policy. Use `--push` and `--open-pr` only when authorized to publish.
+5. For runtime recovery, verify the checkpoint with `sq factory operations verify-runtime` before `sq factory operations recover-runtime`. Supply the archive, separately stored key file and expected digest to both commands. Recover into a separate destination and inspect the restored state before acknowledging recovery.

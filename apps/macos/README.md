@@ -1,5 +1,7 @@
 # SuperQode for macOS
 
+See the [macOS user guide](../../docs/apps/macos.md) and [companion access](../../docs/apps/companion.md).
+
 **From this checkout**, open a Git project and press **⌥⌘I** for [Project Desk](../../docs/cli-reference/desk-commands.md). Type a goal, preview the team, and confirm when ready. Return here for decisions, diffs and protected checks. The CLI shares this state with the Mac.
 
 The harness layer for coding agents. A native workspace for coding, reviewing changes, exploring Harness Hub, evaluating results and improving harnesses.
@@ -163,7 +165,7 @@ Choose **Local model** from the connection grid, or open **Local AI**. The
 newcomer screen focuses on Ollama and LM Studio. It shows your Mac's chip,
 memory and macOS, detects installed engines and presents model suggestions
 with approximate working-set ratings. Fits includes weights, context/KV cache,
-buffers and headroom against an estimated Metal budget, not just file size.
+buffers and headroom against an estimated Metal budget.
 
 If neither engine is installed, review and explicitly approve LM Studio's
 official headless installer, or use **Get Ollama** and re-detect after installing.
@@ -185,8 +187,11 @@ stops an app-started server; LM Studio may retain loaded models in its daemon,
 so unload them too. Existing servers are adopted without changing their settings.
 The amber notice and **Learn more** cover memory, heat, battery and responsible
 use. Models run on this Mac, but tools and configured services may use the network.
-Other runtimes, the library, storage and compatibility controls stay under
-**Advanced**. See the 0.4.0 release smoke checklist in [BETA-NOTES.md](BETA-NOTES.md). The 0.3.9 checklist remains below it.
+Open **Model library** to filter offline suggestions, load trending models or
+search Hugging Face and LM Studio. Its **Tools** menu includes storage, Hub access,
+compatibility and benchmarks. **Engines** manages runtime setup. **Advanced**
+contains custom profiles, Apple helpers, comparisons and routing.
+See the [Model library guide](../../docs/local/library.md). See the 0.4.0 release smoke checklist in [BETA-NOTES.md](BETA-NOTES.md). The 0.3.9 checklist remains below it.
 
 Recommended search includes Hugging Face families. Select an exact GGUF or MLX
 conversion to review its immutable revision, files and download size. Original
@@ -317,7 +322,7 @@ project-scoped custom ACP launch commands from the same flow. Engine and writer
 leases protect restart recovery, and interrupted tasks are available for review
 without automatic replay.
 
-**Pydantic Coder — Experimental** is available in the shared ACP agent catalog.
+**Pydantic Coder - Experimental** is available in the shared ACP agent catalog.
 Choose **Install agent**, **Check connection**, then **Use this connection**.
 Its Pydantic AI Harness 0.75.0 runtime installs separately from the bundled
 engine. OpenAI, Anthropic and Google keys configured in SuperQode are passed to
@@ -585,7 +590,7 @@ In **Factory Studio → Observe → SuperTrace**, filter runs by task, status, r
 
 - **Destinations** shows OpenTelemetry, LangSmith, Langfuse, Arize Phoenix, Logfire and MLflow before the first run. Choose a tile to inspect its endpoint requirements and the project delivery queue. From a selected WorkOrder, **Export trace** previews the span count and payload size. Use **Save JSON** for a local file, or queue the reviewed payload and send it with the destination's credentials. Credentials are used for the send. The queue shows receiver failures and retry state.
 - **Coding sessions** and **Harness checks** let you opt in per project to viewing activity already recorded by the desktop engine. Use **View trace** beside a coding turn or a Harness Studio check to open it directly. Connected ACP agents show the tool, approval and lifecycle events they report. Finished sessions use the same metadata-only export queue as Factory runs. **Turn off session traces** hides session activity and pauses pending session exports.
-- **Create regression case** or **Save as benchmark task** saves an evidence reference and your expected outcome. Start from a specific failed attempt to retain its exact event. Classify regressions so auth, infrastructure, policy and evaluator failures stay out of optimizer inputs. In **Set up experiment**, map it to a held-in task in a graded suite and select a disposable fixture. Preview the metric allocation for native evaluator–optimizer, GEPA, MetaHarness or Omni. A regression replay must fail on the baseline and pass on the candidate before the sealed comparison opens. Later experiments in that case family need fresh held-out examples. Withdraw a reviewed case from its trace to pause future experiments and admissions that depend on it.
+- **Create regression case** or **Save as benchmark task** saves an evidence reference and your expected outcome. Start from a specific failed attempt to retain its exact event. Classify regressions so auth, infrastructure, policy and evaluator failures stay out of optimizer inputs. In **Set up experiment**, map it to a held-in task in a graded suite and select a disposable fixture. Preview the metric allocation for native evaluator-optimizer, GEPA, MetaHarness or Omni. A regression replay must fail on the baseline and pass on the candidate before the sealed comparison opens. Later experiments in that case family need fresh held-out examples. Withdraw a reviewed case from its trace to pause future experiments and admissions that depend on it.
 - **Scoped rollout** under comparison evidence pins the passed proposal and its baseline to a capped set of new WorkOrders. It pauses candidate intake after the chosen stage-failure threshold, a verification hold or a failed monitor check. Use the same view to inspect the cohort or pause it manually.
 
 In **Optimize → Campaigns**, prepare a campaign from the saved opt-in policy, review and admit evidence, run one experiment or start the bounded worker, and drain it from the same page. Campaigns show measured spend and link back to comparison evidence. The existing reviewed-failure trigger uses reviewed Trial Suite evidence.
@@ -608,7 +613,7 @@ a primary model route, or an ungated workflow entry-stage goal.
 Create a project skill and binding from **Create skill & bind to draft**, then
 review and save the draft before using it. Bound Markdown bodies are appended
 to harness system instructions; they grant no tools or scripts.
-Edit or import a proposal, or explicitly run native evaluator–optimizer, GEPA,
+Edit or import a proposal, or explicitly run native evaluator-optimizer, GEPA,
 MetaHarness or Omni portfolio search on held-in examples. Choose the engine before preparation and inspect
 shared request accounting from **Improve → Comparison evidence → Refresh usage**.
 The adapters permit harness instruction/role/description edits, skill body

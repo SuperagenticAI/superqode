@@ -14,7 +14,7 @@ editable-surface policies still apply.
 
 The supported search adapters are:
 
-- **Native evaluator–optimizer:** reuses SuperQode's existing workflow controller.
+- **Native evaluator-optimizer:** reuses SuperQode's existing workflow controller.
   A model proposes a change, deterministic held-in grading provides feedback,
   and the controller permits at most one refinement. An unchanged repeated
   proposal reuses its prior score without counting another independent trial;

@@ -41,11 +41,11 @@ and spend no server-side model tokens.
 Use the checked-in synthetic fixtures to verify wire behavior end-to-end without
 sending private code:
 
-- [fixtures/sample-blueprint-request.json](fixtures/sample-blueprint-request.json) — Issue-to-PR blueprint request with human spec gate and separate review harness
-- [fixtures/sample-tampered.diff](fixtures/sample-tampered.diff) — Synthetic diff with skipped test, trivial assertion, and CI exit-code bypass (`findingsDetected`)
-- [fixtures/sample-benign-docs.diff](fixtures/sample-benign-docs.diff) — Benign documentation diff (`noFindings`, `authorizationGranted: false`)
-- [fixtures/sample-aqr-l2.json](fixtures/sample-aqr-l2.json) — Sample `sg/software-factory` L2 Agent Quality Record (`noFindings`, `signatureAuthenticated: false`)
-- [fixtures/expected-outcomes.json](fixtures/expected-outcomes.json) — Expected structured outcomes for all fixtures
+- [fixtures/sample-blueprint-request.json](fixtures/sample-blueprint-request.json) - Issue-to-PR blueprint request with human spec gate and separate review harness
+- [fixtures/sample-tampered.diff](fixtures/sample-tampered.diff) - Synthetic diff with skipped test, trivial assertion, and CI exit-code bypass (`findingsDetected`)
+- [fixtures/sample-benign-docs.diff](fixtures/sample-benign-docs.diff) - Benign documentation diff (`noFindings`, `authorizationGranted: false`)
+- [fixtures/sample-aqr-l2.json](fixtures/sample-aqr-l2.json) - Sample `sg/software-factory` L2 Agent Quality Record (`noFindings`, `signatureAuthenticated: false`)
+- [fixtures/expected-outcomes.json](fixtures/expected-outcomes.json) - Expected structured outcomes for all fixtures
 
 ## Smoke client
 

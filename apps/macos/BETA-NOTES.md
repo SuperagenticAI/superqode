@@ -16,8 +16,8 @@ This version targets Python engine 2.51.1. Publication is manual.
 
 This version bundles Python engine 2.50.5. Publication is manual.
 
-- **Phone task permissions**. Remote Access → Project access gains a "Phone task permissions" picker per shared connection: **Auto-edit** (default — edits run, shell commands ask) or **Full** (edits and commands run without prompts). Tasks and queued work started from your iPhone now run under the level the Mac chose; the phone can never raise its own permission, and each shared profile row shows its current level.
-- **"Allow for this conversation" now lasts**. Conversation-scope approvals are remembered, so later turns of the same conversation — including replies sent from the iPhone — keep running in Full instead of resetting to Auto-edit. Switching a session back to Ask/Auto-edit re-enables prompts. MCP runs still require per-action decisions.
+- **Phone task permissions**. Remote Access → Project access gains a "Phone task permissions" picker per shared connection: **Auto-edit** (default - edits run, shell commands ask) or **Full** (edits and commands run without prompts). Tasks and queued work started from your iPhone now run under the level the Mac chose; the phone can never raise its own permission, and each shared profile row shows its current level.
+- **"Allow for this conversation" now lasts**. Conversation-scope approvals are remembered, so later turns of the same conversation - including replies sent from the iPhone - keep running in Full instead of resetting to Auto-edit. Switching a session back to Ask/Auto-edit re-enables prompts. MCP runs still require per-action decisions.
 - No iOS changes: existing companion builds pick up both behaviors from the engine.
 
 ## 0.8.53 (build 130)
@@ -25,14 +25,14 @@ This version bundles Python engine 2.50.5. Publication is manual.
 This version bundles Python engine 2.50.4. Publication is manual.
 
 - **Manage Superagents from iPhone** (iOS 0.2.6, build 19). Paired iPhones can now create Superagents in shared Git repositories, rename them, edit role/memory/status, and delete them (delete requires the approval-grade device grant). New sessions started from the phone can bind to a Superagent, and Watch rows open a glanceable detail with handoff to iPhone.
-- Security model unchanged: companion writes stay inside the device's shared-project grants, responses never expose repository paths or session internals, and every write keeps idempotency keys, audit logging, and revocation checks. Non-Git folders get a clean "continue as a session" error — never a silent `git init`.
+- Security model unchanged: companion writes stay inside the device's shared-project grants, responses never expose repository paths or session internals, and every write keeps idempotency keys, audit logging, and revocation checks. Non-Git folders get a clean "continue as a session" error - never a silent `git init`.
 - Older Macs degrade gracefully: the new iOS buttons hide unless the Mac advertises the `superagents_manage` capability.
 
 ## 0.8.52 (build 129)
 
 This version bundles Python engine 2.50.4. Publication is manual.
 
-- **New terminal-prompt Superagent avatar**. A 21st bot mark joins the picker: a chunky `>` chevron with an inked cursor block on a deep terminal-green tile, in the same filled-block style as the rest of the family. Existing Superagents keep their faces — the deterministic hash still covers the original 20 — and the new mark syncs to iPhone (iOS 0.2.5, build 18).
+- **New terminal-prompt Superagent avatar**. A 21st bot mark joins the picker: a chunky `>` chevron with an inked cursor block on a deep terminal-green tile, in the same filled-block style as the rest of the family. Existing Superagents keep their faces - the deterministic hash still covers the original 20 - and the new mark syncs to iPhone (iOS 0.2.5, build 18).
 
 ## 0.8.51 (build 128)
 
@@ -44,7 +44,7 @@ This version bundles Python engine 2.50.3. Publication is manual.
 
 This version bundles Python engine 2.50.3. Publication is manual.
 
-- **Redesigned Superagent avatars**. The 20 robot faces are now minimal brand bot marks — flat geometric glyphs (dots, visors, orbits, brackets, signal bars) in the SuperQode purple/pink/orange family instead of cartoon faces. Existing Superagents keep their deterministic faces, matched on iOS.
+- **Redesigned Superagent avatars**. The 20 robot faces are now minimal brand bot marks - flat geometric glyphs (dots, visors, orbits, brackets, signal bars) in the SuperQode purple/pink/orange family instead of cartoon faces. Existing Superagents keep their deterministic faces, matched on iOS.
 - **Branded Superagent creation**. The create sheet shows a pulsing brand-gradient birth orb with a live name/role preview, brand-tinted surfaces and picker rings, and a SuperQode-purple Create action.
 - **Quorum visibility & control**. Live progress polling in the review/workflow sheets, explicit failure reasons, running workflows no longer labeled "Failed", and delete for reviews/workflows with worktree cleanup and in-flight delete protection. Quorum is marked experimental in the hub and both run sheets.
 - **Honest CLI wrapper errors**. Quota-exhausted, not-signed-in, and rate-limit CLI failures produce actionable messages; the workflow sheet lists unavailable CLIs with reasons and disables Run when none are installed.
@@ -77,7 +77,7 @@ This version bundles Python engine 2.50.1. Publication is manual.
 
 This version bundles Python engine 2.50.0. Publication is manual.
 
-- **SuperQode Quorum × Superagents (Q0–Q5)**. Run independent Pair or Panel code reviews using your preauthenticated official CLIs (`agy`, `codex`, `grok`) with paid API-key stripping, read-only isolated snapshots, 5-criterion phase rubrics (`plan`, `build`, `qa`, `release`), opt-in bounded single-repair Factory loops, verified SpecMem lessons, and **Save as Factory…** preset generation.
+- **SuperQode Quorum × Superagents (Q0-Q5)**. Run independent Pair or Panel code reviews using your preauthenticated official CLIs (`agy`, `codex`, `grok`) with paid API-key stripping, read-only isolated snapshots, 5-criterion phase rubrics (`plan`, `build`, `qa`, `release`), opt-in bounded single-repair Factory loops, verified SpecMem lessons, and **Save as Factory…** preset generation.
 - **Local-First SpecMem & Git-Backed Superagents**. Zero-LanceDB SQLite + FTS5 + SHA-256 freshness memory engine with repository/agent scoping, provenance, transactional correction/consolidation, Forget tombstones, and optional Memory Off / native CLI memory preservation.
 - **Harness Studio & Factory Studio Navigation**. Added an always-visible top-level Studio switcher (**Threads**, **Harness Studio**, **Factory Studio**, **Local AI**), a redesigned Harness Studio bar with a **My Harnesses** quick-switcher, and a wider Factory Studio sidebar with sibling sub-navigation pills.
 - **Themes, Inline Artifacts & Companion Continuity**. Added native themes, safe inline image artifact previews, CLI-only Mac project sharing, Git worktree support, iPhone Superagent memory & Quorum views (iOS `0.2.3` build `14`), and Apple Watch `"Quorum · Needs You"` alerts.
@@ -162,7 +162,7 @@ This version bundles Python engine 2.43.0. Publication is manual.
 - Pairing a phone adds new projects automatically. They start on Workbench. An installed CLI with a subscription stays available on the phone.
 - The Mac status pill shares the open project in one click. Removing a project, or turning it off for one phone, keeps it from coming back on its own. The share limit stays at 20 projects.
 
-## 0.8.21 (build 98) — prepared for release
+## 0.8.21 (build 98) - prepared for release
 
 This version is configured to bundle Python engine 2.38.0. Publication is manual.
 
@@ -444,7 +444,7 @@ Version 0.5.3 (build 60) bundles Python engine 2.33.3.
 
 Version 0.5.2 (build 59) bundles Python engine 2.33.3.
 
-- Added **Pydantic Coder — Experimental** in the ACP agent catalog, using the coding engine behind Pax. Install its pinned runtime separately, check the connection and choose a model in Agent controls. Tool approvals, MCP and resumable sessions are supported; Pax's own terminal UI and plugins are separate.
+- Added **Pydantic Coder - Experimental** in the ACP agent catalog, using the coding engine behind Pax. Install its pinned runtime separately, check the connection and choose a model in Agent controls. Tool approvals, MCP and resumable sessions are supported; Pax's own terminal UI and plugins are separate.
 
 - **Try a disposable Factory sample** from Welcome or Describe creates a separate tiny app, protected checks and a committed baseline. Run sample diagnostics without inference, then connect a model for a real repair trial.
 - **Keep draft for next time** and **Restore local draft** preserve valid YAML, its description and drafting selection across sessions without activating it. Trials add a short summary of changes, verification, reported cost and remaining human steps.

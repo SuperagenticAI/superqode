@@ -101,3 +101,21 @@ superqode harness events <run-id>
 ```
 
 See [Harness System](harness-system.md).
+
+## GitHub Actions compatibility
+
+Use the installed `superqode` executable for new workflows. The repository's legacy `action.yml` invokes `superqe quick`. The current package does not declare a `superqe` console entry point. Installing SuperQode alone cannot supply that command. Do not rely on that action's findings, JUnit or report outputs without separately verifying the runner and its output contract.
+
+The legacy action always invokes quick mode. It accepts `path`, `timeout`, `python-version`, `security-tester`, `run-linter` and `junit-report`. Review `fail-on-findings`, `upload-artifacts` and `comment-on-pr` before using it with private material. The declared outputs are `success`, `findings-count`, `critical-count`, `tests-passed`, `tests-failed` and `qr-path`. These depend on the separate executable returning compatible JSON.
+
+For a checkout of SuperQode with a supported Python version and uv installed, these steps check configuration without model credentials.
+
+```yaml
+- name: Check the CLI
+  run: |
+    uv sync --frozen
+    uv run --frozen sq --version
+    uv run --frozen sq local doctor --json
+```
+
+For live jobs, choose an authorized provider, restrict tool permissions and inspect the exit status before publishing results. Keep raw prompts and local paths out of public artifacts.

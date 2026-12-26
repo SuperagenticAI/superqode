@@ -240,3 +240,20 @@ superqode harness doctor --spec harness.yaml
 - MCP diagnostics and attachable MCP resources.
 - Optional Vim-style TUI commands without forcing Vim mode.
 - Local-model UX with tool-support detection and provider smoke tests.
+
+## Maintain the documentation
+
+Update the [capability matrix](product-capabilities.md) and the task guide when adding a feature. Include prerequisites, an example, expected results and recovery steps. For a new app control, verify the visible label and who can use it. Add the page to `mkdocs.yml`.
+
+The CLI and terminal directories come from the installed Click commands and shared terminal registry. Update the command help first. For a new command family, select a section in `scripts/command_reference.py`. Regenerate the tables from the repository root and review the diff.
+
+```sh
+uv sync --frozen --extra dev --extra docs
+.venv/bin/python scripts/command_reference.py
+.venv/bin/python scripts/command_reference.py --check
+.venv/bin/python scripts/check_public_docs_style.py
+.venv/bin/python -m pytest tests/test_cli_reference_coverage.py tests/test_integration_docs.py tests/test_developer_workflow_docs.py
+.venv/bin/mkdocs build --strict
+```
+
+On Windows use the executables under `.venv/Scripts`. The checks compare registered commands, options and terminal descriptions, inspect selected app labels and parse literal shell examples. Parsing checks command and option names without executing the examples. Validate live calls, credentials, device pairing and hardware-dependent behaviour separately before making compatibility claims.

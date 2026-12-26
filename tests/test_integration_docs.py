@@ -134,6 +134,8 @@ def test_integrations_and_new_harness_guides_are_top_level_tabs():
         "🌐 Website",
         "🚀 Quick Start",
         "🔌 Connect",
+        "Local AI",
+        "Applications",
         "⚡ Native Harnesses",
         "⚓ Build Harness",
         "🧭 SystemOne Harness",
@@ -191,3 +193,49 @@ def test_quick_start_covers_the_first_session_and_first_harness():
 
     assert sorted(command for command in required_commands if command not in quick_start) == []
     assert (root / "docs" / "getting-started" / "complete-guide.md").is_file()
+
+
+def test_local_ai_and_companion_navigation_tracks_app_controls():
+    root = Path(__file__).resolve().parents[1]
+    app = root / "apps/macos/Sources/SuperQode"
+    cases = [
+        (
+            "LocalModelsView.swift",
+            "local/index.md",
+            ["Start", "Model library", "Engines", "Advanced"],
+        ),
+        (
+            "LocalModelsView.swift",
+            "local/library.md",
+            ["For this Mac", "Trending", "Hugging Face", "LM Studio", "Likely to fit"],
+        ),
+        (
+            "RemoteAccessView.swift",
+            "apps/companion.md",
+            ["Phone task permissions", "Ask", "Auto-edit", "Full"],
+        ),
+    ]
+    for source, guide, labels in cases:
+        implementation = (app / source).read_text(encoding="utf-8")
+        documentation = (root / "docs" / guide).read_text(encoding="utf-8")
+        for label in labels:
+            assert label in implementation and label in documentation, (source, guide, label)
+
+
+def test_public_pages_are_in_navigation():
+    root = Path(__file__).resolve().parents[1]
+    docs = root / "docs"
+    config = (root / "mkdocs.yml").read_text(encoding="utf-8")
+    # Read the page paths exactly so local/index.md cannot cover index.md.
+    nav = set(
+        re.findall(r"(?:- |: )([^\s]+\.md)$", config.split("\nnav:\n", maxsplit=1)[1], re.MULTILINE)
+    )
+    excluded = config.split("exclude_docs: |", 1)[1].split("\n\n", 1)[0].split()
+    missing = []
+    for page in docs.rglob("*.md"):
+        name = page.relative_to(docs).as_posix()
+        if name not in nav and not any(
+            name == e or (e.endswith("/") and name.startswith(e)) for e in excluded
+        ):
+            missing.append(name)
+    assert missing == []

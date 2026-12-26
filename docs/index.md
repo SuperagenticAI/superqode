@@ -15,6 +15,8 @@ hide:
 
 <p class="sq-tagline">Discover, build, run, evaluate and optimize coding-agent harnesses from one terminal. Interoperable over ACP, A2A, MCP and UHP. Coding models still write the code; <strong>Jev</strong> supplies typed decisions that the <strong>SystemOne</strong> harness validates through explicit policies.</p>
 
+[Local AI](local/index.md) · [macOS](apps/macos.md) · [iPhone and iPad](apps/companion.md) · [Apple Watch](apps/watch.md) · [Superagents](cli-reference/superagent-commands.md)
+
 <p>Try <a href="cli-reference/desk-commands/">Project Desk</a> in the development checkout. Preview a team and inspect its checks on Mac or from the CLI.</p>
 
 <p class="sq-badges">

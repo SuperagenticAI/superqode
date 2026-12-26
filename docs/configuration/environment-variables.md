@@ -347,3 +347,23 @@ at a time is the default across projects; the Local AI performance panel can
 raise the limit to four. Model slots are released before tool execution, on
 cancellation and when a worker process exits. This controls SuperQode's requests;
 it does not schedule other applications using the same server.
+
+## Project Desk and Quorum
+
+| Setting | Behaviour |
+| --- | --- |
+| `SUPERQODE_OLLAMA_PORT` | Integer port for local Quorum writers and reviewers on 127.0.0.1. Defaults to 11434. Recheck qualification after switching endpoints. |
+| `SUPERQODE_QUORUM_NETWORK` | The default `selected` respects repository privacy choices. Any other value forces denial of Quorum launches, including local agents and checks. Unset the override to restore repository control. This is scoped to Quorum. |
+| `SUPERQODE_STATE_ROOT` | Parent of the Quorum state directory. Takes precedence over `SUPERQODE_STATE_DIR` unless a host supplies its own Quorum root. Changing the path switches the visible state without moving existing runs. |
+
+## Superagent worker context
+
+The local engine supplies the following values when launching a bound worker. Manage memory and access in [Superagents](../cli-reference/superagent-commands.md). Do not copy these identifiers or scopes into a shell profile, shared project or CI job.
+
+| Engine value | Meaning |
+| --- | --- |
+| `SUPERQODE_SUPERAGENT_ID` | Identity of the engineer bound to the session |
+| `SUPERQODE_SUPERAGENT_REPO_ID` | Repository associated with the engineer |
+| `SUPERQODE_MEMORY_ENABLED` | Whether the worker may use memory for this task |
+| `SUPERQODE_SPECMEM_DB` | Repository memory database path for enabled recall |
+| `SUPERQODE_SUPERAGENT_SCOPES` | JSON representation of the scopes available for recall |

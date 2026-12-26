@@ -166,7 +166,7 @@ SuperGauge example trees, evidence files and expected records live under
 
 ## Execute a factory
 
-The [native-change example](../../examples/ofs/native-change/README.md) includes
+The [native-change example](https://github.com/SuperagenticAI/superqode/blob/main/examples/ofs/native-change/README.md) includes
 scope approval, a child implementation worker and a foreman handoff.
 
     python -m superqode.ofs plan examples/ofs/native-change \

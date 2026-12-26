@@ -333,7 +333,7 @@ failures are never misreported as successes.
    supertrace wrap -- npx -y @modelcontextprotocol/server-filesystem .
 
    # Proxy any Streamable HTTP MCP server
-   supertrace proxy --target http://127.0.0.1:8000/mcp --listen 127.0.0.1:8787
+   supertrace proxy --target http://127.0.0.1:8000/mcp --host 127.0.0.1 --port 8787
    ```
 
 3. **One-line Python SDK wrapper (`wrap_mcp_server`):**

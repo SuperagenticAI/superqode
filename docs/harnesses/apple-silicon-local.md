@@ -75,18 +75,20 @@ flowchart TD
 
 ## Optimization & Evaluation Commands
 
+For offline enforcement, [prepare and select the Airplane Mode harness](../advanced/airplane-mode.md). The diagnostic below only reports readiness.
+
 ```bash
 # 1. Inspect hardware, local runtimes, and memory fit
 sq local doctor
 sq local packs
-sq local airplane on   # Enforce strict offline mode
+sq local airplane doctor   # Inspect offline readiness
 
 # 2. Run apple-local or silicon headlessly
 sq -p --harness apple-local "Fix the off-by-one bug in parser.py"
 sq -p --harness silicon --provider ollama --model qwen3.5:9b "Add unit tests for date parsing"
 
 # 3. Local smoke, eval, benchmark, and optimization workflow
-sq local smoke --harness silicon
+sq local smoke --engine ollama --model qwen3.5:9b
 sq harness init silicon --template silicon -o silicon.yaml
 sq harness optimize-omni --spec silicon.yaml --tasks eval-tasks.yaml --provider ollama --model qwen3.5:9b --live
 

@@ -198,25 +198,38 @@ nav:
     - 🧠 Models & Providers:
       - 🧭 Provider Overview: providers/index.md
       - 🔑 BYOK Providers: providers/byok.md
-      - 💻 Local Providers: providers/local.md
-      - 🖥️ Local Agentic Coding: local-agentic-coding.md
       - 🧠 Z.AI GLM: providers/zai.md
       - 🌐 OpenResponses: providers/openresponses.md
       - 🎛️ Model Profiles: providers/profiles.md
       - 🗂️ Model Catalog: advanced/model-catalog.md
-      - 🩺 Local Stack Doctor: advanced/local-stack.md
-      - Local Runtimes and Apple On-device Setup: advanced/local-runtime-workspace.md
-      - Hardware Presets and Local Comparisons: advanced/local-setup-comparisons.md
-      - 🪟 Local Context & Compaction: advanced/local-context.md
-      - 🔎 Semantic Code Search: advanced/semantic-search.md
-      - 🔁 Recursive Dynamic Coding: local-recursive-dynamic-coding.md
-      - ✈️ Airplane Mode: advanced/airplane-mode.md
     - 🔗 Protocol Connections:
       - 🌐 Hosted Protocols (A2A, MCP, ACP): integrations/hosted-protocols.md
       - 🔁 A2A Agents: providers/a2a.md
       - 🧩 Unified Harness Protocol: providers/uhp.md
       - 🔧 MCP Configuration: configuration/mcp-config.md
       - 🔐 MCP OAuth: advanced/mcp-oauth.md
+
+  - Local AI:
+    - local/index.md
+    - Model library: local/library.md
+    - Local providers: providers/local.md
+    - Local coding: local-agentic-coding.md
+    - Hardware and diagnostics: advanced/local-stack.md
+    - Runtimes and Apple setup: advanced/local-runtime-workspace.md
+    - Presets and comparisons: advanced/local-setup-comparisons.md
+    - Context and compaction: advanced/local-context.md
+    - Semantic search: advanced/semantic-search.md
+    - Recursive coding: local-recursive-dynamic-coding.md
+    - Airplane Mode: advanced/airplane-mode.md
+    - Harness compatibility: integrations/local-harness-support.md
+    - Model evaluation: local/model-evaluation.md
+    - Validation results: providers/local-validation.md
+
+  - Applications:
+    - macOS: apps/macos.md
+    - iPhone and iPad: apps/companion.md
+    - Apple Watch: apps/watch.md
+    - Superagents: cli-reference/superagent-commands.md
 
   - ⚡ Native Harnesses:
     - 🧭 Native Harnesses Overview: harnesses/index.md
@@ -237,6 +250,7 @@ nav:
     - 🏗️ Harness System: advanced/harness-system.md
     - π PiPy: advanced/pipy.md
     - CodeGem (Gemini and Gemma): advanced/codegem.md
+    - CodeGem API: advanced/codegem-api.md
     - CodeGem Recommended Models: advanced/codegem-models.md
     - Harness2 Task Refinement: advanced/harness2.md
     - Tool Composition and Recovery: advanced/tool-composition-and-recovery.md
@@ -317,6 +331,17 @@ nav:
     - 🧩 Dependency Compatibility: integrations/dependency-compatibility.md
 
   - 📚 Reference:
+    - Command directory:
+      - Sessions and setup: command-directory/sessions.md
+      - Models and agents: command-directory/models.md
+      - Tools and services: command-directory/tools.md
+      - Delivery and review: command-directory/delivery.md
+      - Factory: command-directory/factory.md
+      - Harnesses: command-directory/harness.md
+      - Terminal commands: command-directory/terminal.md
+    - Archive:
+      - Release 2.4.0: advanced/release-2.4.0.md
+      - Reproduce Terminal-Bench results: benchmarks/terminal-bench-2026-12-22/README.md
     - 🔬 Advanced:
       - advanced/index.md
       - Open Factory Spec: advanced/open-factory-spec.md

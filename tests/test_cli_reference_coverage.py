@@ -18,7 +18,9 @@ from superqode.tools.base import ToolRegistry
 
 def _all_documentation_text(root: Path) -> str:
     return "\n".join(
-        path.read_text(encoding="utf-8") for path in sorted((root / "docs").rglob("*.md"))
+        path.read_text(encoding="utf-8")
+        for path in sorted((root / "docs").rglob("*.md"))
+        if "command-directory" not in path.parts  # Require coverage outside generated tables.
     )
 
 
@@ -388,6 +390,7 @@ def test_superqode_environment_variables_are_in_the_environment_reference():
     )
     internal_constants = {
         "SUPERQODE_CSS",
+        "SUPERQODE_HARNESSES",  # Desktop icon lookup set in identities.py.
         "SUPERQODE_DIR",
         "SUPERQODE_ICONS",
         "SUPERQODE_REF",
@@ -435,3 +438,33 @@ def test_optional_dependency_extras_are_in_the_installation_reference():
     missing = sorted(name for name in extras if f"`{name}`" not in installation_text)
 
     assert missing == []
+
+
+def test_documented_shell_examples_use_registered_options():
+    """Parse literal sq examples without calling commands or resolving credentials."""
+    import shlex
+
+    docs = Path(__file__).resolve().parents[1] / "docs"
+    errors = []
+    for page in sorted(docs.rglob("*.md")):
+        source = page.read_text(encoding="utf-8").replace("\\\n", " ")
+        for line in source.splitlines():
+            if not re.match(r"^(sq|superqode) [a-z]", line) or "[OPTIONS]" in line:
+                continue
+            args = shlex.split(line, comments=True)[1:]
+            command = cli_main
+            try:
+                while args and command.name != "codex":  # Vendor CLI passthrough.
+                    ctx = click.Context(command)
+                    _, args, _ = command.make_parser(ctx).parse_args(args)
+                    if not args or not isinstance(command, click.Group):
+                        break
+                    name = args.pop(0)
+                    if name in {"|", ">", "&&", "COMMAND"}:
+                        break
+                    command = command.get_command(ctx, name)
+                    if command is None:
+                        raise ValueError(f"Unknown subcommand {name}")
+            except (ValueError, click.ClickException) as exc:
+                errors.append(f"{page.name}: {line} ({exc})")
+    assert not errors, "\n".join(errors)

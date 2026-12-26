@@ -25,7 +25,8 @@ For the TUI demo path, generate and select the local harness:
 
 ```bash
 superqode local init --repo .
-superqode local smoke --harness superqode.local.yaml
+superqode local smoke
+superqode --harness superqode.local.yaml
 ```
 
 Inside the TUI, use `:local init`, `:connect local`, and `:harness superqode.local.yaml`. `superqode.local.yaml` is a HarnessSpec generated for the current machine and local model setup.

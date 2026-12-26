@@ -123,3 +123,9 @@ after the human opens the complete current diff and enters a review reason.
 Inside the TUI, `:work view ID [--store PATH] [--lease SECONDS]` opens the
 [delivery inspector](../advanced/workorders.md#tui-delivery-and-recovery-review).
 `view` is a TUI command; CLI automation can continue using `work watch`.
+
+## Monitor a leased task
+
+Record the intended harness revision with `--harness-version` when creating work. For a single status check use `sq work watch WORK_ORDER_ID --once --events 12 --no-clear`. For continuous output omit `--once` and set `--interval` in seconds. Use `--json` for a single machine-readable snapshot.
+
+If an external action may already have succeeded, inspect its evidence before retrying. A worker can report a failure with `--no-retry` to avoid scheduling another attempt. Record supporting material through `sq work artifact-add` and review the current policy before increasing its tool allowance with `--add-tool-calls`. See [WorkOrder options](../command-directory/delivery.md#sq-work).

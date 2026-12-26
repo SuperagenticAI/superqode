@@ -1,7 +1,7 @@
 # Local runtimes and Apple on-device inference on macOS
 
-Open **Local AI → Quick Start**. Apple on-device appears with the harness and model
-choices, and **Runtimes & performance** is on the same page. The download guide
+Open **Local AI → Advanced → Engines & performance** to manage profiles.
+For the system model select **Advanced → Apple on-device**. The download guide
 supports Ollama and LM Studio, and you can connect a server you already run.
 Saving a profile only stores its settings.
 
@@ -322,7 +322,7 @@ An unavailable service or missing image fails the check. Checks without this
 setting still use the local OS sandbox in Silicon, including commands that
 need macOS or Xcode.
 
-### Official MLX in Quick Start
+### Official MLX in Start
 
 Install **MLX** on the Start tab, then choose **Download MLX model**. Review
 the publisher, pinned revision, transfer size, and estimated fit before
@@ -375,7 +375,7 @@ separately from the direct call mode.
 ### exo cluster and Send to…
 
 Start exo on the Mac running SuperQode and join the cluster in exo. Open
-**Local AI → Start → Set up exo cluster**. Save the profile using
+**Local AI → Advanced → exo cluster**. Save the profile using
 `http://127.0.0.1:52415/v1` or its configured loopback endpoint, then choose
 **Check server & models**.
 

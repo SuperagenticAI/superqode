@@ -5,6 +5,8 @@ description: Configure Telegram, Slack, Discord, and the browser-hosted TUI.
 
 # Remote interfaces
 
+For native access, configure the [Mac host](../apps/macos.md), [pair an iPhone or iPad](../apps/companion.md) and optionally [share status with Apple Watch](../apps/watch.md).
+
 | Integration | Dependency | Authentication | Start | Detailed guide |
 | --- | --- | --- | --- | --- |
 | Telegram | **Included** transport | Telegram bot token and allowlist | `superqode daemon start` | [Chat Channels](../advanced/channels.md) |

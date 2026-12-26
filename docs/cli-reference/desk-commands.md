@@ -112,3 +112,33 @@ print(client.call("proof", run=job["run"], public=True))
 ```
 
 Use `client.pause(job["run"])` for a cooperative stop. Reconnect with the last processed cursor. The CLI returns immediately after starting a host worker. Reusing the same key with changed arguments is refused. An interrupted external write requires inspection. The app never silently resubmits it.
+
+## Preview and follow a host job
+
+Run these commands at the checkout root. Use `sq desk versions` to check the build and protocol offline. Inspect `sq desk inbox` for decisions, `sq desk alerts` for current review items and `sq desk watch` for the Quorum status visible on the phone.
+
+```sh
+sq desk agents
+sq desk preview "Prevent duplicate orders on retry" --team codex,claude --cap 24
+```
+
+Replace the pair with two distinct available agents. The first builds and the others review. Review the base revision, checks, budget and blockers. Only after approving the preview, copy its exact fingerprint into the start command. Keep the goal, team, template and cap unchanged.
+
+```sh
+sq desk start "Prevent duplicate orders on retry" --team codex,claude --cap 24 \
+  --fingerprint FINGERPRINT --key orders-1 --json
+sq desk status RUN
+sq desk events RUN --cursor 0 --json
+```
+
+Replace `RUN` with the returned ID. Advance the cursor after processing each page. Reuse the key only for an identical retry. If the checkout or choices change, preview again. Use `sq desk stop RUN` to request a cooperative pause. Inspect status and evidence before starting more work. A stop cannot undo completed changes.
+
+## Persistent terminals and Keychain grants
+
+On macOS or Linux, `sq desk terminal --op list` lists local shells. Use `sq desk attach NAME --new` to create a session and `sq desk attach NAME` to reconnect. For automation, identify the shell with `--id`. Use the lease from attach for input, supply `--text` with its sequence number `--seq` and track output with `--cursor`. Enter `~.` on its own line to detach and leave the session running. Close it explicitly when finished.
+
+On macOS, `sq desk secret ID --op grant` binds an existing Keychain item to a trusted executable. Pass the service and account names with `--service` and `--account`, an absolute executable path outside the checkout with `--tool`, and a dedicated uppercase name ending in `_KEY`, `_TOKEN` or `_PASSWORD` with `--variable`. Never supply the secret value on the command line.
+
+Review the tool before adding `--confirm`. Use `sq desk secret ID --op run --confirm` to approve one invocation. A changed host or executable requires a fresh review. Remove the grant with `sq desk secret ID --op revoke`. This preserves the Keychain item.
+
+See [Desk options](../command-directory/delivery.md#sq-desk) for host jobs, schedule access and worktree operations.

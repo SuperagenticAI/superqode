@@ -1,6 +1,6 @@
 # Terminal User Interface (TUI)
 
-SuperQode includes a rich Terminal User Interface (TUI) for interactive coding-agent sessions.
+Start an interactive session with `sq`. See the [terminal command directory](../command-directory/terminal.md) for shortcuts, presets and subcommands.
 
 ## Features
 
@@ -75,6 +75,7 @@ The persistent strip below the status bar shows **Runs**, **Approvals**,
 | `:delivery` | Completed task evidence and WorkOrder delivery |
 | `:delivery ID --store PATH` | One WorkOrder in a specific existing store |
 | `:codegem` | Configure CodeGem Gemini API CLI tools, status, jobs, and preferences |
+| `:superagent` | Inspect [repository engineers](../cli-reference/superagent-commands.md), preview memory, draft or queue work and check decisions |
 | `:mux` | Multi-agent TUI multiplexer: Attention Rail (`✋`/`⚡️`/`✅`/`⚠️`), split/zoom, optional per-pane git worktrees, and OSC 7501 status |
 | `:remote` | Private remote access for iPhone, iPad & Apple Watch over your own Tailscale network (zero cloud relay) |
 
@@ -118,6 +119,12 @@ The separate screen shows mode, selector, character counts, cache reuse and
 actual proposed excerpts. Open original and Next page retrieve bounded text
 with current permission checks. Shadow proposals remain distinct from applied
 excerpts. This command does not enable recovery or context enforcement.
+
+## Multiple panes and device access
+
+Use `:mux new --worktree` to give a pane its own checkout. Inspect `:mux list`, select a pane with `:mux switch` and use `:mux split` or `:mux zoom` to change the view. Toggle the attention rail with `:mux rail` and jump to a waiting pane with `:mux next`. Check `:mux diff` and preserve edits before closing a pane or removing its worktree with `:mux cleanup`.
+
+Check `:remote status` before starting a Tailscale listener with `:remote start`. Generate a single-use invitation with `:remote pair`. Verify the device identity before choosing `:remote approve` or `:remote deny`. Use `:remote revoke` for a lost device and `:remote stop` to stop listening. See [companion access](../apps/companion.md) for the Mac settings.
 
 ## Common TUI Workflow
 

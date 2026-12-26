@@ -346,7 +346,7 @@ Preparation pins the definition, components, criteria and fixture without models
 Choose **Harness instructions**, **Bound skill instructions**, **Primary model
 route**, or **Workflow entry-stage goal** in the experiment
 inputs. Edit a resolved HarnessSpec or the pinned `SKILL.md` in **Candidate & diff**, import a project-relative
-candidate from another optimizer, or explicitly run native evaluator–optimizer,
+candidate from another optimizer, or explicitly run native evaluator-optimizer,
 optional GEPA, MetaHarness or Omni portfolio search. These metered adapters use Factory-owned model requests and the
 shared evaluation runner. Only pinned held-in examples enter search; the final
 held-out set is not passed as a search/test dataset. Unsafe proposals receive no
@@ -425,8 +425,8 @@ controller requires the exact completed native job and its receipt digest.
 Recorded comparisons can be reopened; historical evidence does not approve a
 changed current Factory.
 
-Metric-call limits bound optimizer scoring attempts (1–20). Native
-evaluator–optimizer, GEPA, MetaHarness and Omni portfolio search share one durable request ledger
+Metric-call limits bound optimizer scoring attempts (1 to 20). Native
+evaluator-optimizer, GEPA, MetaHarness and Omni portfolio search share one durable request ledger
 with the final held-out comparison. Reflection, scoring, additional attempts,
 tokens, API cost estimates, tool reservations and the wall deadline are accounted
 under the prepared plan. Unknown or interrupted work prevents further admission;

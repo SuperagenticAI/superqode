@@ -1124,3 +1124,12 @@ conversation. This flag applies to ACP switches. For native harness sessions,
 `:harness switch <name> --fork` branches the current session and `:sessions`
 lets you choose an existing saved session. ACP exact resume depends on the
 agent advertising `loadSession`; `:connect status` shows that negotiated state.
+
+## Control improvement runs
+
+Use [the harness option tables](../command-directory/harness.md#sq-harness-improve) to select the backend and budget before a live experiment.
+
+- Give each experiment a distinct `--run-name`. Use `--export-only` to inspect the generated project and `--trace-evidence`, `--test-result` or `--eval-result` to supply prior observations. Review exported data before choosing a hosted backend.
+- For a backend that supports it, `--hosted` forwards the hosted selection. For local proposals select the appropriate `--local-provider` and installed `--model`. Check the backend's own network and credential requirements.
+- Bound the experiment with `--budget`, `--proposal-batch-size` and `--proposal-timeout`. Use `--search-mode frontier` to explore multiple candidates and `--selection-policy pareto` to retain trade-offs. Compare held-out results before applying a candidate.
+- Use `sq harness logbook prune --dry-run` before pruning. Repeat `--keep-status` for each state to retain. Record review notes with `--notes` when recording a candidate audit.

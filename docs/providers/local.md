@@ -22,7 +22,7 @@ Local providers offer:
 
 ## Quick Start: Zero To Local Coding
 
-In the macOS app, open **Local AI → Local Quick Start**. Existing running models
+In the macOS app, open **Local AI → Start**. Existing running models
 from Ollama, LM Studio, MLX, llama.cpp and DS4 appear before download suggestions.
 Memory-gated Fast, Balanced and Capable Qwen presets and a Gemma alternative are
 starting choices. Exact artifact size, runtime buffers and loaded context still
