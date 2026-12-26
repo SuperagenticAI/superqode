@@ -353,6 +353,18 @@
          <lastmod>2026-12-26</lastmod>
     </url>
     <url>
+         <loc>https://docs.superqode.dev/apps/companion/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.superqode.dev/apps/macos/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.superqode.dev/apps/watch/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
          <loc>https://docs.superqode.dev/benchmarks/terminal-bench-2026-12-22/</loc>
          <lastmod>2026-12-26</lastmod>
     </url>
@@ -501,6 +513,10 @@
          <lastmod>2026-12-26</lastmod>
     </url>
     <url>
+         <loc>https://docs.superqode.dev/cli-reference/superagent-commands/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
          <loc>https://docs.superqode.dev/cli-reference/theme-commands/</loc>
          <lastmod>2026-12-26</lastmod>
     </url>
@@ -530,6 +546,34 @@
     </url>
     <url>
          <loc>https://docs.superqode.dev/cli-reference/work-commands/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.superqode.dev/command-directory/delivery/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.superqode.dev/command-directory/factory/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.superqode.dev/command-directory/harness/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.superqode.dev/command-directory/models/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.superqode.dev/command-directory/sessions/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.superqode.dev/command-directory/terminal/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.superqode.dev/command-directory/tools/</loc>
          <lastmod>2026-12-26</lastmod>
     </url>
     <url>
@@ -698,6 +742,14 @@
     </url>
     <url>
          <loc>https://docs.superqode.dev/integrations/sandboxes/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.superqode.dev/local/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://docs.superqode.dev/local/library/</loc>
          <lastmod>2026-12-26</lastmod>
     </url>
     <url>
