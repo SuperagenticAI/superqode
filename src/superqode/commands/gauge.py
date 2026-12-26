@@ -224,6 +224,11 @@ def _add_reliability(record, runs: list[dict]) -> None:
     default=None,
     help="Require decision.signature to verify with this PEM or base64 public key file.",
 )
+@click.option(
+    "--acceptance",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Require an independent certificate against trusted expected.json.",
+)
 def gauge_gate(
     record_path: Path,
     level: str,
@@ -232,6 +237,7 @@ def gauge_gate(
     factory_digest: str = "",
     candidate_digest: str = "",
     signer_key: Path | None = None,
+    acceptance: Path | None = None,
 ) -> None:
     """Exit non-zero when the record does not reach LEVEL. The CI verb."""
     from superqode.gauge.verdict import binding_failures
@@ -247,7 +253,14 @@ def gauge_gate(
                 click.echo(f"      {problem}")
         click.echo(f"\nhighest level met: {reached or 'none'}")
 
-    blockers = release_failures(record) if require_ship else []
+    blockers = release_failures(record) if require_ship or acceptance else []
+    if acceptance:
+        from superqode.gauge.acceptance import certificate_digest
+
+        try:
+            certificate_digest(acceptance, record, record["profile"]["id"])
+        except (ValueError, KeyError):
+            blockers.append("Independent acceptance is missing, stale or invalid")
     blockers += binding_failures(
         record, factory_digest=factory_digest, candidate_digest=candidate_digest
     )

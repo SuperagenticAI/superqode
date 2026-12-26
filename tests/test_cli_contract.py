@@ -235,11 +235,12 @@ EXPECTED_COMMAND_COUNT = 551
 # 493 -> 551 adds Quorum workflow and review commands (19), Project Desk (30),
 # local setup and checks (3), and Superagent (6). All prior paths are retained.
 # Rendered with Click 8.3.1 and verified against both 8.4.2 and 8.5.1.
-EXPECTED_HELP_TREE_SHA256 = "d64ca5f3c455ae6abe2746766911ddbb9b22be90e03fbe4cf77421c200b090c8"
+# The independent certificate adds --acceptance to gauge gate. Verified with Click 8.3.1 and 8.5.1.
+EXPECTED_HELP_TREE_SHA256 = "91ff4bc2e96be79d2dabac289bf99636e7c7e484f7653430d9078f1710348fd2"
 # Click 8.4.2 and 8.5 render optional group commands as [COMMAND] and case-insensitive
 # choices in lower case. Both verified renders expose the same command tree.
 EXPECTED_MODERN_CLICK_HELP_TREE_SHA256 = (
-    "85b6097708a1af38e0a57cb73c9a5752015a9a02b0474be5ed8b8b6e4a2676d2"
+    "5c34f1e82fdc20a533df04f84ac3c97d88305f7bc15f9708a2a43d9bfcef939f"
 )
 
 

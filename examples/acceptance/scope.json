@@ -1,0 +1,6 @@
+{
+  "project":"Notes", "target":"local-preview", "author":"human:writer", "owner":"human:reviewer",
+  "expires":1893456000,
+  "omitted":{"api":"No backend","contract":"Static HTML","mobile":"Web only",
+    "security":"Separate review","performance":"Separate review","accessibility":"Separate review"}
+}

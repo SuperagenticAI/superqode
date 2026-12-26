@@ -3,7 +3,7 @@
 A Factory release is approved by a pinned P-256 signer (Touch ID on the Mac, or
 any key declared in `release_authority`). The signer signs the RFC 0010 JCS
 bytes of the final record, so `decision.signature` verifies with the pinned
-SuperGauge checker 0.4.0 and the signer's public key, and the record reaches L4
+SuperGauge checker 0.5.0 and the signer's public key, and the record reaches L4
 when the rest of the evidence is present.
 
 The final record is the verification record with these RFC 0010 fields:
@@ -15,7 +15,7 @@ The final record is the verification record with these RFC 0010 fields:
   and the human signer. `decision.signature` is the only excluded field.
 
 Canonicalisation lives only in :func:`signing_bytes`. It delegates to the pinned
-SuperGauge checker so the bytes always match what checker 0.4.0 verifies.
+SuperGauge checker so the bytes always match what checker 0.5.0 verifies.
 """
 
 from __future__ import annotations

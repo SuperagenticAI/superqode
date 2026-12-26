@@ -339,3 +339,5 @@ Import compatible Omnigent agent definitions into a SuperQode HarnessSpec. See
 - [Run, Measure, Optimize](harness-optimization.md): scorecards and guarded improvement
 - [Software Factory CLI](../cli-reference/factory-commands.md): exact route and lineage commands
 - [WorkOrder CLI](../cli-reference/work-commands.md): exact execution and decision commands
+
+See [independent browser acceptance](independent-acceptance.md) for the optional private verification step before release.

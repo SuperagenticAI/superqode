@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Notes</title>
+<style>body{max-width:32rem;margin:10vh auto;font:18px system-ui;color:#173c33}input,button{padding:.8rem;border-radius:.5rem;font:inherit;border:1px solid #759f94}button{background:#165643;color:white}</style>
+<h1>Notes</h1><label>New note <input data-testid="title"></label>
+<button data-testid="save">Save</button><p data-testid="saved"></p>
+<script>
+const saved=document.querySelector('p');
+saved.textContent=localStorage.getItem('title');
+document.querySelector('button').onclick=()=>{
+  saved.textContent=document.querySelector('input').value;
+  localStorage.setItem('title',saved.textContent);
+};
+</script></html>

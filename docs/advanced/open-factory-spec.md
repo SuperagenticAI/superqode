@@ -88,19 +88,19 @@ The `x-supergauge` key carries SuperGauge policy, a verify stage marker, a
 merge guard marker or a task-set marker.
 
 SuperQode ships a built-in `x-supergauge` handler, vendored from SuperGauge
-at tag `checker-v0.4.0`, commit
-`c9778d4299f231b0498217a8311988f446b81dfb`. At that tag,
+at tag `checker-v0.5.0`, commit
+`f10b8889ed5e2a5b7c647fadf09a2da646ea13fd`. At that tag,
 `conformance/check.py` has sha256
 `68bc891ba8d79164f415841f3ae2f46ad0b74c7dc369e02b196a94ad2ef7e07f` and
 `conformance/checker-files.sha256` has sha256
-`52b827f913735eb88a8832c13a86ec270e42094da70faae6e7d28856a3850ca9`. The
+`03b8f4c9c3e32a7c7f2e22397bdc3a394bae1964727dd2fcf40a8dc5d86bb209`. The
 adapter first came from
 [SuperGauge pull request #11](https://github.com/SuperagenticAI/supergauge/pull/11).
 The vendored files live in `superqode.ofs.supergauge` with the pinned tag,
 commit, hashes and the Apache-2.0 license recorded there.
 
-The SuperGauge OFS examples pin `checker-v0.4.0` with commit
-`d63d6efe408557d38001dbe35adab6e729ea2afc`, the release commit just before the
+The SuperGauge OFS examples pin `checker-v0.5.0` with commit
+`ed18c2571fbbed69d27d911420ff29318ffaa847`, the release commit preceding the
 tag. The checker files are identical at both commits. Following SuperGauge
 `conformance/PINNING.md` section 6, a checker pin matches by sha256, and the
 pinned commit is accepted when it is the tag commit or that release commit.
@@ -157,7 +157,7 @@ planning still reports `hooks_enforcement_adapter_required` for trees that
 declare them, and the guard has to run in a hook executor or in CI.
 
 The vendored `_jcs.py` canonicalizer is copied from SuperGauge
-`conformance/check.py` at `checker-v0.4.0`. It may later be replaced by the
+`conformance/check.py` at `checker-v0.5.0`. It may later be replaced by the
 pinned checker from SuperQode pull request #71.
 
 OFS fixtures for 0.1 and 0.2.0 live under `tests/fixtures/ofs/`. The

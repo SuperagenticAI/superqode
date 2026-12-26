@@ -1,0 +1,46 @@
+{
+  "ref": "checker-v0.5.0",
+  "commit": "f10b8889ed5e2a5b7c647fadf09a2da646ea13fd",
+  "examples": {
+    "l1-only.yaml": {
+      "level": "L1",
+      "release_permitted": false
+    },
+    "l2-assurance-export.yaml": {
+      "level": "L2",
+      "release_permitted": false
+    },
+    "l2-factory-ship.yaml": {
+      "level": "L2",
+      "release_permitted": true
+    },
+    "l3-agent-card-supply-chain.yaml": {
+      "level": "L3",
+      "release_permitted": true
+    },
+    "l3-integrity-soft-hold.yaml": {
+      "level": "L3",
+      "release_permitted": false
+    },
+    "l3-jev-soft-hold.yaml": {
+      "level": "L3",
+      "release_permitted": false
+    },
+    "l3-superoptix-hardened-ship.yaml": {
+      "level": "L3",
+      "release_permitted": true
+    },
+    "l4-factory-signed-pr.yaml": {
+      "level": "L4",
+      "release_permitted": true
+    },
+    "l4-otel-evidence.yaml": {
+      "level": "L4",
+      "release_permitted": true
+    },
+    "l4-passing.yaml": {
+      "level": "L4",
+      "release_permitted": true
+    }
+  }
+}

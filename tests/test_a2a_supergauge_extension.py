@@ -201,7 +201,7 @@ def test_local_health_and_audit_report_checker_provenance(tmp_path):
     client = TestClient(_server(tmp_path).app)
     health = client.get("/health").json()
     assert health["superqode_version"] == __version__
-    assert health["supergauge_checker_version"] == CHECKER_VERSION == "0.4.0"
+    assert health["supergauge_checker_version"] == CHECKER_VERSION == "0.5.0"
     assert health["supergauge_checker_commit"] == CHECKER_SOURCE_COMMIT
     result = process({"operation": "audit-record", "record": _record()})
     assert result["checkerVersion"] == CHECKER_VERSION

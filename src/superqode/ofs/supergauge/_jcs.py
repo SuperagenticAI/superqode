@@ -1,7 +1,7 @@
 """RFC 8785 JSON Canonicalization Scheme, vendored from SuperGauge conformance/check.py.
 
 Source: https://github.com/SuperagenticAI/supergauge conformance/check.py at tag
-checker-v0.4.0, commit c9778d4299f231b0498217a8311988f446b81dfb, where check.py has
+checker-v0.5.0, commit f10b8889ed5e2a5b7c647fadf09a2da646ea13fd, where check.py has
 sha256 68bc891ba8d79164f415841f3ae2f46ad0b74c7dc369e02b196a94ad2ef7e07f. The
 canonicalizer is unchanged from 66cdab27. Apache-2.0; see LICENSE-APACHE-2.0.txt.
 This copy may later be replaced by the pinned checker from SuperQode PR #71.
