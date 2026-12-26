@@ -41,8 +41,8 @@ def edit_factory(root, transform):
 
 
 def test_vendored_files_record_the_pinned_tag():
-    assert supergauge.SUPERGAUGE_COMMIT == "c9778d4299f231b0498217a8311988f446b81dfb"
-    assert supergauge.SUPERGAUGE_TAG == "checker-v0.4.0"
+    assert supergauge.SUPERGAUGE_COMMIT == "f10b8889ed5e2a5b7c647fadf09a2da646ea13fd"
+    assert supergauge.SUPERGAUGE_TAG == "checker-v0.5.0"
     pinned = {
         "schema/x-supergauge.schema.json": "3965cd6e0b65882cdd1d58182fb052943aafa473c53de7826421b1cbc68fbec9",
         "ofs_to_aqr.py": None,
@@ -52,7 +52,7 @@ def test_vendored_files_record_the_pinned_tag():
     for name, digest in pinned.items():
         if digest:
             assert hashlib.sha256((VENDORED / name).read_bytes()).hexdigest() == digest
-    assert "c9778d4299f231b0498217a8311988f446b81dfb" in (VENDORED / "__init__.py").read_text()
+    assert "f10b8889ed5e2a5b7c647fadf09a2da646ea13fd" in (VENDORED / "__init__.py").read_text()
     manifest = VENDORED / "checker-files.sha256"
     assert hashlib.sha256(manifest.read_bytes()).hexdigest() == supergauge.CHECKER_FILES_SHA256
     entries = dict(

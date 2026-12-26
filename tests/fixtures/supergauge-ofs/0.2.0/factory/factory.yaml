@@ -77,8 +77,8 @@ x-supergauge:
   requireShip: true
   checker:
     repository: https://github.com/SuperagenticAI/supergauge
-    tag: checker-v0.4.0
-    commit: "d63d6efe408557d38001dbe35adab6e729ea2afc"
+    tag: checker-v0.5.0
+    commit: "ed18c2571fbbed69d27d911420ff29318ffaa847"
     sha256: "68bc891ba8d79164f415841f3ae2f46ad0b74c7dc369e02b196a94ad2ef7e07f"
   requiredMeasures:
     - verification.tests_preserved

@@ -1,7 +1,7 @@
-"""Vendored SuperGauge Open Factory Spec adapter, pinned to checker-v0.4.0.
+"""Vendored SuperGauge Open Factory Spec adapter, pinned to checker-v0.5.0.
 
-Source: https://github.com/SuperagenticAI/supergauge, tag checker-v0.4.0 at
-commit c9778d4299f231b0498217a8311988f446b81dfb. The adapter first landed in
+Source: https://github.com/SuperagenticAI/supergauge, tag checker-v0.5.0 at
+commit f10b8889ed5e2a5b7c647fadf09a2da646ea13fd. The adapter first landed in
 SuperGauge pull request #11, vendored earlier at its head
 66cdab276b9b6f7c062c13aee5f242ca06363620.
 
@@ -9,10 +9,10 @@ Pinned checker hashes at the tag:
 - conformance/check.py sha256
   68bc891ba8d79164f415841f3ae2f46ad0b74c7dc369e02b196a94ad2ef7e07f
 - conformance/checker-files.sha256 sha256
-  52b827f913735eb88a8832c13a86ec270e42094da70faae6e7d28856a3850ca9
+  03b8f4c9c3e32a7c7f2e22397bdc3a394bae1964727dd2fcf40a8dc5d86bb209
 
-The OFS examples pin release commit d63d6efe408557d38001dbe35adab6e729ea2afc,
-the parent of the tag, whose checker files are identical. Per SuperGauge
+The OFS examples pin release commit ed18c2571fbbed69d27d911420ff29318ffaa847,
+an ancestor of the tag, whose checker files are identical. Per SuperGauge
 conformance/PINNING.md section 6, a pin matches by sha256 rather than by
 requiring the commit to equal the tag commit.
 
@@ -35,12 +35,12 @@ handler adapts the validator to SuperQode's extension registry.
 from __future__ import annotations
 
 SUPERGAUGE_PR = 11
-SUPERGAUGE_COMMIT = "c9778d4299f231b0498217a8311988f446b81dfb"
-SUPERGAUGE_TAG = "checker-v0.4.0"
+SUPERGAUGE_COMMIT = "f10b8889ed5e2a5b7c647fadf09a2da646ea13fd"
+SUPERGAUGE_TAG = "checker-v0.5.0"
 CHECKER_SHA256 = "68bc891ba8d79164f415841f3ae2f46ad0b74c7dc369e02b196a94ad2ef7e07f"
-CHECKER_FILES_SHA256 = "52b827f913735eb88a8832c13a86ec270e42094da70faae6e7d28856a3850ca9"
-# Release commit that set checker 0.4.0; parent of the tag with identical checker files.
-CHECKER_RELEASE_COMMIT = "d63d6efe408557d38001dbe35adab6e729ea2afc"
+CHECKER_FILES_SHA256 = "03b8f4c9c3e32a7c7f2e22397bdc3a394bae1964727dd2fcf40a8dc5d86bb209"
+# Release commit that set checker 0.5.0; ancestor of the tag with identical checker files.
+CHECKER_RELEASE_COMMIT = "ed18c2571fbbed69d27d911420ff29318ffaa847"
 ACCEPTED_CHECKER_COMMITS = frozenset({SUPERGAUGE_COMMIT, CHECKER_RELEASE_COMMIT})
 
 
