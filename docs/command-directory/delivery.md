@@ -404,6 +404,7 @@ Exit non-zero when the record does not reach LEVEL. The CI verb.
 | `--factory-digest TEXT` | Require the record to bind this factory revision. |
 | `--candidate-digest TEXT` | Require the record to bind this exact candidate. |
 | `--verify-signature FILE` | Require decision.signature to verify with this PEM or base64 public key file. |
+| `--acceptance DIRECTORY` | Require an independent certificate against trusted expected.json. |
 
 ## `sq gauge run`
 
