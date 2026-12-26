@@ -24,7 +24,7 @@ struct ThreadShareView: View {
       }
       Text("Preview the visible conversation, then add it to another thread’s draft. Review and send it there when ready.")
         .foregroundStyle(.secondary)
-      TextField("Find a destination thread", text: $targetSearch).textFieldStyle(.roundedBorder)
+      TextField("Find a destination thread", text: $targetSearch).controlSize(.large).textFieldStyle(.roundedBorder)
         .onChange(of: targetSearch) { _, _ in target = "" }
       Picker("Destination", selection: $target) {
         Text("New thread").tag("")

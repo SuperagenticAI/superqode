@@ -93,7 +93,7 @@ struct AgentCLIControlsView: View {
                 Spacer()
                 Text("\(app.agentCommands.count) available").font(.caption).foregroundStyle(.secondary)
               }
-              TextField("Filter slash commands (e.g. goal, swarm, plan, usage…)", text: $slashSearch)
+              TextField("Filter slash commands (e.g. goal, swarm, plan, usage…)", text: $slashSearch).controlSize(.large)
                 .textFieldStyle(.roundedBorder)
               let filteredSlash = app.agentCommands.filter { item in
                 slashSearch.isEmpty
@@ -306,7 +306,7 @@ struct AgentCLIControlsView: View {
           }.disabled(!canRun)
         }
         if !rows.isEmpty {
-          TextField("Search commands", text: $commandSearch).textFieldStyle(.roundedBorder)
+          TextField("Search commands", text: $commandSearch).controlSize(.large).textFieldStyle(.roundedBorder)
           LazyVStack(alignment: .leading, spacing: 3) {
             ForEach(matches, id: \.projectRowID) { row in
               Button {
@@ -329,7 +329,7 @@ struct AgentCLIControlsView: View {
         }
         if !helpOutput.isEmpty || !string(cli, "family").isEmpty {
           HStack {
-            TextField(helpPath.isEmpty ? "Command or startup flags" : "Command arguments", text: $extraArguments)
+            TextField(helpPath.isEmpty ? "Command or startup flags" : "Command arguments", text: $extraArguments).controlSize(.large)
               .textFieldStyle(.roundedBorder)
             if let flags = helpOutput["flags"] as? [String], !flags.isEmpty {
               Menu("Add flag") {

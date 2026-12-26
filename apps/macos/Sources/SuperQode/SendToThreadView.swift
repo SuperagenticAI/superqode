@@ -86,7 +86,7 @@ struct SendToThreadView: View {
       }
       Text("From: \(sourceTitle) · \(sourceHarness) · \(turns) turns")
         .font(.callout).lineLimit(2)
-      TextField("Search destination threads…", text: $search).textFieldStyle(.roundedBorder)
+      TextField("Search destination threads…", text: $search).controlSize(.large).textFieldStyle(.roundedBorder)
         .onChange(of: search) { _, value in
           target = ""
           if value.count > 200 { search = String(value.prefix(200)) }

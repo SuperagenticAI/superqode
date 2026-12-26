@@ -39,7 +39,7 @@ struct FactorySourceControlView: View {
           Spacer(); Text("\(selected.count) of \(changed.count) changed files selected").font(.caption)
         }
         HStack {
-          TextField("Optional new branch name", text: $branchName).textFieldStyle(.roundedBorder)
+          TextField("Optional new branch name", text: $branchName).controlSize(.large).textFieldStyle(.roundedBorder)
           Button("Create branch") { createBranch() }.disabled(!idle || branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         if branch == "main" || branch == "master" { Text("This is the default branch. Create a branch above to keep this work separate.").font(.caption).foregroundStyle(.orange) }
@@ -86,7 +86,7 @@ struct FactorySourceControlView: View {
           .font(.caption).foregroundStyle(.secondary)
         Text("Runtime databases, snapshots, sessions, credentials and signing keys remain excluded. New declared dependencies must be included with the definition.")
           .font(.caption).foregroundStyle(.secondary)
-        TextField("Factory commit message", text: $commitMessage).textFieldStyle(.roundedBorder).disabled(!idle)
+        WritingField("Factory commit message", text: $commitMessage, size: .note).disabled(!idle)
         HStack {
           Text("Creates a local Git commit. Hooks and commit signing follow your Git configuration.")
             .font(.caption).foregroundStyle(.secondary)

@@ -379,8 +379,13 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   @Published var localAIAdvancedTab = "apple"
   /// Open an Advanced Local AI page from any entry point, including the Connect sheet.
   func openLocalAIAdvanced(_ tab: String = "runtimes") {
-    localAIAdvancedTab = tab
-    localAITab = "advanced"
+    switch tab {
+    case "models", "trending", "engines":
+      localAITab = tab
+    default:
+      localAIAdvancedTab = tab
+      localAITab = "advanced"
+    }
     section = "Models"
   }
   @Published var agentModel = ""

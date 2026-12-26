@@ -60,7 +60,7 @@ struct ToolsView: View {
           if category == "work" {
             Button("Live WorkOrder board…") { showWorkBoard = true }.buttonStyle(BrandButtonStyle())
           }
-          TextField("Find a workflow", text: $query).textFieldStyle(.roundedBorder)
+          TextField("Find a workflow", text: $query).controlSize(.large).textFieldStyle(.roundedBorder)
           ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
               ForEach(
@@ -165,22 +165,25 @@ struct ToolsView: View {
       if field["boolean"] as? Bool == true {
         Toggle(title, isOn: Binding(get: { flags[id] ?? false }, set: { flags[id] = $0 }))
       } else {
-        Text(title).font(.system(size: 11, weight: .semibold))
+        Text(title).font(.system(size: 14, weight: .semibold))
         let binding = Binding(get: { inputs[id] ?? "" }, set: { inputs[id] = $0 })
         if field["secret"] as? Bool == true {
-          SecureField(title, text: binding).textFieldStyle(.roundedBorder)
+          SecureField(title, text: binding).controlSize(.large).textFieldStyle(.roundedBorder)
         } else if !(field["choices"] as? [String] ?? []).isEmpty {
           CatalogPopup(label: title, options: [CatalogPopupOption(id: "", title: "Use command default")]
             + (field["choices"] as? [String] ?? []).map { CatalogPopupOption(id: $0, title: $0) },
             selection: binding)
         } else if field["multiple"] as? Bool == true {
-          TextEditor(text: binding).font(.system(size: 12, design: .monospaced)).frame(height: 65)
+          TextEditor(text: binding).font(.system(size: 14, design: .monospaced)).frame(height: 96)
             .padding(6).brandSurface(radius: 8)
-          Text("One value per line. Spaces remain part of the value.").font(.caption2)
+          Text("One value per line. Spaces remain part of the value.").font(.body)
             .foregroundStyle(.secondary)
+        } else if field["path"] as? Bool != true &&
+          ["prompt", "task", "goal", "description", "instructions", "message", "reason", "feedback", "notes", "comment", "question", "summary"].contains(id) {
+          WritingField(title, text: binding)
         } else {
           HStack {
-            TextField(title, text: binding).textFieldStyle(.roundedBorder)
+            TextField(title, text: binding).textFieldStyle(.roundedBorder).controlSize(.large)
             if field["path"] as? Bool == true {
               Button {
                 let panel = NSOpenPanel()

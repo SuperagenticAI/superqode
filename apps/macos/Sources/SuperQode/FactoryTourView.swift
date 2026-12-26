@@ -11,36 +11,42 @@ struct FactoryNextStepStrip: View {
   let onHide: () -> Void
   @Environment(\.colorSchemeContrast) private var contrast
 
+  private func milestones(compact: Bool) -> some View {
+    HStack(spacing: 6) {
+      ForEach(setup.milestones) { item in
+        let isCurrent = item.number - 1 == setup.guidedStepIndex
+        let mark = item.completed ? "checkmark.circle.fill" : isCurrent ? "circle.inset.filled" : "circle"
+        HStack(spacing: 4) {
+          Image(systemName: compact && !item.completed ? "\(item.number).circle" : mark)
+            .font(.system(size: compact ? 17 : 14, weight: .semibold))
+            .foregroundStyle(item.completed ? Color.green : isCurrent ? .primary : .secondary)
+          if !compact || isCurrent {
+            Text(item.title).font(.system(size: 14, weight: isCurrent ? .semibold : .regular))
+              .foregroundStyle(isCurrent ? Color.primary : Color.secondary)
+          }
+        }
+        .help(item.title)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.title)
+        .accessibilityValue(item.completed ? "Completed" : isCurrent ? "Current step" : "Upcoming")
+        if item.number < setup.milestones.count {
+          Image(systemName: "chevron.right").font(.body).foregroundStyle(.tertiary).accessibilityHidden(true)
+        }
+      }
+    }
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(alignment: .center, spacing: 8) {
-        HStack(spacing: 5) {
-          ForEach(setup.milestones) { item in
-            let isCurrent = item.number - 1 == setup.guidedStepIndex
-            HStack(spacing: 4) {
-              Image(systemName: item.completed ? "checkmark.circle.fill" : isCurrent ? "circle.inset.filled" : "circle")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(
-                  item.completed
-                    ? Color(red: 0.14, green: 0.64, blue: 0.42)
-                    : isCurrent ? Brand.purple : Color.secondary.opacity(0.6)
-                )
-              Text(item.title)
-                .font(.system(size: 13, weight: isCurrent ? .semibold : .regular))
-                .foregroundStyle(isCurrent ? Color.primary : Color.secondary)
-                .lineLimit(1)
-            }
-            if item.number < setup.milestones.count {
-              Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.tertiary)
-            }
-          }
+        ViewThatFits(in: .horizontal) {
+          milestones(compact: false).fixedSize()
+          milestones(compact: true).fixedSize()
         }
         Spacer(minLength: 6)
         Button("Factory tour") { onOpenTour() }
           .buttonStyle(.link)
-          .font(.callout)
+          .font(.body)
         Button { onHide() } label: {
           Image(systemName: "xmark")
             .font(.system(size: 13, weight: .semibold))
@@ -71,24 +77,24 @@ struct FactoryNextStepStrip: View {
                 in: Capsule()
               )
             Text(controlsHaveChanges ? "Apply your configuration changes" : setup.nextTitle)
-              .font(.callout.weight(.semibold))
-              .lineLimit(1)
+              .font(.system(size: 14, weight: .semibold))
+              .fixedSize(horizontal: false, vertical: true)
           }
           Text(
             controlsHaveChanges
               ? "Click Apply controls to draft on Configuration, then save your revision."
               : setup.nextDetail
           )
-          .font(.callout)
+          .font(.body)
           .foregroundStyle(.secondary)
-          .lineLimit(2)
+          .fixedSize(horizontal: false, vertical: true)
         }
         Spacer(minLength: 8)
         Button(controlsHaveChanges ? "Open Configuration →" : setup.nextActionTitle) {
           onPrimaryAction()
         }
         .buttonStyle(BrandButtonStyle())
-        .controlSize(.small)
+        .controlSize(.large)
         .disabled(!idle && !controlsHaveChanges)
         .accessibilityIdentifier("factory.guide.nextAction")
       }

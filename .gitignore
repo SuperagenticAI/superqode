@@ -12,8 +12,7 @@ __pycache__/
 *.xcarchive/
 *.xcresult/
 *.xcuserstate
-*.xcodeproj/xcuserdata/
-*.xcworkspace/xcuserdata/
+xcuserdata/
 DerivedData/
 *.ipa
 *.dSYM.zip
@@ -248,6 +247,10 @@ examples/bench/results/
 /apps/ios/app-store/screenshots/
 
 # Local research notes and run evidence are not release content.
+/research/
+/QUORUM-TEAM-RESEARCH.md
+/QUORUM-UX-PLAN.md
+/SUPERAGENTS-UX-REVIEW.md
 /docs/research/
 /docs/advanced/appearance-workflow-review.md
 /docs/advanced/dx-findings-verification-2026-10-11.md

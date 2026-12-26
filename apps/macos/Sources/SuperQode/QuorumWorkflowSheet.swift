@@ -199,9 +199,9 @@ struct QuorumWorkflowSheet: View {
       HStack(spacing: 5) {
         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
           .foregroundStyle(selected ? Color.teal : Color.secondary)
-        Text(title).font(.body.weight(.semibold))
+        Text(title).font(.system(size: 15, weight: .semibold))
       }
-        .padding(.horizontal, 10).padding(.vertical, 5)
+        .padding(.horizontal, 14).padding(.vertical, 9)
         .background(selected ? Color.teal.opacity(0.12) : Color.primary.opacity(0.04),
                     in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7)
@@ -653,9 +653,9 @@ struct QuorumWorkflowSheet: View {
     HStack(spacing: 9) {
       HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id, "name": seatName(id)]), size: 30)
       VStack(alignment: .leading, spacing: 2) {
-        Text(seatName(id)).font(.headline).lineLimit(1)
+        Text(seatName(id)).font(.system(size: 16, weight: .semibold)).lineLimit(2)
         Text(role + " · " + string(seats.first { string($0,"id") == id } ?? [:], "family", "unknown") + " · This Mac")
-          .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+          .font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(2)
       }
       if running && string(liveProgress, "member") == id {
         ProgressView().controlSize(.small)
@@ -670,12 +670,12 @@ struct QuorumWorkflowSheet: View {
   @ViewBuilder private var team: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Text("Team").font(.headline)
+        Text("Team").font(.title3.weight(.semibold))
         Spacer()
         Picker("Team selection", selection: $automatic) {
           Text("Manual").tag(false)
           Text("Automatic").tag(true)
-        }.labelsHidden().pickerStyle(.segmented).frame(width: 215).disabled(planning)
+        }.labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 264).disabled(planning)
           .onChange(of: automatic) { _, value in
             if value { draftBuilder = builder; draftReviewers = selectedReviewers }
             else { builder = draftBuilder; selectedReviewers = draftReviewers }
@@ -775,7 +775,7 @@ struct QuorumWorkflowSheet: View {
         VStack(alignment: .leading, spacing: 2) {
           HStack(spacing: 8) {
             Text(running ? "Team at work" : result.isEmpty ? "New Quorum task" : "Quorum results")
-              .font(.title3.bold())
+              .font(.title2.bold())
           }
           Text("Your team works separately. You decide which changes to apply.")
             .font(.body).foregroundStyle(.secondary)
@@ -808,24 +808,14 @@ struct QuorumWorkflowSheet: View {
           }
           if !running && !viewingHistory && result.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-              Text("What should the team accomplish?").font(.body.weight(.semibold)).foregroundStyle(.secondary)
-              TextEditor(text: $task)
-                .scrollContentBackground(.hidden)
-                .accessibilityLabel("Goal")
-                .overlay(alignment: .topLeading) {
-                  if task.isEmpty {
-                    Text("For example, prevent duplicate orders when checkout is retried.")
-                      .foregroundStyle(.tertiary).padding(5).allowsHitTesting(false)
-                  }
-                }
-                .font(.callout)
-                .frame(minHeight: 70, maxHeight: 110)
-                .padding(6)
-                .outlinedSurface(radius: 8)
+              Text("What should the team accomplish?").font(.title3.weight(.semibold))
+              WritingField("For example, prevent duplicate orders when checkout is retried.",
+                text: $task, size: .goal, label: "Goal")
+                .accessibilityIdentifier("quorum.workflow.goal")
                 .disabled(running)
             }
 
-            team
+            team.controlSize(.large).font(.system(size: 14))
             if preview["same_family"] as? Bool == true {
               Label("Some models share a family. Independent votes may share blind spots.",systemImage:"person.2").font(.callout).foregroundStyle(.secondary)
             }
@@ -833,7 +823,7 @@ struct QuorumWorkflowSheet: View {
 
             VStack(alignment: .leading, spacing: 8) {
               HStack {
-                Text("Steps").font(.headline)
+                Text("Steps").font(.title3.weight(.semibold))
                 Spacer()
                 Menu("Templates") {
                   ForEach(QuorumTemplate.allCases) { template in
@@ -842,7 +832,7 @@ struct QuorumWorkflowSheet: View {
                       checksOnly = template.testsOnly
                     }
                   }
-                }.fixedSize()
+                }.controlSize(.large).fixedSize()
               }
               HStack(spacing: 8) {
                 phaseButton("plan", "Plan")
@@ -853,7 +843,7 @@ struct QuorumWorkflowSheet: View {
                 if loadingPreview { ProgressView().controlSize(.small) }
               }
               if selectedPhases.contains("verify") {
-                Toggle("Tests only · skip the extra team assessment", isOn: $checksOnly).font(.callout)
+                Toggle("Tests only · skip the extra team assessment", isOn: $checksOnly).toggleStyle(.switch).font(.system(size: 14))
               }
               if selectedPhases.contains("plan") && mode == "independent_parallel" {
                 if (preview["plan_voters"] as? [String])?.count == 2 {
@@ -1098,8 +1088,8 @@ struct QuorumWorkflowSheet: View {
       }
     }
     .padding(18)
-    .frame(width: min(760, (NSScreen.main?.visibleFrame.width ?? 840) - 80),
-           height: min(720, (NSScreen.main?.visibleFrame.height ?? 820) - 100))
+    .frame(width: min(860, (NSScreen.main?.visibleFrame.width ?? 840) - 80),
+           height: min(820, (NSScreen.main?.visibleFrame.height ?? 820) - 100))
     .alert("Delete this workflow run?", isPresented: $confirmDeleteRun) {
       Button("Cancel", role: .cancel) {}
       Button("Delete", role: .destructive) { deleteRun() }

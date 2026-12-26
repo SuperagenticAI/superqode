@@ -241,7 +241,7 @@ struct WebSearchSettingsView: View {
 
       Section("Test search") {
         VStack(alignment: .leading, spacing: 8) {
-          TextField("Test query", text: $testQuery)
+          TextField("Test query", text: $testQuery).controlSize(.large)
             .textFieldStyle(.roundedBorder)
             .accessibilityIdentifier("websearch.test.query")
 
@@ -398,7 +398,7 @@ struct WebSearchSettingsView: View {
 
       if isEditing {
         HStack(spacing: 8) {
-          SecureField("Paste your \(label) API key", text: $key)
+          SecureField("Paste your \(label) API key", text: $key).controlSize(.large)
             .textFieldStyle(.roundedBorder)
             .accessibilityIdentifier("websearch.key")
             .onSubmit { saveKey(for: id) }

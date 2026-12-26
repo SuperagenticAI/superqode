@@ -115,7 +115,7 @@ struct FactorySuperTraceView: View {
           Image(systemName: "arrow.clockwise")
         }.help("Refresh Factory runs").accessibilityLabel("Refresh Factory runs")
       }
-      TextField("Search tasks or WorkOrder IDs", text: $query).textFieldStyle(.roundedBorder)
+      TextField("Search tasks or WorkOrder IDs", text: $query).controlSize(.large).textFieldStyle(.roundedBorder)
       Picker("Status", selection: $statusFilter) {
         Text("All statuses").tag("")
         Text("Queued").tag("queued")
@@ -134,7 +134,7 @@ struct FactorySuperTraceView: View {
         Text("Last week").tag(168)
         Text("Last 30 days").tag(720)
       }.pickerStyle(.menu)
-      TextField("Factory revision prefix", text: $revision).textFieldStyle(.roundedBorder)
+      TextField("Factory revision prefix", text: $revision).controlSize(.large).textFieldStyle(.roundedBorder)
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 6) {
           ForEach(runs, id: \.traceRowID) { run in
@@ -419,7 +419,7 @@ struct FactorySuperTraceView: View {
       if caseKind == "regression" {
         SuperTraceFailureCategoryPicker(selection: $caseCategory)
       }
-      TextField("What should this stage do?", text: $expected, axis: .vertical).lineLimit(3...6)
+      WritingField("What should this stage do?", text: $expected)
       if !error.isEmpty { FactoryNoticeBanner(text: error, isFailure: true) }
       HStack {
         Button("Cancel") { caseKind = "" }.keyboardShortcut(.cancelAction)
@@ -437,7 +437,7 @@ struct FactorySuperTraceView: View {
       Text("Withdraw learning case").font(.title2.bold())
       Text("Future experiments and candidate admissions will pause. The case and its past evidence remain available.")
         .font(.caption).foregroundStyle(.secondary)
-      TextField("Reason", text: $withdrawalReason, axis: .vertical).lineLimit(2...4)
+      WritingField("Reason", text: $withdrawalReason, size: .note)
       if !error.isEmpty { FactoryNoticeBanner(text: error, isFailure: true) }
       HStack {
         Button("Cancel") { withdrawing = [:] }.keyboardShortcut(.cancelAction)

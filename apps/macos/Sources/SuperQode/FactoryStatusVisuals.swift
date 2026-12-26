@@ -715,8 +715,7 @@ struct FactoryStageRowCard: View {
             Label("Paused at human gate — review and decide to continue", systemImage: "hand.raised.fill")
               .font(.caption.weight(.semibold))
               .foregroundStyle(Brand.orange)
-            TextField("Decision reason (required)", text: $gateReason)
-              .textFieldStyle(.roundedBorder)
+            WritingField("Decision reason (required)", text: $gateReason, size: .note)
             HStack(spacing: 8) {
               Button("Approve stage gate", action: onApprove)
                 .buttonStyle(BrandButtonStyle())

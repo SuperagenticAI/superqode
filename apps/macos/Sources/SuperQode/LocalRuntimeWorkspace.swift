@@ -295,11 +295,11 @@ struct LocalRuntimeWorkspace: View {
           if restoringProfile { restoringProfile = false; return }
           configureTemplate(next)
         } }
-        TextField("Profile name", text: $form.name).textFieldStyle(.roundedBorder)
+        TextField("Profile name", text: $form.name).controlSize(.large).textFieldStyle(.roundedBorder)
       }
       LocalRuntimeEndpointField(value: $form.endpoint).frame(maxWidth: .infinity).frame(height: 24)
       HStack {
-        SecureField("Local API key (optional)", text: $form.apiKey).textFieldStyle(.roundedBorder)
+        SecureField("Local API key (optional)", text: $form.apiKey).controlSize(.large).textFieldStyle(.roundedBorder)
         Toggle("Save in Keychain", isOn: $form.rememberKey).toggleStyle(.checkbox)
       }
       if selected["key_configured"] as? Bool == true {

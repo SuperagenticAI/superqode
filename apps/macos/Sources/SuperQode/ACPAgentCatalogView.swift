@@ -131,7 +131,7 @@ struct ACPClientDirectoryView: View {
         }
       }.padding(16).brandSurface()
       HStack {
-        TextField("Search the ACP ecosystem", text: $search).textFieldStyle(.roundedBorder)
+        TextField("Search the ACP ecosystem", text: $search).controlSize(.large).textFieldStyle(.roundedBorder)
         Picker("Category", selection: $category) {
           ForEach(categories, id: \.self) { Text($0).tag($0) }
         }.frame(width: 200)

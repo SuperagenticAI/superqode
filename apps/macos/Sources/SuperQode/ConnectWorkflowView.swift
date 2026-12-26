@@ -765,7 +765,7 @@ struct ConnectionView: View {
 
   private var runtimeRows: some View {
     VStack(alignment: .leading, spacing: 14) {
-      TextField("Find a runtime or harness", text: $search).textFieldStyle(.roundedBorder)
+      TextField("Find a runtime or harness", text: $search).controlSize(.large).textFieldStyle(.roundedBorder)
       if !managedRuntimes.isEmpty {
         VStack(alignment: .leading, spacing: 8) {
           Text("Managed SDK Runtimes (Isolated · BYOK)").font(.headline)
@@ -1080,8 +1080,8 @@ struct ProtocolConnectionView: View {
         Text(
           "Responses stream when supported. Continue session reuses the remote conversation. Cancellation waits for acknowledgement from the server."
         ).font(.caption).foregroundStyle(.secondary)
-        TextField("https://your-server", text: $url).textFieldStyle(.roundedBorder).disabled(busy)
-        SecureField("Bearer token (optional, this app session only)", text: $token).textFieldStyle(
+        TextField("https://your-server", text: $url).controlSize(.large).textFieldStyle(.roundedBorder).disabled(busy)
+        SecureField("Bearer token (optional, this app session only)", text: $token).controlSize(.large).textFieldStyle(
           .roundedBorder
         ).disabled(busy)
         if kind == "a2a" {
@@ -1089,8 +1089,8 @@ struct ProtocolConnectionView: View {
           if oauth {
             TextField(
               "OAuth client ID (optional if dynamic registration is supported)", text: $clientID
-            ).textFieldStyle(.roundedBorder)
-            SecureField("OAuth client secret (optional)", text: $clientSecret).textFieldStyle(
+            ).controlSize(.large).textFieldStyle(.roundedBorder)
+            SecureField("OAuth client secret (optional)", text: $clientSecret).controlSize(.large).textFieldStyle(
               .roundedBorder)
             Text(
               "OAuth uses the existing local SuperQode credential store. Browser sign-in never goes through a SuperQode cloud relay."
@@ -1098,11 +1098,11 @@ struct ProtocolConnectionView: View {
           }
           DisclosureGroup("Additional authentication") {
             VStack(spacing: 12) {
-              SecureField("Headers: X-API-Key:value; Authorization:Basic …", text: $headers)
+              SecureField("Headers: X-API-Key:value; Authorization:Basic …", text: $headers).controlSize(.large)
                 .textFieldStyle(.roundedBorder)
-              TextField("Client certificate PEM path (optional)", text: $cert).textFieldStyle(
+              TextField("Client certificate PEM path (optional)", text: $cert).controlSize(.large).textFieldStyle(
                 .roundedBorder)
-              TextField("Client private key PEM path (optional)", text: $key).textFieldStyle(
+              TextField("Client private key PEM path (optional)", text: $key).controlSize(.large).textFieldStyle(
                 .roundedBorder)
               Text(
                 "Use a provider-issued bearer token, API key, Basic authentication headers or a client certificate. OAuth can obtain and refresh a token through the browser."
@@ -1225,7 +1225,7 @@ struct HarnessBuilderView: View {
           subtitle:
             "Start with an existing harness or import a definition. Review its tools and execution policy before saving a new project harness. No run starts when you save."
         )
-        TextField("New harness name", text: $name).textFieldStyle(.roundedBorder)
+        TextField("New harness name", text: $name).controlSize(.large).textFieldStyle(.roundedBorder)
         if !initialBackend.isEmpty {
           Text("Runtime: " + initialBackend + ". Review runtime configuration and provider requirements in the definition below.")
             .font(.callout).foregroundStyle(.secondary)

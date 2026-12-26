@@ -78,15 +78,15 @@ struct FactoryNavigationHeader: View {
               HStack(spacing: 8) {
                 Image(systemName: item.icon)
                   .font(.system(size: 13, weight: .semibold))
-                  .foregroundStyle(selected ? Color.qAccent : Color.secondary)
+                  .foregroundStyle(selected ? Color.primary : Color.secondary)
                   .frame(width: 18)
                 Text(item.title)
-                  .font(.system(size: 14, weight: selected ? .semibold : .medium))
+                  .font(.system(size: 15, weight: selected ? .semibold : .medium))
                 Spacer(minLength: 4)
                 trailingBadge(for: item.id)
               }
               .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(.horizontal, 8).padding(.vertical, 9)
+              .padding(.horizontal, 8).padding(.vertical, 11)
               .background(selected ? Color.qAccent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
             }
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -142,7 +142,7 @@ struct FactoryNavigationHeader: View {
                       nativeButton("factory.tab." + item.id, action: { navigation.select(item.id); onNavigate() }, padded: false,
                         title: item.title + (selected ? ", selected" : "")) {
                         HStack(spacing: 6) {
-                          Text(item.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                          Text(item.title).font(.system(size: 14, weight: selected ? .semibold : .regular))
                           Spacer(minLength: 4)
                           trailingBadge(for: item.id)
                         }

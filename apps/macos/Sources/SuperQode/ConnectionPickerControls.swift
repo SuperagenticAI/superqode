@@ -7,7 +7,7 @@ struct ConnectionSearchField: View {
   var body: some View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass").font(.body).foregroundStyle(.secondary).accessibilityHidden(true)
-      TextField(title, text: $text).font(.body).textFieldStyle(.plain).accessibilityLabel(title)
+      TextField(title, text: $text).font(.system(size: 15)).textFieldStyle(.plain).accessibilityLabel(title)
       if !text.isEmpty {
         Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
           .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear " + title.lowercased())

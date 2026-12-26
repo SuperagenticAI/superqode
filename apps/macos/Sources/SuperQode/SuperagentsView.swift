@@ -159,17 +159,9 @@ struct SuperagentsHubView: View {
 
   private var quickTask: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Label("What would you like to change?", systemImage: "checkmark.shield")
-        .font(.title3.bold())
-      HStack {
-        TextField("Fix a bug, add a feature or review a plan", text: $goal)
-          .textFieldStyle(.roundedBorder).onSubmit { previewTask() }
-          .accessibilityIdentifier("quorum.goal")
-        Button("Preview team") { previewTask() }.buttonStyle(.borderedProminent)
-      }
-      HStack {
-        Text("Preview is free. You choose when agents start.").foregroundStyle(.secondary)
-        Spacer()
+      QuorumGoalComposer(goal: $goal, hint: "Preview is free. You choose when agents start.",
+        allowEmpty: true, preview: previewTask)
+      HStack(spacing: 20) {
         Button("Project Desk") { app.showProjectDesk=true }.buttonStyle(.link)
         Button("Open CLI run…") {
           let panel = NSAlert()
@@ -186,8 +178,8 @@ struct SuperagentsHubView: View {
           app.workflowToOpen = id
           app.showQuorumWorkflow = true
         }.buttonStyle(.link)
-      }.font(.callout)
-    }.padding(16).outlinedSurface(radius: 12)
+      }.font(.system(size: 14, weight: .medium))
+    }
       .onChange(of: app.projectID) { _, _ in goal = "" }
   }
   @State private var retained: [[String: Any]] = []
@@ -237,11 +229,18 @@ struct SuperagentsHubView: View {
       let project = app.projectID
       retained = []
       await app.refreshSuperagents()
-      guard !project.isEmpty, project == app.projectID else { return }
+      guard !Task.isCancelled, !project.isEmpty, project == app.projectID else { return }
       do {
         let data = try await app.engine.call("superagents.retained", ["project": project]) as? [String: Any]
-        if project == app.projectID { retained = data?["items"] as? [[String: Any]] ?? [] }
-      } catch { if project == app.projectID { app.error = error.localizedDescription } }
+        guard !Task.isCancelled, project == app.projectID else { return }
+        retained = data?["items"] as? [[String: Any]] ?? []
+      } catch is CancellationError {
+        // Changing pages or opening Quorum cancels the SwiftUI refresh.
+        return
+      } catch {
+        guard !Task.isCancelled, project == app.projectID else { return }
+        app.error = error.localizedDescription
+      }
       return
     }
     let project = app.projectID
@@ -253,6 +252,7 @@ struct SuperagentsHubView: View {
     defer { loadingQuorum = false }
     do {
       let routes = try await app.engine.call("quorum.routes", ["all_agents": true, "include_local": true]) as? [String: Any]
+      guard !Task.isCancelled, app.projectID == project else { return }
       quorumSeats = routes?["seats"] as? [[String: Any]] ?? []
       let list = try await app.engine.call("quorum.list", [
         "project": app.projectID, "limit": 12,
@@ -331,7 +331,7 @@ struct SuperagentsHubView: View {
     if app.connected && !app.projectID.isEmpty {
       HStack(spacing: 8) {
         if quorumOnly {
-          Button { app.showQuorumWorkflow = true } label: {
+          Button { previewTask() } label: {
             Label("Run a task together", systemImage: "arrow.triangle.branch")
           }.buttonStyle(.borderedProminent)
           Button { app.showQuorumReview = true } label: {
@@ -345,7 +345,7 @@ struct SuperagentsHubView: View {
             Label("New Superagent", systemImage: "plus")
           }.buttonStyle(.borderedProminent)
         }
-      }
+      }.controlSize(.large)
     }
   }
 
@@ -405,7 +405,7 @@ struct SuperagentsHubView: View {
           quickTask
           VStack(alignment: .leading, spacing: 10) {
             HStack {
-              Text("Your coding agents").font(.headline)
+              Text("Your coding agents").font(.title3.weight(.semibold))
               Spacer()
               if loadingQuorum {
                 ProgressView().controlSize(.small)
@@ -420,11 +420,11 @@ struct SuperagentsHubView: View {
               let available = (seat["available"] as? Bool ?? seat["verified"] as? Bool) == true
               let status = string(seat, "status", "unavailable")
               HStack(spacing: 8) {
-                HarnessIcon(identity: HarnessIdentity(seat), size: 28).opacity(available ? 1 : 0.45)
+                HarnessIcon(identity: HarnessIdentity(seat), size: 34).opacity(available ? 1 : 0.45)
                 VStack(alignment: .leading, spacing: 1) {
-                  Text(id.capitalized).font(.system(size: 12.5, weight: .semibold))
+                  Text(string(seat, "name", id.capitalized)).font(.system(size: 15, weight: .semibold))
                   Text(available ? "CLI available" : status.replacingOccurrences(of: "_", with: " ").capitalized)
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.body).foregroundStyle(.secondary)
                 }
               }
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -1275,9 +1275,9 @@ struct CreateSuperagentSheet: View {
           }
         }
       }
-      TextField("Name (e.g. \(suggestedName))", text: $name)
+      TextField("Name (e.g. \(suggestedName))", text: $name).controlSize(.large)
         .textFieldStyle(.roundedBorder)
-      TextField("Optional role (e.g. Checkout & payments engineer)", text: $role)
+      TextField("Optional role (e.g. Checkout & payments engineer)", text: $role).controlSize(.large)
         .textFieldStyle(.roundedBorder)
       HStack(spacing: 6) {
         Image(systemName: "internaldrive").foregroundStyle(Brand.pink)
@@ -1427,8 +1427,7 @@ struct SuperagentMemoryInspectorSheet: View {
           .font(.caption).foregroundStyle(Color.qAccent)
       }
       HStack(spacing: 8) {
-        TextField("Save a verified decision or repo note…", text: $newMemory)
-          .textFieldStyle(.roundedBorder)
+        WritingField("Save a verified decision or repo note…", text: $newMemory, size: .note)
           .disabled(!memoryEnabled)
         Button("Remember") {
           let text = newMemory.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1638,10 +1637,7 @@ struct SuperagentMemoryInspectorSheet: View {
     )) {
       VStack(alignment: .leading, spacing: 12) {
         Text("Correct Memory").font(.headline)
-        TextEditor(text: $correctionText)
-          .font(.body)
-          .frame(height: 110)
-          .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.15)))
+        WritingField("Correct Memory", text: $correctionText)
         HStack {
           Spacer()
           Button("Cancel") { pendingCorrect = nil }
@@ -1687,8 +1683,7 @@ struct SuperagentMemoryInspectorSheet: View {
           }
         }
         HStack(spacing: 8) {
-          TextField("Ask about conventions, APIs, or verified checks…", text: $consultQuery)
-            .textFieldStyle(.roundedBorder)
+          WritingField("Ask about conventions, APIs, or verified checks…", text: $consultQuery)
           Button(consulting ? "Consulting…" : "Consult") {
             let q = consultQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !q.isEmpty, !consultTargetID.isEmpty else { return }
@@ -2459,8 +2454,8 @@ private struct EngineerWorkOrders: View {
           Text("\(string(item, "status").capitalized) · \(string(item, "goal"))")
             .lineLimit(2)
         }
-        TextField("Goal for this engineer", text: $goal, axis: .vertical).lineLimit(2...4)
-        TextField("Acceptance command", text: $check)
+        WritingField("Goal for this engineer", text: $goal)
+        TextField("Acceptance command", text: $check).controlSize(.large)
         Stepper("Time limit · \(minutes) min", value: $minutes, in: 1...60)
         Text("Core · 1 worker · 1 attempt · 30 tool calls")
         Text("Saves a draft in .superqode/workorders. The engineer is linked by ID. No memory is copied and no commands run until you start work separately.")

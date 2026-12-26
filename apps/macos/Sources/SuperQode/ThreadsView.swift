@@ -67,7 +67,7 @@ struct ThreadsView: View {
         .disabled(app.busy)
       }
       HStack {
-        TextField("Search titles, agents, models or thread IDs", text: $library.query)
+        TextField("Search titles, agents, models or thread IDs", text: $library.query).controlSize(.large)
           .textFieldStyle(.roundedBorder).onChange(of: library.query) { _, value in
             if value.count > 200 { library.query = String(value.prefix(200)) }
           }
@@ -130,7 +130,7 @@ struct ThreadsView: View {
       .centeredDialog(isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), title: "Rename thread") {
         VStack(alignment: .leading, spacing: 16) {
           Text("Rename thread").font(.title2)
-          TextField("Thread title", text: $newTitle).textFieldStyle(.roundedBorder)
+          TextField("Thread title", text: $newTitle).controlSize(.large).textFieldStyle(.roundedBorder)
           Text("Only the local thread title changes. Recorded messages stay intact.").font(.caption).foregroundStyle(.secondary)
           HStack {
             Button("Cancel") { renaming = nil }.keyboardShortcut(.cancelAction)

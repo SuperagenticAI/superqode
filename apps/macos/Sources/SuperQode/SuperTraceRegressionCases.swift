@@ -96,7 +96,7 @@ struct SuperTraceRegressionCases: View {
           .font(.callout).foregroundStyle(.secondary)
         SuperTraceFailureCategoryPicker(selection: $category)
       }
-      TextField(withdrawing ? "Reason" : "Expected behavior", text: $text, axis: .vertical).lineLimit(3...6)
+      WritingField(withdrawing ? "Reason" : "Expected behavior", text: $text)
       if !editError.isEmpty { FactoryNoticeBanner(text: editError, isFailure: true) }
       HStack {
         Button("Cancel") { editing = nil }.keyboardShortcut(.cancelAction).disabled(busy)

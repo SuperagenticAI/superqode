@@ -224,7 +224,7 @@ struct CodexManagementCard: View {
 
       HStack(spacing: 6) {
         Text("MCP").font(.caption.weight(.semibold)).frame(width: 100, alignment: .leading)
-        TextField("server name or args", text: $mcpTarget).textFieldStyle(.roundedBorder)
+        TextField("server name or args", text: $mcpTarget).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "mcp", action: "list") }.controlSize(.small).disabled(busyAction)
         Button("Login") { runAction(category: "mcp", action: "login", arguments: splitArgs(mcpTarget)) }
           .controlSize(.small).disabled(busyAction || mcpTarget.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -234,7 +234,7 @@ struct CodexManagementCard: View {
 
       HStack(spacing: 6) {
         Text("Plugins").font(.caption.weight(.semibold)).frame(width: 100, alignment: .leading)
-        TextField("plugin[@marketplace]", text: $pluginTarget).textFieldStyle(.roundedBorder)
+        TextField("plugin[@marketplace]", text: $pluginTarget).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "plugin", action: "list") }.controlSize(.small).disabled(busyAction)
         Button("Install") { runAction(category: "plugin", action: "add", arguments: splitArgs(pluginTarget)) }
           .controlSize(.small).disabled(busyAction || pluginTarget.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -244,7 +244,7 @@ struct CodexManagementCard: View {
 
       HStack(spacing: 6) {
         Text("Features").font(.caption.weight(.semibold)).frame(width: 100, alignment: .leading)
-        TextField("feature flag name", text: $featureTarget).textFieldStyle(.roundedBorder)
+        TextField("feature flag name", text: $featureTarget).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "features", action: "list") }.controlSize(.small).disabled(busyAction)
         Button("Enable") { runAction(category: "features", action: "enable", arguments: splitArgs(featureTarget)) }
           .controlSize(.small).disabled(busyAction || featureTarget.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -434,15 +434,15 @@ struct GrokPermissionsEditorView: View {
         }
         GridRow {
           Text("Allow rules").font(.caption.weight(.semibold))
-          TextField("e.g. Bash(git status), Read", text: $allowRulesText).textFieldStyle(.roundedBorder)
+          TextField("e.g. Bash(git status), Read", text: $allowRulesText).controlSize(.large).textFieldStyle(.roundedBorder)
         }
         GridRow {
           Text("Deny rules").font(.caption.weight(.semibold))
-          TextField("e.g. Bash(rm -rf*), WebFetch", text: $denyRulesText).textFieldStyle(.roundedBorder)
+          TextField("e.g. Bash(rm -rf*), WebFetch", text: $denyRulesText).controlSize(.large).textFieldStyle(.roundedBorder)
         }
         GridRow {
           Text("Ask rules").font(.caption.weight(.semibold))
-          TextField("e.g. Bash(git push*), Write", text: $askRulesText).textFieldStyle(.roundedBorder)
+          TextField("e.g. Bash(git push*), Write", text: $askRulesText).controlSize(.large).textFieldStyle(.roundedBorder)
         }
       }
       HStack {
@@ -539,7 +539,7 @@ struct GrokManagementCard: View {
 
       HStack(spacing: 6) {
         Text("MCP").font(.caption.weight(.semibold)).frame(width: 90, alignment: .leading)
-        TextField("server name or add args", text: $mcpTarget).textFieldStyle(.roundedBorder)
+        TextField("server name or add args", text: $mcpTarget).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "mcp", action: "list") }.controlSize(.small).disabled(busyAction)
         Button("Doctor") { runAction(category: "mcp", action: "doctor") }.controlSize(.small).disabled(busyAction)
         Button("Add") { runAction(category: "mcp", action: "add", arguments: splitArgs(mcpTarget)) }
@@ -554,7 +554,7 @@ struct GrokManagementCard: View {
 
       HStack(spacing: 6) {
         Text("Plugins").font(.caption.weight(.semibold)).frame(width: 90, alignment: .leading)
-        TextField("plugin name, path, or git URL", text: $pluginTarget).textFieldStyle(.roundedBorder)
+        TextField("plugin name, path, or git URL", text: $pluginTarget).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "plugin", action: "list") }.controlSize(.small).disabled(busyAction)
         Button("Install") { runAction(category: "plugin", action: "install", arguments: splitArgs(pluginTarget)) }
           .controlSize(.small).disabled(busyAction || pluginTarget.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -572,7 +572,7 @@ struct GrokManagementCard: View {
 
       HStack(spacing: 6) {
         Text("Sessions").font(.caption.weight(.semibold)).frame(width: 90, alignment: .leading)
-        TextField("keyword or session ID", text: $sessionSearch).textFieldStyle(.roundedBorder)
+        TextField("keyword or session ID", text: $sessionSearch).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "sessions", action: "list") }.controlSize(.small).disabled(busyAction)
         Button("Search") { runAction(category: "sessions", action: "search", arguments: splitArgs(sessionSearch)) }
           .controlSize(.small).disabled(busyAction || sessionSearch.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -586,7 +586,7 @@ struct GrokManagementCard: View {
 
       HStack(spacing: 6) {
         Text("Worktrees").font(.caption.weight(.semibold)).frame(width: 90, alignment: .leading)
-        TextField("worktree name or path", text: $worktreeTarget).textFieldStyle(.roundedBorder)
+        TextField("worktree name or path", text: $worktreeTarget).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "worktree", action: "list") }.controlSize(.small).disabled(busyAction)
         Button("Show") { runAction(category: "worktree", action: "show", arguments: splitArgs(worktreeTarget)) }
           .controlSize(.small).disabled(busyAction || worktreeTarget.trimmingCharacters(in: .whitespaces).isEmpty)

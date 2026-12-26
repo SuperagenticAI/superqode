@@ -74,9 +74,9 @@ struct SuperGaugeA2AView: View {
           VStack(alignment: .leading, spacing: 10) {
             Text("Compare the record with independently known candidate and configuration digests.")
               .font(.callout).foregroundStyle(.secondary)
-            TextField("Expected candidate digest (sha256:…)", text: $library.candidateDigest)
+            TextField("Expected candidate digest (sha256:…)", text: $library.candidateDigest).controlSize(.large)
               .accessibilityIdentifier("supergauge.a2a.candidate")
-            TextField("Expected configuration digest (sha256:…)", text: $library.configDigest)
+            TextField("Expected configuration digest (sha256:…)", text: $library.configDigest).controlSize(.large)
           }.textFieldStyle(.roundedBorder).disabled(library.busy).padding(.top, 12)
         } label: {
           Label("Expected candidate & configuration", systemImage: "slider.horizontal.3")

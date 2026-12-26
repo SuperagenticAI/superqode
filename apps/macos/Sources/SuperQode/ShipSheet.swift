@@ -78,8 +78,7 @@ struct ShipSheet: View {
         if branch.isEmpty || onDefault { createBranchRow }
         fileList
         Text("Message").font(.caption.weight(.semibold))
-        TextEditor(text: $message).font(.system(size: 13)).frame(minHeight: 80, maxHeight: 140)
-          .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12)))
+        WritingField("Commit message", text: $message)
         HStack {
           Button("Draft message") { draft() }.disabled(selected.isEmpty || working)
             .help("Writes a summary from this turn's prompt and the selected files. Text you typed is kept.")
@@ -140,7 +139,7 @@ struct ShipSheet: View {
 
   private var createBranchRow: some View {
     HStack {
-      TextField(branch.isEmpty ? "New branch name" : "Optional: new branch for this work", text: $newBranch).textFieldStyle(.roundedBorder)
+      TextField(branch.isEmpty ? "New branch name" : "Optional: new branch for this work", text: $newBranch).controlSize(.large).textFieldStyle(.roundedBorder)
       Button("Create branch") { createBranch() }.disabled(newBranch.isEmpty || busy)
     }
   }
@@ -194,11 +193,10 @@ struct ShipSheet: View {
       }
     } else {
       Text("Pull request").font(.caption.weight(.semibold))
-      TextField("Title", text: $prTitle).textFieldStyle(.roundedBorder)
-      TextEditor(text: $prBody).font(.system(size: 12)).frame(height: 70)
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12)))
+      TextField("Title", text: $prTitle).controlSize(.large).textFieldStyle(.roundedBorder)
+      WritingField("Pull request description", text: $prBody)
       HStack {
-        TextField("Base branch", text: $prBase).textFieldStyle(.roundedBorder).frame(width: 180)
+        TextField("Base branch", text: $prBase).controlSize(.large).textFieldStyle(.roundedBorder).frame(width: 180)
         Toggle("Draft", isOn: $prDraft).toggleStyle(.checkbox)
         Spacer()
         Button("Create PR") { createPR() }.disabled(busy || prTitle.isEmpty || onDefault)

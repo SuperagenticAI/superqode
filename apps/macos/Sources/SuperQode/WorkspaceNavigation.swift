@@ -281,36 +281,69 @@ struct WorkspaceNavigationRail: View {
   }
 }
 
+private struct StudioDestinationStyle: ButtonStyle {
+  let selected: Bool
+  @Environment(\.isEnabled) private var enabled
+  @State private var hovering = false
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .foregroundStyle(enabled ? Color.primary : Color.secondary)
+      .background(Color.qAccent.opacity(selected ? 0.20 : hovering && enabled ? 0.11 : 0),
+        in: RoundedRectangle(cornerRadius: 10))
+      .overlay(alignment: .bottom) {
+        if selected { Capsule().fill(.primary).frame(height: 3).padding(.horizontal, 14) }
+      }
+      .opacity(configuration.isPressed ? 0.7 : 1)
+      .onHover { hovering = $0 }
+  }
+}
+
 struct DestinationTabs: View {
   @EnvironmentObject private var app: Workspace
-  private let titles = ["Harness Hub": "Discover", "Harness Studio": "My harnesses", "Super Agent": "Create harness", "Models": "Local AI"]
+  private let titles = ["Harness Hub": "Discover", "Harness Studio": "My harnesses", "Super Agent": "Create harness"]
+  private let icons = ["Harness Hub": "square.grid.2x2", "Harness Studio": "square.stack.3d.up",
+    "Super Agent": "plus.circle", "Recursive agents": "arrow.triangle.branch", "Local harnesses": "desktopcomputer"]
+
+  private func harnessTabs(stacked: Bool) -> some View {
+    HStack(alignment: .top, spacing: 6) {
+      ForEach(WorkspaceNavigationRail.families["Harness Hub"] ?? [], id: \.self) { item in
+        let selected = app.section == item
+        Button { app.section = item } label: {
+          let layout = stacked ? AnyLayout(VStackLayout(spacing: 5)) : AnyLayout(HStackLayout(spacing: 8))
+          layout {
+            Image(systemName: icons[item] ?? "square").font(.system(size: 16, weight: .medium))
+              .accessibilityHidden(true)
+            Text(titles[item] ?? item)
+              .font(.system(size: 15, weight: selected ? .semibold : .medium))
+              .lineLimit(stacked ? 2 : 1, reservesSpace: stacked)
+              .multilineTextAlignment(.center)
+              .fixedSize(horizontal: !stacked, vertical: true)
+          }
+          .padding(.horizontal, stacked ? 4 : 15)
+          .padding(.vertical, 12)
+          .frame(maxWidth: stacked ? .infinity : nil)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(StudioDestinationStyle(selected: selected))
+        .accessibilityIdentifier("studio.destination." + item)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .disabled(!WorkspaceNavigationGroup.available(item, hasProject: !app.projectID.isEmpty))
+      }
+    }
+  }
+
   var body: some View {
-    let family = WorkspaceNavigationRail.families.first { $0.value.contains(app.section) }?.key
-    if family == "MCP" || family == "Evaluations" || app.section == "Recursive agents" {
-      EmptyView()
-    } else if let family, family != "Workspace" {
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack {
-          ForEach(WorkspaceNavigationRail.families[family] ?? [], id: \.self) { item in
-            Button(titles[item] ?? item) { app.section = item }
-              .buttonStyle(.plain).font(.callout.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 6)
-              .background(app.section == item ? Color.qAccent.opacity(0.14) : Color.clear, in: Capsule())
-              .disabled(!WorkspaceNavigationGroup.available(item, hasProject: !app.projectID.isEmpty))
-          }
-          if family == "MCP" {
-            Button("Connect…") { app.openConnections("menu:protocols") }
-              .buttonStyle(.bordered).controlSize(.small)
-          }
-          if family == "Evaluations" {
-            Button("Benchmarks") { app.openTools("benchmark") }
-              .buttonStyle(.plain).font(.callout.weight(.medium)).foregroundStyle(.secondary)
-              .padding(.horizontal, 10).padding(.vertical, 6)
-            Button("SuperGauge") { app.openTools("gauge") }
-              .buttonStyle(.plain).font(.callout.weight(.medium)).foregroundStyle(.secondary)
-              .padding(.horizontal, 10).padding(.vertical, 6)
-          }
-        }.padding(.horizontal, 14).padding(.bottom, 8)
-      }.fixedSize(horizontal: false, vertical: true)
+    if WorkspaceNavigationRail.families["Harness Hub"]?.contains(app.section) == true {
+      ViewThatFits(in: .horizontal) {
+        harnessTabs(stacked: false).fixedSize(horizontal: true, vertical: false)
+        harnessTabs(stacked: true)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 16).padding(.vertical, 8)
+      .background(Color.primary.opacity(0.025))
+      .overlay(alignment: .bottom) { Divider() }
+      .fixedSize(horizontal: false, vertical: true)
     } else if app.section == "SuperTrace" {
       HStack {
         Label("MCP activity", systemImage: "waveform.path.ecg").font(.headline)

@@ -119,7 +119,7 @@ struct FactorySetupState {
       return "Your factory is defined as code. Review or commit factory files before pinning a trial."
     }
     if !trialPrepared && !hasCompletedRun {
-      return "Open Single trial, enter a concrete goal (or pick a sample chip), and prepare your first run."
+      return "Open Single trial and write a goal or choose one from Starter goals."
     }
     if !hasCompletedRun {
       return "Run the ready stages in isolated worktrees, approve any human gates, then verify with SuperGauge."

@@ -312,10 +312,10 @@ struct FactoryBlueprintCanvasView: View {
 
     return VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 10) {
-        TextField("Stage ID (e.g. perf-probe)", text: $newStageID)
+        TextField("Stage ID (e.g. perf-probe)", text: $newStageID).controlSize(.large)
           .textFieldStyle(.roundedBorder)
           .frame(width: 190)
-        TextField("Custom Role (e.g. security-review)", text: $newStageRole)
+        TextField("Custom Role (e.g. security-review)", text: $newStageRole).controlSize(.large)
           .textFieldStyle(.roundedBorder)
           .frame(width: 190)
         HStack(spacing: 6) {
@@ -344,8 +344,7 @@ struct FactoryBlueprintCanvasView: View {
           .foregroundStyle(.secondary)
       }
 
-      TextField("Stage goal (optional; defaults to role checklist if left blank)", text: $newStageGoal)
-        .textFieldStyle(.roundedBorder)
+      WritingField("Stage goal (optional; defaults to role checklist if left blank)", text: $newStageGoal)
 
       HStack(spacing: 8) {
         Text("Runs after:")
@@ -598,11 +597,7 @@ struct FactoryBlueprintCanvasView: View {
 
       VStack(alignment: .leading, spacing: 4) {
         Text("Stage Goal").font(.caption2).foregroundStyle(.secondary)
-        TextEditor(text: $editedGoal)
-          .font(.caption)
-          .frame(height: 86)
-          .padding(4)
-          .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+        WritingField("Stage goal", text: $editedGoal)
       }
 
       HStack {

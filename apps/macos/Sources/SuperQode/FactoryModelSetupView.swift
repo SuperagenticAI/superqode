@@ -25,17 +25,20 @@ struct FactoryModelSetupView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Text("Factory models").font(.headline)
+        Label("Factory models", systemImage: "cpu").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
         Spacer()
-        Menu("Add connection…") {
+        Menu {
           Button("Cloud API key…") { app.openConnections("source:key", returningTo: "Factory Studio") }
           Button("Local model…") { app.openConnections("source:local", returningTo: "Factory Studio") }
+        } label: {
+          Label("Add connection…", systemImage: "plus").font(.system(size: 15, weight: .medium))
+            .padding(.horizontal, 4).padding(.vertical, 3)
         }
-        .controlSize(.small).disabled(!idle)
+        .controlSize(.large).fixedSize().disabled(!idle)
       }
       if !executionOnly {
         VStack(alignment: .leading, spacing: 6) {
-          Text("Drafting model").font(.subheadline.bold())
+          Text("Drafting model").font(.system(size: 16, weight: .semibold))
           Text(models.draftingReference.isEmpty ? "Local repository inspection" : models.draftingReference)
             .font(.callout).textSelection(.enabled)
           ViewThatFits(in: .horizontal) {
@@ -49,10 +52,10 @@ struct FactoryModelSetupView: View {
         executionCard(row)
       }
       if !string(models.report, "execution_error").isEmpty {
-        Text(string(models.report, "execution_error")).font(.caption).foregroundStyle(.orange)
+        Text(string(models.report, "execution_error")).font(.body).foregroundStyle(.orange)
       } else if models.execution.isEmpty && !models.checking {
         Text("No execution models yet. Draft a Factory or choose a template.")
-          .font(.caption).foregroundStyle(.secondary)
+          .font(.body).foregroundStyle(.secondary)
       }
       if !executionOnly {
         Button("Edit execution models") { studio.navigation.select("Configuration") }
@@ -72,9 +75,9 @@ struct FactoryModelSetupView: View {
           .disabled(!idle || studio.text.isEmpty)
           .accessibilityIdentifier("factory.models.cloudPermission")
       }
-      if !models.failure.isEmpty { Text(models.failure).font(.caption).foregroundStyle(.orange) }
+      if !models.failure.isEmpty { Text(models.failure).font(.body).foregroundStyle(.orange) }
     }
-    .padding(14).brandSurface()
+    .padding(18).brandSurface().font(.system(size: 14)).controlSize(.large)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier(executionOnly ? "factory.models.execution" : "factory.models.setup")
     .task(id: studio.project + "\n" + models.draftingReference) {
@@ -160,20 +163,24 @@ struct FactoryModelSetupView: View {
               .map { string(result, $0) }.filter { !$0.isEmpty }.joined(separator: " · "))
             Text(string(result, "message"))
           }.textSelection(.enabled)
-        }.font(.caption).foregroundStyle(.secondary)
+        }.font(.body).foregroundStyle(.secondary)
       } else if blocked {
         status(row)
       }
     }
-    .padding(10)
-    .outlinedSurface()
+    .padding(14)
+    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
   }
 
   private func executionIdentity(model: String, provider: String, binding: String, fallback: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(model.isEmpty ? "Choose a model" : model).font(.subheadline.bold()).lineLimit(1)
-      Text([provider, binding, fallback ? "Fallback" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
-        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+    HStack(spacing: 12) {
+      ProviderMark(providerID: provider).frame(width: 32, height: 32).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 5) {
+        Text(model.isEmpty ? "Choose a model" : model)
+          .font(.system(size: 16, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+        Text([provider, binding, fallback ? "Fallback" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+          .font(.system(size: 14)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
     }.textSelection(.enabled)
   }
 
@@ -216,7 +223,7 @@ struct FactoryModelSetupView: View {
           Image(systemName: "ellipsis.circle")
         }.fixedSize().accessibilityLabel("More connection actions")
       }
-    }.controlSize(.small).disabled(!idle)
+    }.font(.system(size: 15, weight: .medium)).controlSize(.large).fixedSize().disabled(!idle)
   }
 
   private func executionStatus(result: [String: Any], state: String, source: String, checking: Bool) -> some View {
@@ -233,8 +240,14 @@ struct FactoryModelSetupView: View {
     else if source == "existing local configuration" { label = "CLI or environment key · Not tested" }
     else if state == "missing-credential" || source == "not configured" { label = "API key needed" }
     else { label = "Not tested" }
-    return Label(label, systemImage: ready ? "checkmark.circle.fill" : failed ? "exclamationmark.circle" : "circle")
-      .font(.caption).foregroundStyle(ready ? Color.green : failed ? Color.orange : Color.secondary)
+    let needsKey = label == "API key needed"
+    let icon = ready ? "checkmark.circle.fill" : failed ? "exclamationmark.triangle.fill"
+      : checking ? "arrow.triangle.2.circlepath" : needsKey ? "key.fill" : "info.circle"
+    let color: Color = ready ? .green : failed || needsKey ? .orange : .secondary
+    return Label(label, systemImage: icon)
+      .font(.system(size: 14, weight: .medium)).foregroundStyle(color)
+      .padding(.horizontal, 10).padding(.vertical, 5)
+      .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
   }
 
   private func testDoubleword(binding: String, reference: String) async {
@@ -274,7 +287,7 @@ struct FactoryModelSetupView: View {
 
   private func status(_ row: [String: Any]) -> some View {
     Text(string(row, "message"))
-      .font(.caption)
+      .font(.body)
       .foregroundStyle(row["eligible"] as? Bool == false ? Color.orange : Color.secondary)
       .fixedSize(horizontal: false, vertical: true)
   }

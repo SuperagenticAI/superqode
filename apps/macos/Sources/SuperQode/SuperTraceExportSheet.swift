@@ -75,15 +75,15 @@ struct SuperTraceExportSheet: View {
             choose(destinations.first { $0.id == destination.id })
           }
           VStack(alignment: .leading, spacing: 9) {
-            TextField("OTLP trace endpoint", text: $endpoint).textFieldStyle(.roundedBorder)
+            TextField("OTLP trace endpoint", text: $endpoint).controlSize(.large).textFieldStyle(.roundedBorder)
               .accessibilityIdentifier("superTraceEndpoint")
             if let label = destination?.routing, !label.isEmpty {
-              TextField(label, text: $routing).textFieldStyle(.roundedBorder)
+              TextField(label, text: $routing).controlSize(.large).textFieldStyle(.roundedBorder)
             }
             if selected == "langfuse" {
-              TextField("Public key", text: $publicKey).textFieldStyle(.roundedBorder)
+              TextField("Public key", text: $publicKey).controlSize(.large).textFieldStyle(.roundedBorder)
             }
-            SecureField(credentialLabel, text: $credential).textFieldStyle(.roundedBorder)
+            SecureField(credentialLabel, text: $credential).controlSize(.large).textFieldStyle(.roundedBorder)
             HStack {
               Button("Preview export") { Task { await requestPreview() } }
                 .disabled(busy || endpoint.isEmpty)

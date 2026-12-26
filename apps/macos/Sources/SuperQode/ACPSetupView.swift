@@ -440,8 +440,8 @@ struct CustomACPAgentView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         PageTitle(eyebrow: "Your project", title: initial.isEmpty ? "Add a custom ACP agent" : "Edit custom ACP agent", subtitle: "Connect a local executable that speaks ACP over standard input and output.")
-        TextField("Agent name", text: $name).textFieldStyle(.roundedBorder)
-        TextField("Executable name or absolute path", text: $executable).textFieldStyle(.roundedBorder)
+        TextField("Agent name", text: $name).controlSize(.large).textFieldStyle(.roundedBorder)
+        TextField("Executable name or absolute path", text: $executable).controlSize(.large).textFieldStyle(.roundedBorder)
         Text("Arguments · one argument per line").font(.headline)
         TextEditor(text: $arguments).font(.system(.callout, design: .monospaced)).frame(height: 160).brandSurface()
         Text("Arguments are passed directly to the executable. Keep credentials in the agent’s sign-in store. Package launchers use offline mode so checking a connection cannot download an agent.")

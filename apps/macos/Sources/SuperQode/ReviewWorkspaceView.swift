@@ -127,7 +127,7 @@ struct ReviewWorkspaceView: View {
       if app.reviewSelection.scope == .branch {
         HStack {
           Text("Compare with").font(.caption)
-          TextField("Base branch or commit", text: $baseInput).textFieldStyle(.roundedBorder)
+          TextField("Base branch or commit", text: $baseInput).controlSize(.large).textFieldStyle(.roundedBorder)
             .frame(maxWidth: 360).onSubmit(compareBranch).disabled(applying)
           Button("Compare", action: compareBranch).disabled(applying)
           Spacer()
@@ -324,9 +324,7 @@ struct ReviewWorkspaceView: View {
         Text("Select a line; Shift-click another line to select a range.")
           .font(.caption).foregroundStyle(.secondary)
       }
-      TextEditor(text: comment).font(.system(size: 12)).frame(height: 64)
-        .accessibilityLabel("Review feedback").disabled(!document.complete || applying)
-        .outlinedSurface(radius: 6)
+      WritingField("Review feedback", text: comment).disabled(!document.complete || applying)
       HStack {
         Text("Feedback is added to your draft for review before sending.")
           .font(.caption).foregroundStyle(.secondary)

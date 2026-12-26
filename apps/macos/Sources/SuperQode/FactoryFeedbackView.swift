@@ -45,7 +45,7 @@ struct FactoryFeedbackView: View {
               Text("Review evidence and classification").font(.headline)
               CodeBlock(text: pretty(library.detail["record"]))
               Picker("Classification", selection: $library.category) { ForEach(library.categories, id: \.self) { Text($0.replacingOccurrences(of: "_", with: " ")).tag($0) } }
-              TextEditor(text: $library.notes).frame(minHeight: 65).brandSurface().accessibilityLabel("Failure review note")
+              WritingField("Failure review note", text: $library.notes)
               HStack {
                 Button("Record reviewed classification") { Task { await library.review(app.engine, status: "reviewed") } }.disabled(!available || library.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Dismiss finding") { Task { await library.review(app.engine, status: "dismissed") } }.disabled(!available || library.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -59,7 +59,7 @@ struct FactoryFeedbackView: View {
               Text("Bounded experiment hypothesis").font(.headline)
               Picker("Change", selection: $library.kind) { Text("Selected stage goal").tag("stage_goal"); Text("Selected binding’s model").tag("model_route") }
                 .onChange(of: library.kind) { _, _ in library.resetValue() }
-              TextEditor(text: $library.value).font(.system(.caption, design: .monospaced)).frame(minHeight: 75).brandSurface().accessibilityLabel("Experiment change")
+              WritingField("Experiment change", text: $library.value)
               Text("Change one goal or model binding only. Graph, gates, tools, permissions and protected acceptance remain fixed. Three proposals per finding and three linked evaluations per proposal are allowed; none starts automatically.").font(.caption).foregroundStyle(.secondary)
               Button("Create unmeasured experiment proposal") { Task { await library.propose(app.engine) } }.disabled(!available || !canPropose || library.observation.isEmpty || library.value.isEmpty)
               if let proposals = library.detail["proposals"] as? [[String: Any]], !proposals.isEmpty {

@@ -51,7 +51,8 @@ struct CatalogPopup: NSViewRepresentable {
   func makeCoordinator() -> Coordinator { Coordinator(self) }
   func makeNSView(context: Context) -> NSPopUpButton {
     let button = NSPopUpButton(frame: .zero, pullsDown: false)
-    button.controlSize = .regular
+    button.controlSize = .large
+    button.font = .systemFont(ofSize: 14)
     button.autoenablesItems = false
     button.target = context.coordinator
     button.action = #selector(Coordinator.changed(_:))

@@ -443,7 +443,7 @@ struct SuperTraceMCPView: View {
         .frame(width: 180)
         .onChange(of: statusFilter) { _, _ in Task { await refresh() } }
 
-        TextField("Filter tool, server, trace...", text: $searchText)
+        TextField("Filter tool, server, trace...", text: $searchText).controlSize(.large)
           .textFieldStyle(.roundedBorder)
           .frame(width: 200)
           .onSubmit { Task { await refresh() } }

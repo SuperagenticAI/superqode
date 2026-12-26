@@ -57,7 +57,7 @@ struct AgentFleetView: View {
       }
       ThreadAlertControls(alerts: app.threadNotifications)
       HStack {
-        TextField("Find a thread or project", text: $query).textFieldStyle(.roundedBorder)
+        TextField("Find a thread or project", text: $query).controlSize(.large).textFieldStyle(.roundedBorder)
           .onChange(of: query) { _, value in if value.count > 200 { query = String(value.prefix(200)) } }
         Picker("Project", selection: $scope) {
           Text("All projects").tag("")

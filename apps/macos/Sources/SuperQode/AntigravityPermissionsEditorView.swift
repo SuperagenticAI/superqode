@@ -130,7 +130,7 @@ struct AntigravityPermissionsEditorView: View {
             Text("Ask").tag("ask")
             Text("Deny").tag("deny")
           }.labelsHidden().frame(width: 90).disabled(saving)
-          TextField("e.g. command(pytest), file(/tmp/*), url(https://docs.*)", text: $newRulePattern)
+          TextField("e.g. command(pytest), file(/tmp/*), url(https://docs.*)", text: $newRulePattern).controlSize(.large)
             .textFieldStyle(.roundedBorder)
             .disabled(saving)
           Button("Add rule") {

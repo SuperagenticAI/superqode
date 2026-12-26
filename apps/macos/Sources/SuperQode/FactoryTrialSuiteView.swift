@@ -99,7 +99,7 @@ struct FactoryTrialSuiteView: View {
     VStack(alignment: .leading, spacing: 10) {
       FactoryBenchmarkSetupView(library: library, idle: idle)
       HStack {
-        TextField("Suite source under .superqode/trials", text: $library.path).textFieldStyle(.roundedBorder)
+        TextField("Suite source under .superqode/trials", text: $library.path).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("Load / starter") { Task { await library.loadSource(app.engine) } }.disabled(!idle)
         Button("Save source") { Task { await library.saveSource(app.engine) } }.disabled(!idle || library.text.isEmpty)
       }
@@ -161,7 +161,7 @@ struct FactoryTrialSuiteView: View {
             Text(string(chosen, "goal")).textSelection(.enabled)
             CodeBlock(text: string(library.detail, "patch", "No patch recorded yet."))
             ForEach(chosen["issues"] as? [String] ?? [], id: \.self) { Text($0).foregroundStyle(.orange) }
-            TextField("Reason for the operator decision", text: $reason).textFieldStyle(.roundedBorder)
+            WritingField("Reason for the operator decision", text: $reason, size: .note)
             let failed = (library.detail["tasks"] as? [[String: Any]] ?? []).filter { string($0, "status") == "failed" }
             ForEach(failed, id: \.suiteTask) { task in
               VStack(alignment: .leading, spacing: 6) {

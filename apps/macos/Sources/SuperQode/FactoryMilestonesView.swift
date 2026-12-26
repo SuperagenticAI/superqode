@@ -208,16 +208,16 @@ struct FactoryMilestonesView: View {
     VStack(alignment: .leading, spacing: 14) {
       Text(draft.isNew ? "New milestone" : "Edit milestone").font(.title2.bold())
       Form {
-        TextField("Title", text: $title)
-        TextField("Owner", text: $owner)
-        TextField("Issue or spec URL", text: $link)
-        TextField("Specification and acceptance criteria", text: $spec, axis: .vertical).lineLimit(4...7)
+        TextField("Title", text: $title).controlSize(.large)
+        TextField("Owner", text: $owner).controlSize(.large)
+        TextField("Issue or spec URL", text: $link).controlSize(.large)
+        WritingField("Specification and acceptance criteria", text: $spec, size: .goal)
       }.textFieldStyle(.roundedBorder)
       Toggle("Share progress with paired project members", isOn: $shared)
       if !link.isEmpty {
         HStack {
           if URL(string: link)?.host == "linear.app" {
-            SecureField("Linear API key for this read", text: $credential).textFieldStyle(.roundedBorder)
+            SecureField("Linear API key for this read", text: $credential).controlSize(.large).textFieldStyle(.roundedBorder)
           }
           Button("Load issue for review") { Task { await loadIssue() } }.disabled(busy)
         }
@@ -234,7 +234,7 @@ struct FactoryMilestonesView: View {
           .disabled(runPicker.isEmpty || runs.contains(runPicker) || runs.count >= 20)
       }
       HStack {
-        TextField("Full WorkOrder ID", text: $manualRun).textFieldStyle(.roundedBorder)
+        TextField("Full WorkOrder ID", text: $manualRun).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("Link by ID") { attach(manualRun); manualRun = "" }
           .disabled(manualRun.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || runs.count >= 20)
       }
@@ -314,8 +314,7 @@ struct FactoryMilestonesView: View {
   private func workEditor(_ draft: Draft) -> some View {
     VStack(alignment: .leading, spacing: 13) {
       Text("Queue milestone WorkOrder").font(.title2.bold())
-      TextField("Task and acceptance criteria", text: $goal, axis: .vertical).lineLimit(5...9)
-        .textFieldStyle(.roundedBorder).disabled(busy)
+      WritingField("Task and acceptance criteria", text: $goal, size: .goal).disabled(busy)
         .onChange(of: goal) { _, _ in review = [:]; requestID = UUID().uuidString }
       if !review.isEmpty {
         Text("Stages \((review["stages"] as? [String] ?? []).joined(separator: " → "))")
@@ -372,11 +371,11 @@ struct FactoryMilestonesView: View {
       if draft.isCheck {
         Text("Commit \(string(draft.preview, "commit"))").font(.caption.monospaced()).textSelection(.enabled)
         Text("Verification \(string(draft.preview, "verification_digest"))").font(.caption.monospaced()).textSelection(.enabled)
-        SecureField("Checks write token (optional if configured)", text: $credential).textFieldStyle(.roundedBorder)
+        SecureField("Checks write token (optional if configured)", text: $credential).controlSize(.large).textFieldStyle(.roundedBorder)
       } else {
         ScrollView { Text(string(draft.preview, "body")).font(.callout.monospaced()).textSelection(.enabled) }.frame(maxHeight: 230)
         if URL(string: destination)?.host == "linear.app" {
-          SecureField("Linear API key for this update", text: $credential).textFieldStyle(.roundedBorder)
+          SecureField("Linear API key for this update", text: $credential).controlSize(.large).textFieldStyle(.roundedBorder)
         }
       }
       if !editError.isEmpty { FactoryNoticeBanner(text: editError, isFailure: true) }

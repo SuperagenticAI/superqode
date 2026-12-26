@@ -24,14 +24,13 @@ struct ContextPreviewView: View {
       }
       if !app.isManaged && app.interactionMode == "code" {
         HStack {
-          TextField("Context tokens · blank for automatic", text: $app.contextWindow)
+          TextField("Context tokens · blank for automatic", text: $app.contextWindow).controlSize(.large)
             .textFieldStyle(.roundedBorder).frame(width: 280)
           Toggle("Enable context summarization", isOn: $app.summarizeContext)
         }.font(.caption)
         DisclosureGroup("Compact this conversation now") {
           HStack {
-            TextField("Optional summary instructions", text: $instructions).textFieldStyle(
-              .roundedBorder)
+            WritingField("Optional summary instructions", text: $instructions, size: .note)
             Button("Compact…") {
               guard
                 app.confirm(

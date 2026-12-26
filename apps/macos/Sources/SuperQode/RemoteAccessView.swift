@@ -468,7 +468,7 @@ struct RemoteAccessSettingsView: View {
         Text("Share a project once. Changing its harness or model on the Mac updates the phone. A phone can switch only to the harnesses you allow below, and only phones you choose can open the project. Credentials stay on the Mac.").font(.caption).foregroundStyle(.secondary)
         if !app.projectID.isEmpty {
           Text("Current selection: \(string(app.project, "name")) · \(app.harness) · \(app.model.isEmpty ? "Agent-managed model" : app.model)")
-          TextField("Connection name", text: $profileName)
+          TextField("Connection name", text: $profileName).controlSize(.large)
           Toggle("Local inference only", isOn: $localOnly)
           Text(localOnly
             ? "Choose Core or No-tool and a model bound in Local AI to a verified loopback engine. This restricts the model endpoint only. Tools and model servers may still use the network."
@@ -489,8 +489,8 @@ struct RemoteAccessSettingsView: View {
             .font(.caption).foregroundStyle(.secondary)
           if !localOnly {
             DisclosureGroup("Optional staged optimization models") {
-              TextField("Reflection model (provider/model)", text: $reflectionModel)
-              TextField("Optimizer model", text: $optimizerModel)
+              TextField("Reflection model (provider/model)", text: $reflectionModel).controlSize(.large)
+              TextField("Optimizer model", text: $optimizerModel).controlSize(.large)
               Text("Explicit model routes are required. Optimization can incur provider charges; adoption remains on the Mac.").font(.caption).foregroundStyle(.secondary)
             }
           }

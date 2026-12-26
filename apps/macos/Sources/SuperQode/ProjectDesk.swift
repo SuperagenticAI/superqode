@@ -208,19 +208,11 @@ struct ProjectDesk: View {
   }
   private var inbox: some View {
     VStack(alignment: .leading, spacing: 14) {
-      VStack(alignment: .leading, spacing: 10) {
-        Label("What would you like to change?", systemImage: "checkmark.shield").font(.headline)
-        HStack {
-          TextField("Describe one goal", text: $inboxGoal).onSubmit { newTask(inboxGoal) }
-          Button("Preview team") { newTask(inboxGoal) }.disabled(
-            inboxGoal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          ).buttonStyle(.borderedProminent)
-        }
-        Text("No calls until you start. You decide what to apply.").font(.callout).foregroundStyle(
-          .secondary)
-      }.padding(16).background(Color.teal.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+      QuorumGoalComposer(goal: $inboxGoal, hint: "No calls until you start. You decide what to apply.") {
+        newTask(inboxGoal)
+      }
       HStack {
-        TextField("Find a task, file, symbol or failure", text: $query).onSubmit { refresh() }
+        TextField("Find a task, file, symbol or failure", text: $query).controlSize(.large).onSubmit { refresh() }
         Button(query.isEmpty ? "Refresh" : "Search") { refresh() }
       }
       HStack {
@@ -428,8 +420,7 @@ struct ProjectDesk: View {
           ? "Two builders, one independent reviewer and the same sealed checks. Four calls at most. A tie leaves both patches separate."
           : "Paste an issue or GitHub URL. Issue text grants no permissions. A PR repair runs once against its checked-out head and never pushes."
       )
-      TextField(comparison ? "Goal" : "Issue text or GitHub URL", text: $goal, axis: .vertical)
-        .lineLimit(2...6)
+      WritingField(comparison ? "Goal" : "Issue text or GitHub URL", text: $goal, size: .goal)
       if comparison || pr {
         teamPicker
       }
@@ -549,7 +540,7 @@ struct ProjectDesk: View {
 
   private var records: some View {
     VStack(alignment: .leading, spacing: 12) {
-      TextField("Run ID or locator", text: $reference)
+      TextField("Run ID or locator", text: $reference).controlSize(.large)
       if page == .evidence {
         Button("Inspect evidence") { call("proof", ["run": reference]) }
         if let summary = data["summary"] as? [String: Any] {
@@ -594,7 +585,7 @@ struct ProjectDesk: View {
         Text(
           "Save a daily protected build with the original team. Enable it here to run while this project is open. For a terminal-only host, run sq desk serve."
         ).foregroundStyle(.secondary)
-        TextField("Short schedule name", text: field("id"))
+        TextField("Short schedule name", text: field("id")).controlSize(.large)
         Toggle(
           "Allow paired devices with task and review grants to start this preset", isOn: $allowPhone
         )
@@ -658,10 +649,10 @@ struct ProjectDesk: View {
             extra = [:]
             detail = ""
             key = UUID().uuidString
-          }))
+          })).controlSize(.large)
       DisclosureGroup("Pair another Mac") {
-        TextField("https://machine.tailnet.ts.net", text: field("origin"))
-        SecureField("One-time pairing code", text: field("code"))
+        TextField("https://machine.tailnet.ts.net", text: field("origin")).controlSize(.large)
+        SecureField("One-time pairing code", text: field("code")).controlSize(.large)
         HStack {
           Button("Request pairing") { host("pair") }
           Button("Finish after Mac approval") { host("claim") }
@@ -695,13 +686,13 @@ struct ProjectDesk: View {
             }
           }
         }
-        TextField("Project-relative file", text: field("path"))
+        TextField("Project-relative file", text: field("path")).controlSize(.large)
         Button("Preview file") { host("preview") }
-        TextField("Task on this host", text: field("prompt"))
+        WritingField("Task on this host", text: field("prompt"))
         Button("Start task on selected host") { host("run") }.disabled(
           field("prompt").wrappedValue.isEmpty)
       }
-      TextField("Reconnect by job ID", text: field("job"))
+      TextField("Reconnect by job ID", text: field("job")).controlSize(.large)
       Button("Check job") { host("status") }
       Text(detail).textSelection(.enabled).font(.body.monospaced())
     }
@@ -766,11 +757,11 @@ struct ProjectDesk: View {
         Text(
           "Grant one trusted executable access to an existing Keychain item for this project on this Mac. Never paste a secret here. Other workers receive no grant."
         )
-        TextField("Reference name", text: field("id"))
-        TextField("Keychain service", text: field("service"))
-        TextField("Keychain account", text: field("account"))
-        TextField("Absolute executable path", text: field("tool"))
-        TextField("Variable, e.g. BUILD_TOKEN", text: field("variable"))
+        TextField("Reference name", text: field("id")).controlSize(.large)
+        TextField("Keychain service", text: field("service")).controlSize(.large)
+        TextField("Keychain account", text: field("account")).controlSize(.large)
+        TextField("Absolute executable path", text: field("tool")).controlSize(.large)
+        TextField("Variable, e.g. BUILD_TOKEN", text: field("variable")).controlSize(.large)
         Button("Grant only this tool") {
           var params: [String: Any] = fields
           params["op"] = "grant"
@@ -807,7 +798,7 @@ private struct DeskTerminal: View {
         "An optional shell on this Mac. Detach to keep it running after closing the app. Reattach by name within this project."
       )
       HStack {
-        TextField("Terminal name", text: $id).disabled(!lease.isEmpty)
+        TextField("Terminal name", text: $id).controlSize(.large).disabled(!lease.isEmpty)
         if lease.isEmpty {
           Button("New shell") { Task { await send("new") } }
           Button("Attach") { Task { await send("attach") } }
@@ -820,7 +811,7 @@ private struct DeskTerminal: View {
       Text(String(output.suffix(14000))).font(.body.monospaced()).textSelection(.enabled)
         .padding(12).frame(maxWidth: .infinity, minHeight: 270, alignment: .bottomLeading)
         .background(.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-      TextField("Command", text: $input).onSubmit { Task { await send("input") } }.disabled(
+      TextField("Command", text: $input).controlSize(.large).onSubmit { Task { await send("input") } }.disabled(
         lease.isEmpty || sending)
     }.task(id: lease) {
       while !lease.isEmpty && !Task.isCancelled {

@@ -244,8 +244,8 @@ struct AgentsInspector: View {
           }.padding(12).brandSurface()
         }
         if !deepSeek, !readOnly, running {
-          TextField("Message for steer or follow-up", text: $followUp).textFieldStyle(.roundedBorder)
-          TextField("Goal. Leave empty to turn it off.", text: $goal).textFieldStyle(.roundedBorder)
+          WritingField("Message for steer or follow-up", text: $followUp, size: .note)
+          WritingField("Goal. Leave empty to turn it off.", text: $goal)
           HStack {
             Button("Save goal") {
               let text = goal.trimmingCharacters(in: .whitespacesAndNewlines)

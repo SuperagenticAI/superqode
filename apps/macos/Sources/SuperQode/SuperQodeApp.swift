@@ -687,14 +687,14 @@ struct RouteControls: View {
         if app.isACP {
           Text("Agent-managed auth").font(.caption).frame(width: 150, height: 22)
         } else {
-          TextField("openai / anthropic / ollama", text: $app.provider).textFieldStyle(
+          TextField("openai / anthropic / ollama", text: $app.provider).controlSize(.large).textFieldStyle(
             .roundedBorder
           ).frame(width: 150)
         }
       }
       VStack(alignment: .leading, spacing: 6) {
         Text("MODEL").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-        TextField(app.isACP ? "Agent default (optional)" : "Enter model ID", text: $app.model)
+        TextField(app.isACP ? "Agent default (optional)" : "Enter model ID", text: $app.model).controlSize(.large)
           .textFieldStyle(.roundedBorder).frame(
             minWidth: 150)
       }
@@ -2644,7 +2644,7 @@ struct InspectorView: View {
           .enabled
         ).lineLimit(6)
         Button("Stage tracked changes") { app.gitAction("git.stage") }.disabled(app.hasActiveWork(project: app.projectID))
-        TextField("Commit message", text: $commit).textFieldStyle(.roundedBorder)
+        WritingField("Commit message", text: $commit, size: .note)
         Button("Commit staged changes") { app.gitAction("git.commit", message: commit) }.disabled(
           commit.isEmpty || app.hasActiveWork(project: app.projectID))
       } else if (fixedTab ?? tab) == "Checks" {
@@ -2652,7 +2652,7 @@ struct InspectorView: View {
         Text(
           "Commands run with your Mac account’s permissions. Review commands before running them."
         ).font(.caption).foregroundStyle(.secondary)
-        TextField("e.g. uv run pytest -q", text: $command).textFieldStyle(.roundedBorder)
+        TextField("e.g. uv run pytest -q", text: $command).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("Run check") { app.start("checks.start", extra: ["command": command]) }.disabled(
           !app.connected || command.isEmpty || app.busy || app.anyActive)
         Spacer()

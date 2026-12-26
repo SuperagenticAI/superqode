@@ -206,7 +206,7 @@ struct ProviderConnectionView: View {
   private func credentialUpdate(_ providerName: String) -> some View {
     VStack(alignment: .leading, spacing: 14) {
       Text(providerName).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-      SecureField("Inference API key", text: $key).textFieldStyle(.roundedBorder)
+      SecureField("Inference API key", text: $key).controlSize(.large).textFieldStyle(.roundedBorder)
         .accessibilityLabel("Doubleword inference API key")
         .onSubmit { if !suppliedKey.isEmpty { updateFactoryKey() } }
       Toggle("Remember in Keychain", isOn: $remember).disabled(suppliedKey.isEmpty)
@@ -540,7 +540,7 @@ struct ProviderConnectionView: View {
         }.padding(.horizontal, 18).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
       }.id(route)
       VStack(alignment: .leading, spacing: 4) {
-        TextField("Model ID", text: $selectedModel).textFieldStyle(.roundedBorder).disabled(working)
+        TextField("Model ID", text: $selectedModel).controlSize(.large).textFieldStyle(.roundedBorder).disabled(working)
           .accessibilityLabel("Model ID")
         if requiresPlan(modelID, for: route) {
           Text("Choose a model available through the Model Studio API. Use qwen4-max instead of the retired preview ID.")
@@ -564,7 +564,7 @@ struct ProviderConnectionView: View {
         Label("Credential configured", systemImage: "checkmark.circle")
           .font(.callout).foregroundStyle(.secondary)
       }
-      SecureField(configured ? "Replace API key (optional)" : "Enter API key", text: $key)
+      SecureField(configured ? "Replace API key (optional)" : "Enter API key", text: $key).controlSize(.large)
         .textFieldStyle(.roundedBorder).accessibilityLabel("API key")
         .onSubmit { connect() }
       Toggle("Remember in Keychain", isOn: $remember).disabled(suppliedKey.isEmpty)
@@ -613,7 +613,7 @@ struct ProviderConnectionView: View {
               : "https://dashscope.aliyuncs.com/compatible-mode/v1"
           )
         )
-        .textFieldStyle(.roundedBorder)
+        .controlSize(.large).textFieldStyle(.roundedBorder)
         .accessibilityIdentifier("provider.endpoint")
         if needsRegionEndpoint && regionEndpoint.isEmpty {
           Text("Paste the endpoint from the Model Studio region you selected. Use provider stays off until it is set.")
@@ -1004,7 +1004,8 @@ struct InstalledLocalModelPicker: View {
   @State private var learnMore = false
   @State private var confirmLarge = false
   @State private var hideContinue = false
-  @State private var engineDetails = false
+  @State private var modelEngineFilter = ""
+  @State private var discoveryFinished = false
   @State private var checkMessage = ""
   @State private var checkPassed = false
   @State private var downloadDraft = LocalQuickStartDraft()
@@ -1087,7 +1088,8 @@ struct InstalledLocalModelPicker: View {
   private var filteredModels: [[String: Any]] {
     let query = modelSearch.trimmingCharacters(in: .whitespacesAndNewlines)
     return visibleModels.filter {
-      query.isEmpty || (string($0, "name") + " " + string($0, "model")).localizedCaseInsensitiveContains(query)
+      (modelEngineFilter.isEmpty || string($0, "engine") == modelEngineFilter)
+        && (query.isEmpty || (string($0, "name") + " " + string($0, "model")).localizedCaseInsensitiveContains(query))
     }
   }
   private var selectedRow: [String: Any]? {
@@ -1110,6 +1112,7 @@ struct InstalledLocalModelPicker: View {
   private var returnsToFactory: Bool { app.connectionReturnSection == "Factory Studio" }
   private var actionTitle: String {
     if returnsToFactory { return "Use in Factory" }
+    if form.appleSelected { return "Start coding" }
     if !outgoingPrompt.isEmpty { return "Send" }
     guard let row = selectedRow else { return "Start coding" }
     if row["requires_load"] as? Bool == true { return "Load and code" }
@@ -1127,7 +1130,10 @@ struct InstalledLocalModelPicker: View {
 
   private func refreshSelection() async {
     await load()
-    if layout == .start { await loadStart() }
+    if layout == .start {
+      await loadStart()
+      if !Task.isCancelled { discoveryFinished = true }
+    }
   }
 
   private func afterDialog() {
@@ -1155,11 +1161,15 @@ struct InstalledLocalModelPicker: View {
       if layout == .start { startLayout } else { classicLayout }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .task(id: project + "\n" + String(active) + "\n" + String(form.refreshToken)) {
-      guard active else { return }
+    .task(id: project + "\n" + String(active) + "\n" + String(form.refreshToken) + "\n" + String(app.connected)) {
+      guard active, app.connected else { return }
       await refreshSelection()
     }
     .onChange(of: [selected, harness, project]) { _, _ in checkMessage = "" }
+    .onChange(of: form.appleSelected) { _, _ in checkMessage = "" }
+    .onChange(of: models.map { string($0, "engine") }) { _, ids in
+      if !ids.contains(modelEngineFilter) { modelEngineFilter = "" }
+    }
     .onChange(of: selected) { _, _ in
       if layout == .start && form.automaticHarness { harness = suggestedHarness }
     }
@@ -1185,8 +1195,7 @@ struct InstalledLocalModelPicker: View {
       }
       if !failure.isEmpty { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
       if showsPrompt && step == "harness" && !needsInstall && !preparing {
-        TextField("Describe a change", text: $form.prompt, axis: .vertical)
-          .lineLimit(2...5).textFieldStyle(.roundedBorder).disabled(busy)
+        WritingField("Describe a change", text: $form.prompt).disabled(busy)
           .accessibilityIdentifier("local.prompt")
       }
       if !preparing { actions }
@@ -1719,7 +1728,10 @@ extension InstalledLocalModelPicker {
   private var startStarter: [String: Any] { form.catalog["starter"] as? [String: Any] ?? [:] }
   private var otherEngines: [[String: Any]] {
     let rows = form.catalog["other_engines"] as? [[String: Any]] ?? []
-    return rows.filter { $0["installed"] as? Bool == true || $0["running"] as? Bool == true }
+    let listed = Set(mainEngines.map { string($0, "id") })
+    return rows.filter {
+      !listed.contains(string($0, "id")) && ($0["installed"] as? Bool == true || $0["running"] as? Bool == true)
+    }
   }
   /// Specialist engines appear when already installed or under Advanced.
   private var mainEngines: [[String: Any]] {
@@ -1768,7 +1780,7 @@ extension InstalledLocalModelPicker {
       return appleReady ? nil : "Apple's on-device model is not available right now."
     }
     guard let row = selectedRow else {
-      return models.isEmpty ? "Add a model above to start coding." : "Choose a model above."
+      return models.isEmpty ? "Add a model to start coding." : "Choose a model to start coding."
     }
     if !string(localAdvice, "warning").isEmpty { return string(localAdvice, "warning") }
     if harness.isEmpty { return "Choose a harness." }
@@ -1784,6 +1796,7 @@ extension InstalledLocalModelPicker {
 
   private func engineName(_ id: String) -> String {
     switch id {
+    case "llama.cpp": return "llama.cpp"
     case "lmstudio": return "LM Studio"
     case "ollama": return "Ollama"
     case "mlx": return "MLX-LM"
@@ -1825,35 +1838,51 @@ extension InstalledLocalModelPicker {
       ModelWarmupCard(message: progress, subject: warmupSubject).padding(24)
     } else {
       VStack(spacing: 0) {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 22) {
-            startHeader
-            if let saved = continueSetup, !returnsToFactory { continueCard(saved) }
-            if !anyEngineInstalled { enginesSection }
-            modelsSection
-            if !form.appleSelected, let row = selectedRow { localGuidance(row) }
-            DisclosureGroup("Engines and Mac settings", isExpanded: $engineDetails) {
-              VStack(alignment: .leading, spacing: 16) {
-                if anyEngineInstalled { enginesSection }
+        ScrollViewReader { proxy in
+          ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+              startHeader.id("local.top")
+              if showingEngines {
+                enginesSection
                 macSection
-                if codeGemLocal { CodeGemAPIView().environmentObject(app) }
                 appleCard
-                if let openAdvanced {
-                  HStack(spacing: 12) {
-                    nativeButton("local.start.swiftMLX", action: { openAdvanced("swift-mlx") }, title: "Swift MLX") {
-                      Text("Swift MLX")
-                    }
-                    nativeButton("local.start.exo", action: { openAdvanced("exo") }, title: "Set up exo cluster") {
-                      Text("Set up exo cluster")
-                    }
-                  }
+                advancedLinks
+              } else {
+                if form.appleSelected {
+                  appleSetup
+                } else if let row = selectedRow {
+                  localGuidance(row)
+                } else if busy || !discoveryFinished && form.catalog.isEmpty {
+                  HStack { ProgressView().controlSize(.small); Text("Checking installed models and memory…") }
+                    .padding(.vertical, 10)
+                } else if !anyEngineInstalled && models.isEmpty {
+                  enginesSection
+                } else if models.isEmpty {
+                  emptyModels
+                } else {
+                  Label("Select a model to see its memory fit, suggested harness and context.", systemImage: "cpu")
+                    .foregroundStyle(.secondary)
                 }
-              }.padding(.top, 12)
-            }
-          }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
+                if codeGemLocal { CodeGemAPIView().environmentObject(app) }
+                modelsSection
+                if let saved = continueSetup, !returnsToFactory { continueCard(saved) }
+                advancedLinks
+              }
+            }.padding(compact ? 16 : 22).frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .onChange(of: selected) { previous, _ in
+            if !previous.isEmpty { proxy.scrollTo("local.top", anchor: .top) }
+          }
+          .onChange(of: [form.appleSelected, showingEngines]) { _, _ in
+            proxy.scrollTo("local.top", anchor: .top)
+          }
         }
-        Divider()
-        startFooter.padding(.horizontal, 24).padding(.vertical, 12).background(Color.qPanel)
+        if !showingEngines {
+          Divider()
+          startFooter.padding(.horizontal, 22).padding(.vertical, 12).background(Color.qPanel)
+        } else if !failure.isEmpty {
+          Text(failure).foregroundStyle(.orange).padding(12).textSelection(.enabled)
+        }
       }
       .alert("This model may be too large for your Mac", isPresented: $confirmLarge) {
         Button("Start anyway") { beginCoding() }
@@ -1864,26 +1893,54 @@ extension InstalledLocalModelPicker {
     }
   }
 
-  private var startHeader: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(alignment: .center, spacing: 10) {
-        VStack(alignment: .leading, spacing: 4) {
-          if !compact {
-            Text("Local AI").font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
-          }
-          Text(returnsToFactory ? "Pick a model for your private Factory." : "Choose a model. SuperQode will suggest a lightweight setup.")
-            .font(compact ? .callout : .body).foregroundStyle(.secondary)
+  private var showingEngines: Bool { !compact && app.localAITab == "engines" }
+
+  @ViewBuilder private var advancedLinks: some View {
+    if let openAdvanced {
+      HStack(spacing: 12) {
+        nativeButton("local.runtimes.show", action: { openAdvanced("runtimes") }, title: "Engines and performance") {
+          Label("Engine settings", systemImage: "slider.horizontal.3")
         }
-        Spacer()
-        Button("Refresh") { Task { await load(); await loadStart() } }.disabled(busy)
-        nativeButton("local.runtimes.show", action: { openAdvanced?("runtimes") }, title: "Advanced Local AI") {
-          Label("Advanced Local AI…", systemImage: "slider.horizontal.3")
-        }.disabled(openAdvanced == nil)
+        nativeButton("local.start.swiftMLX", action: { openAdvanced("swift-mlx") }, title: "Swift MLX") {
+          Text("Swift MLX")
+        }
+        nativeButton("local.start.exo", action: { openAdvanced("exo") }, title: "Set up exo cluster") {
+          Text("Set up exo cluster")
+        }
       }
-      LocalAINotice(learnMore: $learnMore)
+    }
+  }
+
+  private var startHeader: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(showingEngines ? "Local engines" : returnsToFactory ? "Local AI for Factory" : "Local AI")
+            .font(compact ? .title2.weight(.semibold) : .largeTitle.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+          Label(startHardware.isEmpty ? "This Mac" : macLine, systemImage: "laptopcomputer")
+            .font(.callout).foregroundStyle(.secondary)
+        }
+        Spacer(minLength: 4)
+        if let openAdvanced, !showingEngines {
+          nativeButton("local.trending", action: { openAdvanced("trending") }, title: "Trending models") {
+            Label("Trending models", systemImage: "chart.line.uptrend.xyaxis")
+          }.disabled(busy).accessibilityIdentifier("local.trending")
+            .help("Open the library. Nothing goes online until you choose Refresh online.")
+          if compact {
+            Button("Engines") { openAdvanced("engines") }
+          }
+        }
+        Button { Task { await refreshSelection() } } label: {
+          Image(systemName: "arrow.clockwise")
+        }.disabled(busy).help("Refresh models and engines").accessibilityLabel("Refresh models and engines")
+        Button { learnMore = true } label: { Image(systemName: "info.circle") }
+          .buttonStyle(.plain).foregroundStyle(.secondary)
+          .accessibilityLabel("About Local AI").help(LocalAINotice.copy)
+      }
       if !preferredHarness.isEmpty && !harnesses.isEmpty
         && !harnesses.contains(where: { string($0, "id") == preferredHarness }) {
-        Text("The harness you chose can't use a local model here, so a compatible one is selected below.")
+        Text("The selected harness can’t use this model. Choose a compatible one below.")
           .font(.callout).foregroundStyle(.secondary)
       }
     }
@@ -1985,7 +2042,7 @@ extension InstalledLocalModelPicker {
 
   private var enginesSection: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("Inference engines on this Mac").font(.headline).accessibilityAddTraits(.isHeader)
+      Text("Choose an engine to run your models").font(.headline).accessibilityAddTraits(.isHeader)
       VStack(spacing: 0) {
         if mainEngines.isEmpty {
           HStack(spacing: 8) {
@@ -2155,14 +2212,15 @@ extension InstalledLocalModelPicker {
   private var modelsSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("Models").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+        Text("On this Mac").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
         Spacer()
-        if let openAdvanced {
-          Button("Browse models…") { openAdvanced("models") }.disabled(busy)
-            .help("Browse recommendations and optionally refresh trending models online.")
+        if let openAdvanced, compact {
+          Button("Model library") { openAdvanced("models") }.disabled(busy)
             .accessibilityIdentifier("local.browseModels")
         }
-        Button("Download a model…") { openDownload(choice: "") }.disabled(busy)
+        Button { openDownload(choice: "") } label: {
+          Label("Download a model…", systemImage: "arrow.down.circle")
+        }.disabled(busy)
       }
       if returnsToFactory {
         Text("You can go back and generate starter settings without a model. Use in Factory skips the coding warm-up.")
@@ -2172,27 +2230,29 @@ extension InstalledLocalModelPicker {
           dismiss()
         }
       }
-      if visibleModels.count > 8 {
-        ConnectionSearchField(title: "Search models", text: $modelSearch)
+      if !visibleModels.isEmpty {
+        HStack {
+          ConnectionSearchField(title: "Search installed models", text: $modelSearch)
+          Picker("Engine", selection: $modelEngineFilter) {
+            Text("All engines").tag("")
+            ForEach(Set(visibleModels.map { string($0, "engine") }).sorted(), id: \.self) { id in
+              Text(engineName(id)).tag(id)
+            }
+          }.labelsHidden().frame(width: 154).accessibilityIdentifier("local.engineFilter")
+        }
       }
       VStack(spacing: 5) {
-        appleModelRow
-        if busy && models.isEmpty {
-          HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text("Finding local models…").foregroundStyle(.secondary)
-            Spacer()
-          }.padding(10)
-        } else if models.isEmpty {
-          emptyModels
-        } else {
-          ForEach(sortedModels, id: \.projectRowID) { row in modelRow(row) }
-          if filteredModels.isEmpty {
-            Text("No models match your search.").foregroundStyle(.secondary).padding(10)
-          }
+        if showAppleRow { appleModelRow }
+        ForEach(sortedModels, id: \.projectRowID) { row in modelRow(row) }
+        if filteredModels.isEmpty && !showAppleRow && !models.isEmpty {
+          Text("No models match your search.").foregroundStyle(.secondary).padding(10)
         }
       }
     }
+  }
+
+  private var showAppleRow: Bool {
+    modelEngineFilter.isEmpty && (modelSearch.isEmpty || "Apple on-device model".localizedCaseInsensitiveContains(modelSearch))
   }
 
   private var localAdvice: [String: Any] { selectedRow?["guidance"] as? [String: Any] ?? [:] }
@@ -2202,45 +2262,63 @@ extension InstalledLocalModelPicker {
   }
   private var suggestedContext: Int { localAdvice["context"] as? Int ?? 8192 }
 
+  private var appleSetup: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Image(systemName: "apple.logo").font(.title).frame(width: 38)
+        VStack(alignment: .leading, spacing: 3) {
+          Text("Apple on-device model").font(.title2.weight(.semibold))
+          Text("Built into macOS · No download").font(.callout).foregroundStyle(.secondary)
+        }
+        Spacer()
+        if !returnsToFactory { appleHarnessPicker }
+      }
+      Text("Best for short questions and focused edits. Start a fresh conversation when you change tasks.")
+        .font(.callout).foregroundStyle(.secondary)
+    }.localSetupSurface()
+  }
+
   private func localGuidance(_ row: [String: Any]) -> some View {
     let options = localAdvice["options"] as? [[String: Any]] ?? []
     let current = options.first { string($0, "id") == harness } ?? [:]
-    return VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        HarnessIcon(identity: HarnessIdentity(harnessRow ?? [:]), size: 28)
-        Text(returnsToFactory ? "Factory worker" : "Coding setup").font(.headline)
-        Spacer()
-        Picker("Harness", selection: Binding(
-          get: { form.automaticHarness ? "auto" : harness },
-          set: { value in
-            form.automaticHarness = value == "auto"
-            harness = form.automaticHarness ? suggestedHarness : value
-            failure = ""
-          })) {
-            Text(suggestedHarness.isEmpty ? "Automatic" : "Auto · " + harnessName(suggestedHarness)).tag("auto")
-            Divider()
-            ForEach(harnesses, id: \.projectRowID) { entry in
-              Text(harnessTitle(entry)).tag(string(entry, "id"))
+    let detail = string(current, "detail", string(localAdvice, "reason"))
+    let rating = fitRating(row)
+    return VStack(alignment: .leading, spacing: 13) {
+      HStack(spacing: 12) {
+        LocalModelMark(model: string(row, "model"), size: 42)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(string(row, "name", string(row, "model"))).font(.title2.weight(.semibold))
+            .lineLimit(1).truncationMode(.middle).help(string(row, "model"))
+          HStack(spacing: 7) {
+            Text(modelDetail(row, rating: rating))
+            if row["advertised"] as? Bool == true {
+              Label("Available", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             }
-          }.labelsHidden().frame(maxWidth: 235).disabled(busy)
-          .accessibilityIdentifier("local.harnessPicker")
+          }.font(.callout).foregroundStyle(.secondary)
+        }
+        Spacer(minLength: 2)
+        if rating != "Unknown" { fitPill(rating) }
       }
-      Text(string(current, "detail", string(localAdvice, "reason"))).font(.callout)
-      if !string(localAdvice, "scope").isEmpty {
-        Label(string(localAdvice, "scope"), systemImage: "doc.text.magnifyingglass")
-          .font(.callout).foregroundStyle(.secondary)
-        Text("Context · \(suggestedContext.formatted()) tokens · " + string(localAdvice, "context_source") + " including instructions, tools and replies.")
-          .font(.caption).foregroundStyle(.secondary)
+      Divider()
+      ViewThatFits(in: .horizontal) {
+        HStack(alignment: .top, spacing: 18) {
+          harnessSetup(detail).frame(minWidth: 250, idealWidth: 280, maxWidth: .infinity, alignment: .leading)
+          contextSetup.frame(minWidth: 220, idealWidth: 250, maxWidth: .infinity, alignment: .leading)
+        }
+        VStack(alignment: .leading, spacing: 10) { harnessSetup(detail); contextSetup }
       }
       if !string(localAdvice, "warning").isEmpty {
         Text(string(localAdvice, "warning")).font(.callout).foregroundStyle(.orange)
       }
       if ["core", "silicon", "pipy", "workbench"].contains(harness) && !returnsToFactory {
-        HStack {
-          Button("Check sample edit") { Task { await checkSample(row) } }
-            .disabled(busy || startBlocker != nil || fitRating(row) == "Too large")
+        Divider()
+        HStack(spacing: 10) {
+          nativeButton("local.checkSample", action: { Task { await checkSample(row) } }, title: "Check sample edit") {
+            Label("Check sample edit", systemImage: "checkmark.circle")
+          }.disabled(busy || startBlocker != nil || fitRating(row) == "Too large")
             .accessibilityIdentifier("local.checkSample")
-          Text("Up to 6 turns · read and edit only · no project files").font(.caption).foregroundStyle(.secondary)
+          Text("Tests a temporary file in up to 6 turns. Your project stays untouched.")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         if !checkMessage.isEmpty {
           Label(checkMessage, systemImage: checkPassed ? "checkmark.circle.fill" : "exclamationmark.triangle")
@@ -2253,7 +2331,56 @@ extension InstalledLocalModelPicker {
       if row["advertised"] as? Bool != true || row["requires_load"] as? Bool == true {
         Text(readiness(row)).font(.caption).foregroundStyle(.secondary)
       }
-    }.padding(14).frame(maxWidth: .infinity, alignment: .leading).brandSurface()
+    }.localSetupSurface()
+  }
+
+  private func harnessSetup(_ detail: String) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Label(returnsToFactory ? "Factory worker" : "Coding harness", systemImage: "wrench.and.screwdriver")
+        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+      HStack(spacing: 8) {
+        HarnessIcon(identity: HarnessIdentity(harnessRow ?? [:]), size: 23)
+        if harnesses.isEmpty {
+          Text(string(localAdvice, "harness").isEmpty ? "Unavailable" :
+            string(localAdvice, "harness").capitalized + " · Suggested").font(.headline)
+        } else {
+          Picker("Harness", selection: Binding(
+            get: { form.automaticHarness ? "auto" : harness },
+            set: { value in
+              form.automaticHarness = value == "auto"
+              harness = form.automaticHarness ? suggestedHarness : value
+              failure = ""
+            })) {
+              Text(suggestedHarness.isEmpty ? "Automatic" : "Auto · " + harnessName(suggestedHarness)).tag("auto")
+              Divider()
+              ForEach(harnesses, id: \.projectRowID) { entry in
+                Text(harnessTitle(entry)).tag(string(entry, "id"))
+              }
+            }.labelsHidden().frame(maxWidth: 205).disabled(busy)
+            .accessibilityIdentifier("local.harnessPicker")
+        }
+      }
+      if !detail.isEmpty && detail != string(localAdvice, "warning") {
+        Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  private var contextSetup: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Label("Context window", systemImage: "doc.on.doc").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+      if localAdvice["context"] != nil {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          Text("\(suggestedContext.formatted()) tokens").font(.headline).monospacedDigit()
+          Text(string(localAdvice, "context_source")).font(.caption).foregroundStyle(.secondary)
+        }.frame(minHeight: 23).help("Includes instructions, tools and replies.")
+        Text(string(localAdvice, "scope")).font(.callout).foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      } else {
+        Text("Context unknown").font(.headline)
+        Text("Start with a small file.").font(.callout).foregroundStyle(.secondary)
+      }
+    }
   }
 
   private func checkSample(_ row: [String: Any]) async {
@@ -2287,7 +2414,7 @@ extension InstalledLocalModelPicker {
 
   @ViewBuilder private var emptyModels: some View {
     if !anyEngineInstalled {
-      Text("Set up an engine above to see your models.").foregroundStyle(.secondary)
+      Text("Set up an engine to see your models.").foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading).padding(10)
     } else if !startStarter.isEmpty && startStarter["installed"] as? Bool != true {
       starterCard
@@ -2352,8 +2479,9 @@ extension InstalledLocalModelPicker {
       HStack(spacing: 12) {
         Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
           .foregroundStyle(chosen ? Color.qAccent : Color.secondary).accessibilityHidden(true)
+        LocalModelMark(model: string(row, "model"), size: 28)
         VStack(alignment: .leading, spacing: 2) {
-          Text(string(row, "name", string(row, "model"))).font(.headline).lineLimit(2)
+          Text(string(row, "name", string(row, "model"))).font(.headline).lineLimit(1).truncationMode(.middle)
           Text(modelDetail(row, rating: rating)).font(.caption).foregroundStyle(.secondary)
         }
         Spacer(minLength: 0)
@@ -2390,36 +2518,37 @@ extension InstalledLocalModelPicker {
 
   // MARK: Footer
 
-
-  @ViewBuilder private var startFooter: some View {
-    if !form.appleSelected, let row = selectedRow, string(row, "engine") == "ollama" {
+  @ViewBuilder private var quorumCheck: some View {
+    if !form.appleSelected, !returnsToFactory, let row = selectedRow, string(row, "engine") == "ollama" {
       let model = string(row, "model")
-      HStack {
-        Text(reviewerModel == model ? "\(model) passed in \(reviewerMilliseconds) ms. Select it in Quorum for 24 hours." :
-          "Test review on a sample defect using Ollama at 127.0.0.1. No project files or downloads.")
-          .font(.callout).foregroundStyle(.secondary)
-        Spacer()
-        Button(qualifying ? "Testing…" : "Test for Quorum") {
-          qualifying = true
-          reviewerModel = ""
-          failure = ""
-          Task {
-            defer { qualifying = false }
-            do {
-              let record = try await app.engine.call("quorum.qualify_local", ["model": model], timeout: .seconds(120)) as? [String: Any]
-              reviewerMilliseconds = record?["elapsed_ms"] as? Int ?? 0
-              reviewerModel = model
-            } catch { failure = error.localizedDescription }
-          }
-        }.disabled(qualifying || busy || agentBusy || !app.connected)
-      }
+      Button(qualifying ? "Testing…" : reviewerModel == model ? "Quorum passed" : "Test for Quorum") {
+        qualifying = true
+        reviewerModel = ""
+        failure = ""
+        Task {
+          defer { qualifying = false }
+          do {
+            let record = try await app.engine.call("quorum.qualify_local", ["model": model], timeout: .seconds(120)) as? [String: Any]
+            reviewerMilliseconds = record?["elapsed_ms"] as? Int ?? 0
+            reviewerModel = model
+          } catch { failure = error.localizedDescription }
+        }
+      }.disabled(qualifying || busy || agentBusy || !app.connected)
+        .help(reviewerModel == model ? "Passed in \(reviewerMilliseconds) ms. Available to Quorum for 24 hours." :
+          "Test whether this Ollama model can find a sample bug. No project files or downloads.")
     }
+  }
+
+  private var startFooter: some View {
     HStack(spacing: 12) {
       if form.appleSelected {
         Label("Harness: " + (appleHarness == "silicon" ? "Silicon Harness" : string(app.harnessRow(appleHarness) ?? [:], "name", appleHarness)),
           systemImage: "apple.logo").font(.callout).foregroundStyle(.secondary)
-      } else if !harness.isEmpty {
-        Text(harnessName(harness)).font(.callout).foregroundStyle(.secondary)
+      } else if let row = selectedRow, failure.isEmpty, startBlocker == nil {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(string(row, "name", string(row, "model"))).font(.headline).lineLimit(1).truncationMode(.middle)
+          Text(engineName(string(row, "engine")) + " · " + harnessName(harness)).font(.caption).foregroundStyle(.secondary)
+        }
       }
       if !failure.isEmpty {
         Text(failure).font(.callout).foregroundStyle(.orange).lineLimit(3).textSelection(.enabled)
@@ -2431,12 +2560,13 @@ extension InstalledLocalModelPicker {
         }
       }
       Spacer(minLength: 8)
+      if failure.isEmpty && startBlocker == nil { quorumCheck }
       if !form.appleSelected && needsInstall {
         Button("Install harness…") { Task { await installSelected() } }
           .buttonStyle(BrandButtonStyle()).disabled(busy || project.isEmpty)
           .accessibilityIdentifier("local.install")
       } else {
-        Button(returnsToFactory ? "Use in Factory" : "Start coding") { startSelected() }
+        Button(actionTitle) { startSelected() }
           .buttonStyle(BrandButtonStyle()).disabled(startBlocker != nil || busy)
           .accessibilityIdentifier("local.startCoding")
       }
@@ -2569,7 +2699,9 @@ extension InstalledLocalModelPicker {
       form.automaticHarness = true
     }
     defer { if form.automaticHarness { harness = suggestedHarness } }
-    guard !form.preselected, !models.isEmpty || appleReady else { return }
+    // A refresh can remove the previous selection. Pick again only if needed.
+    if form.appleSelected && !appleReady { form.appleSelected = false }
+    guard !models.isEmpty || appleReady else { return }
     form.preselected = true
     guard selectedRow == nil, !form.appleSelected else { return }
     let engine = saved["engine"] ?? ""

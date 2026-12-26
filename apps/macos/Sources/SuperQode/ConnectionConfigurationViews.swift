@@ -94,7 +94,7 @@ struct HarnessConfigurationView: View {
             mode == "wizard" ? "Review and save a new project harness." : "Save defaults for new RLM sessions in this project. Active sessions keep their settings."
         )
         if mode == "wizard" {
-          TextField("New harness name", text: $name).textFieldStyle(.roundedBorder)
+          TextField("New harness name", text: $name).controlSize(.large).textFieldStyle(.roundedBorder)
           catalogPicker("Model family starter", field: "starters", selection: $starter)
           catalogPicker("Approval policy", field: "approvals", selection: $approval)
           catalogPicker("Tool call format", field: "formats", selection: $format)
@@ -117,11 +117,11 @@ struct HarnessConfigurationView: View {
             field("Maximum parallel tasks", $parallel)
             ForEach($peers) { $peer in
               VStack(alignment: .leading, spacing: 10) {
-                TextField("Peer name", text: $peer.name)
-                TextField("https://agent-server", text: $peer.url)
-                TextField("Description", text: $peer.description)
-                TextField("Credential environment variable (not the secret)", text: $peer.credential)
-                TextField("Skill ID", text: $peer.skill)
+                TextField("Peer name", text: $peer.name).controlSize(.large)
+                TextField("https://agent-server", text: $peer.url).controlSize(.large)
+                WritingField("Description", text: $peer.description, size: .note)
+                TextField("Credential environment variable (not the secret)", text: $peer.credential).controlSize(.large)
+                TextField("Skill ID", text: $peer.skill).controlSize(.large)
                 Toggle("Hosted peer", isOn: $peer.hosted)
                 field("Credits per task", $peer.credits)
                 Picker("Subscription transport", selection: $peer.subscription) {
@@ -287,7 +287,7 @@ struct HarnessConfigurationView: View {
     HStack {
       Text(title)
       Spacer()
-      TextField(title, text: value).textFieldStyle(.roundedBorder).frame(width: 140)
+      TextField(title, text: value).controlSize(.large).textFieldStyle(.roundedBorder).frame(width: 140)
     }
   }
   private func review() {
@@ -344,7 +344,7 @@ struct VendorKeyConnectionView: View {
               ? "Runs in a Google-hosted sandbox. Connect a Gemini API key to use this route."
               : "The vendor owns the model and coding loop. This is its API-key route, separate from subscription sign-in."
         )
-        SecureField("Vendor API key", text: $key).textFieldStyle(.roundedBorder)
+        SecureField("Vendor API key", text: $key).controlSize(.large).textFieldStyle(.roundedBorder)
         Toggle("Remember in this Mac’s Keychain", isOn: $remember)
         if (UserDefaults.standard.stringArray(forKey: "nativeVendorKeys") ?? []).contains(entry) {
           Button("Forget saved vendor key", role: .destructive) {
@@ -422,7 +422,7 @@ struct SystemOneConnectionView: View {
         }
         Text("Decision requests send task and tool context to the provider, even with a local coding model. They use a separate API key and are billed by usage. Saving sends no request.")
           .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        SecureField(string(selected, "api_key_env", "API key"), text: $key)
+        SecureField(string(selected, "api_key_env", "API key"), text: $key).controlSize(.large)
           .textFieldStyle(.roundedBorder).disabled(busy)
         Button("Load saved decision key") {
           do {
@@ -619,7 +619,7 @@ struct AgentControlsView: View {
         if app.allowsManualAgentModel {
           TextField("Model ID (blank uses the CLI default)", text: Binding(
             get: { app.selectedAgentModel }, set: { app.selectedAgentModel = $0 }))
-            .textFieldStyle(.roundedBorder)
+            .controlSize(.large).textFieldStyle(.roundedBorder)
         }
         if !availableModes.isEmpty {
           Picker("Agent mode", selection: $app.agentMode) {
@@ -654,7 +654,7 @@ struct AgentControlsView: View {
             TextField(string(option, "name"), text: Binding(
               get: { app.agentConfig[string(option, "id")] ?? "" },
               set: { app.agentConfig[string(option, "id")] = $0 }))
-              .textFieldStyle(.roundedBorder)
+              .controlSize(.large).textFieldStyle(.roundedBorder)
           }
         }
         Text(

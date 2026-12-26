@@ -64,7 +64,7 @@ struct CodeGemAPIView: View {
             Text(state == "Needs API key" ? "Add your Google API key to enable Gemini API CLI" : "Update Google API key")
               .font(.caption.weight(.semibold))
             HStack(spacing: 8) {
-              SecureField("Paste Google API key (AIza…)", text: $apiKeyInput)
+              SecureField("Paste Google API key (AIza…)", text: $apiKeyInput).controlSize(.large)
                 .textFieldStyle(.roundedBorder)
                 .disabled(savingKey)
               Button {

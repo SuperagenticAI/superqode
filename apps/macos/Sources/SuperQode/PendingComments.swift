@@ -197,8 +197,7 @@ struct CommentableDiff: View {
             }
             if commenting == hunk.id {
               VStack(alignment: .leading, spacing: 6) {
-                TextEditor(text: $text).font(.system(size: 12)).frame(height: 60)
-                  .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12)))
+                WritingField("Add a comment", text: $text, size: .note)
                 HStack {
                   Text("Lines " + lineRange(hunk)).font(.caption).foregroundStyle(.secondary)
                   Spacer()

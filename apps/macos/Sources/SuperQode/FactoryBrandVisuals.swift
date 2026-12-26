@@ -415,9 +415,7 @@ struct FactoryInlineConfirmCard: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
           if let inputLabel, let inputText {
-            TextField(inputLabel, text: inputText)
-              .textFieldStyle(.roundedBorder)
-              .frame(maxWidth: 420)
+            WritingField(inputLabel, text: inputText, size: .note)
               .padding(.top, 2)
           }
           HStack(spacing: 10) {
@@ -503,9 +501,7 @@ struct FactoryConfirmationSheet: View {
       }
 
       if let inputLabel, let inputText {
-        TextField(inputLabel, text: inputText)
-          .textFieldStyle(.roundedBorder)
-          .frame(maxWidth: 380)
+        WritingField(inputLabel, text: inputText, size: .note)
       }
 
       Divider()

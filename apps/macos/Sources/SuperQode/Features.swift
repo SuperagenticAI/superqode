@@ -114,7 +114,7 @@ struct HubView: View {
           ForEach(["Native", "Connected", "All", "Ready", "Needs setup"], id: \.self) { Text($0) }
         }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
         Spacer()
-        TextField("Search harnesses, runtimes, capabilities", text: $search).textFieldStyle(
+        TextField("Search harnesses, runtimes, capabilities", text: $search).controlSize(.large).textFieldStyle(
           .roundedBorder
         ).frame(maxWidth: 300)
         Pill(title: "\(displayedRows.count) HARNESSES", color: .qAccent)
@@ -422,12 +422,12 @@ struct ExperimentView: View {
                 Stepper("Evaluation limit: \(maxEvals)", value: $maxEvals, in: 1...100).frame(
                   width: 230)
                 Text("Cost limit ($)")
-                TextField("USD", value: $maxCost, format: .number).frame(width: 90).textFieldStyle(
+                TextField("USD", value: $maxCost, format: .number).controlSize(.large).frame(width: 90).textFieldStyle(
                   .roundedBorder)
               }
               HStack {
-                TextField("Reflection model: provider/model", text: $reflection)
-                TextField("Optimizer model ID", text: $optimizer)
+                TextField("Reflection model: provider/model", text: $reflection).controlSize(.large)
+                TextField("Optimizer model ID", text: $optimizer).controlSize(.large)
               }.textFieldStyle(.roundedBorder)
               Toggle(
                 "Allow live optimization and model charges within the configured limits",
@@ -832,7 +832,7 @@ struct FilesView: View {
       HSplitView {
         VStack {
           HStack {
-            TextField("Find a file", text: $search).textFieldStyle(.roundedBorder)
+            TextField("Find a file", text: $search).controlSize(.large).textFieldStyle(.roundedBorder)
             Button {
               newPath = ""
               creating = true
@@ -877,7 +877,7 @@ struct FilesView: View {
       load()
     }
     .alert("New source file", isPresented: $creating) {
-      TextField("Path relative to project", text: $newPath)
+      TextField("Path relative to project", text: $newPath).controlSize(.large)
       Button("Create") { create() }
       Button("Cancel", role: .cancel) {}
     } message: {

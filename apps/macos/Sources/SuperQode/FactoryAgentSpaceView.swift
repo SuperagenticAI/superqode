@@ -80,7 +80,7 @@ struct FactoryAgentSpaceSheet: View {
 
   private var creatorView: some View {
     VStack(alignment: .leading, spacing: 12) {
-      TextField("Agent Space name (e.g. SuperQode Product)", text: $newName)
+      TextField("Agent Space name (e.g. SuperQode Product)", text: $newName).controlSize(.large)
         .textFieldStyle(.roundedBorder)
 
       HStack {
@@ -108,9 +108,9 @@ struct FactoryAgentSpaceSheet: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .frame(width: 190, alignment: .leading)
-                TextField("Role (e.g. API, Web, SDK)", text: $repo.role)
+                TextField("Role (e.g. API, Web, SDK)", text: $repo.role).controlSize(.large)
                   .textFieldStyle(.roundedBorder)
-                TextField("Harness (e.g. codex-cli, workbench)", text: $repo.harness)
+                TextField("Harness (e.g. codex-cli, workbench)", text: $repo.harness).controlSize(.large)
                   .textFieldStyle(.roundedBorder)
                   .frame(width: 165)
                 Button(role: .destructive) {
@@ -228,8 +228,7 @@ struct FactoryAgentSpaceSheet: View {
 
             VStack(alignment: .leading, spacing: 8) {
               Text("Run a cross-repo goal").font(.subheadline.weight(.semibold))
-              TextField("Describe a feature touching one or more repos…", text: $goal)
-                .textFieldStyle(.roundedBorder)
+              WritingField("Describe a feature touching one or more repos…", text: $goal, size: .goal)
               HStack(spacing: 8) {
                 Button("Discover impacted repos") {
                   Task { await discover(sid) }

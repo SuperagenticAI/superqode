@@ -139,12 +139,12 @@ struct HarnessStudioView: View {
           nativeButton("harness.studio.tab." + item.id, action: { tab = item.id }, padded: false, title: item.title) {
             HStack(spacing: 6) {
               Image(systemName: item.icon)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
               Text(item.title)
-                .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                .font(.system(size: 15, weight: selected ? .semibold : .medium))
               if count > 0 {
                 Text("\(count)")
-                  .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                  .font(.system(size: 13, weight: .semibold).monospacedDigit())
                   .padding(.horizontal, 6)
                   .padding(.vertical, 1.5)
                   .background(
@@ -153,9 +153,9 @@ struct HarnessStudioView: View {
                   )
               }
             }
-            .foregroundStyle(selected ? Color.qAccent : Color.primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 10)
             .background(
               selected ? Color.qAccent.opacity(0.14) : Color.clear,
               in: RoundedRectangle(cornerRadius: 8)
@@ -227,14 +227,14 @@ struct HarnessStudioView: View {
           }.padding(16).brandSurface()
         }
         Text("Choose a starting point").font(.title2.bold())
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 285), spacing: 14)], spacing: 14) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 2), spacing: 14) {
           ForEach(Self.starters, id: \.0) { item in
             VStack(alignment: .leading, spacing: 10) {
-              Label(item.1, systemImage: item.2).font(.title3.bold())
-              Text(item.3).font(.body).foregroundStyle(.secondary)
+              Label(item.1, systemImage: item.2).font(.title2.weight(.semibold))
+              Text(item.3).font(.system(size: 15)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true).frame(minHeight: 48, alignment: .top)
               Spacer(minLength: 0)
-              HStack {
+              FactoryActionRow {
                 Button("Inspect") { inspecting = item.0 }
                   .buttonStyle(.bordered).accessibilityLabel("Inspect " + item.1)
                   .popover(isPresented: Binding(get: { inspecting == item.0 }, set: { if !$0 { inspecting = "" } })) {
@@ -266,7 +266,7 @@ struct HarnessStudioView: View {
                 Button("Start with " + item.1) { choosePreset(item.0) }
                   .buttonStyle(BrandButtonStyle())
                   .accessibilityIdentifier("studio.start." + item.0)
-              }.disabled(library.busy)
+              }.controlSize(.large).disabled(library.busy)
             }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).brandSurface()
           }
         }
@@ -362,12 +362,12 @@ struct HarnessStudioView: View {
           Button("Load") { choosePreset(preset) }.disabled(library.busy)
           Button("Import…") { choosePreset("import-file") }.disabled(library.busy)
         }
-        TextField("Harness name", text: $library.name).textFieldStyle(.roundedBorder)
+        TextField("Harness name", text: $library.name).controlSize(.large).textFieldStyle(.roundedBorder)
         SourceEditor(text: $library.text, path: library.name + ".yaml", editable: true,
           documentID: "harness-studio:" + app.projectID, active: active)
           .brandSurface()
         Text("Validate, then enter a reason to save. Unsaved drafts last for this session.").font(.callout).foregroundStyle(.secondary)
-        TextField("Reason for this revision", text: $reason).textFieldStyle(.roundedBorder)
+        WritingField("Reason for this revision", text: $reason, size: .note)
         ScrollView(.horizontal) { HStack {
           Button("Validate definition") { Task { await library.validate(engine: app.engine) } }.buttonStyle(.bordered).disabled(library.busy || library.text.isEmpty || library.source == "agent")
           Button("Save revision") { save() }.buttonStyle(BrandButtonStyle()).disabled(!idle || library.review.isEmpty || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -375,7 +375,7 @@ struct HarnessStudioView: View {
           if library.busy { ProgressView().controlSize(.small) }
         }
         }.fixedSize(horizontal: false, vertical: true)
-      }.frame(minWidth: 400).padding(.trailing, narrowEditor ? 0 : 16)
+      }.controlSize(.large).frame(minWidth: 400).padding(.trailing, narrowEditor ? 0 : 16)
       if !narrowEditor { modelDetails }
     }
   }
@@ -383,7 +383,7 @@ struct HarnessStudioView: View {
   private var modelDetails: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-          Text("Model source").font(.headline)
+          Text("Model source").font(.title3.bold())
           CatalogPopup(label: "Source", options: [
             CatalogPopupOption(id: "definition", title: "From definition"),
             CatalogPopupOption(id: "local", title: "Local server"),
@@ -393,9 +393,9 @@ struct HarnessStudioView: View {
           if library.source == "local" {
             Picker("Runtime", selection: $library.localEngine) {
               Text("Ollama").tag("ollama"); Text("LM Studio").tag("lmstudio"); Text("MLX").tag("mlx"); Text("DwarfStar").tag("ds4"); Text("llama.cpp").tag("llama.cpp")
-            }.onChange(of: library.localEngine) { _, _ in availableModels = []; serverFailure = "" }
+            }.controlSize(.large).onChange(of: library.localEngine) { _, _ in availableModels = []; serverFailure = "" }
             HStack {
-              TextField("Served model ID", text: $library.model).textFieldStyle(.roundedBorder)
+              TextField("Served model ID", text: $library.model).textFieldStyle(.roundedBorder).controlSize(.large)
               Button("Load models") { loadModels() }
             }
             if !availableModels.isEmpty {
@@ -409,7 +409,7 @@ struct HarnessStudioView: View {
             CatalogPopup(label: "Provider", options: app.providers.map {
               CatalogPopupOption(id: string($0, "id"), title: string($0, "name"))
             }, selection: $library.provider, placeholder: "Choose a provider")
-            TextField("Model ID", text: $library.model).textFieldStyle(.roundedBorder)
+            TextField("Model ID", text: $library.model).textFieldStyle(.roundedBorder).controlSize(.large)
             Button("Provider credentials…") { app.openConnections("source:key") }
           } else if library.source == "agent" {
             Text("Configure the agent’s model through its connection and advertised controls.").font(.callout).foregroundStyle(.secondary)

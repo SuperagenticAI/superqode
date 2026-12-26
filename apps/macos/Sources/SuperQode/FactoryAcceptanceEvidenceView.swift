@@ -137,9 +137,9 @@ struct FactoryOutcomeView: View {
             if !finished.contains(where: { string($0, "id") == studio.run }) { Text("Choose a finished run").tag(studio.run) }
             ForEach(finished.map { string($0, "id") }, id: \.self) { Text($0).tag($0) }
           }
-          TextField("Stable observation id", text: $library.observation).textFieldStyle(.roundedBorder)
+          TextField("Stable observation id", text: $library.observation).controlSize(.large).textFieldStyle(.roundedBorder)
           Picker("Business outcome", selection: $library.outcome) { Text("Unknown").tag("unknown"); Text("Met").tag("met"); Text("Not met").tag("not_met") }
-          TextField("Human minutes (leave blank if unknown)", text: $library.humanMinutes).textFieldStyle(.roundedBorder)
+          TextField("Human minutes (leave blank if unknown)", text: $library.humanMinutes).controlSize(.large).textFieldStyle(.roundedBorder)
           Button("Record attributed outcome…") { confirmedValues = values; confirmation = true }
             .disabled(!idle || library.observation.isEmpty || !finished.contains(where: { string($0, "id") == studio.run }))
           Text("One observation per run. A repeated id with the same values is safe; changing a recorded observation is rejected.").font(.caption).foregroundStyle(.secondary)

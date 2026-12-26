@@ -53,7 +53,7 @@ struct FactoryOperationsView: View {
         }
         HStack {
           Button("Verify package") { Task { await library.perform(app.engine, "verify", ["id": selectedPackage, "sha256": string(package, "sha256")]) } }.disabled(!idle || package.isEmpty)
-          TextField("New recovery folder name", text: $restoreName).textFieldStyle(.roundedBorder)
+          TextField("New recovery folder name", text: $restoreName).controlSize(.large).textFieldStyle(.roundedBorder)
             .accessibilityIdentifier("factory.operations.restore-name")
           Button("Restore sources…") { confirmation = "restore" }.disabled(!idle || package.isEmpty || restoreName.isEmpty)
         }
@@ -64,7 +64,7 @@ struct FactoryOperationsView: View {
           VStack(alignment: .leading, spacing: 12) {
             Text("Stop workers before a runtime checkpoint. It captures Git history, queue and Factory state in a private encrypted archive; keep its key separately. Restore uses the absent original project path and keeps execution disarmed until reviewed.").font(.caption).foregroundStyle(.secondary)
             Button("Create encrypted runtime checkpoint…") { confirmation = "checkpoint" }.disabled(!idle)
-            TextField("Recovery or retirement receipt digest", text: $recoveryDigest).textFieldStyle(.roundedBorder)
+            TextField("Recovery or retirement receipt digest", text: $recoveryDigest).controlSize(.large).textFieldStyle(.roundedBorder)
             FactoryActionRow {
               Button("Acknowledge recovery & check host…") { confirmation = "recovery.acknowledge" }.disabled(!idle || recoveryDigest.isEmpty)
               Button("Reactivate retired instance…") { confirmation = "reactivate" }.disabled(!idle || recoveryDigest.isEmpty)
@@ -86,9 +86,9 @@ struct FactoryOperationsView: View {
           ForEach(studio.runs.map { string($0, "id") }, id: \.self) { Text($0).tag($0) }
         }
         Picker("Target OS", selection: $targetPlatform) { Text("macOS launchd").tag("Darwin"); Text("Linux systemd").tag("Linux") }
-        TextField("Absolute project path on target", text: $targetProject).textFieldStyle(.roundedBorder)
-        TextField("Absolute Python executable on target", text: $python).textFieldStyle(.roundedBorder)
-        TextField("Linux service user", text: $serviceUser).textFieldStyle(.roundedBorder)
+        TextField("Absolute project path on target", text: $targetProject).controlSize(.large).textFieldStyle(.roundedBorder)
+        TextField("Absolute Python executable on target", text: $python).controlSize(.large).textFieldStyle(.roundedBorder)
+        TextField("Linux service user", text: $serviceUser).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("Prepare service package…") { confirmation = "deploy" }.disabled(!idle || selectedRun.isEmpty || targetProject.isEmpty || python.isEmpty)
         }.padding(.top, 8)
         }

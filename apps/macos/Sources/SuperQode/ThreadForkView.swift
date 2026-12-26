@@ -15,8 +15,8 @@ struct ThreadForkView: View {
     VStack(alignment: .leading, spacing: 16) {
       PageTitle(eyebrow: "Explore independently", title: "Fork into a worktree",
         subtitle: "Start a separate working directory and Git branch with reviewed conversation context.")
-      TextField("Task name", text: $title).textFieldStyle(.roundedBorder)
-      TextField("New Git branch", text: $branch).textFieldStyle(.roundedBorder)
+      TextField("Task name", text: $title).controlSize(.large).textFieldStyle(.roundedBorder)
+      TextField("New Git branch", text: $branch).controlSize(.large).textFieldStyle(.roundedBorder)
       Text("Files start at the source repository’s committed HEAD. Pending edits, ignored files, credentials and agent sessions are not copied.")
         .font(.callout).foregroundStyle(.secondary)
       Button("Review fork") {

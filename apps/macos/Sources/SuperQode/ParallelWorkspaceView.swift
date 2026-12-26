@@ -42,8 +42,8 @@ struct ParallelWorkspaceView: View {
     VStack(alignment: .leading, spacing: 16) {
       PageTitle(eyebrow: "Run agents side by side", title: "New parallel workspace",
         subtitle: "A separate working directory and Git branch on this Mac. Create it when the source is idle, then run both agents independently.")
-      TextField("Task name", text: $title).textFieldStyle(.roundedBorder)
-      TextField("New Git branch", text: $branch).textFieldStyle(.roundedBorder)
+      TextField("Task name", text: $title).controlSize(.large).textFieldStyle(.roundedBorder)
+      TextField("New Git branch", text: $branch).controlSize(.large).textFieldStyle(.roundedBorder)
       Text("Files start at the repository's committed HEAD. Pending edits, ignored files, credentials and agent sessions are not copied. Nothing leaves your Mac.")
         .font(.callout).foregroundStyle(.secondary)
       if busy { ProgressView("Creating the isolated workspace…") }

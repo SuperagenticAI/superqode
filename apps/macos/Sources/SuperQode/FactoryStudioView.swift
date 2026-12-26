@@ -293,12 +293,12 @@ struct FactoryStudioView: View {
             Button(showNextStepGuide ? "Hide guide" : "Show guide") { showNextStepGuide.toggle() }
               .accessibilityIdentifier("factory.guide.toggle")
           }
-        }.fixedSize()
+        }.controlSize(.large).fixedSize()
         FactorySoundToggleButton()
       }.controlSize(.regular)
       if FactoryNavigation.buildPages.contains(tab) && tab != "Stack" {
         HStack {
-          Button("Check definition") {
+          Button {
             let ticket = library.navigation.ticket()
             activeAction = "validate"
             Task {
@@ -306,10 +306,12 @@ struct FactoryStudioView: View {
               await library.validate(engine: app.engine)
               if library.navigation.isCurrent(ticket), !controlsHaveChanges { syncControls() }
             }
+          } label: {
+            Label("Check definition", systemImage: "checkmark.circle")
           }.disabled(!idle || library.text.isEmpty)
-          Button("Save changes…") { requestConfirmation("save") }.buttonStyle(BrandButtonStyle())
+          Button("Save changes…") { requestConfirmation("save") }.buttonStyle(.borderedProminent)
             .disabled(!idle || library.review.isEmpty || controlsHaveChanges || setup.saved)
-        }
+        }.controlSize(.large).font(.system(size: 14, weight: .medium))
       }
     }
   }
@@ -482,45 +484,22 @@ struct FactoryStudioView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
           FactoryModelSetupView(studio: library, models: library.modelSetup, idle: idle, executionOnly: true)
-          Text("Harness, model & permissions").font(.headline)
-          Text("Validate the definition to load its current bindings.").font(.callout).foregroundStyle(.secondary)
-          VStack(alignment: .leading, spacing: 12) {
-          TextField("Factory name", text: $factoryName).textFieldStyle(.roundedBorder)
-          Picker("Harness binding", selection: $binding) {
-            ForEach(bindings.keys.sorted(), id: \.self) { Text($0).tag($0) }
-          }.onChange(of: binding) { _, value in modelRef = modelForBinding(value) }
-          HStack(spacing: 8) {
-            TextField("Provider/model reference", text: $modelRef).textFieldStyle(.roundedBorder)
-            if !app.provider.isEmpty && !app.model.isEmpty && app.provider != "acp" {
-              Button("Use connected model for this binding") {
-                modelRef = "\(app.provider)/\(app.model)"
-              }
-              .font(.callout)
-              .help("Fill from your currently connected SuperQode workspace model")
+          VStack(alignment: .leading, spacing: 16) {
+            Label("Harness, model & permissions", systemImage: "slider.horizontal.3")
+              .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if library.review.isEmpty {
+              Label("Check the definition to load its bindings and enable editing.", systemImage: "info.circle")
+                .font(.system(size: 14)).foregroundStyle(.secondary)
             }
+            configurationFields.disabled(!idle || library.review.isEmpty)
           }
-          Stepper("Workers: \(workers)", value: $workers, in: 1...16)
-          Stepper("Time budget: \(seconds) seconds", value: $seconds, in: 30...86400, step: 30)
-          Toggle("Allow network for factory stages", isOn: $network)
-          FactoryActionRow {
-          Button("Apply controls to draft") {
-            let draft = controlDraft
-            Task {
-              await library.edit(engine: app.engine, controls: ["name": draft.name, "binding": draft.binding,
-                "model": draft.model, "max_workers": draft.workers, "max_seconds": draft.seconds, "allow_network": draft.network])
-              if controlDraft == draft, library.failure.isEmpty { syncControls() }
-            }
-          }.disabled(!idle || library.review.isEmpty)
-          Button("Discard field edits") { syncControls() }.disabled(!controlsHaveChanges)
-          }
-          if controlsHaveChanges { Text("Configuration fields have unapplied changes. Apply them to the draft before saving.").font(.callout).foregroundStyle(.secondary) }
-          }.disabled(!idle || library.review.isEmpty)
+          .padding(18).brandSurface()
           Divider()
           DisclosureGroup("Built-in Factory skills (Merge Risk & UI Verification)") {
             VStack(alignment: .leading, spacing: 10) {
               Text("Scaffold reusable Markdown skills under skills/ and bind them to your factory draft so agents self-mitigate merge risk and record visual proof.")
                 .font(.callout).foregroundStyle(.secondary)
-              HStack(spacing: 8) {
+              FactoryActionRow {
                 Button {
                   Task { await library.scaffoldSkill(engine: app.engine, skill: "merge-risk") }
                 } label: {
@@ -533,7 +512,7 @@ struct FactoryStudioView: View {
                   Text("CLI / Terminal").tag("cli")
                 }
                 .labelsHidden()
-                .frame(width: 150)
+                .frame(width: 194)
                 Button {
                   let chosen = uiSkillPreset
                   Task { await library.scaffoldSkill(engine: app.engine, skill: "ui-verification", preset: chosen) }
@@ -554,7 +533,71 @@ struct FactoryStudioView: View {
           }.disabled(!idle || library.text.isEmpty)
           }
 
-      }.frame(maxWidth: 680, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+      }.font(.system(size: 15)).controlSize(.large)
+        .frame(maxWidth: 960, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 16)
+    }
+  }
+
+  private var configurationFields: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 18)], alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 7) {
+          Text("Factory name").fontWeight(.medium)
+          TextField("Factory name", text: $factoryName).studioValueField()
+        }
+        VStack(alignment: .leading, spacing: 7) {
+          Text("Harness binding").fontWeight(.medium)
+          Menu {
+            Picker("Harness binding", selection: $binding) {
+              ForEach(bindings.keys.sorted(), id: \.self) { Text($0).tag($0) }
+            }.pickerStyle(.inline)
+          } label: {
+            HStack(spacing: 8) {
+              Text(binding.isEmpty ? "Choose a binding" : binding).lineLimit(1)
+              Spacer(minLength: 8)
+              Image(systemName: "chevron.up.chevron.down").accessibilityHidden(true)
+            }.studioValueField()
+          }
+          .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+          .accessibilityLabel("Harness binding").accessibilityValue(binding)
+          .disabled(bindings.isEmpty)
+          .onChange(of: binding) { _, value in modelRef = modelForBinding(value) }
+        }
+      }
+      VStack(alignment: .leading, spacing: 7) {
+        Text("Provider / model").fontWeight(.medium)
+        TextField("Provider/model reference", text: $modelRef).studioValueField()
+        if !app.provider.isEmpty && !app.model.isEmpty && app.provider != "acp" {
+          Button("Use connected model for this binding") { modelRef = "\(app.provider)/\(app.model)" }
+            .buttonStyle(.link)
+            .help("Fill from your currently connected SuperQode workspace model")
+        }
+      }
+      Divider()
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 18)], alignment: .leading, spacing: 14) {
+        FactoryLimitControl(title: "Workers", value: $workers, range: 1...16, step: 1)
+        FactoryLimitControl(title: "Time budget", value: $seconds, range: 30...86400, step: 30, unit: "seconds")
+      }
+      Toggle(isOn: $network) {
+        Label("Allow network for factory stages", systemImage: "network")
+      }.toggleStyle(.switch)
+      Divider()
+      FactoryActionRow {
+        Button("Apply controls to draft") {
+          let draft = controlDraft
+          Task {
+            await library.edit(engine: app.engine, controls: ["name": draft.name, "binding": draft.binding,
+              "model": draft.model, "max_workers": draft.workers, "max_seconds": draft.seconds, "allow_network": draft.network])
+            if controlDraft == draft, library.failure.isEmpty { syncControls() }
+          }
+        }.buttonStyle(.borderedProminent).disabled(!idle || library.review.isEmpty)
+        Button("Discard field edits") { syncControls() }.disabled(!controlsHaveChanges)
+      }
+      if controlsHaveChanges {
+        Text("Configuration fields have unapplied changes. Apply them to the draft before saving.")
+          .font(.body).foregroundStyle(.secondary)
+      }
     }
   }
 
@@ -661,8 +704,8 @@ struct FactoryStudioView: View {
           Text("Choose a stage").tag("")
           ForEach(stages.map { string($0, "id") }, id: \.self) { Text($0).tag($0) }
         }.onChange(of: experimentStage) { _, value in experimentGoal = stages.first(where: { string($0, "id") == value }).map { string($0, "goal") } ?? "" }
-        TextEditor(text: $experimentGoal).frame(minHeight: 70).brandSurface().accessibilityLabel("Proposed stage goal")
-        TextField("Overall trial task", text: $experimentTask).textFieldStyle(.roundedBorder)
+        WritingField("Proposed stage goal", text: $experimentGoal)
+        WritingField("Overall trial task", text: $experimentTask, size: .goal)
         Button("Export paired experiment to Trial suites") {
           let ticket = library.navigation.ticket()
           let stage = experimentStage; let goal = experimentGoal; let task = experimentTask
@@ -779,46 +822,18 @@ struct FactoryStudioView: View {
   }
 
   private var runComposerBar: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 8) {
-        TextField("What should the factory build or fix?", text: $goal)
-          .textFieldStyle(.roundedBorder)
-          .accessibilityIdentifier("factory.trial.goal")
-          .onSubmit {
-            if canStartTrial { execute("start_trial") }
-          }
-        Button(activeAction == "start_trial" ? "Starting…" : "Start trial") {
-          execute("start_trial")
-        }
-        .buttonStyle(BrandButtonStyle())
-        .disabled(!canStartTrial)
-        .accessibilityIdentifier("factory.trial.start")
+    VStack(alignment: .leading, spacing: 10) {
+      FactoryTrialComposer(goal: $goal, sample: string(library.gettingStarted, "demo_goal"),
+        starting: activeAction == "start_trial", canStart: canStartTrial) {
+        execute("start_trial")
       }
       if !idle {
         Text("Waiting for the current task to finish before starting a new trial.")
-          .font(.callout).foregroundStyle(.secondary)
+          .font(.body).foregroundStyle(.secondary)
       } else if library.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && library.expectedFileDigest.isEmpty {
-        HStack(spacing: 8) {
-          Text("No factory set up in this project yet.").font(.callout).foregroundStyle(.secondary)
-          Button("Quick Setup") { library.navigation.select("Stack") }.controlSize(.small)
-        }
-      }
-      if library.runs.isEmpty {
-        if !string(library.gettingStarted, "demo_goal").isEmpty {
-          Button("Use the sample repair task") { goal = string(library.gettingStarted, "demo_goal") }
-            .controlSize(.small)
-        }
-        HStack(spacing: 6) {
-          Text("Try a starter goal:").font(.callout).foregroundStyle(.secondary)
-          ForEach([
-            "Audit tests and fix one failing check",
-            "Review a core module and propose one focused cleanup",
-            "Add regression unit tests for a recent change",
-          ], id: \.self) { sample in
-            Button(sample) { goal = sample }
-              .buttonStyle(.bordered)
-              .controlSize(.mini)
-          }
+        HStack(spacing: 12) {
+          Text("No factory set up in this project yet.").font(.body).foregroundStyle(.secondary)
+          Button("Quick Setup") { library.navigation.select("Stack") }.controlSize(.large)
         }
       }
     }
@@ -829,8 +844,7 @@ struct FactoryStudioView: View {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
           Text("Trials")
-            .font(.callout.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .font(.title3.weight(.semibold))
           if !library.runs.isEmpty {
             Text("\(library.runs.count)")
               .font(.callout.weight(.semibold).monospacedDigit())
@@ -854,9 +868,9 @@ struct FactoryStudioView: View {
         if library.runs.isEmpty {
           VStack(alignment: .leading, spacing: 6) {
             Text("No trials yet")
-              .font(.subheadline.weight(.medium))
-            Text("Enter a goal above to pin a new trial without making model calls.")
-              .font(.callout)
+              .font(.system(size: 15, weight: .semibold))
+            Text("Write a goal or choose a starter. Start trial runs the configured stages and verifies the result.")
+              .font(.system(size: 14))
               .foregroundStyle(.secondary)
           }
           .padding(12)
@@ -889,13 +903,13 @@ struct FactoryStudioView: View {
       VStack(spacing: 10) {
         FactoryStudioEmblem(size: 38)
         Text("Select a trial to inspect its pipeline")
-          .font(.headline)
+          .font(.title3.weight(.semibold))
         Text("Track stage progress, SuperGauge checks, diffs and delivery approvals here.")
-          .font(.callout)
+          .font(.system(size: 14)).multilineTextAlignment(.center)
           .foregroundStyle(.secondary)
       }
       .frame(maxWidth: .infinity)
-      .padding(.vertical, 48)
+      .padding(.vertical, 26)
     } else {
       let metadata = order["metadata"] as? [String: Any] ?? [:]
       let origin = metadata["origin"] as? [String: Any] ?? [:]
@@ -1340,7 +1354,7 @@ struct FactoryStudioView: View {
     confirmation = ""
   }
   private var canStartTrial: Bool {
-    idle
+    idle && activeAction != "start_trial"
       && !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && (!library.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !library.expectedFileDigest.isEmpty)
   }
@@ -1455,12 +1469,19 @@ struct FactoryStudioView: View {
   }
   private func execute(_ action: String) {
     guard !action.isEmpty else { return }
+    if action == "start_trial" && !canStartTrial { return }
     let ticket = library.navigation.ticket()
     let draftingReference = library.modelSetup.draftingReference
     let requestedRun = library.run
+    let submittedGoal = goal
     activeAction = action
     Task {
-      defer { if activeAction == action || (action == "worker" && activeAction == "verify") { activeAction = "" } }
+      defer {
+        if activeAction == action || (action == "worker" && activeAction == "verify") ||
+          (action == "start_trial" && ["worker", "verify"].contains(activeAction)) {
+          activeAction = ""
+        }
+      }
       guard library.project == ticket.project else { return }
       if action == "worker", library.run != requestedRun { return }
       switch action {
@@ -1522,13 +1543,15 @@ struct FactoryStudioView: View {
           }
         }
         guard library.failure.isEmpty else { return }
-        let trialGoal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard library.project == ticket.project else { return }
+        let trialGoal = submittedGoal.trimmingCharacters(in: .whitespacesAndNewlines)
         await library.trial(
           engine: app.engine, goal: trialGoal, originKind: originKind,
           originLocator: originLocator, originNote: originNote
         )
         guard library.failure.isEmpty else { return }
-        goal = ""
+        guard library.project == ticket.project else { return }
+        if goal == submittedGoal { goal = "" }
         follow(ticket, to: "Runs")
         activeAction = "worker"
         await library.runStagesAndVerify(
@@ -1600,12 +1623,99 @@ struct FactoryStudioView: View {
   }
 }
 
+private extension View {
+  func studioValueField() -> some View {
+    self.textFieldStyle(.plain)
+      .font(.system(size: 16))
+      .padding(.horizontal, 12)
+      .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+      .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
+      .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.18)).allowsHitTesting(false))
+      .contentShape(Rectangle())
+  }
+}
+
+private struct FactoryLimitControl: View {
+  let title: String
+  @Binding var value: Int
+  let range: ClosedRange<Int>
+  let step: Int
+  var unit = ""
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title).fontWeight(.medium)
+      HStack(spacing: 10) {
+        Text(unit.isEmpty ? String(value) : "\(value) \(unit)")
+          .font(.system(size: 17, weight: .semibold).monospacedDigit())
+        Spacer(minLength: 4)
+        Button { value = max(range.lowerBound, value - step) } label: {
+          Image(systemName: "minus").frame(width: 18, height: 24)
+        }.accessibilityLabel("Decrease " + title).disabled(value <= range.lowerBound)
+        Button { value = min(range.upperBound, value + step) } label: {
+          Image(systemName: "plus").frame(width: 18, height: 24)
+        }.accessibilityLabel("Increase " + title).disabled(value >= range.upperBound)
+      }
+      .buttonRepeatBehavior(.enabled)
+    }
+    .padding(14).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 11))
+    .accessibilityElement(children: .contain)
+  }
+}
+
+struct FactoryTrialComposer: View {
+  @Binding var goal: String
+  let sample: String
+  let starting: Bool
+  let canStart: Bool
+  var start: () -> Void
+
+  var body: some View {
+    WritingField("What should the factory build or fix?", text: $goal, size: .goal, label: "Trial goal") {
+      HStack(spacing: 12) {
+        Menu {
+          if !sample.isEmpty {
+            Button("Use the sample repair task") { goal = sample }
+            Divider()
+          }
+          ForEach([
+            "Audit tests and fix one failing check",
+            "Review a core module and propose one focused cleanup",
+            "Add regression unit tests for a recent change",
+          ], id: \.self) { example in
+            Button(example) { goal = example }
+          }
+        } label: {
+          Label("Starter goals", systemImage: "lightbulb")
+        }
+        .fixedSize().disabled(starting)
+        .accessibilityIdentifier("factory.trial.starters")
+        Spacer(minLength: 0)
+        ViewThatFits(in: .horizontal) {
+          Text("Uses your configured models. Usage charges may apply.").fixedSize()
+          Text("Usage charges may apply.").fixedSize()
+          Image(systemName: "info.circle").help("Uses your configured models. Usage charges may apply.")
+        }
+        .font(.system(size: 14)).foregroundStyle(.secondary)
+        Button(action: start) {
+          Label(starting ? "Starting…" : "Start trial", systemImage: "play.fill")
+        }
+        .buttonStyle(FactoryPrimaryCTAButtonStyle())
+        .disabled(!canStart)
+        .accessibilityIdentifier("factory.trial.start")
+      }
+    }
+    .disabled(starting)
+    .accessibilityIdentifier("factory.trial.goal")
+  }
+}
+
 /// High-visibility primary action button for active Factory trial actions.
 private struct FactoryPrimaryCTAButtonStyle: ButtonStyle {
   @Environment(\.isEnabled) private var enabled
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .font(.callout.weight(.bold))
+      .font(.system(size: 15, weight: .semibold))
       .foregroundStyle(enabled ? Color.white : Color.secondary)
       .padding(.horizontal, 20)
       .padding(.vertical, 10)

@@ -152,10 +152,10 @@ struct SuperTraceFindingsView: View {
       case .regression:
         Text("Describe the expected behavior before creating an evaluation case.")
         SuperTraceFailureCategoryPicker(selection: $category)
-        TextField("Expected behavior", text: $text, axis: .vertical).lineLimit(4...7)
+        WritingField("Expected behavior", text: $text)
       case .lesson:
         Text("New compatible WorkOrders will include your approved guidance in the stage prompt.")
-        TextField("Guidance for the next run", text: $text, axis: .vertical).lineLimit(4...7)
+        WritingField("Guidance for the next run", text: $text)
       case .withdraw:
         Text("Future WorkOrders will omit this lesson. Already queued WorkOrders retain their pinned guidance.")
         Text(string(review.item, "text")).foregroundStyle(.secondary)

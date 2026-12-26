@@ -580,13 +580,8 @@ struct A2AView: View {
             }
           }
 
-          HStack(spacing: 10) {
-            TextField("Ask SuperQode A2A to design a factory blueprint or audit a diff…", text: $testPrompt)
-              .textFieldStyle(.roundedBorder)
-              .onSubmit {
-                Task { await invokeLiveA2A(prompt: testPrompt) }
-              }
-
+          VStack(alignment: .trailing, spacing: 10) {
+            WritingField("Ask SuperQode A2A to design a factory blueprint or audit a diff…", text: $testPrompt)
             Button {
               Task { await invokeLiveA2A(prompt: testPrompt) }
             } label: {
@@ -597,6 +592,7 @@ struct A2AView: View {
               }
             }
             .buttonStyle(.borderedProminent)
+            .controlSize(.large)
             .disabled(invoking || testPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           }
 

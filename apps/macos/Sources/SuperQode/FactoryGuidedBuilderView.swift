@@ -134,15 +134,15 @@ struct FactoryGuidedBuilderView: View {
       VStack(spacing: 8) {
         ZStack(alignment: .topLeading) {
           TextEditor(text: $studio.description)
-            .font(.title3)
+            .font(.system(size: 17))
             .scrollContentBackground(.hidden)
             .focused($promptFocused)
-            .frame(height: 120)
+            .frame(height: 148)
             .accessibilityLabel("Describe what your Factory should do")
             .accessibilityIdentifier("factory.journey.intent")
           if studio.description.isEmpty {
             Text("Fix incoming bugs and verify each repair before review.")
-              .font(.title3).foregroundStyle(.tertiary)
+              .font(.system(size: 17)).foregroundStyle(.secondary)
               .padding(.leading, 5)
               .allowsHitTesting(false)
               .accessibilityHidden(true)
@@ -224,7 +224,7 @@ struct FactoryGuidedBuilderView: View {
         Label("Private Factory · " + studio.modelSetup.localWorker.capitalized
           + " worker. Drafting uses small repository excerpts. Review the stages before running.",
           systemImage: "lock.shield")
-          .font(.caption).foregroundStyle(.secondary)
+          .font(.body).foregroundStyle(.secondary)
       }
       if studio.modelSetup.isPrivacyBlocked {
         HStack(spacing: 10) {
@@ -240,7 +240,7 @@ struct FactoryGuidedBuilderView: View {
               }
               await studio.modelSetup.inspect(engine: app.engine, yaml: studio.text, checkConnections: true)
             }
-          }.controlSize(.small).disabled(!idle)
+          }.controlSize(.large).disabled(!idle)
             .accessibilityIdentifier("factory.journey.allowCloud")
         }.padding(10).background(Brand.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
       } else if studio.modelSetup.draftingBlocked {
@@ -251,7 +251,7 @@ struct FactoryGuidedBuilderView: View {
           Button("Connect API key") {
             awaitingConnectionPick = true
             app.openConnections("source:key", returningTo: "Factory Studio")
-          }.controlSize(.small).disabled(!idle)
+          }.controlSize(.large).disabled(!idle)
         }.padding(10).background(Brand.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
       }
       Button { onBuild() } label: {
@@ -296,7 +296,7 @@ struct FactoryGuidedBuilderView: View {
             .font(.callout).foregroundStyle(.orange)
           Spacer(minLength: 8)
           Button("Connect local model") { awaitingConnectionPick = true; app.openConnections("source:local", returningTo: "Factory Studio") }
-            .controlSize(.small).disabled(!idle)
+            .controlSize(.large).disabled(!idle)
         }.padding(10).background(Brand.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
       }
       LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
@@ -357,12 +357,11 @@ struct FactoryGuidedBuilderView: View {
             Spacer()
             if primaryExecutionModel == "ollama/qwen3-coder" || brokenExecution != nil {
               Button("Connect cloud model") { awaitingConnectionPick = true; app.openConnections("source:key", returningTo: "Factory Studio") }
-                .controlSize(.small).disabled(!idle)
+                .controlSize(.large).disabled(!idle)
             }
           }
         }
-        TextField("What should this trial accomplish?", text: $trialGoal, axis: .vertical)
-          .lineLimit(2...3).textFieldStyle(.roundedBorder)
+        WritingField("What should this trial accomplish?", text: $trialGoal, size: .goal)
         FactoryOriginFields(kind: originKind, locator: originLocator, note: originNote)
         if !string(studio.gettingStarted, "demo_goal").isEmpty {
           Button("Use the sample repair task") { trialGoal = string(studio.gettingStarted, "demo_goal") }
@@ -510,12 +509,10 @@ struct FactoryOriginFields: View {
       }
       .accessibilityIdentifier("factory.trial.origin")
       if kind != "idea" {
-        TextField(locatorPrompt, text: $locator)
+        TextField(locatorPrompt, text: $locator).controlSize(.large)
           .textFieldStyle(.roundedBorder)
           .accessibilityIdentifier("factory.trial.origin.locator")
-        TextField("Optional note", text: $note, axis: .vertical)
-          .lineLimit(2...4)
-          .textFieldStyle(.roundedBorder)
+        WritingField("Optional note", text: $note, size: .note)
           .accessibilityIdentifier("factory.trial.origin.note")
       }
     }

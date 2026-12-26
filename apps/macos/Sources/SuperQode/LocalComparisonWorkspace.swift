@@ -129,7 +129,7 @@ struct LocalComparisonWorkspace: View {
           ForEach([2048, 4096, 8192, 16384, 32768], id: \.self) { Text($0.formatted()).tag($0) }
         }.frame(width: 260)
       }
-      TextField("Task suite path (optional; otherwise two built-in coding tasks)", text: $tasks).textFieldStyle(.roundedBorder)
+      TextField("Task suite path (optional; otherwise two built-in coding tasks)", text: $tasks).controlSize(.large).textFieldStyle(.roundedBorder)
       Toggle("Run a short warmup before each candidate", isOn: $warmup).font(.callout)
       Text("Outcomes are graded by fixed checks, not the agent's claim of success. The built-in tasks cover a small slice of coding behavior. Verifiers run code with your user permissions; trial copies are not an OS sandbox.")
         .font(.caption).foregroundStyle(.secondary)

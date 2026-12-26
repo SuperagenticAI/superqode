@@ -67,7 +67,7 @@ struct EvaluationComparisonView: View {
             }
           }.font(.caption.monospaced()).foregroundStyle(.secondary)
           HStack {
-            TextField("Find task by ID", text: $search).textFieldStyle(.roundedBorder)
+            TextField("Find task by ID", text: $search).controlSize(.large).textFieldStyle(.roundedBorder)
             Picker("Show tasks", selection: $filter) {
               ForEach(["All", "Regressions", "Improvements", "Incomplete evidence"], id: \.self) { Text($0) }
             }.frame(width: 210)

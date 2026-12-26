@@ -71,7 +71,7 @@ struct ExternalSessionsView: View {
         }.fixedSize(horizontal: false, vertical: true)
       }
       HStack {
-        TextField("Find a project, branch or session ID", text: $query).textFieldStyle(.roundedBorder)
+        TextField("Find a project, branch or session ID", text: $query).controlSize(.large).textFieldStyle(.roundedBorder)
           .onChange(of: query) { _, value in if value.count > 200 { query = String(value.prefix(200)) } }
         Picker("Folder", selection: $source) {
           Text("All sources").tag("")
@@ -248,7 +248,7 @@ struct ExternalSessionHandoffView: View {
       Text("This is a text handoff. Review what will be included, then choose any supported harness in the destination before sending.")
         .foregroundStyle(.secondary)
       HStack {
-        TextField("Find a destination thread", text: $query).textFieldStyle(.roundedBorder)
+        TextField("Find a destination thread", text: $query).controlSize(.large).textFieldStyle(.roundedBorder)
           .onChange(of: query) { _, value in
             target = ""
             if value.count > 200 { query = String(value.prefix(200)) }

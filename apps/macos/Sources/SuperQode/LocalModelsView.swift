@@ -7,11 +7,13 @@ import UniformTypeIdentifiers
   @Published var hits: [[String: Any]] = []
   @Published var jobs: [[String: Any]] = []
   @Published var searching = false
+  @Published var searched = false
   @Published var failure = ""
   private var generation = 0
   func clearSearch() {
     generation += 1
     hits = []
+    searched = false
     searching = false
     failure = ""
   }
@@ -25,7 +27,7 @@ import UniformTypeIdentifiers
     do {
       let rows = try await engine.call("local.models.search", ["query": query, "source": source, "format": format]) as? [[String: Any]] ?? []
       guard token == generation, !Task.isCancelled else { return }
-      hits = rows; failure = ""
+      hits = rows; searched = true; failure = ""
     } catch { if token == generation { failure = error.localizedDescription } }
   }
   func refresh(engine: Engine) async {
@@ -48,19 +50,33 @@ import UniformTypeIdentifiers
   }
 }
 
+struct LocalAITabs: View {
+  @EnvironmentObject var app: Workspace
+  var body: some View {
+    Picker("Local AI workspace", selection: Binding(
+      get: { app.localAITab == "trending" ? "models" : app.localAITab },
+      set: { app.localAITab = $0 })) {
+      Text("Start").tag("start")
+      Text("Model library").tag("models")
+      Text("Engines").tag("engines")
+      Text("Advanced").tag("advanced")
+    }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 490)
+      .padding(.horizontal, 24).padding(.top, 16)
+  }
+}
+
 struct ModelsView: View {
   @EnvironmentObject var app: Workspace
   var active = true
   @State private var localDraft = LocalQuickStartDraft()
   var body: some View {
     VStack(spacing: 0) {
-      Picker("Local AI workspace", selection: $app.localAITab) {
-        Text("Start").tag("start")
-        Text("Advanced").tag("advanced")
-      }.pickerStyle(.segmented).frame(maxWidth: 320).padding(.horizontal, 28).padding(.top, 20)
+      LocalAITabs()
       if active {
         if app.localAITab == "advanced" {
           AdvancedLocalAIView(active: active, runtime: localDraft.runtime, exo: localDraft.exo)
+        } else if app.localAITab == "models" || app.localAITab == "trending" {
+          LocalModelWorkbenchView(active: active, trending: app.localAITab == "trending")
         } else {
           LocalAIStartView(project: app.projectID, active: active, form: localDraft.installed,
             openAdvanced: { app.openLocalAIAdvanced($0) })
@@ -99,7 +115,6 @@ struct AdvancedLocalAIView: View {
         Text("Swift MLX").tag("swift-mlx")
         Text("exo cluster").tag("exo")
         Text("Engines & performance").tag("runtimes")
-        Text("Model library").tag("models")
         Text("Compare").tag("comparisons")
         Text("Model routes").tag("routes")
         Text("Harness compatibility").tag("compatibility")
@@ -111,8 +126,6 @@ struct AdvancedLocalAIView: View {
         ScrollView { LocalRuntimeWorkspace(active: active, form: runtime).padding(28) }
       case "exo":
         ScrollView { LocalRuntimeWorkspace(active: active, form: exo, exoOnly: true).padding(28) }
-      case "models":
-        LocalModelWorkbenchView(active: active)
       case "comparisons":
         LocalComparisonWorkspace(active: active)
       case "routes":
@@ -209,7 +222,12 @@ struct LocalModelWorkbenchView: View {
   @EnvironmentObject var app: Workspace
   @StateObject private var library = LocalModelLibrary()
   @State private var query = ""
-  @State private var source = "recommended"
+  @State private var searchBuilds = false
+  @State private var source: String
+  init(active: Bool = true, trending: Bool = false) {
+    self.active = active
+    _source = State(initialValue: trending ? "trending" : "recommended")
+  }
   @State private var format = "gguf"
   @State private var fitsOnly = false
   @State private var action: [String: Any]?
@@ -221,37 +239,26 @@ struct LocalModelWorkbenchView: View {
   private var rows: [[String: Any]] { library.hits.filter { !fitsOnly || ($0["fit"] as? [String: Any])?["likely_fits"] as? Bool == true } }
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      PageTitle(eyebrow: "Advanced Local AI", title: "Model library",
-        subtitle: "Find weights, review their size, start a server and choose a harness to code with.")
       HStack {
-        VStack(alignment: .leading, spacing: 4) {
-          Text("Start coding with a local model").font(.headline)
-          Text("The Start tab lists installed models and connects one in a single step.").font(.callout).foregroundStyle(.secondary)
-        }
+        Text("Model library").font(.title.weight(.semibold))
         Spacer()
-        Button("Open Start") { app.localAITab = "start" }.buttonStyle(BrandButtonStyle())
-      }.padding(16).brandSurface()
-      HStack {
-        let hardware = library.overview["hardware"] as? [String: Any] ?? [:]
-        Label(string(hardware, "chip", "Detecting device…"), systemImage: "desktopcomputer")
-        Text("\(hardware["unified_memory_gb"] ?? "Unknown") GB memory").foregroundStyle(.secondary)
-        Spacer()
-        Button("Storage & Hub access…") { setup = true }
-        Button("Harness compatibility…") { compatibility = true }
-        Button("Refresh device") { Task { await library.refresh(engine: app.engine) } }
-        Button("Local benchmarks…") { workflow = true }.disabled(app.projectID.isEmpty)
-      }.font(.caption)
+        Button("Installed models") { app.localAITab = "start" }
+        Menu("Tools") {
+          Button("Storage & Hub access…") { setup = true }
+          Button("Harness compatibility…") { compatibility = true }
+          Button("Refresh device") { Task { await library.refresh(engine: app.engine) } }
+          Button("Local benchmarks…") { workflow = true }.disabled(app.projectID.isEmpty)
+        }.fixedSize()
+      }
       if !library.failure.isEmpty { Text(library.failure).foregroundStyle(.orange).textSelection(.enabled) }
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 12)], spacing: 12) {
-            ForEach(library.overview["engines"] as? [[String: Any]] ?? [], id: \.projectRowID) { row in
-              LocalServerCard(row: row, onOperation: { action = $0 }, onConnect: { connecting = $0 })
-            }
-          }
+          TextField(source == "trending" ? "Filter by name, or leave blank to see what’s trending" :
+            "Search families or enter an Ollama tag", text: $query)
+            .controlSize(.large).textFieldStyle(.roundedBorder)
+            .onSubmit { if source != "trending" { search() } }
+            .onChange(of: query) { _, value in if value.count > 160 { query = String(value.prefix(160)) } }
           HStack {
-            TextField("Search families or enter an Ollama tag", text: $query).textFieldStyle(.roundedBorder).onSubmit { search() }
-              .onChange(of: query) { _, value in if value.count > 160 { query = String(value.prefix(160)) } }
             Picker("Source", selection: $source) {
               Text("Recommended · offline").tag("recommended")
               Text("Trending · Hugging Face").tag("trending")
@@ -259,22 +266,37 @@ struct LocalModelWorkbenchView: View {
               Text("LM Studio compatible · HF").tag("lmstudio")
             }.frame(maxWidth: 260)
             if source == "hf" || source == "trending" {
-              Picker("Format", selection: $format) { Text("GGUF").tag("gguf"); Text("MLX").tag("mlx") }.frame(width: 110)
+              Picker("Format", selection: $format) {
+                Text("GGUF").tag("gguf")
+                Text("MLX").tag("mlx")
+              }.pickerStyle(.segmented).labelsHidden().frame(width: 134)
             }
             Button(source == "trending" ? "Refresh online" : "Search", action: search).disabled(library.searching || !app.connected)
           }
-          .onChange(of: [source, format]) { _, _ in library.clearSearch() }
-          if source == "trending" {
-            Text("Refresh sends only the search and format to the public Hub. Popularity is separate from coding quality. Review the exact file size before downloading.")
+          .onChange(of: [source, format]) { _, _ in
+            library.clearSearch()
+            if source == "recommended" || (source == "hf" && searchBuilds) { search() }
+            searchBuilds = false
+          }
+          if source == "recommended" {
+            Text("Offline recommendations use this Mac’s memory and the model’s estimated size.")
               .font(.caption).foregroundStyle(.secondary)
+          }
+          if source == "trending" {
+            VStack(alignment: .leading, spacing: 6) {
+              Label("Trending on Hugging Face", systemImage: "chart.line.uptrend.xyaxis").font(.headline)
+              Text("Choose GGUF for llama.cpp or MLX for Apple silicon. Refresh online sends the search and format to Hugging Face. No model is downloaded.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.localSetupSurface()
           }
           HStack {
             Toggle("Likely to fit this device", isOn: $fitsOnly).toggleStyle(.checkbox)
             Spacer()
             Link("LM Studio library", destination: URL(string: "https://lmstudio.ai/models")!)
             Link("Ollama library", destination: URL(string: "https://ollama.com/search")!)
-            Button("Review exact Ollama tag…") { action = ["action": "download", "source": "ollama", "model": query, "engine": "ollama"] }
-              .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if source == "recommended" && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+              Button("Review exact Ollama tag…") { action = ["action": "download", "source": "ollama", "model": query, "engine": "ollama"] }
+            }
           }.font(.caption)
           if library.searching { ProgressView("Searching models…") }
           LazyVGrid(columns: [GridItem(.adaptive(minimum: 290), spacing: 12)], spacing: 12) {
@@ -293,7 +315,7 @@ struct LocalModelWorkbenchView: View {
                   } else if string(row, "format") == "weights" {
                     Button("Find GGUF / MLX builds") {
                       query = string(row, "id").components(separatedBy: "/").last ?? ""
-                      source = "hf"; search()
+                      if source == "hf" { search() } else { searchBuilds = true; source = "hf" }
                     }
                   } else {
                     Button("Review download…") {
@@ -308,10 +330,20 @@ struct LocalModelWorkbenchView: View {
               }.padding(16).frame(maxWidth: .infinity, alignment: .leading).brandSurface()
             }
           }
-          if rows.isEmpty && !library.searching { Text("No matches. Search Hugging Face or review an exact local Ollama tag.").foregroundStyle(.secondary) }
-          Text("Fit estimates include context/KV cache, buffers and headroom. Runtime support and coding/tool quality still need verification. LM Studio-compatible search uses Hugging Face artifacts.")
+          if rows.isEmpty && library.searched && !library.searching {
+            Text(fitsOnly && !library.hits.isEmpty ? "No results match the memory filter." : "No matches. Try another model name or format.")
+              .foregroundStyle(.secondary)
+          }
+          Text("Fit is a memory estimate. Use Check sample edit on Start to try a supported model before coding.")
             .font(.caption).foregroundStyle(.secondary)
           if !library.jobs.isEmpty { operations }
+          DisclosureGroup("Server controls") {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 12)], spacing: 12) {
+              ForEach(library.overview["engines"] as? [[String: Any]] ?? [], id: \.projectRowID) { row in
+                LocalServerCard(row: row, onOperation: { action = $0 }, onConnect: { connecting = $0 })
+              }
+            }
+          }
         }.padding(.bottom, 16)
       }
     }.padding(28)
@@ -355,7 +387,10 @@ struct LocalModelWorkbenchView: View {
         LocalModelCompatibilityView(project: app.projectID).environmentObject(app)
       }
   }
-  private func search() { Task { await library.search(engine: app.engine, query: query, source: source, format: format) } }
+  private func search() {
+    let query = query, source = source, format = format
+    Task { await library.search(engine: app.engine, query: query, source: source, format: format) }
+  }
   private var operations: some View {
     VStack(alignment: .leading, spacing: 10) {
       Text("Downloads and setup history").font(.headline)
@@ -476,7 +511,7 @@ struct LocalModelActionView: View {
       if engine == "ds4" && string(request, "action") == "serve" {
         Text("DwarfStar · DS4").font(.headline)
         HStack {
-          TextField("ds4-server executable", text: $ds4Binary).textFieldStyle(.roundedBorder)
+          TextField("ds4-server executable", text: $ds4Binary).controlSize(.large).textFieldStyle(.roundedBorder)
           Button("Choose executable…") { chooseDS4Location(.executable) }
         }
         HStack {
@@ -501,7 +536,7 @@ struct LocalModelActionView: View {
         Text("All split-GGUF shards are included. LM Studio imports a link to cached weights.").font(.caption).foregroundStyle(.secondary)
       }
       if string(request, "action") != "install" {
-        TextField(engine == "ds4" ? "Downloaded GGUF file" : "Model ID or downloaded path", text: $model).textFieldStyle(.roundedBorder).disabled(string(request, "action") != "serve" && request["edit_model"] as? Bool != true)
+        TextField(engine == "ds4" ? "Downloaded GGUF file" : "Model ID or downloaded path", text: $model).controlSize(.large).textFieldStyle(.roundedBorder).disabled(string(request, "action") != "serve" && request["edit_model"] as? Bool != true)
       }
       if string(request, "source") == "hf" {
         HStack {
@@ -516,12 +551,12 @@ struct LocalModelActionView: View {
         }
         if engine == "ds4" {
           HStack {
-            TextField("Disk-KV cache directory", text: $ds4KVDirectory).textFieldStyle(.roundedBorder)
+            TextField("Disk-KV cache directory", text: $ds4KVDirectory).controlSize(.large).textFieldStyle(.roundedBorder)
             Button("Choose cache…") { chooseDS4Location(.cache) }
           }
           Stepper("Disk-KV limit: \(ds4DiskMB.formatted()) MB", value: $ds4DiskMB, in: 512...1048576, step: 512)
           HStack {
-            TextField("Vision encoder GGUF (optional)", text: $ds4Vision).textFieldStyle(.roundedBorder)
+            TextField("Vision encoder GGUF (optional)", text: $ds4Vision).controlSize(.large).textFieldStyle(.roundedBorder)
             Button("Choose vision…") { chooseDS4Location(.vision) }
             if !ds4Vision.isEmpty { Button("Clear") { ds4Vision = "" } }
           }

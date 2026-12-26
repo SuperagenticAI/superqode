@@ -169,7 +169,7 @@ struct SiliconOptionsView: View {
               set: { if $0 { chosen.insert(server) } else { chosen.remove(server) } })).toggleStyle(.checkbox).frame(width: 180, alignment: .leading)
             TextField("Tool names, comma separated", text: Binding(
               get: { toolText[server] ?? "" }, set: { toolText[server] = $0 }))
-              .textFieldStyle(.roundedBorder).disabled(!chosen.contains(server))
+              .controlSize(.large).textFieldStyle(.roundedBorder).disabled(!chosen.contains(server))
           }
         }
         Text("Enter the exact tool names this server provides. SuperQode adds an allow rule for each one.")
@@ -203,8 +203,8 @@ struct SiliconOptionsView: View {
             .disabled(!containerReady && !check.original)
             .help("Runs this check in a disposable Linux container with no network. Use it only for checks that work on Linux.")
           if check.container {
-            TextField("Local ARM64 image pinned by digest (name@sha256:…)", text: $check.image).textFieldStyle(.roundedBorder)
-            TextField("Project files to copy, comma separated", text: $check.files).textFieldStyle(.roundedBorder)
+            TextField("Local ARM64 image pinned by digest (name@sha256:…)", text: $check.image).controlSize(.large).textFieldStyle(.roundedBorder)
+            TextField("Project files to copy, comma separated", text: $check.files).controlSize(.large).textFieldStyle(.roundedBorder)
             Text("The image must already be in the local Apple Container cache. Only the listed files are copied in.")
               .font(.caption).foregroundStyle(.secondary)
           }
@@ -212,8 +212,8 @@ struct SiliconOptionsView: View {
       }
       DisclosureGroup("Add a check") {
         VStack(alignment: .leading, spacing: 6) {
-          TextField("Check name", text: $newName).textFieldStyle(.roundedBorder)
-          TextField("Command, for example python3 verify.py", text: $newCommand).textFieldStyle(.roundedBorder)
+          TextField("Check name", text: $newName).controlSize(.large).textFieldStyle(.roundedBorder)
+          TextField("Command, for example python3 verify.py", text: $newCommand).controlSize(.large).textFieldStyle(.roundedBorder)
           Text("Runs in the local sandbox after each turn with a 60 second limit. Preview and apply, then reopen these options to move it into Apple Container.")
             .font(.caption).foregroundStyle(.secondary)
         }.padding(.top, 6)

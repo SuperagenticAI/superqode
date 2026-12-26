@@ -22,7 +22,7 @@ struct LocalModelSetupView: View {
         VStack(alignment: .leading, spacing: 16) {
           VStack(alignment: .leading, spacing: 10) {
             Label("Model storage", systemImage: "externaldrive").font(.headline)
-            TextField("Hugging Face cache directory", text: $path).textFieldStyle(.roundedBorder)
+            TextField("Hugging Face cache directory", text: $path).controlSize(.large).textFieldStyle(.roundedBorder)
             HStack {
               Text("Free: " + localBytes(storage["free_bytes"])).font(.caption).foregroundStyle(.secondary)
               Spacer()
@@ -40,7 +40,7 @@ struct LocalModelSetupView: View {
               Spacer(); Pill(title: string(hub, "source", "Public access"))
             }
             Text(string(hub, "note")).font(.caption).foregroundStyle(.secondary)
-            SecureField("User access token", text: $token).textFieldStyle(.roundedBorder)
+            SecureField("User access token", text: $token).controlSize(.large).textFieldStyle(.roundedBorder)
             Toggle("Remember in macOS Keychain", isOn: $remember).toggleStyle(.checkbox)
             HStack {
               Link("Create an access token", destination: URL(string: "https://huggingface.co/settings/tokens")!)

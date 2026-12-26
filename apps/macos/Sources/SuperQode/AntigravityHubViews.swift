@@ -356,7 +356,7 @@ struct AntigravityManagementCard: View {
       // MCP Servers CRUD
       HStack(spacing: 6) {
         Text("MCP").font(.caption.weight(.semibold)).frame(width: 100, alignment: .leading)
-        TextField("server name or args", text: $mcpTarget).textFieldStyle(.roundedBorder)
+        TextField("server name or args", text: $mcpTarget).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "mcp", action: "list") }.controlSize(.small).disabled(busyAction)
         Button("Enable") { runAction(category: "mcp", action: "enable", arguments: splitArgs(mcpTarget)) }
           .controlSize(.small).disabled(busyAction || mcpTarget.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -369,7 +369,7 @@ struct AntigravityManagementCard: View {
       // Plugins CRUD
       HStack(spacing: 6) {
         Text("Plugins").font(.caption.weight(.semibold)).frame(width: 100, alignment: .leading)
-        TextField("plugin[@marketplace]", text: $pluginTarget).textFieldStyle(.roundedBorder)
+        TextField("plugin[@marketplace]", text: $pluginTarget).controlSize(.large).textFieldStyle(.roundedBorder)
         Button("List") { runAction(category: "plugin", action: "list") }.controlSize(.small).disabled(busyAction)
         Button("Install") { runAction(category: "plugin", action: "install", arguments: splitArgs(pluginTarget)) }
           .controlSize(.small).disabled(busyAction || pluginTarget.trimmingCharacters(in: .whitespaces).isEmpty)

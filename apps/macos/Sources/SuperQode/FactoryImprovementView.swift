@@ -205,8 +205,8 @@ struct FactoryImprovementView: View {
               .font(.caption).foregroundStyle(.secondary)
           }
           Button("Create skill & bind to draft…") { creatingSkill = true }.disabled(!idle || library.text.isEmpty)
-          TextField("Project-relative suite path", text: $tasksPath).textFieldStyle(.roundedBorder)
-          TextField("Fixture directory or @empty", text: $fixture).textFieldStyle(.roundedBorder)
+          TextField("Project-relative suite path", text: $tasksPath).controlSize(.large).textFieldStyle(.roundedBorder)
+          TextField("Fixture directory or @empty", text: $fixture).controlSize(.large).textFieldStyle(.roundedBorder)
           Text("@empty creates a disposable empty fixture for output tasks. Use a project-relative directory for an explicit application fixture.")
             .font(.caption).foregroundStyle(.secondary)
           Stepper("Optimizer metric calls: \(maxEvals)", value: $maxEvals, in: 1...20)
@@ -289,7 +289,7 @@ struct FactoryImprovementView: View {
         SourceEditor(text: $candidateText, path: skillPlan ? "SKILL.md" : "candidate-" + planKind + ".yaml", editable: idle,
           documentID: "factory-improvement-candidate:" + library.project, active: active).brandSurface()
         HStack {
-          TextField("Optional project-relative candidate file", text: $candidatePath).textFieldStyle(.roundedBorder)
+          TextField("Optional project-relative candidate file", text: $candidatePath).controlSize(.large).textFieldStyle(.roundedBorder)
           Button("Import") { Task { await library.proposeImprovement(engine: app.engine, yaml: "", path: candidatePath) } }
             .disabled(!idle || planID.isEmpty || candidatePath.isEmpty)
         }
@@ -302,7 +302,7 @@ struct FactoryImprovementView: View {
         if planKind == "harness" {
           DisclosureGroup("Import a MetaHarness or Omni proposal") {
             Picker("External optimizer", selection: $externalEngine) { Text("MetaHarness run").tag("metaharness"); Text("GEPA Omni result JSON").tag("omni") }
-            TextField("Project-relative run directory or result JSON", text: $externalPath).textFieldStyle(.roundedBorder)
+            TextField("Project-relative run directory or result JSON", text: $externalPath).controlSize(.large).textFieldStyle(.roundedBorder)
             Button("Import as an unmeasured proposal…") { confirmation = "external-import" }.disabled(!idle || planID.isEmpty || externalPath.isEmpty)
             Text("No external engine is started. Imported scores cannot approve adoption; the Factory runs its own metered held-out comparison.").font(.caption).foregroundStyle(.secondary)
           }.font(.caption)
@@ -418,7 +418,7 @@ struct FactoryImprovementView: View {
       }
       Text(string(draft, "expected")).font(.caption).textSelection(.enabled)
       Text(string(source, "stage") + " · " + string(source, "run")).font(.caption2.monospaced()).foregroundStyle(.secondary)
-      TextField("Reviewed held-in suite task ID", text: $caseTask).textFieldStyle(.roundedBorder)
+      TextField("Reviewed held-in suite task ID", text: $caseTask).controlSize(.large).textFieldStyle(.roundedBorder)
       if let siblings = draft["successful_siblings"] as? [String], !siblings.isEmpty {
         Menu("Successful runs") {
           ForEach(siblings, id: \.self) { run in
@@ -490,7 +490,7 @@ struct FactoryImprovementView: View {
       Text("Create a bound Factory skill").font(.headline)
       Text("Creates a project skill file and adds it to the current draft’s \(binding) binding. Review and save the draft before use. Markdown instructions do not grant tools or execute scripts.")
         .font(.caption).foregroundStyle(.secondary)
-      TextField("Skill ID (lowercase letters, digits, hyphens)", text: $newSkillID).textFieldStyle(.roundedBorder)
+      TextField("Skill ID (lowercase letters, digits, hyphens)", text: $newSkillID).controlSize(.large).textFieldStyle(.roundedBorder)
       SourceEditor(text: $newSkillText, path: "SKILL.md", editable: idle,
         documentID: "factory-new-skill:" + library.project, active: creatingSkill).brandSurface()
       HStack {

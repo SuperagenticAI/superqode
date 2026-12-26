@@ -33,7 +33,7 @@ struct FactoryAcceptanceSetupView: View {
     VStack(alignment: .leading, spacing: 12) {
       Text("Acceptance & verification").font(.headline)
       Text("Map each outcome to its stages and final checks. Configure protected probes, then run a fresh trial to collect evidence.")
-        .font(.caption).foregroundStyle(.secondary)
+        .font(.body).foregroundStyle(.secondary)
       if studio.review.isEmpty { Text("Validate the definition to load its requirements and final acceptance checks.").font(.caption) }
       ForEach(checks, id: \.self) { name in
         let check = configured[name] as? [String: Any] ?? [:]
@@ -54,26 +54,26 @@ struct FactoryAcceptanceSetupView: View {
             VStack(alignment: .leading, spacing: 3) {
               Text(name + ": " + string(value, "description")).font(.subheadline)
               Text("Stages: \(stageNames) · Checks: \(checkNames)")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.body).foregroundStyle(.secondary)
             }
           }
-          if requirements.isEmpty { Text("No requirements declared. Passing checks alone will not establish requirement coverage.").font(.caption).foregroundStyle(.secondary) }
+          if requirements.isEmpty { Text("No requirements declared. Passing checks alone will not establish requirement coverage.").font(.body).foregroundStyle(.secondary) }
           Picker("Edit mapping", selection: $selectedRequirement) {
             Text("New requirement").tag("")
             ForEach(requirements.keys.sorted(), id: \.self) { Text($0).tag($0) }
           }.onChange(of: selectedRequirement) { _, value in loadRequirement(value) }
-          TextField("Requirement id", text: $requirementID).textFieldStyle(.roundedBorder).disabled(!selectedRequirement.isEmpty)
-          TextField("Acceptance outcome", text: $requirementDescription).textFieldStyle(.roundedBorder)
-          Text("Contributing stages").font(.caption.bold())
+          TextField("Requirement id", text: $requirementID).controlSize(.large).textFieldStyle(.roundedBorder).disabled(!selectedRequirement.isEmpty)
+          WritingField("Acceptance outcome", text: $requirementDescription)
+          Text("Contributing stages").font(.headline)
           ForEach(stages, id: \.self) { value in Toggle(value, isOn: membership(value, in: $selectedStages)).toggleStyle(.checkbox) }
-          Text("Final checks").font(.caption.bold())
+          Text("Final checks").font(.headline)
           ForEach(checks, id: \.self) { value in Toggle(value, isOn: membership(value, in: $selectedChecks)).toggleStyle(.checkbox) }
           FactoryActionRow {
             Button("Apply mapping to draft") { applyRequirement(removing: false) }
               .disabled(!idle || studio.review.isEmpty || requirementID.isEmpty || requirementDescription.isEmpty || selectedStages.isEmpty || selectedChecks.isEmpty)
             Button("Remove mapping from draft…") { confirmation = "remove" }.disabled(!idle || selectedRequirement.isEmpty)
           }
-          Text("Mapping edits update the draft. Validate and save the revision before preparing verifiers or trials.").font(.caption).foregroundStyle(.secondary)
+          Text("Mapping edits update the draft. Validate and save the revision before preparing verifiers or trials.").font(.body).foregroundStyle(.secondary)
         }.padding(.top, 8)
       }
       DisclosureGroup("Classify an application check") {
@@ -83,27 +83,26 @@ struct FactoryAcceptanceSetupView: View {
           Picker("Purpose", selection: $category) { ForEach(["test", "build", "start", "health", "service", "security"], id: \.self) { Text($0.capitalized).tag($0) } }
           Button("Apply category to draft") { let name = categoryCheck; let value = category; Task { await studio.edit(engine: app.engine, controls: ["check_categories": [name: value]]) } }
             .disabled(!idle || !checks.contains(categoryCheck))
-          Text("A category describes the check's purpose. It does not establish that an application or service has been tested.").font(.caption).foregroundStyle(.secondary)
+          Text("A category describes the check's purpose. It does not establish that an application or service has been tested.").font(.body).foregroundStyle(.secondary)
         }.padding(.top, 8)
       }
       Divider()
       DisclosureGroup("Prepare protected verifiers", isExpanded: $verifiersExpanded) {
         VStack(alignment: .leading, spacing: 10) {
           Text("Probes use Python's standard library, a read-only candidate and writable temporary storage. Network, external services and third-party packages need a separately supported execution setup.")
-            .font(.caption).foregroundStyle(.secondary)
-          TextField("Describe build, startup or behavior expectations", text: $library.description, axis: .vertical)
-            .textFieldStyle(.roundedBorder).accessibilityIdentifier("factory.verifier.description")
+            .font(.body).foregroundStyle(.secondary)
+          WritingField("Describe build, startup or behavior expectations", text: $library.description).accessibilityIdentifier("factory.verifier.description")
           Text(app.provider.isEmpty || app.model.isEmpty ? "Select a drafting model to propose probes, or enter explicit probes below." : "Drafting model: \(app.provider)/\(app.model)")
-            .font(.caption).foregroundStyle(.secondary)
+            .font(.body).foregroundStyle(.secondary)
           Button("Generate verifier proposal…") { confirmation = "generate" }
             .disabled(!idle || !saved || library.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || app.provider.isEmpty || app.model.isEmpty || app.provider == "acp")
           DisclosureGroup("Explicit probes", isExpanded: $explicitExpanded) {
             VStack(alignment: .leading, spacing: 8) {
               Picker("Final check", selection: $probeCheck) { Text("Choose a check").tag(""); ForEach(checks, id: \.self) { Text($0).tag($0) } }
-              TextField("Probe id", text: $probeID).textFieldStyle(.roundedBorder)
-              TextField("Python arguments as a JSON array", text: $arguments).textFieldStyle(.roundedBorder)
+              TextField("Probe id", text: $probeID).controlSize(.large).textFieldStyle(.roundedBorder)
+              TextField("Python arguments as a JSON array", text: $arguments).controlSize(.large).textFieldStyle(.roundedBorder)
               Picker("Output expectation", selection: $outputMode) { Text("Exact stdout").tag("stdout"); Text("Stdout contains").tag("stdout_contains") }
-              TextEditor(text: $expectedOutput).font(.caption.monospaced()).frame(minHeight: 50, maxHeight: 90).brandSurface().accessibilityLabel("Expected probe output")
+              TextEditor(text: $expectedOutput).font(.body.monospaced()).frame(height: 112).brandSurface().accessibilityLabel("Expected probe output")
               Button("Add probe to manifest") { appendProbe() }.disabled(!idle || !checks.contains(probeCheck) || probeID.isEmpty)
               SourceEditor(text: $library.checksText, path: "checks.json", editable: idle, documentID: "factory-verifier-checks:" + app.projectID, active: active)
                 .frame(height: 150).brandSurface().accessibilityIdentifier("factory.verifier.checks")
@@ -118,7 +117,7 @@ struct FactoryAcceptanceSetupView: View {
           ForEach(library.generationResult["missing_capabilities"] as? [String] ?? [], id: \.self) { Text("Unsupported: " + $0).font(.caption).foregroundStyle(.orange) }
           if !library.proposal.isEmpty {
             Text("Review the proposed configuration").font(.subheadline.bold())
-            Text("Configured proposal · execution not tested").font(.caption).foregroundStyle(.secondary)
+            Text("Configured proposal · execution not tested").font(.body).foregroundStyle(.secondary)
             ForEach(library.proposal["missing_protected_checks"] as? [String] ?? [], id: \.self) { Text("Still missing a protected evaluator: " + $0).font(.caption).foregroundStyle(.orange) }
             DisclosureGroup("Definition diff") { CodeBlock(text: string(library.proposal, "diff")) }
             DisclosureGroup("Protected probe expectations") { CodeBlock(text: pretty(library.proposal["checks"])) }
@@ -129,7 +128,7 @@ struct FactoryAcceptanceSetupView: View {
               .disabled(!idle || !reviewed || !saved)
           }
           if !library.failure.isEmpty { Text(library.failure).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
-          if !library.message.isEmpty { Text(library.message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+          if !library.message.isEmpty { Text(library.message).font(.body).foregroundStyle(.secondary).textSelection(.enabled) }
         }.padding(.top, 8)
       }
     }

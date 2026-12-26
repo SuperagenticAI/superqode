@@ -75,15 +75,13 @@ struct WorkbenchChangesView: View {
             if document.truncated { Text("Incomplete diff preview. Review the full file before shipping.").font(.caption).foregroundStyle(.orange) }
             if !diff.isEmpty { DiffView(text: diff).frame(maxHeight: .infinity).layoutPriority(1) }
             HStack(spacing: 6) {
-              TextField("Comment or steer on \(URL(fileURLWithPath: document.path).lastPathComponent)…", text: $diffComment)
-                .textFieldStyle(.roundedBorder)
-                .font(.caption)
-                .onSubmit { sendDiffComment(path: document.path) }
+              WritingField("Comment or steer on \(URL(fileURLWithPath: document.path).lastPathComponent)…",
+                text: $diffComment, size: .note)
               Button(app.canSteer ? "Steer" : "Add") {
                 sendDiffComment(path: document.path)
               }
               .buttonStyle(.borderedProminent)
-              .controlSize(.small)
+              .controlSize(.large)
               .disabled(diffComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if !steeringSent.isEmpty {

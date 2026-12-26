@@ -44,7 +44,7 @@ struct FactoryBenchmarkSetupView: View {
             }
           }
         }.frame(maxHeight: 180)
-        TextField("Candidate Factory path", text: $library.historyCandidate).textFieldStyle(.roundedBorder).disabled(!idle)
+        TextField("Candidate Factory path", text: $library.historyCandidate).controlSize(.large).textFieldStyle(.roundedBorder).disabled(!idle)
         Button("Draft benchmark dataset") { Task { await library.history(app.engine, action: "draft") } }
           .disabled(!idle || !canDraft)
           .accessibilityIdentifier("factory.benchmark.draft")

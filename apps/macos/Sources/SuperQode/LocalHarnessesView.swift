@@ -98,8 +98,7 @@ struct LocalHarnessesView: View {
           }.padding(16).brandSurface()
         }
         Text("First message").font(.headline)
-        TextEditor(text: $message).font(.body).frame(minHeight: 100, maxHeight: 180)
-          .padding(8).brandSurface().disabled(launching)
+        WritingField("First message", text: $message, size: .goal).disabled(launching)
         Button(launching ? "Starting thread…" : "Start thread") { Task { await launch() } }
           .buttonStyle(BrandButtonStyle())
           .disabled(blocked || checking || plan["ready"] as? Bool != true || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

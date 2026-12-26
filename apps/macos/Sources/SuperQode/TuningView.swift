@@ -34,7 +34,7 @@ struct TuningView: View {
         GroupBox("Prepare an experiment · no model calls") {
           VStack(alignment: .leading, spacing: 12) {
             HStack {
-              TextField("Example file · CSV, JSONL, JSON or YAML", text: $source)
+              TextField("Example file · CSV, JSONL, JSON or YAML", text: $source).controlSize(.large)
               Button("Choose…") {
                 let panel = NSOpenPanel()
                 panel.canChooseDirectories = false
@@ -50,12 +50,12 @@ struct TuningView: View {
             }.onChange(of: decisionProvider) { _, value in
               decisionModel = value == "google" ? "gemini-decision-1" : value == "openai" ? "gpt-6-luna" : "jev-1.13.0"
             }
-            TextField("Decision model", text: $decisionModel)
+            TextField("Decision model", text: $decisionModel).controlSize(.large)
             Text("Uses the selected decision engine’s API key. Decision calls and reflection calls have separate usage charges.")
               .font(.caption).foregroundStyle(.secondary)
             HStack {
-              TextField("Question pack", text: $pack)
-              TextField("Reflection provider/model", text: $reflection)
+              TextField("Question pack", text: $pack).controlSize(.large)
+              TextField("Reflection provider/model", text: $reflection).controlSize(.large)
             }
             HStack {
               Stepper("Optimization evaluations: \(evaluations)", value: $evaluations, in: 1...1000)
@@ -63,7 +63,7 @@ struct TuningView: View {
             }
             HStack {
               Text("Reflection budget ($)")
-              TextField("USD", value: $cost, format: .number).frame(width: 90)
+              TextField("USD", value: $cost, format: .number).controlSize(.large).frame(width: 90)
               Spacer()
               Button("Try practice examples · no calls") {
                 request("tuning.prepare", ["practice": true, "reflection_model": reflection,
@@ -149,7 +149,7 @@ struct TuningView: View {
               Text("Choose a label").tag("")
               ForEach(current["labels"] as? [String] ?? [], id: \.self) { Text($0).tag($0) }
             }
-            TextField("Why? Optional rationale", text: $rationale).textFieldStyle(.roundedBorder)
+            WritingField("Why? Optional rationale", text: $rationale, size: .note)
             Button("Save judgment and continue") {
               request("tuning.label", ["id": selected, "revision": string(current, "revision"),
                 "example": string(example, "id"), "label": label, "rationale": rationale])

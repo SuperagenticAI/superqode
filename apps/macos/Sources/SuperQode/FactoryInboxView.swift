@@ -117,7 +117,7 @@ struct FactoryInboxView: View {
         Spacer()
         HStack(spacing: 6) {
           Text("Owner").font(.caption2).foregroundStyle(.secondary)
-          TextField("Accountable owner", text: $ownerName)
+          TextField("Accountable owner", text: $ownerName).controlSize(.large)
             .textFieldStyle(.roundedBorder)
             .frame(width: 150)
           Toggle("Push remote", isOn: $pushOnDeliver)

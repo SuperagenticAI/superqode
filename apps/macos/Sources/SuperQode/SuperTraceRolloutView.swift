@@ -50,17 +50,17 @@ struct SuperTraceRolloutView: View {
         }
         rolloutStatus
         rolloutScorecard
-        HStack {
+        VStack(alignment: .leading, spacing: 10) {
           Picker("Revision", selection: $cohort) {
             Text("Candidate").tag("candidate")
             Text("Baseline").tag("baseline")
-          }.pickerStyle(.segmented)
-          TextField("WorkOrder task", text: $goal).textFieldStyle(.roundedBorder)
+          }.pickerStyle(.segmented).controlSize(.large)
+          WritingField("WorkOrder task", text: $goal)
           Button("Queue WorkOrder…") { confirming = "admit" }.disabled(!canQueue)
         }
         if state != "rolled_back" {
           HStack {
-            TextField("Rollback reason", text: $reason).textFieldStyle(.roundedBorder)
+            WritingField("Rollback reason", text: $reason, size: .note)
             Button("Roll back candidate…", role: .destructive) { confirming = "rollback" }
               .disabled(busy || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           }

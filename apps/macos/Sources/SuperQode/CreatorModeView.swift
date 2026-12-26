@@ -53,19 +53,8 @@ struct CreatorModeView: View {
         Text("What should this agent do?").font(.headline)
         Text("Up to 4,000 characters. For example: review this repository and suggest one small fix. Do not edit files until I say so.")
           .font(.callout).foregroundStyle(.secondary)
-        TextEditor(text: $description)
-          .font(.system(size: 14))
-          .frame(minHeight: 120, maxHeight: 180)
-          .outlinedSurface(radius: 8)
-          .accessibilityLabel("What should this agent do?")
-          .overlay(alignment: .topLeading) {
-            if description.isEmpty {
-              Text("Describe the job for this repository.")
-                .font(.system(size: 14)).foregroundStyle(.tertiary)
-                .padding(.top, 8).padding(.leading, 5)
-                .allowsHitTesting(false)
-            }
-          }
+        WritingField("Describe the job for this repository.", text: $description, size: .goal,
+          label: "What should this agent do?")
           .onChange(of: description) { _, value in
             if value != draftedDescription {
               draft = [:]
@@ -114,7 +103,7 @@ struct CreatorModeView: View {
             Text("No provider or model is on this draft. You can still save it and run the Monty check. To enable it, choose a provider and model in Agent Space, then draft again.")
               .font(.callout).foregroundStyle(.secondary)
           }
-          TextField("Why save this revision?", text: $reason).textFieldStyle(.roundedBorder)
+          WritingField("Why save this revision?", text: $reason, size: .note)
             .help("Required. This note is stored with the saved revision. Saving does not turn the harness on.")
           HStack(spacing: 12) {
             Button("Save reviewed draft") { save() }

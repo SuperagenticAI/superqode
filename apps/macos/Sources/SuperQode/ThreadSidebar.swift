@@ -230,7 +230,7 @@ struct SidebarView: View {
           }
           HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search threads or harnesses", text: $search).textFieldStyle(.plain).font(.system(size: 11))
+            TextField("Search threads or harnesses", text: $search).textFieldStyle(.plain).font(.system(size: 14))
               .focused($searchFocused)
               .onChange(of: app.threadSearchFocusRequest) { _, _ in searchFocused = true }
               .onExitCommand { search = ""; searchFocused = false }
