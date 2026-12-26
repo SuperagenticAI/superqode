@@ -590,6 +590,9 @@ def verification_record(order, artifact, *, judges=(), ledger_events: int | None
     record.add_measure("assurance.evaluator_independence", bool(protection["evaluators_hidden"]))
     credential_split = bool(protection.get("credential_split"))
     record.add_measure("delivery.credential_split", credential_split)
+    record.add_gate(
+        "delivery.credential_split", "pass" if credential_split else "fail", source="native"
+    )
     repeats = int(report.get("repeats") or 1)
     finished_attempts = int(report.get("attempts_completed") or 0) or repeats
     unstable, incomplete = [], False

@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+from pathlib import Path
 import time
 from uuid import uuid4
 
@@ -145,6 +147,16 @@ def release_context(order):
         "gauge_record_id": gauge["summary"]["record_id"],
         "gauge_record_digest": gauge["artifact"].digest,
     }
+    # The trusted release service supplies this path, never the worker snapshot.
+    if "SUPERQODE_ACCEPTANCE_DIR" in os.environ:
+        from superqode.gauge.acceptance import certificate_digest
+
+        directory = os.environ["SUPERQODE_ACCEPTANCE_DIR"]
+        if not Path(directory).is_absolute():
+            raise ValueError("Independent acceptance requires an absolute directory")
+        context["acceptance_digest"] = certificate_digest(
+            Path(directory), json.loads(gauge["artifact"].content), "sg/software-factory"
+        )
     return policy, context
 
 
@@ -271,7 +283,7 @@ def authenticate(order, payload, signature, *, fresh=True):
         errors = verify_record(signed, signer["public_key"])
         if errors:
             raise ValueError(
-                "Release signature does not verify with checker 0.4.0: " + "; ".join(errors)
+                "Release signature does not verify with the pinned checker: " + "; ".join(errors)
             )
         return actor, signed
     try:
