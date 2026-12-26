@@ -62,7 +62,8 @@ class LMStudioClient(LocalProviderClient):
         self, method: str, endpoint: str, data: Optional[Dict] = None, timeout: float = 30.0
     ) -> Any:
         """Make a request to the LM Studio API."""
-        url = f"{self.host}{endpoint}"
+        # Configured OpenAI-compatible base URLs may already include /v1.
+        url = f"{self.host.removesuffix('/v1')}{endpoint}"
         headers = {"Content-Type": "application/json"}
 
         body = None
