@@ -78,6 +78,78 @@ final class StudioPresentationTests: XCTestCase {
     XCTAssertNil(app.error)
   }
 
+  @MainActor func testLibraryPresentation() async throws {
+    let pipe = Pipe()
+    let engine = Engine(input: pipe.fileHandleForWriting)
+    defer { engine.stop() }
+    let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil), engine: engine)
+    let library = LocalModelLibrary()
+    let catalog = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().appendingPathComponent("resources/Assets.xcassets")
+    var marks = [NSImage]()
+    for name in ["Provider-google", "Provider-qwen", "Provider-mistral"] where NSImage(named: name) == nil {
+      if let icon = NSImage(contentsOf: catalog.appendingPathComponent(name + ".imageset/icon.svg")) {
+        icon.setName(name)
+        marks.append(icon)
+      }
+    }
+    defer { for mark in marks { mark.setName(nil) } }
+    library.jobs = (1...9).map { ["id": String($0), "title": "Start ollama", "status": "completed"] }
+    library.overview = ["engines": [["name": "Ollama", "running": true], ["name": "LM Studio", "running": false]]]
+    XCTAssertEqual(library.runningServers, ["Ollama"])
+    XCTAssertFalse(LocalModelLibrary.isActive(library.jobs[0]))
+    XCTAssertTrue(LocalModelLibrary.isActive(["status": "running"]))
+    let samples = [("Devstral Small 2 24B", "devstral-small-2:24b", "20.7"), ("Gemma 4 12B", "gemma4:12b", "12.2"),
+      ("Qwen3.5 4B", "qwen3.5:4b", "9.2"), ("Gemma 4 E2B", "gemma4:e2b", "6.4"),
+      ("Qwen3.5 9B", "qwen3.5:9b", "12.8"), ("Qwen3.6 27B", "qwen3.6:27b", "25.0")]
+    let offline: [[String: Any]] = samples.map { name, id, size in
+      ["id": id, "name": name, "source": "ollama", "format": "ollama",
+       "fit": ["likely_fits": true, "verdict": "Fits · about \(size) GB including context"]]
+    }
+    app.connected = true
+    for width in [1050, 610] {
+      let content = VStack(spacing: 0) {
+        LocalAITabs()
+        LocalModelWorkbenchView(trending: true, library: library)
+      }.environmentObject(app)
+      app.localAITab = "trending"
+      let panel = window(content, width: width, height: 830)
+      defer { panel.close() }
+      var observed = Set<String>()
+      for _ in 0..<60 {
+        try await Task.sleep(for: .milliseconds(10))
+        if observed.count == 4 && engine.pendingRequestCount == 0 { break }
+        guard engine.pendingRequestCount > 0 else { continue }
+        for line in pipe.fileHandleForReading.availableData.split(separator: 10) {
+          let request = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line)) as? [String: Any])
+          let method = string(request, "method")
+          observed.insert(method)
+          let response: Any
+          switch method {
+          case "local.models.search":
+            let params = try XCTUnwrap(request["params"] as? [String: Any])
+            XCTAssertEqual(params["source"] as? String, "recommended")
+            response = offline
+          case "local.models.overview": response = library.overview
+          case "local.models.jobs": response = library.jobs
+          case "local.models.servers": response = try XCTUnwrap(library.overview["engines"])
+          default: return XCTFail("Unexpected request on opening Trending: " + method)
+          }
+          engine.receive(["id": try XCTUnwrap(request["id"]), "result": response])
+        }
+      }
+      XCTAssertEqual(observed.count, 4)
+      XCTAssertEqual(library.offline.count, 6)
+      XCTAssertFalse(library.searched)
+      try await Task.sleep(for: .milliseconds(60))
+      try render(panel, "Library-\(width)")
+      let host = try XCTUnwrap(panel.contentView)
+      let search = try XCTUnwrap(descendants(NSTextField.self, host).first { $0.isEditable })
+      XCTAssertGreaterThan(search.visibleRect.width, 220)
+    }
+    XCTAssertEqual(engine.pendingRequestCount, 0)
+  }
+
   @MainActor func testFactoryQuorumAndStudio() async throws {
     let suite = UUID().uuidString
     let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))

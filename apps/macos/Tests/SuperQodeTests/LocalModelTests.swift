@@ -2,6 +2,30 @@ import XCTest
 @testable import SuperQode
 
 final class LocalModelTests: XCTestCase {
+  @MainActor func testOfflineLibrarySurvivesChangingOnlineSource() async throws {
+    let pipe = Pipe()
+    let engine = Engine(input: pipe.fileHandleForWriting)
+    defer { engine.stop() }
+    let library = LocalModelLibrary()
+    let load = Task { await library.loadOffline(engine: engine) }
+    for _ in 0..<100 where engine.pendingRequestCount == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    guard engine.pendingRequestCount == 1 else { return XCTFail("Expected an offline catalogue request") }
+    let input = try XCTUnwrap(JSONSerialization.jsonObject(with: pipe.fileHandleForReading.availableData) as? [String: Any])
+    XCTAssertEqual(input["method"] as? String, "local.models.search")
+    let params = try XCTUnwrap(input["params"] as? [String: Any])
+    XCTAssertEqual(params["source"] as? String, "recommended")
+    XCTAssertEqual(params["query"] as? String, "")
+    engine.receive(["id": try XCTUnwrap(input["id"]), "result": [["id": "offline"]]])
+    await load.value
+    library.hits = [["id": "online"]]
+    library.searched = true
+    library.clearSearch()
+    XCTAssertEqual(library.offline.map { string($0, "id") }, ["offline"])
+    XCTAssertTrue(library.hits.isEmpty)
+    XCTAssertFalse(library.searched)
+    XCTAssertEqual(engine.pendingRequestCount, 0)
+  }
+
   @MainActor func testLocalOutputAndDS4ThinkingControls() {
     let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil))
     app.provider = "ds4"; app.model = "deepseek-v4-flash"; app.harness = "core"

@@ -45,7 +45,7 @@ struct LocalModelMark: View {
   let size: CGFloat
   private var provider: String? {
     let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
-    return [("qwen", "qwen-intl"), ("gemma", "google"), ("mistral", "mistral"),
+    return [("qwen", "qwen-intl"), ("gemma", "google"), ("mistral", "mistral"), ("devstral", "mistral"),
       ("deepseek", "deepseek"), ("llama", "meta"), ("kimi", "moonshot"),
       ("nemotron", "nvidia"), ("gpt-oss", "openai")].first { name.hasPrefix($0.0) }?.1
   }

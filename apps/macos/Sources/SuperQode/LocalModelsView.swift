@@ -9,7 +9,34 @@ import UniformTypeIdentifiers
   @Published var searching = false
   @Published var searched = false
   @Published var failure = ""
+  @Published var offline: [[String: Any]] = []
+  @Published var offlineError = ""
+  @Published var statusError = ""
+  @Published var loadingOffline = false
   private var generation = 0
+
+  func loadOffline(engine: Engine) async {
+    guard !loadingOffline else { return }
+    loadingOffline = true
+    defer { loadingOffline = false }
+    do {
+      let result = try await engine.call("local.models.search", ["source": "recommended", "query": "", "format": "gguf"])
+      guard !Task.isCancelled else { return }
+      offline = result as? [[String: Any]] ?? []
+      offlineError = ""
+    } catch { if !Task.isCancelled { offlineError = error.localizedDescription } }
+  }
+
+  static func isActive(_ job: [String: Any]) -> Bool {
+    ["queued", "running", "needs_approval", "cancelling"].contains(string(job, "status"))
+  }
+
+  var runningServers: [String] {
+    (overview["engines"] as? [[String: Any]] ?? []).compactMap {
+      $0["running"] as? Bool == true ? string($0, "name", string($0, "id")) : nil
+    }
+  }
+
   func clearSearch() {
     generation += 1
     hits = []
@@ -22,6 +49,8 @@ import UniformTypeIdentifiers
     generation += 1
     let token = generation
     hits = []
+    searched = false
+    failure = ""
     searching = true
     defer { if token == generation { searching = false } }
     do {
@@ -35,8 +64,7 @@ import UniformTypeIdentifiers
       let value = try await engine.call("local.models.overview") as? [String: Any] ?? [:]
       guard !Task.isCancelled else { return }
       if !NSDictionary(dictionary: overview).isEqual(to: value) { overview = value }
-      if !failure.isEmpty { failure = "" }
-    } catch { failure = error.localizedDescription }
+    } catch { if !Task.isCancelled { statusError = error.localizedDescription } }
   }
   func refreshJobs(engine: Engine) async {
     do {
@@ -45,8 +73,8 @@ import UniformTypeIdentifiers
       guard !Task.isCancelled else { return }
       if !NSArray(array: jobs).isEqual(to: value) { jobs = value }
       if !NSArray(array: overview["engines"] as? [[String: Any]] ?? []).isEqual(to: servers) { overview["engines"] = servers }
-    }
-    catch { failure = error.localizedDescription }
+      if !statusError.isEmpty { statusError = "" }
+    } catch { if !Task.isCancelled { statusError = error.localizedDescription } }
   }
 }
 
@@ -60,7 +88,7 @@ struct LocalAITabs: View {
       Text("Model library").tag("models")
       Text("Engines").tag("engines")
       Text("Advanced").tag("advanced")
-    }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 490)
+    }.pickerStyle(.segmented).labelsHidden().controlSize(.large).frame(maxWidth: 650)
       .padding(.horizontal, 24).padding(.top, 16)
   }
 }
@@ -220,11 +248,11 @@ private struct SwiftMLXPanel: View {
 struct LocalModelWorkbenchView: View {
   var active = true
   @EnvironmentObject var app: Workspace
-  @StateObject private var library = LocalModelLibrary()
+  @StateObject private var library: LocalModelLibrary
   @State private var query = ""
-  @State private var searchBuilds = false
   @State private var source: String
-  init(active: Bool = true, trending: Bool = false) {
+  init(active: Bool = true, trending: Bool = false, library: LocalModelLibrary? = nil) {
+    _library = StateObject(wrappedValue: library ?? LocalModelLibrary())
     self.active = active
     _source = State(initialValue: trending ? "trending" : "recommended")
   }
@@ -236,131 +264,80 @@ struct LocalModelWorkbenchView: View {
   @State private var workflow = false
   @State private var setup = false
   @State private var compatibility = false
-  private var rows: [[String: Any]] { library.hits.filter { !fitsOnly || ($0["fit"] as? [String: Any])?["likely_fits"] as? Bool == true } }
+  @State private var historyOpen = false
+  @State private var serversOpen = false
+  private var online: Bool { source != "recommended" }
+  private var showingOffline: Bool { !library.searched }
+  private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var rows: [[String: Any]] {
+    let models = showingOffline ? library.offline : library.hits
+    let matching = models.filter { row in
+      let matches = !showingOffline || term.isEmpty ||
+        string(row, "name").localizedCaseInsensitiveContains(term) || string(row, "id").localizedCaseInsensitiveContains(term)
+      return matches && (!fitsOnly || (row["fit"] as? [String: Any])?["likely_fits"] as? Bool == true)
+    }
+    guard showingOffline && !fitsOnly else { return matching }
+    return matching.sorted { lhs, rhs in
+      let left = (lhs["fit"] as? [String: Any])?["likely_fits"] as? Bool == true
+      let right = (rhs["fit"] as? [String: Any])?["likely_fits"] as? Bool == true
+      return left && !right
+    }
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       HStack {
-        Text("Model library").font(.title.weight(.semibold))
+        Text("Model library").font(.title.bold())
         Spacer()
-        Button("Installed models") { app.localAITab = "start" }
+        Button { app.localAITab = "start" } label: { Label("Installed models", systemImage: "internaldrive") }
         Menu("Tools") {
           Button("Storage & Hub access…") { setup = true }
           Button("Harness compatibility…") { compatibility = true }
-          Button("Refresh device") { Task { await library.refresh(engine: app.engine) } }
+          Button("Refresh device") { Task { await library.refresh(engine: app.engine); await library.loadOffline(engine: app.engine) } }
           Button("Local benchmarks…") { workflow = true }.disabled(app.projectID.isEmpty)
+          Divider()
+          Link("LM Studio library", destination: URL(string: "https://lmstudio.ai/models")!)
+          Link("Ollama library", destination: URL(string: "https://ollama.com/search")!)
         }.fixedSize()
-      }
-      if !library.failure.isEmpty { Text(library.failure).foregroundStyle(.orange).textSelection(.enabled) }
+      }.controlSize(.large)
       ScrollView {
-        VStack(alignment: .leading, spacing: 20) {
-          TextField(source == "trending" ? "Filter by name, or leave blank to see what’s trending" :
-            "Search families or enter an Ollama tag", text: $query)
-            .controlSize(.large).textFieldStyle(.roundedBorder)
-            .onSubmit { if source != "trending" { search() } }
-            .onChange(of: query) { _, value in if value.count > 160 { query = String(value.prefix(160)) } }
-          HStack {
-            Picker("Source", selection: $source) {
-              Text("Recommended · offline").tag("recommended")
-              Text("Trending · Hugging Face").tag("trending")
-              Text("Hugging Face").tag("hf")
-              Text("LM Studio compatible · HF").tag("lmstudio")
-            }.frame(maxWidth: 260)
-            if source == "hf" || source == "trending" {
-              Picker("Format", selection: $format) {
-                Text("GGUF").tag("gguf")
-                Text("MLX").tag("mlx")
-              }.pickerStyle(.segmented).labelsHidden().frame(width: 134)
-            }
-            Button(source == "trending" ? "Refresh online" : "Search", action: search).disabled(library.searching || !app.connected)
+        VStack(alignment: .leading, spacing: 18) {
+          discovery
+          if !library.failure.isEmpty { Text(library.failure).foregroundStyle(.orange).textSelection(.enabled) }
+          if showingOffline && !library.offlineError.isEmpty {
+            Text(library.offlineError).foregroundStyle(.orange).textSelection(.enabled)
           }
-          .onChange(of: [source, format]) { _, _ in
-            library.clearSearch()
-            if source == "recommended" || (source == "hf" && searchBuilds) { search() }
-            searchBuilds = false
-          }
-          if source == "recommended" {
-            Text("Offline recommendations use this Mac’s memory and the model’s estimated size.")
-              .font(.caption).foregroundStyle(.secondary)
-          }
-          if source == "trending" {
-            VStack(alignment: .leading, spacing: 6) {
-              Label("Trending on Hugging Face", systemImage: "chart.line.uptrend.xyaxis").font(.headline)
-              Text("Choose GGUF for llama.cpp or MLX for Apple silicon. Refresh online sends the search and format to Hugging Face. No model is downloaded.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }.localSetupSurface()
-          }
-          HStack {
-            Toggle("Likely to fit this device", isOn: $fitsOnly).toggleStyle(.checkbox)
-            Spacer()
-            Link("LM Studio library", destination: URL(string: "https://lmstudio.ai/models")!)
-            Link("Ollama library", destination: URL(string: "https://ollama.com/search")!)
-            if source == "recommended" && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-              Button("Review exact Ollama tag…") { action = ["action": "download", "source": "ollama", "model": query, "engine": "ollama"] }
-            }
-          }.font(.caption)
-          if library.searching { ProgressView("Searching models…") }
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 290), spacing: 12)], spacing: 12) {
-            ForEach(rows, id: \.projectRowID) { row in
-              VStack(alignment: .leading, spacing: 10) {
-                Label(string(row, "name"), systemImage: "cube.transparent").font(.headline).lineLimit(2)
-                Text(string(row, "origin")).font(.caption).foregroundStyle(.secondary)
-                Text(string(row["fit"] as? [String: Any] ?? [:], "verdict", "Size unknown")).font(.caption)
-                HStack {
-                  Pill(title: string(row, "format").uppercased())
-                  if row["gated"] as? Bool == true { Label("Access required", systemImage: "lock").font(.caption) }
-                  Spacer()
-                  if row["manual_setup"] as? Bool == true {
-                    Button("Configure DS4…") { action = ["action": "serve", "engine": "ds4"] }
-                      .disabled(app.anyActive)
-                  } else if string(row, "format") == "weights" {
-                    Button("Find GGUF / MLX builds") {
-                      query = string(row, "id").components(separatedBy: "/").last ?? ""
-                      if source == "hf" { search() } else { searchBuilds = true; source = "hf" }
-                    }
-                  } else {
-                    Button("Review download…") {
-                      action = ["action": "download", "model": string(row, "id"), "source": string(row, "source"),
-                        "format": string(row, "format"), "engine": string(row, "format") == "mlx" ? "mlx" : source == "lmstudio" ? "lmstudio" : string(row, "source") == "ollama" ? "ollama" : "llama.cpp"]
-                    }
-                  }
-                }
-                if let url = URL(string: string(row, "docs_url")), url.scheme == "https" {
-                  Link("Model documentation", destination: url).font(.caption)
-                }
-              }.padding(16).frame(maxWidth: .infinity, alignment: .leading).brandSurface()
-            }
-          }
-          if rows.isEmpty && library.searched && !library.searching {
-            Text(fitsOnly && !library.hits.isEmpty ? "No results match the memory filter." : "No matches. Try another model name or format.")
-              .foregroundStyle(.secondary)
-          }
-          Text("Fit is a memory estimate. Use Check sample edit on Start to try a supported model before coding.")
-            .font(.caption).foregroundStyle(.secondary)
-          if !library.jobs.isEmpty { operations }
-          DisclosureGroup("Server controls") {
+          if !library.statusError.isEmpty { Text(library.statusError).foregroundStyle(.orange) }
+          activity
+          catalogue
+          Text("Memory fit is an estimate. Try Check sample edit on Start before coding.")
+            .font(.callout).foregroundStyle(.secondary)
+          DisclosureGroup(isExpanded: $serversOpen) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 12)], spacing: 12) {
               ForEach(library.overview["engines"] as? [[String: Any]] ?? [], id: \.projectRowID) { row in
                 LocalServerCard(row: row, onOperation: { action = $0 }, onConnect: { connecting = $0 })
               }
             }
+          } label: {
+            Label("Server controls", systemImage: "server.rack").font(.headline)
           }
-        }.padding(.bottom, 16)
+        }.padding(.horizontal, 2).padding(.bottom, 16)
       }
-    }.padding(28)
+    }.padding(22)
       .onChange(of: active) { _, visible in
         if !visible {
           action = nil; connecting = nil; log = nil
           workflow = false; setup = false; compatibility = false
         }
       }
-      .task(id: active) {
-        guard active else { return }
-        if library.hits.isEmpty && source == "recommended" { await library.search(engine: app.engine, query: query, source: source, format: format) }
+      .task(id: active && app.connected) {
+        guard active && app.connected else { return }
+        await library.loadOffline(engine: app.engine)
         await library.refresh(engine: app.engine)
         await library.refreshJobs(engine: app.engine)
       }
-      .task(id: active) {
-        guard active else { return }
+      .task(id: active && app.connected) {
+        guard active && app.connected else { return }
         while !Task.isCancelled {
           do { try await Task.sleep(for: .seconds(3)) } catch { return }
           await library.refreshJobs(engine: app.engine)
@@ -387,14 +364,191 @@ struct LocalModelWorkbenchView: View {
         LocalModelCompatibilityView(project: app.projectID).environmentObject(app)
       }
   }
+  private var discovery: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) { sources }.fixedSize()
+        VStack(alignment: .leading, spacing: 8) {
+          HStack { sourceButton("recommended", "For this Mac", "desktopcomputer"); sourceButton("trending", "Trending", "chart.line.uptrend.xyaxis") }
+          HStack { sourceButton("hf", "Hugging Face", "globe"); sourceButton("lmstudio", "LM Studio", "square.stack.3d.up") }
+        }
+      }
+      HStack(spacing: 12) {
+        HStack {
+          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+          TextField(online ? "Search models or leave blank to browse" : "Search models or enter an Ollama tag", text: Binding(
+            get: { query }, set: { query = String($0.prefix(160)); library.clearSearch() }))
+            .textFieldStyle(.plain).font(.system(size: 16))
+            .onSubmit { if !online && app.connected { search() } }
+          if !query.isEmpty {
+            Button { query = ""; library.clearSearch() } label: { Image(systemName: "xmark.circle.fill") }
+              .buttonStyle(.plain).accessibilityLabel("Clear search")
+          }
+        }.padding(.horizontal, 14).frame(height: 46)
+          .background(Color(nsColor: .textBackgroundColor).opacity(0.8), in: RoundedRectangle(cornerRadius: 11))
+          .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.primary.opacity(0.16)))
+        Button(action: search) {
+          Label(online ? (source == "trending" ? "Load trending" : "Search online") : "Search",
+            systemImage: online ? "globe" : "magnifyingglass").font(.headline)
+        }.buttonStyle(.borderedProminent).tint(.indigo).controlSize(.large)
+          .disabled(library.searching || !app.connected)
+      }
+      if online {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 14) { onlineOptions }.fixedSize(horizontal: true, vertical: false)
+          VStack(alignment: .leading, spacing: 10) { onlineOptions }
+        }
+      } else if !term.isEmpty {
+        Button("Review exact Ollama tag…") { action = ["action": "download", "source": "ollama", "model": term, "engine": "ollama"] }
+      }
+    }.localSetupSurface()
+      .onChange(of: format) { _, _ in library.clearSearch() }
+  }
+
+  @ViewBuilder private var sources: some View {
+    sourceButton("recommended", "For this Mac", "desktopcomputer")
+    sourceButton("trending", "Trending", "chart.line.uptrend.xyaxis")
+    sourceButton("hf", "Hugging Face", "globe")
+    sourceButton("lmstudio", "LM Studio", "square.stack.3d.up")
+  }
+
+  private func sourceButton(_ key: String, _ title: String, _ icon: String) -> some View {
+    Button { if source != key { library.clearSearch(); source = key } } label: {
+      Label(title, systemImage: icon).font(.system(size: 15, weight: .semibold))
+        .padding(.horizontal, 12).frame(height: 38)
+        .background(source == key ? Color.teal.opacity(0.22) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(source == key ? Color.teal.opacity(0.65) : Color.clear))
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityAddTraits(source == key ? .isSelected : [])
+  }
+
+  @ViewBuilder private var onlineOptions: some View {
+    if source != "lmstudio" {
+      Picker("Format", selection: $format) {
+        Text("GGUF").tag("gguf")
+        Text("MLX").tag("mlx")
+      }.pickerStyle(.segmented).labelsHidden().controlSize(.large).frame(width: 168)
+    }
+    Text(source == "lmstudio" ? "Search Hugging Face for GGUF models compatible with LM Studio." :
+      "GGUF for llama.cpp · MLX for Apple silicon. Search shares the query and format with Hugging Face.")
+      .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+  }
+
+  private var activity: some View {
+    let current = library.jobs.filter(LocalModelLibrary.isActive)
+    let history = library.jobs.filter { !LocalModelLibrary.isActive($0) }
+    let running = library.statusError.isEmpty ? library.runningServers : []
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 10) {
+        Circle().fill(running.isEmpty ? Color.secondary : .green).frame(width: 9, height: 9)
+        Text(running.isEmpty ? (!library.statusError.isEmpty || library.overview["engines"] == nil ? "Engine status unavailable" : "No engines running") :
+          "Running · " + running.joined(separator: ", ")).lineLimit(1).help(running.joined(separator: ", "))
+        Spacer()
+        if !history.isEmpty {
+          Button { historyOpen.toggle() } label: {
+            HStack { Label("History (\(history.count))", systemImage: "clock.arrow.circlepath")
+              Image(systemName: historyOpen ? "chevron.up" : "chevron.down") }
+          }.controlSize(.large).fixedSize()
+        }
+      }.font(.system(size: 14, weight: .medium))
+      if !current.isEmpty { operations(current) }
+      if historyOpen && !history.isEmpty { operations(history) }
+    }
+  }
+
+  private var catalogue: some View {
+    let results = rows
+    let waiting = library.searching || (showingOffline && library.loadingOffline && library.offline.isEmpty)
+    return VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        Text(showingOffline || !online ? "Offline recommendations" :
+          (source == "trending" ? "Trending on Hugging Face" : "Hugging Face results")).font(.title2.bold())
+        if !waiting { Text("\(results.count)").foregroundStyle(.secondary).font(.headline) }
+        Spacer()
+        Toggle("Likely to fit", isOn: $fitsOnly).toggleStyle(.switch).font(.body).controlSize(.regular)
+      }
+      if waiting {
+        ProgressView(library.searching ? "Searching models…" : "Checking this Mac…").controlSize(.small)
+      } else if results.isEmpty {
+        if fitsOnly {
+          Button("No estimated fits · Show all sizes") { fitsOnly = false }.controlSize(.large)
+        } else if showingOffline && online {
+          Text(source == "trending" ? "Choose Load trending to browse Hugging Face." : "Choose Search online to browse Hugging Face.")
+        } else if !app.connected {
+          Text("Waiting for the local service…")
+        } else {
+          Text("No matches. Try another name or format.").foregroundStyle(.secondary)
+        }
+      } else {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 288), spacing: 14)], spacing: 14) {
+          ForEach(results, id: \.projectRowID) { row in modelCard(row) }
+        }
+      }
+    }
+  }
+
+  private func modelCard(_ row: [String: Any]) -> some View {
+    let id = string(row, "id")
+    let kind = string(row, "format")
+    let fit = row["fit"] as? [String: Any] ?? [:]
+    let fits = fit["likely_fits"] as? Bool == true
+    let name = string(row, "name", id)
+    let title = name == id ? (name.components(separatedBy: "/").last ?? name) : name
+    let manual = row["manual_setup"] as? Bool == true
+    return VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 10) {
+        LocalModelMark(model: title, size: 42)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(title).font(.system(size: 16, weight: .semibold)).lineLimit(2).help(name)
+          Text(id).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(id)
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      HStack {
+        Text(manual ? "DS4" : kind == "ollama" ? "Ollama" : kind == "weights" ? "Weights" : kind.uppercased())
+          .font(.callout.bold()).padding(.horizontal, 9).padding(.vertical, 4)
+          .background(Color.primary.opacity(0.07), in: Capsule())
+        if row["gated"] as? Bool == true { Label("Access required", systemImage: "lock") }
+        else if let count = row["downloads"] as? Int {
+          Label(count.formatted(.number.notation(.compactName)), systemImage: "arrow.down.to.line")
+            .foregroundStyle(.secondary).help("Hugging Face downloads")
+        }
+        Spacer()
+        if let url = URL(string: string(row, "docs_url")), url.scheme == "https" {
+          Link("Docs ↗", destination: url).accessibilityLabel("Model documentation")
+        }
+      }
+      Label(string(fit, "verdict", "Size unknown"), systemImage: fits ? "checkmark.circle.fill" : "memorychip")
+        .foregroundStyle(fits ? Color.green : Color.secondary).font(.callout)
+        .lineLimit(2, reservesSpace: true).help(string(fit, "verdict"))
+      if manual { Text(string(row, "origin")).font(.callout).foregroundStyle(.secondary) }
+      Button {
+        if manual { action = ["action": "serve", "engine": "ds4"] }
+        else if kind == "weights" {
+          let family = id.components(separatedBy: "/").last ?? ""
+          query = family
+          source = "hf"
+          search()
+        } else {
+          let engine = kind == "mlx" ? "mlx" : string(row, "source") == "ollama" ? "ollama" :
+            (source == "lmstudio" && !showingOffline ? "lmstudio" : "llama.cpp")
+          action = ["action": "download", "model": id, "source": string(row, "source"), "format": kind, "engine": engine]
+        }
+      } label: {
+        Label(manual ? "Configure DS4…" : kind == "weights" ? "Find builds online" : "Review download…",
+          systemImage: manual ? "gearshape" : kind == "weights" ? "globe" : "arrow.down.circle")
+          .font(.body.weight(.semibold)).frame(maxWidth: .infinity)
+      }.controlSize(.large).disabled(manual && app.anyActive)
+    }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .brandSurface().help(string(row, "origin"))
+  }
+
   private func search() {
     let query = query, source = source, format = format
     Task { await library.search(engine: app.engine, query: query, source: source, format: format) }
   }
-  private var operations: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("Downloads and setup history").font(.headline)
-      ForEach(library.jobs, id: \.projectRowID) { row in
+  private func operations(_ jobs: [[String: Any]]) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      ForEach(jobs, id: \.projectRowID) { row in
         HStack {
           Text(string(row, "title")).lineLimit(1); Spacer()
           Text(string(row, "status")).font(.caption).foregroundStyle(.secondary)

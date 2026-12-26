@@ -182,18 +182,24 @@ final class LocalStartPresentationTests: XCTestCase {
     for _ in 0..<60 {
       try await Task.sleep(for: .milliseconds(20))
       if engine.pendingRequestCount == 0 {
-        if methods.count >= 3 { break }
+        if methods.count >= 4 { break }
         continue
       }
       for packet in pipe.fileHandleForReading.availableData.split(separator: 10) {
         let request = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(packet)) as? [String: Any])
         let method = try XCTUnwrap(request["method"] as? String)
         methods.append(method)
+        if method == "local.models.search" {
+          // Only the offline catalogue can load before the user chooses an online search.
+          let parameters = try XCTUnwrap(request["params"] as? [String: Any])
+          XCTAssertEqual(parameters["source"] as? String, "recommended")
+          XCTAssertEqual(parameters["query"] as? String, "")
+        }
         let response: Any = method == "local.models.overview" ? [String: Any]() as Any : [[String: Any]]()
         engine.receive(["id": try XCTUnwrap(request["id"]), "result": response])
       }
     }
-    XCTAssertEqual(methods, ["local.models.overview", "local.models.jobs", "local.models.servers"])
+    XCTAssertEqual(methods, ["local.models.search", "local.models.overview", "local.models.jobs", "local.models.servers"])
     if let name = ProcessInfo.processInfo.environment["SUPERQODE_LOCAL_RENDER"] {
       host.layoutSubtreeIfNeeded()
       let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
