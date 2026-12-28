@@ -353,7 +353,7 @@ struct QuorumCollaborationBoard: View {
         .overlay(
           Capsule().strokeBorder(
             selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(completed ? 0.22 : 0.10)),
-            lineWidth: selected ? 1.8 : 1
+            lineWidth: selected ? 1.25 : 1
           )
         )
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -502,7 +502,7 @@ struct QuorumAgreementBanner: View {
       RoundedRectangle(cornerRadius: 14, style: .continuous)
         .strokeBorder(
           summary.consensusReached ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
-          lineWidth: summary.consensusReached ? 1.8 : 1
+          lineWidth: summary.consensusReached ? 1.25 : 1
         )
     )
   }
@@ -548,10 +548,10 @@ private struct QuorumDebateCard: View {
           ZStack {
             if isActiveTurn {
               Circle()
-                .stroke(Brand.gradient, lineWidth: 2.5)
+                .stroke(Brand.gradient, lineWidth: 1.6)
                 .frame(width: 58, height: 58)
                 .scaleEffect(pulsing ? 1.10 : 0.98)
-                .opacity(pulsing ? 0.35 : 0.95)
+                .opacity(pulsing ? 0.35 : 0.90)
             }
             HarnessIcon(
               identity: HarnessIdentity(["id": member.hasPrefix("local-") ? "ollama" : member]),
@@ -657,11 +657,11 @@ private struct QuorumDebateCard: View {
               ? AnyShapeStyle(Brand.gradient)
               : (failed
                 ? AnyShapeStyle(Color.orange.opacity(0.65))
-                : AnyShapeStyle(Color.primary.opacity(hovering ? 0.30 : 0.14))),
-            lineWidth: isActiveTurn ? 2.4 : (isSelected ? 2.0 : 1)
+                : AnyShapeStyle(Color.primary.opacity(hovering ? 0.28 : 0.14))),
+            lineWidth: isActiveTurn ? 1.5 : (isSelected ? 1.3 : 1)
           )
       )
-      .shadow(color: isActiveTurn ? Brand.purple.opacity(0.24) : .clear, radius: isActiveTurn ? 14 : 0, y: isActiveTurn ? 4 : 0)
+      .shadow(color: isActiveTurn ? Brand.purple.opacity(0.16) : .clear, radius: isActiveTurn ? 10 : 0, y: isActiveTurn ? 3 : 0)
       .scaleEffect(isActiveTurn ? 1.025 : (receded && !hovering ? 0.96 : 1.0))
       .opacity(receded && !hovering ? 0.65 : 1.0)
       .contentShape(Rectangle())
@@ -819,7 +819,7 @@ private struct QuorumAgentOutputDrawer: View {
     }
     .padding(18)
     .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.8))
+    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.25))
   }
 }
 
@@ -885,7 +885,7 @@ private struct QuorumDebateTranscript: View {
       .overlay(
         Capsule().strokeBorder(
           selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
-          lineWidth: selected ? 1.5 : 1
+          lineWidth: selected ? 1.2 : 1
         )
       )
     }
@@ -992,7 +992,7 @@ private struct QuorumDebateMessageCard: View {
       RoundedRectangle(cornerRadius: 11, style: .continuous)
         .strokeBorder(
           isLatestLive ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.12)),
-          lineWidth: isLatestLive ? 1.6 : 1
+          lineWidth: isLatestLive ? 1.25 : 1
         )
     )
   }

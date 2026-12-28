@@ -231,7 +231,7 @@ struct QuorumExecutionTarget: View {
           RoundedRectangle(cornerRadius: 9, style: .continuous)
             .strokeBorder(
               selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
-              lineWidth: selected ? 1.8 : 1
+              lineWidth: selected ? 1.25 : 1
             )
         )
         .contentShape(Rectangle())
@@ -288,7 +288,7 @@ struct QuorumExecutionTarget: View {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
           .strokeBorder(
             selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
-            lineWidth: selected ? 2.0 : 1
+            lineWidth: selected ? 1.3 : 1
           )
       )
       .contentShape(Rectangle())
@@ -339,18 +339,20 @@ struct QuorumExecutionTarget: View {
       guard !Task.isCancelled, target.guest else { return }
       let rows = result["machines"] as? [[String: Any]] ?? []
       var seen = Set<String>()
-      let previousNetwork = target.network
       target.machines = rows.compactMap { QuorumMachine($0) }.filter { seen.insert($0.id).inserted }
       target.appVersion = string(result, "app_version")
-      if target.selected == nil || (target.network == "nat" && previousNetwork != "nat") {
-        target.machine = target.machines.first { $0.network == "offline" }?.id ?? ""
+      if target.selected == nil {
+        // Auto-select the best ready default machine (running first, else first available).
+        let preferred = target.machines.first { $0.power == "running" && $0.network == "offline" }
+          ?? target.machines.first { $0.power == "running" }
+          ?? target.machines.first { $0.network == "offline" }
+          ?? target.machines.first
+        target.machine = preferred?.id ?? ""
       }
       target.connected = result["connected"] as? Bool == true
       guidance = string(result, "guidance")
       if target.connected && target.machines.isEmpty {
         guidance = "Create a machine in SuperagentOS.app and click Refresh."
-      } else if target.connected && target.machine.isEmpty && !target.machines.isEmpty {
-        guidance = "Select your machine above (NAT machines require explicit selection)."
       }
     } catch {
       if !Task.isCancelled { guidance = error.localizedDescription }

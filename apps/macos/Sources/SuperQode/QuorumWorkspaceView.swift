@@ -28,6 +28,8 @@ struct QuorumWorkspaceView: View {
   @State private var maxWallSeconds = 1800
   @State private var showAdvanced = false
   @State private var showMoreAgents = false
+  @State private var previewDemoTask: Task<Void, Never>?
+  @State private var isDemoPreview = false
   @State private var privacy: [String: Any] = [:]
 
   // Preview & execution state
@@ -130,7 +132,12 @@ struct QuorumWorkspaceView: View {
   private var previewRoutes: [[String: Any]] { preview["routes"] as? [[String: Any]] ?? [] }
   private var missingRoutes: [[String: Any]] { previewRoutes.filter { $0["available"] as? Bool != true } }
   private var blockers: [String] { preview["blockers"] as? [String] ?? [] }
-  private var isViewingRun: Bool { running || !result.isEmpty }
+  private var isViewingRun: Bool { running || !result.isEmpty || isDemoPreview }
+
+  private var effectiveCallLimit: Int {
+    let minCalls = preview["minimum_calls"] as? Int ?? 0
+    return max(1, max(maxProviderCalls, minCalls))
+  }
 
   private var configParams: [String: Any] {
     var params: [String: Any] = [
@@ -146,7 +153,7 @@ struct QuorumWorkspaceView: View {
       "serial_reviewers": serialReviewers,
       "on_exhaustion": onExhaustion,
       "max_rounds": maxRounds,
-      "max_provider_calls": max(1, maxProviderCalls),
+      "max_provider_calls": effectiveCallLimit,
       "max_wall_seconds": maxWallSeconds,
       "timeout_s": 300,
     ]
@@ -155,50 +162,42 @@ struct QuorumWorkspaceView: View {
     return params
   }
 
-  private var configKey: String {
-    [
-      target.key,
-      String(checksOnly),
-      builder,
-      selectedReviewers.joined(separator: ","),
-      orderedPhases.joined(separator: ","),
-      policy,
-      mode,
-      String(serialReviewers),
-      onExhaustion,
-      chair,
-      String(maxRounds),
-      String(maxProviderCalls),
-      String(maxWallSeconds),
-      app.projectID,
-    ].joined(separator: "|")
-  }
-
-  private var configValid: Bool {
-    guard target.valid else { return false }
-    guard !app.projectID.isEmpty, builders.contains(builder), !selectedReviewers.isEmpty,
-      selectedReviewers.allSatisfy(availableSeatIDs.contains),
-      !orderedPhases.isEmpty, !selectedReviewers.contains(builder)
-    else { return false }
-    if selectedPhases.contains("release") && selectedReviewers.count < 2 { return false }
-    if selectedPhases.contains("release") && onExhaustion == "accept_with_dissent" { return false }
-    if onExhaustion == "chair_resolve" && chair.isEmpty { return false }
-    return true
+  private var startBlockerMessage: String? {
+    if !app.connected { return "Waiting for local SuperQode engine..." }
+    if app.projectID.isEmpty { return "Open a Git repository first." }
+    if networkDenied { return "Network-dependent Quorum runs are blocked in Privacy options." }
+    if task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return "Enter a goal above to start Quorum."
+    }
+    if target.guest {
+      if !target.connected { return "Open SuperagentOS.app and leave Local control on." }
+      if target.selected == nil { return "Select a SuperagentOS machine." }
+      if !target.valid { return "Enter a simple Agent Space name (letters, numbers, hyphens)." }
+    }
+    if !target.guest && localSeats.isEmpty { return "Detecting local coding agents..." }
+    if !builders.contains(builder) { return "Select an available Builder agent." }
+    if selectedReviewers.isEmpty { return "Select at least one Reviewer agent." }
+    if selectedReviewers.contains(builder) { return "Builder and Reviewer must be different agents." }
+    if let unavailable = selectedReviewers.first(where: { !availableSeatIDs.contains($0) }) {
+      return "\(agentDisplayName(unavailable)) is not detected on this target."
+    }
+    if orderedPhases.isEmpty { return "Pick a workflow template." }
+    if selectedPhases.contains("release") && selectedReviewers.count < 2 {
+      return "Release gate requires at least two independent reviewers."
+    }
+    if let firstBlocker = blockers.first { return firstBlocker }
+    if let missing = missingRoutes.first {
+      let reason = string(missing, "reason")
+      return reason.isEmpty ? "\(agentShortName(string(missing, "id"))) is not ready on the selected target." : reason
+    }
+    if preview["requires_apply"] as? Bool == true && string(preview, "base_commit").isEmpty {
+      return "Build requires at least one Git commit in this repository."
+    }
+    return nil
   }
 
   private var canRun: Bool {
-    !networkDenied
-      && app.connected
-      && !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      && configValid
-      && !running
-      && previewKey == configKey
-      && missingRoutes.isEmpty
-      && blockers.isEmpty
-      && (preview["requires_apply"] as? Bool != true || !string(preview, "base_commit").isEmpty)
-      && preview["budget_sufficient"] as? Bool == true
-      && !loadingPreview
-      && !applying
+    startBlockerMessage == nil && !running && !applying
   }
 
   private var resumableStatus: Bool {
@@ -288,6 +287,7 @@ struct QuorumWorkspaceView: View {
     .onDisappear {
       previewTask?.cancel()
       progressTask?.cancel()
+      previewDemoTask?.cancel()
     }
     .task(id: [app.projectID, String(app.connected)]) {
       guard app.connected else { return }
@@ -346,15 +346,25 @@ struct QuorumWorkspaceView: View {
             Button {
               resetToComposer()
             } label: {
-              Label("New Quorum Task", systemImage: "plus.circle.fill")
+              Label(isDemoPreview ? "Back to Setup" : "New Quorum Task", systemImage: isDemoPreview ? "chevron.left" : "plus.circle.fill")
                 .font(.system(size: 14, weight: .semibold))
                 .padding(.horizontal, 12).padding(.vertical, 6)
             }
             .buttonStyle(.plain)
             .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.8))
-            .disabled(running || applying)
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.25))
+            .disabled((running && !isDemoPreview) || applying)
           } else {
+            Button {
+              launchDemoPreview()
+            } label: {
+              Label("Preview Debate Room", systemImage: "sparkles")
+                .font(.system(size: 14, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .help("See the animated Debate Room, Agreement Score, and Agent Outputs without running live models.")
+
             Button {
               app.showQuorumReview = true
             } label: {
@@ -402,7 +412,7 @@ struct QuorumWorkspaceView: View {
         }
         .buttonStyle(.plain)
         .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 2))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.3))
       }
       .padding(24)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -528,7 +538,7 @@ struct QuorumWorkspaceView: View {
         RoundedRectangle(cornerRadius: 11, style: .continuous)
           .strokeBorder(
             selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
-            lineWidth: selected ? 2.0 : 1
+            lineWidth: selected ? 1.25 : 1
           )
       )
       .contentShape(Rectangle())
@@ -628,7 +638,6 @@ struct QuorumWorkspaceView: View {
     let id = string(seat, "id")
     let isBuilder = builder == id
     let isReviewer = selectedReviewers.contains(id)
-    let isSelected = isBuilder || isReviewer
     let available = availableSeatIDs.contains(id)
     let canBuild = builders.contains(id)
     let family = string(seat, "family", "CLI")
@@ -683,7 +692,7 @@ struct QuorumWorkspaceView: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
               .strokeBorder(
                 isBuilder ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.16)),
-                lineWidth: isBuilder ? 1.8 : 1
+                lineWidth: isBuilder ? 1.3 : 1
               )
           )
       }
@@ -703,7 +712,7 @@ struct QuorumWorkspaceView: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
               .strokeBorder(
                 isReviewer ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.16)),
-                lineWidth: isReviewer ? 1.8 : 1
+                lineWidth: isReviewer ? 1.3 : 1
               )
           )
       }
@@ -715,10 +724,7 @@ struct QuorumWorkspaceView: View {
     .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     .overlay(
       RoundedRectangle(cornerRadius: 11, style: .continuous)
-        .strokeBorder(
-          isSelected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.12)),
-          lineWidth: isSelected ? 1.8 : 1
-        )
+        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
     )
   }
 
@@ -773,7 +779,7 @@ struct QuorumWorkspaceView: View {
         .overlay(
           Capsule().strokeBorder(
             active ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
-            lineWidth: active ? 1.6 : 1
+            lineWidth: active ? 1.2 : 1
           )
         )
     }
@@ -817,10 +823,10 @@ struct QuorumWorkspaceView: View {
             .font(.system(size: 16, weight: .bold))
           HStack(spacing: 8) {
             Text(target.guest
-              ? "SuperagentOS · \(target.selected?.name ?? "Select machine") · \(serialReviewers ? "Sequential" : "Parallel forks")"
-              : "This Mac · \(serialReviewers ? "Sequential" : "Parallel")")
+              ? "SuperagentOS · \(target.selected?.name ?? "Select machine")"
+              : "This Mac")
             if let minimum = preview["minimum_calls"] as? Int {
-              Text("· \(minimum) to \(maxProviderCalls) calls · up to \(maxWallSeconds / 60) min")
+              Text("· \(minimum) to \(effectiveCallLimit) calls · up to \(maxWallSeconds / 60) min")
             }
           }
           .font(.system(size: 14))
@@ -857,36 +863,22 @@ struct QuorumWorkspaceView: View {
         .disabled(!canRun)
       }
 
-      if !blockers.isEmpty || !missingRoutes.isEmpty {
-        VStack(alignment: .leading, spacing: 6) {
-          ForEach(blockers, id: \.self) { reason in
-            Label(reason, systemImage: "exclamationmark.triangle.fill")
-              .font(.system(size: 14))
-              .foregroundStyle(.orange)
+      if let reason = startBlockerMessage {
+        HStack(spacing: 10) {
+          Image(systemName: task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "info.circle" : "exclamationmark.triangle.fill")
+            .foregroundStyle(task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondary : Color.orange)
+          Text(reason)
+            .font(.system(size: 14))
+            .foregroundStyle(task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondary : Color.orange)
+            .textSelection(.enabled)
+          Spacer()
+          if !blockers.isEmpty || !missingRoutes.isEmpty {
+            Button("Check again") { Task { await refreshPreview() } }
+              .buttonStyle(.bordered)
+              .controlSize(.small)
+              .disabled(loadingPreview)
           }
-          ForEach(Array(missingRoutes.enumerated()), id: \.offset) { _, route in
-            let reason = string(route, "reason")
-            if !blockers.contains(reason) && !reason.isEmpty {
-              Label(reason, systemImage: "exclamationmark.triangle")
-                .font(.system(size: 13))
-                .foregroundStyle(.orange)
-                .textSelection(.enabled)
-            }
-          }
-          Button("Check readiness again") {
-            Task { await refreshPreview() }
-          }
-          .buttonStyle(.bordered)
-          .controlSize(.regular)
-          .disabled(loadingPreview)
         }
-        .padding(12)
-        .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.orange.opacity(0.55), lineWidth: 1))
-      } else if task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        Text("Enter your goal in the box above to start Quorum.")
-          .font(.system(size: 14))
-          .foregroundStyle(.secondary)
       }
 
       if showAdvanced {
@@ -900,18 +892,13 @@ struct QuorumWorkspaceView: View {
 
   private var advancedSettingsPanel: some View {
     VStack(alignment: .leading, spacing: 14) {
-      HStack(spacing: 20) {
-        Toggle("Run reviewers one at a time (sequential)", isOn: $serialReviewers)
-          .toggleStyle(.switch)
-          .font(.system(size: 14))
-        Toggle("Block network-dependent Quorum runs", isOn: Binding(
-          get: { networkDenied },
-          set: { value in Task { await updatePrivacy(value ? "deny" : "selected") } }
-        ))
-        .toggleStyle(.switch)
-        .font(.system(size: 14))
-        .disabled(privacy["locked"] as? Bool == true)
-      }
+      Toggle("Block network-dependent Quorum runs for this project", isOn: Binding(
+        get: { networkDenied },
+        set: { value in Task { await updatePrivacy(value ? "deny" : "selected") } }
+      ))
+      .toggleStyle(.switch)
+      .font(.system(size: 14))
+      .disabled(privacy["locked"] as? Bool == true)
 
       HStack(spacing: 16) {
         Picker("Voting policy", selection: $policy) {
@@ -920,12 +907,7 @@ struct QuorumWorkspaceView: View {
           Text("Majority").tag("majority")
         }.controlSize(.large)
 
-        Picker("First round", selection: $mode) {
-          Text("Independent parallel").tag("independent_parallel")
-          Text("Producer first").tag("producer_first")
-        }.controlSize(.large)
-
-        Picker("On exhaustion", selection: $onExhaustion) {
+        Picker("If rounds exhaust", selection: $onExhaustion) {
           Text("Pause for decision").tag("pause")
           Text("Chair resolves").tag("chair_resolve")
           Text("Accept with dissent").tag("accept_with_dissent")
@@ -972,7 +954,7 @@ struct QuorumWorkspaceView: View {
               .overlay(
                 Capsule().strokeBorder(
                   running ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(dot.opacity(0.6)),
-                  lineWidth: 1.4
+                  lineWidth: 1.2
                 )
               )
 
@@ -1003,62 +985,75 @@ struct QuorumWorkspaceView: View {
           Spacer(minLength: 12)
 
           HStack(spacing: 10) {
-            if !runID.isEmpty {
-              Button {
-                app.openSessionTrace(runID, source: .quorum)
-              } label: {
-                Label("Open in SuperTrace", systemImage: "waveform.path.ecg")
-                  .font(.system(size: 14, weight: .semibold))
-              }
-              .buttonStyle(.bordered)
-              .controlSize(.large)
-              .disabled(applying)
-            }
-
-            if running {
-              Button(role: .destructive) {
-                cancelWorkflow()
-              } label: {
-                Label("Stop Run", systemImage: "stop.fill")
-              }
-              .buttonStyle(.bordered)
-              .controlSize(.large)
-            } else {
-              if resumableStatus {
+            if isDemoPreview {
+              if !running {
                 Button {
-                  resumeWorkflow()
+                  launchDemoPreview()
                 } label: {
-                  Label("Resume", systemImage: "play.fill")
+                  Label("Replay Preview", systemImage: "arrow.counterclockwise")
+                    .font(.system(size: 14, weight: .semibold))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
-                .disabled(!app.connected)
               }
-              if result["can_apply"] as? Bool == true {
+            } else {
+              if !runID.isEmpty {
                 Button {
-                  confirmApply = true
+                  app.openSessionTrace(runID, source: .quorum)
                 } label: {
-                  HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                    Text("Apply Changes...")
-                  }
-                  .font(.system(size: 14, weight: .bold))
-                  .foregroundStyle(.white)
-                  .padding(.horizontal, 16).padding(.vertical, 9)
-                  .background(Brand.gradient, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                  Label("Open in SuperTrace", systemImage: "waveform.path.ecg")
+                    .font(.system(size: 14, weight: .semibold))
                 }
-                .buttonStyle(.plain)
-                .disabled(applying || !app.connected)
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .disabled(applying)
               }
-              Button(role: .destructive) {
-                confirmDeleteRun = true
-              } label: {
-                Image(systemName: "trash")
+
+              if running {
+                Button(role: .destructive) {
+                  cancelWorkflow()
+                } label: {
+                  Label("Stop Run", systemImage: "stop.fill")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+              } else {
+                if resumableStatus {
+                  Button {
+                    resumeWorkflow()
+                  } label: {
+                    Label("Resume", systemImage: "play.fill")
+                  }
+                  .buttonStyle(.bordered)
+                  .controlSize(.large)
+                  .disabled(!app.connected)
+                }
+                if result["can_apply"] as? Bool == true {
+                  Button {
+                    confirmApply = true
+                  } label: {
+                    HStack(spacing: 6) {
+                      Image(systemName: "checkmark.circle.fill")
+                      Text("Apply Changes...")
+                    }
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16).padding(.vertical, 9)
+                    .background(Brand.gradient, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                  }
+                  .buttonStyle(.plain)
+                  .disabled(applying || !app.connected)
+                }
+                Button(role: .destructive) {
+                  confirmDeleteRun = true
+                } label: {
+                  Image(systemName: "trash")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .disabled(applying)
+                .help("Delete this Quorum run")
               }
-              .buttonStyle(.bordered)
-              .controlSize(.large)
-              .disabled(applying)
-              .help("Delete this Quorum run")
             }
           }
         }
@@ -1297,6 +1292,37 @@ struct QuorumWorkspaceView: View {
     }
   }
 
+  private var configKey: String {
+    [
+      target.key,
+      String(checksOnly),
+      builder,
+      selectedReviewers.joined(separator: ","),
+      orderedPhases.joined(separator: ","),
+      policy,
+      mode,
+      String(serialReviewers),
+      onExhaustion,
+      chair,
+      String(maxRounds),
+      String(maxProviderCalls),
+      String(maxWallSeconds),
+      app.projectID,
+    ].joined(separator: "|")
+  }
+
+  private var configValid: Bool {
+    guard target.valid else { return false }
+    guard !app.projectID.isEmpty, builders.contains(builder), !selectedReviewers.isEmpty,
+      selectedReviewers.allSatisfy(availableSeatIDs.contains),
+      !orderedPhases.isEmpty, !selectedReviewers.contains(builder)
+    else { return false }
+    if selectedPhases.contains("release") && selectedReviewers.count < 2 { return false }
+    if selectedPhases.contains("release") && onExhaustion == "accept_with_dissent" { return false }
+    if onExhaustion == "chair_resolve" && chair.isEmpty { return false }
+    return true
+  }
+
   private func refreshPreview() async {
     let key = configKey
     previewKey = ""
@@ -1515,6 +1541,8 @@ struct QuorumWorkspaceView: View {
   }
 
   private func resetToComposer() {
+    previewDemoTask?.cancel()
+    isDemoPreview = false
     progressTask?.cancel()
     workflowTask?.cancel()
     running = false
@@ -1526,6 +1554,185 @@ struct QuorumWorkspaceView: View {
       target.regenerateSpace(projectPath: string(app.project, "path"))
     }
     Task { await refreshPreview() }
+  }
+
+  /// Animated interactive preview of the Debate Room so you can inspect turns, agreement scores,
+  /// and expandable outputs without running live models.
+  private func launchDemoPreview() {
+    previewDemoTask?.cancel()
+    isDemoPreview = true
+    running = true
+    runID = "demo-preview"
+    error = ""
+    let spaceName = target.space
+    let machineName = target.selected?.name ?? "Qorum"
+
+    func snapshot(phase: Int) -> [String: Any] {
+      let now = Date().timeIntervalSince1970
+      let codexActive = phase == 0 || phase == 2
+      let grokActive = phase == 1 || phase == 3
+      let agyActive = phase == 1 || phase == 3
+      let done = phase >= 4
+
+      let codexSeat: [String: Any] = [
+        "role": "lead",
+        "state": codexActive ? (phase == 0 ? "planning" : "building") : "idle",
+        "calls": phase >= 2 ? 2 : 1,
+        "elapsed_ms": phase >= 2 ? 29400 : 14200,
+        "current_action": phase == 0 ? "Drafting implementation plan..." : (phase == 2 ? "Writing floor division patch in /work/\(spaceName)..." : "Candidate patch frozen and shared with reviewers"),
+      ].merging(codexActive ? ["started_at": now] : [:]) { _, new in new }
+
+      let grokSeat: [String: Any] = [
+        "role": "reviewer",
+        "state": grokActive ? (phase == 1 ? "challenging" : "reviewing") : (done ? "approved" : "idle"),
+        "calls": phase >= 3 ? 2 : (phase >= 1 ? 1 : 0),
+        "elapsed_ms": phase >= 3 ? 52100 : (phase >= 1 ? 24800 : 0),
+        "current_action": phase == 1 ? "Challenging Codex's plan on ZeroDivisionError edge cases..." : (phase == 3 ? "Auditing candidate diff on isolated OverlayFS fork..." : (done ? "Approved (5/5 criteria met)" : "Waiting for Builder turn")),
+      ].merging(grokActive ? ["started_at": now] : [:]) { _, new in new }
+
+      let agySeat: [String: Any] = [
+        "role": "reviewer",
+        "state": agyActive ? (phase == 1 ? "challenging" : "reviewing") : (done ? "approved" : "idle"),
+        "calls": phase >= 3 ? 2 : (phase >= 1 ? 1 : 0),
+        "elapsed_ms": phase >= 3 ? 46300 : (phase >= 1 ? 21500 : 0),
+        "current_action": phase == 1 ? "Checking scope and unit test coverage..." : (phase == 3 ? "Verifying diff on separate OverlayFS fork..." : (done ? "Approved (5/5 criteria met)" : "Waiting for Builder turn")),
+      ].merging(agyActive ? ["started_at": now] : [:]) { _, new in new }
+
+      var events: [[String: Any]] = [
+        [
+          "time": "2026-12-28T18:50:12Z",
+          "stage": "plan",
+          "round": 1,
+          "member": "codex",
+          "action": "proposal",
+          "detail": "Add floor division (`//` and `floordiv`) to calculator.py, preserve ZeroDivisionError handling, update help text, and add unit tests.",
+          "response": "# Plan: Add Floor Division\n\n1. Support `//` operator and `floordiv(a, b)` inside `AdvancedCalculator`.\n2. Keep `ZeroDivisionError` behavior consistent with `divide()`.\n3. Add 6 unit tests covering positive, negative, float, and zero-divisor cases.",
+        ],
+      ]
+      if phase >= 1 {
+        events.append([
+          "time": "2026-12-28T18:50:36Z",
+          "stage": "plan",
+          "round": 1,
+          "member": "grok",
+          "draft": "codex",
+          "action": "challenge",
+          "detail": "Good minimal scope. Also assert negative floor rounding (`-7 // 2 == -4`) and reject boolean operands explicitly.",
+          "response": "Reviewed Codex's plan against calculator.py.\n- Scope is tight and safe.\n- Suggest adding an explicit test for negative floor division (`-7 // 2 == -4`) and updating README examples.",
+        ])
+        events.append([
+          "time": "2026-12-28T18:50:41Z",
+          "stage": "plan",
+          "round": 1,
+          "member": "antigravity",
+          "draft": "codex",
+          "action": "challenge",
+          "detail": "Aligned with Codex and Grok. Confirm `print_help()` stays alphabetically grouped with existing arithmetic ops.",
+          "response": "Confirmed scope matches repository layout. Adding help output assertion in test_calculator.py will guard against regressions.",
+        ])
+      }
+      if phase >= 2 {
+        events.append([
+          "time": "2026-12-28T18:51:04Z",
+          "stage": "build",
+          "round": 1,
+          "member": "codex",
+          "action": "frozen_diff",
+          "files_changed": ["calculator.py", "test_calculator.py"],
+          "detail": "Implemented `floordiv(a, b)` and `//` operator in calculator.py with 6 unit tests in test_calculator.py.",
+          "diff": "diff --git a/calculator.py b/calculator.py\n--- a/calculator.py\n+++ b/calculator.py\n@@ -42,6 +42,10 @@ class AdvancedCalculator:\n+    def floordiv(self, a, b):\n+        if b == 0:\n+            raise ZeroDivisionError(\"Cannot divide by zero\")\n+        return a // b\n",
+        ])
+      }
+      var stages: [[String: Any]] = []
+      if phase >= 3 {
+        let grokCriteria = ["correctness": "MET", "scope_security": "MET", "verification": "MET", "maintainability": "MET", "edge_cases": "MET"]
+        let agyCriteria = ["correctness": "MET", "scope_security": "MET", "verification": done ? "MET" : "PENDING", "maintainability": "MET", "edge_cases": "MET"]
+        events.append([
+          "time": "2026-12-28T18:51:28Z",
+          "stage": "build",
+          "round": 1,
+          "member": "grok",
+          "action": "vote",
+          "vote": "APPROVE",
+          "criteria": grokCriteria,
+          "detail": "All 5 criteria met. Clean diff, negative floor edge cases covered, zero out-of-scope edits.",
+        ])
+        if done {
+          events.append([
+            "time": "2026-12-28T18:51:34Z",
+            "stage": "build",
+            "round": 1,
+            "member": "antigravity",
+            "action": "vote",
+            "vote": "APPROVE",
+            "criteria": agyCriteria,
+            "detail": "Verified on isolated OverlayFS fork. All criteria met and help text matches tests.",
+          ])
+        }
+        let ballots: [[String: Any]] = done
+          ? [
+            ["member_id": "grok", "verdict": "APPROVE", "criteria": grokCriteria, "summary": "Clean minimal patch; all edge cases covered."],
+            ["member_id": "antigravity", "verdict": "APPROVE", "criteria": agyCriteria, "summary": "Verified on isolated OverlayFS fork; ready to apply."],
+          ]
+          : [
+            ["member_id": "grok", "verdict": "APPROVE", "criteria": grokCriteria, "summary": "Clean minimal patch; all edge cases covered."],
+          ]
+        stages = [[
+          "id": "build",
+          "kind": "build",
+          "phase": "build",
+          "status": done ? "completed" : "running",
+          "rounds": [[
+            "round": 1,
+            "consensus_reached": done,
+            "approval_ratio": done ? 1.0 : 0.5,
+            "scoring": [
+              "met_votes": done ? 10 : 5,
+              "expected_votes": 10,
+              "whole_review_approvals": done ? 2 : 1,
+              "expected_reviewers": 2,
+              "blocker_votes": 0,
+            ],
+            "ballots": ballots,
+          ]],
+        ]]
+      }
+
+      return [
+        "run_id": "demo-preview",
+        "task": "Preview: Add floor division (`//`) and unit tests to calculator.py (simulated live UI preview, zero model calls)",
+        "status": done ? "completed" : "running",
+        "stage": phase < 2 ? "plan" : "build",
+        "round": 1,
+        "execution_target": "superagentos",
+        "superagentos": [
+          "name": machineName,
+          "space": spaceName,
+          "network_mode": "nat",
+          "verifier_isolation": "overlay_fork",
+          "checkpoints": phase >= 2 ? ["sq-demo-build-0-1"] : ["sq-demo-base"],
+        ],
+        "agents": ["codex": codexSeat, "grok": grokSeat, "antigravity": agySeat],
+        "collaboration_events": events,
+        "stages": stages,
+        "reviewed": done,
+        "verified": done,
+        "can_apply": false,
+        "reason": done ? "Interactive UI preview complete. Click Back to Setup to launch a real Quorum." : "",
+      ]
+    }
+
+    result = snapshot(phase: 0)
+    previewDemoTask = Task {
+      for phase in 1...4 {
+        try? await Task.sleep(for: .seconds(2.4))
+        guard !Task.isCancelled, isDemoPreview else { return }
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) {
+          result = snapshot(phase: phase)
+          if phase == 4 { running = false }
+        }
+      }
+    }
   }
 
   private func openRunByIDPrompt() {

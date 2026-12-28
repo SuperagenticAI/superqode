@@ -442,7 +442,7 @@ struct SuperTraceHubView: View {
                   RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(
                       selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
-                      lineWidth: selected ? 1.8 : 1
+                      lineWidth: selected ? 1.25 : 1
                     )
                 )
               }
