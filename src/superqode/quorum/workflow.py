@@ -295,8 +295,9 @@ def normalize_workflow_config(config: WorkflowConfig) -> WorkflowConfig:
             m.startswith("local-") and not m.startswith("local-write-") for m in producers
         ) or chair.startswith("local-"):
             raise ValueError("A qualified local model can only be a reviewer.")
-        if sum(m.startswith("local-") for m in reviewers) > 1:
-            raise ValueError("Only one qualified local reviewer can vote.")
+        local_reviewers = [m for m in reviewers if m.startswith("local-")]
+        if len(set(local_reviewers)) != len(local_reviewers):
+            raise ValueError("Choose distinct local models as reviewers.")
         participants = [
             m for m in participants if not m.startswith("local-") or m.startswith("local-write-")
         ]
@@ -1845,13 +1846,13 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
         family = MODEL_FAMILY.get(route.member_id, "local" if local else "unknown")
         local_engine = "ollama"
         if local:
-            from .local_reviewer import check_model, engine_label, qualified as qualified_reviewer
-            from .local_writer import check as check_writer, qualified as qualified_writer
+            from .local_reviewer import check_model, engine_label, qualified_for as reviewer_for
+            from .local_writer import check as check_writer, qualified_for as writer_for
 
             cached = (
-                qualified_writer()
+                writer_for(route.member_id)
                 if route.member_id.startswith("local-write-")
-                else qualified_reviewer()
+                else reviewer_for(route.member_id)
             )
             if cached and cached.get("id") == route.member_id:
                 local_engine = cached.get("engine", "ollama")

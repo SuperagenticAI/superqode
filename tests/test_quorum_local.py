@@ -218,3 +218,52 @@ def test_desktop_local_engines_and_qualify_rpcs(desktop, monkeypatch):
     res = service.dispatch("quorum.local_engines", {})
     assert res["engines"][0]["engine"] == "lmstudio"
     assert res["engines"][0]["models"] == ["qwen3-coder"]
+
+
+def test_multiple_ollama_models_builder_and_two_reviewers_on_same_port(tmp_path, monkeypatch):
+    from superqode.quorum import local_writer
+
+    monkeypatch.setenv("SUPERQODE_STATE_ROOT", str(tmp_path))
+    models = {
+        "qwen3-coder:32b": "1" * 64,
+        "deepseek-r1:32b": "2" * 64,
+        "gemma4:27b": "3" * 64,
+    }
+
+    def fake_api(method, body=None, timeout=5):
+        if method == "tags":
+            return {"models": [{"name": k, "digest": v} for k, v in models.items()]}
+        if method == "show":
+            return {"capabilities": ["completion"], "model_info": {"general.architecture": "qwen"}}
+        assert method == "generate"
+        prompt = body["prompt"]
+        if "Review this Python function" in prompt or prompt == "review":
+            return dict(
+                done=True,
+                response=_ballot(
+                    "REQUEST_CHANGES",
+                    [dict(severity="high", location="app.py:1", rationale="wrong operator")],
+                ),
+            )
+        if "Fix add in app.py" in prompt:
+            payload = {"path": "app.py", "find": "return a - b", "replace": "return a + b"}
+        else:
+            payload = {"path": "app.py", "find": "return a + b", "replace": "return a * b"}
+        return dict(done=True, response=json.dumps(payload))
+
+    monkeypatch.setattr(local_reviewer, "_api", fake_api)
+
+    builder = local_writer.qualify("qwen3-coder:32b", engine="ollama")
+    rev1 = local_reviewer.qualify("deepseek-r1:32b", engine="ollama")
+    rev2 = local_reviewer.qualify("gemma4:27b", engine="ollama")
+
+    assert len(local_reviewer.qualified_all()) == 2
+    assert len(local_writer.qualified_all()) == 1
+    cfg = default_workflow_config(
+        builder=builder["id"], reviewers=[rev1["id"], rev2["id"]], phases=["build"]
+    )
+    preview = workflow_preflight(tmp_path, cfg)
+    routes = {r["id"]: r for r in preview["routes"]}
+    assert routes[builder["id"]]["available"] is True
+    assert routes[rev1["id"]]["available"] is True
+    assert routes[rev2["id"]]["available"] is True

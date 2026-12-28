@@ -27,7 +27,7 @@ struct QuorumWorkspaceView: View {
   @State private var maxProviderCalls = 24
   @State private var maxWallSeconds = 1800
   @State private var showAdvanced = false
-  @State private var showLocalModels = false
+  @State private var rosterTab = "frontier"
   @State private var previewDemoTask: Task<Void, Never>?
   @State private var isDemoPreview = false
   @State private var privacy: [String: Any] = [:]
@@ -91,8 +91,8 @@ struct QuorumWorkspaceView: View {
     }
   }
 
-  /// Main screen shows strictly the 4 Tier-1 frontier CLIs plus any qualified local model seats on This Mac.
-  private var primaryRosterSeats: [[String: Any]] {
+  /// Tier-1 frontier CLIs (shown in the Frontier CLIs tab).
+  private var frontierRosterSeats: [[String: Any]] {
     var rows: [[String: Any]] = []
     for id in Self.tierOneOrder {
       if let found = allSeats.first(where: { string($0, "id") == id }) {
@@ -108,12 +108,16 @@ struct QuorumWorkspaceView: View {
         ])
       }
     }
-    if !target.guest {
-      for seat in allSeats where string(seat, "id").hasPrefix("local-") {
-        rows.append(seat)
-      }
-    }
     return rows
+  }
+
+  private var selectedLocalSeats: [[String: Any]] {
+    guard !target.guest else { return [] }
+    let activeIDs = Set([builder] + selectedReviewers)
+    return allSeats.filter {
+      let id = string($0, "id")
+      return id.hasPrefix("local-") && activeIDs.contains(id)
+    }
   }
 
   private var qualifiedLocalCount: Int {
@@ -258,20 +262,6 @@ struct QuorumWorkspaceView: View {
       .padding(28)
       .frame(maxWidth: 1180, alignment: .leading)
       .frame(maxWidth: .infinity, alignment: .center)
-    }
-    .sheet(isPresented: $showLocalModels) {
-      QuorumLocalModelsSheet { newBuilderID, newReviewerID in
-        Task {
-          await loadLocalSeats()
-          if let b = newBuilderID, builders.contains(b) {
-            selectBuilder(b)
-          }
-          if let r = newReviewerID, availableSeatIDs.contains(r), r != builder, !selectedReviewers.contains(r) {
-            selectedReviewers.append(r)
-          }
-          await refreshPreview()
-        }
-      }
     }
     .alert("Apply this candidate to your checkout?", isPresented: $confirmApply) {
       Button("Cancel", role: .cancel) {}
@@ -571,6 +561,7 @@ struct QuorumWorkspaceView: View {
     .onChange(of: target.guest) { _, isGuest in
       error = ""
       if isGuest {
+        rosterTab = "frontier"
         serialReviewers = false
         target.regenerateSpace(projectPath: string(app.project, "path"))
         if !guestSeatCatalog.contains(where: { string($0, "id") == builder }) {
@@ -608,26 +599,6 @@ struct QuorumWorkspaceView: View {
         Spacer()
         if !target.guest {
           Button {
-            showLocalModels = true
-          } label: {
-            HStack(spacing: 6) {
-              Image(systemName: "cpu")
-              Text(qualifiedLocalCount > 0 ? "Local AI Models (\(qualifiedLocalCount))" : "Local AI Models")
-                .font(.system(size: 13, weight: qualifiedLocalCount > 0 ? .semibold : .medium))
-            }
-            .padding(.horizontal, 11).padding(.vertical, 6)
-            .background(Color.qPanel, in: Capsule())
-            .overlay(
-              Capsule().strokeBorder(
-                qualifiedLocalCount > 0 ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.16)),
-                lineWidth: qualifiedLocalCount > 0 ? 1.25 : 1
-              )
-            )
-          }
-          .buttonStyle(.plain)
-          .help("Qualify Ollama, LM Studio, MLX, or llama.cpp models as local Quorum seats")
-
-          Button {
             Task { await loadLocalSeats(); await refreshPreview() }
           } label: {
             Image(systemName: "arrow.clockwise")
@@ -638,32 +609,141 @@ struct QuorumWorkspaceView: View {
         }
       }
 
-      // Clean 1-click Team Presets (neutral surface + brand border when active)
-      HStack(spacing: 8) {
-        teamPresetButton("Codex + Grok + Antigravity", lead: "codex", reviewers: ["grok", "antigravity"])
-        teamPresetButton("Codex + Claude", lead: "codex", reviewers: ["claude"])
-        teamPresetButton("Claude + Codex + Grok", lead: "claude", reviewers: ["codex", "grok"])
-      }
-
-      Text("Pick one Builder (writes code) and at least one independent Reviewer.")
-        .font(.system(size: 13))
-        .foregroundStyle(.secondary)
-
-      // Tier-1 4-Agent Roster + Qualified Local Models on This Mac
-      VStack(spacing: 10) {
-        ForEach(Array(primaryRosterSeats.enumerated()), id: \.offset) { _, seat in
-          agentSelectionRow(seat)
+      // Prominent inline 2-tab switcher on This Mac: Frontier CLIs vs Local AI Models
+      if !target.guest {
+        HStack(spacing: 10) {
+          rosterTabButton(
+            id: "frontier",
+            icon: "terminal",
+            title: "Frontier CLIs",
+            badge: "4"
+          )
+          rosterTabButton(
+            id: "local",
+            icon: "cpu",
+            title: "Local AI Models",
+            badge: qualifiedLocalCount > 0 ? "\(qualifiedLocalCount) verified" : "Ollama · LM Studio · MLX · llama.cpp"
+          )
         }
       }
 
-      if target.guest {
-        Text("Local GPU models (Ollama, LM Studio, MLX, llama.cpp) are available when running on This Mac.")
-          .font(.system(size: 12))
+      if target.guest || rosterTab == "frontier" {
+        // Clean 1-click Team Presets (neutral surface + brand border when active)
+        HStack(spacing: 8) {
+          teamPresetButton("Codex + Grok + Antigravity", lead: "codex", reviewers: ["grok", "antigravity"])
+          teamPresetButton("Codex + Claude", lead: "codex", reviewers: ["claude"])
+          teamPresetButton("Claude + Codex + Grok", lead: "claude", reviewers: ["codex", "grok"])
+        }
+
+        Text("Pick one Builder (writes code) and at least one independent Reviewer.")
+          .font(.system(size: 13))
           .foregroundStyle(.secondary)
+
+        // Tier-1 4-Agent Roster
+        VStack(spacing: 10) {
+          ForEach(Array(frontierRosterSeats.enumerated()), id: \.offset) { _, seat in
+            agentSelectionRow(seat)
+          }
+        }
+
+        // Selected local models also remain visible here when mixing Frontier + Local
+        if !selectedLocalSeats.isEmpty {
+          VStack(alignment: .leading, spacing: 8) {
+            Text("Active local models in this team")
+              .font(.system(size: 12.5, weight: .semibold))
+              .foregroundStyle(.secondary)
+            ForEach(Array(selectedLocalSeats.enumerated()), id: \.offset) { _, seat in
+              agentSelectionRow(seat)
+            }
+          }
+        }
+
+        if !target.guest {
+          // Clear, prominent inline callout to switch to Local AI Models in the same window
+          Button {
+            withAnimation(.easeInOut(duration: 0.18)) { rosterTab = "local" }
+          } label: {
+            HStack(spacing: 12) {
+              Image(systemName: "cpu.fill")
+                .font(.system(size: 18))
+                .foregroundStyle(Brand.gradient)
+              VStack(alignment: .leading, spacing: 2) {
+                Text("Want to use local models instead, or mix local + frontier?")
+                  .font(.system(size: 14, weight: .bold))
+                  .foregroundStyle(.primary)
+                Text("Run Ollama, LM Studio, MLX, or llama.cpp as a local Builder or Reviewer right on This Mac.")
+                  .font(.system(size: 12.5))
+                  .foregroundStyle(.secondary)
+              }
+              Spacer()
+              HStack(spacing: 4) {
+                Text("Local AI Models")
+                  .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "arrow.right")
+                  .font(.system(size: 12, weight: .semibold))
+              }
+              .foregroundStyle(Brand.gradient)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.2))
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+        } else {
+          Text("Local GPU models (Ollama, LM Studio, MLX, llama.cpp) are available when running on This Mac.")
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+        }
+      } else {
+        // Inline Local AI Models panel right inside the same window
+        QuorumLocalModelsPanel(
+          builder: $builder,
+          selectedReviewers: $selectedReviewers
+        ) {
+          await loadLocalSeats()
+          await refreshPreview()
+        }
       }
     }
     .padding(18)
     .outlinedSurface(radius: 14)
+  }
+
+  private func rosterTabButton(id: String, icon: String, title: String, badge: String) -> some View {
+    let active = rosterTab == id
+    return Button {
+      withAnimation(.easeInOut(duration: 0.16)) { rosterTab = id }
+    } label: {
+      HStack(spacing: 8) {
+        Image(systemName: icon)
+          .font(.system(size: 14, weight: .semibold))
+          .foregroundStyle(active ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.secondary))
+        VStack(alignment: .leading, spacing: 1) {
+          Text(title)
+            .font(.system(size: 14, weight: active ? .bold : .semibold))
+            .foregroundStyle(active ? .primary : .secondary)
+          Text(badge)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+        Spacer(minLength: 4)
+      }
+      .padding(.horizontal, 13).padding(.vertical, 9)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .strokeBorder(
+            active ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
+            lineWidth: active ? 1.25 : 1
+          )
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 
   private func agentSelectionRow(_ seat: [String: Any]) -> some View {

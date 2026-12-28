@@ -446,11 +446,11 @@ def verify_subscription_route(
         from .local_reviewer import engine_label
 
         if member_id.startswith("local-write-"):
-            from .local_writer import qualified
+            from .local_writer import qualified_for
         else:
-            from .local_reviewer import qualified
+            from .local_reviewer import qualified_for
 
-        record = qualified()
+        record = qualified_for(member_id)
         ready = bool(record and member_id == record["id"])
         label = engine_label(record.get("engine")) if ready and record else "Local"
         return RouteVerification(

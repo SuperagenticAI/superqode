@@ -1,6 +1,7 @@
-"""Loopback-only local editor for Ollama, LM Studio, MLX, and llama.cpp.
+"""Loopback-only local editors for Ollama, LM Studio, MLX, and llama.cpp.
 
 Models return literal single-file replacements in JSON, never shell commands.
+Supports multiple qualified local builders across one or more engines.
 """
 
 from __future__ import annotations
@@ -72,30 +73,83 @@ def _writer_path() -> Path:
     return local_models._path().with_name("ollama-writer.json")
 
 
-def qualified() -> dict[str, Any] | None:
+def _registry_path() -> Path:
+    return local_models._path().with_name("local-writers.json")
+
+
+def _valid_record(record: Any) -> dict[str, Any] | None:
+    if not isinstance(record, dict):
+        return None
     try:
-        d = json.loads(_writer_path().read_text())
-        eng = local_models.normalize_engine(d.get("engine", "ollama"))
-        expected = _identity(d["model"], d["digest"], engine=eng)
+        eng = local_models.normalize_engine(record.get("engine", "ollama"))
+        expected = _identity(record["model"], record["digest"], engine=eng)
         if (
-            0 <= time.time() - d["checked"] < 86400
-            and d.get("port", expected["port"]) == expected["port"]
-            and d["id"] == expected["id"]
-            and d["passed"] == 2
+            0 <= time.time() - record["checked"] < 86400
+            and record.get("port", expected["port"]) == expected["port"]
+            and record["id"] == expected["id"]
+            and record["passed"] == 2
         ):
-            d.setdefault("engine", eng)
-            return d
-    except (OSError, ValueError, KeyError, TypeError):
+            copy = dict(record)
+            copy["engine"] = eng
+            return copy
+    except (ValueError, KeyError, TypeError):
         pass
     return None
 
 
-def clear_qualified() -> None:
-    _writer_path().unlink(missing_ok=True)
+def _save_registry(records: list[dict[str, Any]]) -> None:
+    reg = _registry_path()
+    reg.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if records:
+        with tempfile.NamedTemporaryFile("w", dir=reg.parent, delete=False) as f:
+            json.dump(records, f)
+        os.replace(f.name, reg)
+        with tempfile.NamedTemporaryFile("w", dir=reg.parent, delete=False) as f:
+            json.dump(records[-1], f)
+        os.replace(f.name, _writer_path())
+    else:
+        reg.unlink(missing_ok=True)
+        _writer_path().unlink(missing_ok=True)
+
+
+def qualified_all() -> list[dict[str, Any]]:
+    records: dict[str, dict[str, Any]] = {}
+    for candidate_path in (_registry_path(), _writer_path()):
+        try:
+            raw = json.loads(candidate_path.read_text())
+        except (OSError, ValueError):
+            continue
+        items = raw if isinstance(raw, list) else [raw]
+        for item in items:
+            valid = _valid_record(item)
+            if valid:
+                records[valid["id"]] = valid
+    return sorted(records.values(), key=lambda r: float(r.get("checked", 0)))
+
+
+def qualified_for(member_id: str) -> dict[str, Any] | None:
+    for record in reversed(qualified_all()):
+        if record["id"] == member_id:
+            return record
+    return None
+
+
+def qualified() -> dict[str, Any] | None:
+    items = qualified_all()
+    return items[-1] if items else None
+
+
+def clear_qualified(member_id: str | None = None) -> None:
+    if not member_id:
+        _registry_path().unlink(missing_ok=True)
+        _writer_path().unlink(missing_ok=True)
+        return
+    remaining = [r for r in qualified_all() if r["id"] != member_id]
+    _save_registry(remaining)
 
 
 def check(member: str) -> dict[str, Any]:
-    d = qualified()
+    d = qualified_for(member)
     eng = local_models.normalize_engine(d.get("engine", "ollama")) if d else "ollama"
     if not d or d["id"] != member or local_models._installed(d["model"], engine=eng) != d["digest"]:
         raise ValueError("Local builder changed or expired. Qualify it again in Local AI Models.")
@@ -136,10 +190,12 @@ def recommend() -> dict[str, Any]:
 def qualify(model: str, engine: str = "ollama") -> dict[str, Any]:
     eng = local_models.normalize_engine(engine)
     start = time.monotonic()
-    path = _writer_path()
-    prev = qualified()
-    if prev and prev.get("model") == model and prev.get("engine", "ollama") == eng:
-        path.unlink(missing_ok=True)
+    existing = [
+        r
+        for r in qualified_all()
+        if not (r.get("model") == model and r.get("engine", "ollama") == eng)
+    ]
+    _save_registry(existing)
     digest = local_models._installed(model, engine=eng)
     info = (
         local_models._api("show", {"model": model}).get("model_info", {}) if eng == "ollama" else {}
@@ -173,10 +229,9 @@ def qualify(model: str, engine: str = "ollama") -> dict[str, Any]:
         context=next((v for k, v in info.items() if k.endswith(".context_length")), None),
         family=family,
     )
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
-        json.dump(data, f)
-    os.replace(f.name, path)
+    existing = [r for r in existing if r["id"] != data["id"]]
+    existing.append(data)
+    _save_registry(existing)
     return data
 
 

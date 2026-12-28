@@ -1,6 +1,9 @@
-"""Opt-in local model review seat for Ollama, LM Studio, MLX, and llama.cpp.
+"""Opt-in local model review seats for Ollama, LM Studio, MLX, and llama.cpp.
 
-Only loopback requests on 127.0.0.1 are permitted; prompts never leave this machine.
+Only loopback requests on 127.0.0.1 are permitted; prompts stay on this machine.
+Supports multiple distinct qualified local models at once (for example, two
+different Ollama models on port 11434, or mixing Ollama, LM Studio, MLX, and
+llama.cpp).
 """
 
 from __future__ import annotations
@@ -110,13 +113,18 @@ def _path() -> Path:
     return default_quorum_state_root() / "ollama-reviewer.json"
 
 
+def _registry_path() -> Path:
+    return _path().with_name("local-reviewers.json")
+
+
 def _openai_identity(engine: str, model: str, port: int) -> str:
     return hashlib.sha256(f"{engine}:{port}:{model}".encode("utf-8")).hexdigest()
 
 
-def qualified() -> dict[str, Any] | None:
+def _valid_record(record: Any) -> dict[str, Any] | None:
+    if not isinstance(record, dict):
+        return None
     try:
-        record = json.loads(_path().read_text())
         eng = normalize_engine(record.get("engine", "ollama"))
         expected_port = engine_port(eng)
         if (
@@ -125,15 +133,59 @@ def qualified() -> dict[str, Any] | None:
             and record["model"]
             and record["id"] == "local-" + record["digest"][:16]
         ):
-            record.setdefault("engine", eng)
-            return record
-    except (OSError, ValueError, TypeError, KeyError):
+            copy = dict(record)
+            copy["engine"] = eng
+            return copy
+    except (ValueError, TypeError, KeyError):
         pass
     return None
 
 
-def clear_qualified() -> None:
-    _path().unlink(missing_ok=True)
+def _save_registry(records: list[dict[str, Any]]) -> None:
+    reg_path = _registry_path()
+    reg_path.parent.mkdir(parents=True, exist_ok=True)
+    if records:
+        reg_path.write_text(json.dumps(records))
+        _path().write_text(json.dumps(records[-1]))
+    else:
+        reg_path.unlink(missing_ok=True)
+        _path().unlink(missing_ok=True)
+
+
+def qualified_all() -> list[dict[str, Any]]:
+    records: dict[str, dict[str, Any]] = {}
+    for candidate_path in (_registry_path(), _path()):
+        try:
+            raw = json.loads(candidate_path.read_text())
+        except (OSError, ValueError):
+            continue
+        items = raw if isinstance(raw, list) else [raw]
+        for item in items:
+            valid = _valid_record(item)
+            if valid:
+                records[valid["id"]] = valid
+    return sorted(records.values(), key=lambda r: float(r.get("checked", 0)))
+
+
+def qualified_for(member_id: str) -> dict[str, Any] | None:
+    for record in reversed(qualified_all()):
+        if record["id"] == member_id:
+            return record
+    return None
+
+
+def qualified() -> dict[str, Any] | None:
+    items = qualified_all()
+    return items[-1] if items else None
+
+
+def clear_qualified(member_id: str | None = None) -> None:
+    if not member_id:
+        _registry_path().unlink(missing_ok=True)
+        _path().unlink(missing_ok=True)
+        return
+    remaining = [r for r in qualified_all() if r["id"] != member_id]
+    _save_registry(remaining)
 
 
 def _api(method: str, body: dict[str, Any] | None = None, timeout: int = 5) -> dict[str, Any]:
@@ -282,10 +334,13 @@ def _ask(model: str, prompt: str, timeout: int, *, engine: str = "ollama") -> st
 def qualify(model: str, engine: str = "ollama") -> dict[str, Any]:
     eng = normalize_engine(engine)
     started = time.monotonic()
-    previous = qualified()
-    if previous and previous["model"] == model and previous.get("engine", "ollama") == eng:
-        # A failed re-test must not leave this seat marked ready.
-        _path().unlink(missing_ok=True)
+    # A failed re-test for this model must remove its previous entry.
+    existing = [
+        r
+        for r in qualified_all()
+        if not (r.get("model") == model and r.get("engine", "ollama") == eng)
+    ]
+    _save_registry(existing)
     digest = _installed(model, engine=eng)
     member = "local-" + digest[:16]
     prompt = (
@@ -326,15 +381,15 @@ def qualify(model: str, engine: str = "ollama") -> dict[str, Any]:
         checked=time.time(),
         elapsed_ms=round(1000 * (time.monotonic() - started)),
     )
-    path = _path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record))
+    existing = [r for r in existing if r["id"] != member]
+    existing.append(record)
+    _save_registry(existing)
     return record
 
 
 def check_model(member: str) -> dict[str, Any]:
     """Verify the pinned local weights without a generation or a download."""
-    record = qualified()
+    record = qualified_for(member)
     eng = normalize_engine(record.get("engine", "ollama")) if record else "ollama"
     if (
         not record
@@ -368,7 +423,7 @@ def discover_local_engines() -> dict[str, Any]:
         detect_mlx_lm,
         detect_ollama,
     )
-    from .local_writer import qualified as qualified_writer
+    from .local_writer import qualified as qualified_writer, qualified_all as qualified_writers
 
     detectors = {
         "ollama": detect_ollama,
@@ -425,8 +480,12 @@ def discover_local_engines() -> dict[str, Any]:
                 "start_hint": ENGINE_START_HINTS[eng],
             }
         )
+    reviewers = qualified_all()
+    writers = qualified_writers()
     return {
         "engines": engines_out,
-        "qualified_reviewer": qualified(),
+        "qualified_reviewer": reviewers[-1] if reviewers else None,
         "qualified_writer": qualified_writer(),
+        "qualified_reviewers": reviewers,
+        "qualified_writers": writers,
     }

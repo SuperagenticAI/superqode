@@ -178,10 +178,13 @@ class QuorumDesktopService:
                 }
             )
         if params.get("include_local"):
-            from superqode.quorum.local_reviewer import engine_label, qualified
+            from superqode.quorum.local_reviewer import (
+                engine_label,
+                qualified_all as local_reviewers,
+            )
+            from superqode.quorum.local_writer import qualified_all as local_writers
 
-            record = qualified()
-            if record:
+            for record in local_reviewers():
                 eng = record.get("engine", "ollama")
                 label = engine_label(eng)
                 seats.append(
@@ -196,10 +199,7 @@ class QuorumDesktopService:
                         "name": f"{label} · {record['model']}",
                     }
                 )
-            from superqode.quorum.local_writer import qualified as writer
-
-            w = writer()
-            if w:
+            for w in local_writers():
                 eng = w.get("engine", "ollama")
                 label = engine_label(eng)
                 seats.append(
@@ -874,14 +874,15 @@ class QuorumDesktopService:
             return discover_local_engines()
         if action == "clear_local":
             role = str(params.get("role") or "all").strip().lower()
+            member_id = str(params.get("id") or "").strip() or None
             if role in {"reviewer", "all"}:
                 from superqode.quorum.local_reviewer import clear_qualified
 
-                clear_qualified()
+                clear_qualified(member_id)
             if role in {"builder", "writer", "all"}:
                 from superqode.quorum.local_writer import clear_qualified as clear_writer
 
-                clear_writer()
+                clear_writer(member_id)
             from superqode.quorum.local_reviewer import discover_local_engines
 
             return discover_local_engines()
