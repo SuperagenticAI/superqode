@@ -1,5 +1,12 @@
 # SuperQode for macOS public beta
 
+## 0.8.58 (build 135)
+
+This version bundles Python engine 2.52.0.
+
+- Open SuperagentOS from Quorum, start a machine and check which agents are ready. Follow guest activity while reviewers work in parallel.
+- Preview the Debate Room before starting a run. Read Markdown responses in the collaboration board and open SuperTrace from the sidebar to inspect run details.
+
 ## 0.8.55 (build 132)
 
 This version targets Python engine 2.51.1. Publication is manual.

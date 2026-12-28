@@ -5,6 +5,11 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.52.0] - 2026-12-28
+
+- **Quorum** runs reviewers in parallel by default on SuperagentOS. Guest workflows report snapshot transfers, review forks, agent activity and trace exports. Grok and Antigravity support headless reviews in plan mode.
+- **macOS public beta 0.8.58 (build 135)** adds a SuperagentOS setup wizard and live machine panel. Preview a Debate Room, follow the team’s discussion in Markdown and inspect runs in SuperTrace.
+
 ## [2.51.1] - 2026-12-25
 
 - **Windows CLI compatibility** restores command discovery for Project Desk and Quorum. Workspace writers use native Windows file locking. Persistent terminals explain when a macOS or Linux host is required.

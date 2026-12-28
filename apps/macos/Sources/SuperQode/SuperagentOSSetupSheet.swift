@@ -7,7 +7,7 @@ enum SuperagentOSAppLauncher {
   static let downloadURL = URL(string: "https://super-agentic.ai/superagentos")!
 
   static func installedAppURL() -> URL? {
-    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "ai.superagentic.superagentos") {
+    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "ai.superagentic.SuperagentOS") {
       return url
     }
     let home = FileManager.default.homeDirectoryForCurrentUser.path
