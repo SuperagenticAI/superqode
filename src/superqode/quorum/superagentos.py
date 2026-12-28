@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 from typing import Any, Iterator, TYPE_CHECKING
 from uuid import uuid4
 
@@ -31,6 +32,116 @@ CLIENTS = {
     "claude": "claude",
     "superqode": "superqode",
 }
+
+GUEST_LOGIN_COMMANDS = {
+    "codex": "saos agent run codex -- login --device-auth",
+    "claude": "saos agent run claude -- auth login",
+    "antigravity": "saos agent run agy -- login --no-browser",
+    "grok": "saos agent run grok -- login --device-auth",
+    "superqode": "saos agent run superqode -- auth --help",
+}
+
+
+def probe_guest_agents(
+    machine: str,
+    members: list[str] | None = None,
+    *,
+    timeout: float = 12,
+) -> dict[str, Any]:
+    """Probe each requested Tier-1 agent inside a SuperagentOS VM for the in-app setup wizard."""
+    machine_id = identifier(machine)
+    requested = list(members or ("codex", "claude", "antigravity", "grok"))
+    backend = SuperagentOSBackend(timeout=timeout)
+    row = backend.status(machine_id)
+    power = str(row.get("power") or "unknown")
+    network = str(row.get("network") or "unknown")
+    agents: list[dict[str, Any]] = []
+    for member in requested:
+        client = CLIENTS.get(member)
+        if not client:
+            continue
+        login_cmd = GUEST_LOGIN_COMMANDS.get(member, f"saos agent run {client} -- login")
+        entry: dict[str, Any] = {
+            "id": member,
+            "client": client,
+            "family": MODEL_FAMILY.get(member, member),
+            "ready": False,
+            "status": "stopped" if power != "running" else "setup_needed",
+            "reason": "",
+            "install_cmd": "saos setup",
+            "login_cmd": login_cmd,
+        }
+        if power != "running":
+            entry["reason"] = "Start the machine first to check agent readiness."
+            agents.append(entry)
+            continue
+        try:
+            reply = backend.exec(
+                machine_id,
+                ["saos", "ready", "--agent", client, "--json"],
+                timeout_sec=timeout,
+            )
+            payload = json.loads(reply.get("stdout") or "{}") if reply.get("stdout") else {}
+            if (
+                reply.get("exit_code") == 0
+                and not reply.get("timed_out")
+                and isinstance(payload, dict)
+                and payload.get("ready") is True
+            ):
+                entry["ready"] = True
+                entry["status"] = "ready"
+            else:
+                detail = ""
+                if isinstance(payload, dict):
+                    checks = (
+                        payload.get("checks") or payload.get("issues") or payload.get("missing")
+                    )
+                    if isinstance(payload.get("reason"), str) and payload["reason"].strip():
+                        detail = payload["reason"].strip()
+                    elif isinstance(checks, list) and checks:
+                        detail = "; ".join(
+                            str(
+                                item.get("message")
+                                or item.get("detail")
+                                or item.get("name")
+                                or item
+                            )
+                            if isinstance(item, dict)
+                            else str(item)
+                            for item in checks[:3]
+                        )
+                if not detail:
+                    detail = (reply.get("stderr") or "").strip()[:240]
+                lower = detail.lower()
+                if any(
+                    tok in lower
+                    for tok in ("not installed", "not found", "missing binary", "command not found")
+                ):
+                    entry["status"] = "not_installed"
+                    entry["reason"] = detail or f"Install {client} with saos setup, then sign in."
+                elif any(
+                    tok in lower for tok in ("login", "auth", "credential", "token", "sign in")
+                ):
+                    entry["status"] = "needs_login"
+                    entry["reason"] = detail or f"Sign in inside the guest using: {login_cmd}"
+                else:
+                    entry["status"] = "setup_needed"
+                    entry["reason"] = (
+                        detail
+                        or f"Install with saos setup if missing, then sign in with: {login_cmd}"
+                    )
+        except (ValueError, OSError, SuperagentOSError) as exc:
+            entry["status"] = "error"
+            entry["reason"] = str(exc)
+        agents.append(entry)
+    return {
+        "machine": machine_id,
+        "name": str(row.get("name") or machine_id),
+        "power": power,
+        "network": network,
+        "os_version": str(row.get("os_version") or ""),
+        "agents": agents,
+    }
 
 
 @dataclass(frozen=True)
@@ -269,6 +380,33 @@ class GuestWorkflow:
         self.prepared = False
         self._forks: dict[str, set[str]] = {}
 
+    def _set_activity(
+        self,
+        detail: str,
+        *,
+        space: str = "",
+        mode: str = "",
+        member: str = "",
+        action: str = "",
+    ) -> None:
+        with self.ctx.reservation_lock:
+            self.meta["current_activity"] = {
+                "detail": detail,
+                "space": space or self.space,
+                "mode": mode,
+                "member": member,
+                "updated_at": time.time(),
+            }
+            if action:
+                self.ctx.record(
+                    self.ctx.stage,
+                    action,
+                    member,
+                    detail,
+                    machine=self.machine,
+                    space=space or self.space,
+                )
+
     def prepare(self) -> None:
         from .workflow import _prepare_build_worktree
 
@@ -282,8 +420,17 @@ class GuestWorkflow:
                 tree, self.ctx.run_dir / "worktrees" / build.id, self.base
             )
         if not self.label:
+            self._set_activity(
+                f"Pushing filtered repository snapshot to /work/{self.space} over VSOCK",
+                mode="push",
+                action="saos_push",
+            )
             self.backend.push_bundle(self.machine, self.space, project_bundle(tree), self.base)
             self.save("base")
+            self._set_activity(
+                f"Base checkpoint {self.label} ready in /work/{self.space}",
+                mode="checkpoint",
+            )
         else:
             current = self.backend.pull_diff(self.machine, self.space, self.base)
             if current.get("diff") != self.meta.get("writer_diff", ""):
@@ -327,6 +474,13 @@ class GuestWorkflow:
         self.execute(["saos", "checkpoint", "fork", self.space, self.label, branch, "--overlay"])
         with self.ctx.reservation_lock:
             self._forks.setdefault(self.machine, set()).add(branch)
+            self.meta["current_activity"] = {
+                "detail": f"Created read-only OverlayFS fork /work/{branch}",
+                "space": branch,
+                "mode": "overlay_fork",
+                "member": "",
+                "updated_at": time.time(),
+            }
         return branch
 
     def cleanup_forks(self, machine: str | None = None) -> None:
@@ -444,6 +598,14 @@ class GuestWorkflow:
         try:
             remaining = self.ctx.budget.remaining_timeout(timeout)
             exec_timeout = max(1, min(86400, int(remaining)))
+            actor = member or "guest"
+            iso_label = "writer space" if write else "read-only OverlayFS fork"
+            self._set_activity(
+                f"Executing {actor} inside SuperagentOS ({iso_label} /work/{space}) over VSOCK",
+                space=space,
+                mode="writer" if write else "overlay_fork",
+                member=member,
+            )
             result = self.backend.exec(
                 machine,
                 [
@@ -500,6 +662,12 @@ class GuestWorkflow:
                 )
             trace = self.execute(["saos", "trace", "export", run])
             self.ingest(_trace_rows(trace["stdout"]), member, run)
+            self._set_activity(
+                f"Exported guest trace from run {run[:8]} ({'writer' if write else 'OverlayFS fork'})",
+                space=space,
+                mode="trace",
+                member=member,
+            )
             if receipt.get("timed_out") or result.get("timed_out"):
                 label = member.capitalize() if member else "Guest command"
                 raise SuperagentOSError(
@@ -556,6 +724,12 @@ class GuestWorkflow:
                 raise ValueError("Missing frozen SuperagentOS diff.")
             _install_patch(cwd, patch, self.base)
             self.meta["writer_diff"] = patch
+            self._set_activity(
+                f"Pulled frozen diff ({len(frozen.get('files_changed', []))} files) from /work/{self.space}",
+                space=self.space,
+                mode="pull_diff",
+                member=member,
+            )
             self.ctx.record(
                 self.ctx.stage,
                 "pull_diff",

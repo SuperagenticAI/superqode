@@ -20,7 +20,9 @@ struct QuorumTraceView: View {
         Picker("Run", selection: $library.traceJob) {
           if library.traceJob.isEmpty { Text("Choose a Quorum run").tag("") }
           ForEach(Array(runs.enumerated()), id: \.offset) { _, item in
-            Text(String(string(item, "task").prefix(56)) + " · " + string(item, "created_at").prefix(16))
+            let isGuest = string(item, "execution_target") == "superagentos"
+            let envPrefix = isGuest ? "[SuperagentOS] " : "[This Mac] "
+            Text(envPrefix + String(string(item, "task").prefix(52)) + " · " + string(item, "created_at").prefix(16))
               .tag(string(item, "run_id"))
           }
         }
@@ -175,16 +177,20 @@ struct QuorumTraceDetail: View {
   @State private var member = ""
   @State private var round = 0
   @State private var query = ""
+  @State private var guestOnly = false
 
   private var events: [[String: Any]] {
     run["collaboration_events"] as? [[String: Any]] ?? run["events"] as? [[String: Any]] ?? []
   }
+  private var isSuperagentOS: Bool { string(run, "execution_target") == "superagentos" }
   private var matching: [Int] {
     let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
     let calls = ["agent_call", "build_call", "request", "response"]
+    let guestActions = Set(["saos_push", "saos_exec", "saos_trace", "checkpoint", "pull_diff", "ephemeral_create", "ephemeral_destroy"])
     let rows = events
     return rows.indices.filter { i in
       let item = rows[i]
+      if guestOnly && !guestActions.contains(string(item, "action")) { return false }
       if !member.isEmpty && member != string(item, "member") { return false }
       if !selectedStage.isEmpty && selectedStage != string(item, "stage") { return false }
       if round > 0, (item["round"] as? Int) != round { return false }
@@ -203,6 +209,9 @@ struct QuorumTraceDetail: View {
         Text("Activity").font(.headline)
         Text("\(indices.count) of \(events.count)").monospacedDigit().foregroundStyle(.secondary)
         Spacer()
+        if isSuperagentOS {
+          Toggle("Guest VM events only", isOn: $guestOnly)
+        }
         Toggle("Include calls", isOn: $showCalls)
       }
       TextField("Search prompts, findings, files, guest runs and check output", text: $query)
@@ -220,7 +229,7 @@ struct QuorumTraceDetail: View {
           Text("All").tag(0)
           ForEach(rounds, id: \.self) { Text(String($0)).tag($0) }
         }
-        Button("Clear") { member = ""; selectedStage = ""; round = 0; query = "" }
+        Button("Clear") { member = ""; selectedStage = ""; round = 0; query = ""; guestOnly = false }
       }
       if indices.isEmpty { Text("No matching activity").foregroundStyle(.secondary) }
       LazyVStack(alignment: .leading, spacing: 8) {
@@ -261,8 +270,16 @@ struct QuorumTraceDetail: View {
           }
           WorkflowRoundDetails(stage: stage, evidenceStale: run["evidence_stale"] as? Bool == true)
           if !string(stage, "artifact").isEmpty {
-            DisclosureGroup(string(stage,"phase") == "plan" ? "Shared plan" : "Stage output") {
-              Text(string(stage, "artifact")).textSelection(.enabled)
+            let artifact = string(stage, "artifact")
+            let isBuild = string(stage, "kind") == "build"
+            DisclosureGroup(string(stage, "phase") == "plan" ? "Shared plan" : "Stage output") {
+              if isBuild {
+                ResponseCodeBlock(language: "diff", code: artifact)
+                  .padding(.top, 6)
+              } else {
+                ResponseDocument(text: artifact)
+                  .padding(.top, 6)
+              }
             }
           }
         }.padding(14).outlinedSurface(radius: 12)
@@ -322,8 +339,8 @@ struct QuorumEventRow: View {
       }
       if !diff.isEmpty {
         DisclosureGroup("Round diff · \((event["files_changed"] as? [String])?.count ?? 0) files") {
-          Text(diff).font(.callout.monospaced()).textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+          ResponseCodeBlock(language: "diff", code: diff)
+            .padding(.top, 6)
         }
       }
       if !compact {

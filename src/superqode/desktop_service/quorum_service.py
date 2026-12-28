@@ -830,6 +830,22 @@ class QuorumDesktopService:
             from superqode.sandbox.superagentos import SuperagentOSBackend
 
             return SuperagentOSBackend(timeout=5).discover()
+        if action == "superagentos.start":
+            from superqode.sandbox.superagentos import SuperagentOSBackend, identifier
+
+            machine_id = identifier(str(params.get("machine") or ""))
+            backend = SuperagentOSBackend(timeout=120)
+            backend.start(machine_id)
+            return backend.discover()
+        if action == "superagentos.agent_check":
+            from superqode.quorum.superagentos import probe_guest_agents
+
+            machine_id = str(params.get("machine") or "")
+            members = params.get("members")
+            return probe_guest_agents(
+                machine_id,
+                [str(m) for m in members] if isinstance(members, list) else None,
+            )
         if action == "privacy":
             return policy(
                 self.service.project(params["project"]),

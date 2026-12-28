@@ -154,6 +154,25 @@ private func sanitizePublicDisplay(_ text: String) -> String {
   return filtered.joined(separator: "\n")
 }
 
+/// Flattens markdown syntax into clean plain prose for compact 2 to 3 line preview bubbles.
+private func plainPreviewText(_ markdown: String) -> String {
+  let lines = markdown
+    .replacingOccurrences(of: "\r\n", with: "\n")
+    .components(separatedBy: "\n")
+    .map { line -> String in
+      var s = line.trimmingCharacters(in: .whitespaces)
+      while s.hasPrefix("#") { s.removeFirst() }
+      s = s.trimmingCharacters(in: .whitespaces)
+      if s.hasPrefix("- ") || s.hasPrefix("* ") { s = String(s.dropFirst(2)) }
+      return s
+    }
+    .filter { !$0.isEmpty && !$0.hasPrefix("```") && !$0.hasPrefix("---") }
+  return lines.joined(separator: " ")
+    .replacingOccurrences(of: "**", with: "")
+    .replacingOccurrences(of: "__", with: "")
+    .replacingOccurrences(of: "`", with: "")
+}
+
 @MainActor
 struct QuorumCollaborationBoard: View {
   let run: [String: Any]
@@ -211,7 +230,7 @@ struct QuorumCollaborationBoard: View {
       let activeIDs = activeMemberIDs
       VStack(alignment: .leading, spacing: 18) {
         pipeline
-        if string(run, "execution_target") == "superagentos" { isolationStrip }
+        if string(run, "execution_target") == "superagentos" { superagentOSRuntimePanel }
         QuorumAgreementBanner(summary: agreement, running: running)
 
         // Animated Live Debate Roundtable
@@ -262,7 +281,8 @@ struct QuorumCollaborationBoard: View {
                 isSelected: isSelected,
                 outputCount: outputs.count,
                 latestSnippet: lastSnippet,
-                vote: vote
+                vote: vote,
+                guestScopeTag: guestScopeTag(for: id, role: string(agents[id] ?? [:], "role", "reviewer"))
               ) {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
                   inspectedAgent = (inspectedAgent == id) ? nil : id
@@ -280,6 +300,7 @@ struct QuorumCollaborationBoard: View {
             allMembers: orderedIDs,
             items: agentOutputs(for: selected),
             vote: agreement.votes.first { $0.id == selected },
+            guestScopeTag: guestScopeTag(for: selected, role: string(agents[selected] ?? [:], "role", "reviewer")),
             onSelectMember: { next in
               withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) { inspectedAgent = next }
             },
@@ -315,11 +336,16 @@ struct QuorumCollaborationBoard: View {
 
   private func latestSnippet(for member: String, outputs: [[String: Any]]) -> String {
     guard let last = outputs.last else { return "" }
-    let raw = sanitizePublicDisplay(string(last, "detail", string(last, "response")))
-      .replacingOccurrences(of: "\n", with: " ")
+    let raw = plainPreviewText(sanitizePublicDisplay(string(last, "detail", string(last, "response"))))
       .trimmingCharacters(in: .whitespacesAndNewlines)
     if raw.count <= 110 { return raw }
     return String(raw.prefix(108)) + "..."
+  }
+
+  private func guestScopeTag(for member: String, role: String) -> String? {
+    guard string(run, "execution_target") == "superagentos" else { return nil }
+    let space = string(guest, "space", "quorum")
+    return role == "lead" ? "SuperagentOS writer · /work/\(space)" : "SuperagentOS · OverlayFS fork"
   }
 
   private var pipeline: some View {
@@ -371,34 +397,133 @@ struct QuorumCollaborationBoard: View {
     .lineLimit(1).minimumScaleFactor(0.8)
   }
 
-  private var isolationStrip: some View {
-    let checkpoint = (guest["checkpoints"] as? [String])?.last
-    let machine = string(guest, "name", string(guest, "machine"))
-    return HStack(spacing: 14) {
-      Label(machine.isEmpty ? "SuperagentOS" : machine, systemImage: "lock.shield.fill")
-        .font(.system(size: 14, weight: .bold))
-      Text("/work/" + string(guest, "space"))
-        .font(.system(size: 13, design: .monospaced))
-        .foregroundStyle(.secondary)
-        .textSelection(.enabled)
-      Text(QuorumMachine.badge(string(guest, "network_mode")))
-        .font(.system(size: 12, weight: .semibold))
-        .padding(.horizontal, 9).padding(.vertical, 4)
-        .background(Color.qPanel, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
-      Text(string(guest, "verifier_isolation") == "ephemeral_vm" ? "Disposable VM" : "Overlay fork")
-        .font(.system(size: 13)).foregroundStyle(.secondary)
-      Spacer()
-      if let checkpoint {
-        Label(checkpoint, systemImage: "bookmark")
-          .font(.system(size: 12, design: .monospaced))
-          .foregroundStyle(.secondary)
-          .textSelection(.enabled)
+  private var latestGuestActivity: String {
+    if let current = guest["current_activity"] as? [String: Any],
+       !string(current, "detail").isEmpty {
+      return string(current, "detail")
+    }
+    let guestActions = Set(["saos_push", "saos_exec", "checkpoint", "pull_diff", "ephemeral_create", "ephemeral_destroy"])
+    if let last = events.last(where: { guestActions.contains(string($0, "action")) }) {
+      let action = string(last, "action")
+      let member = agentShortName(string(last, "member"))
+      switch action {
+      case "saos_push": return "Pushed filtered project snapshot into /work/" + string(guest, "space")
+      case "checkpoint": return "Saved checkpoint " + string(last, "detail")
+      case "saos_exec": return "Tracked guest run by \(member) inside /work/" + string(last, "space", string(guest, "space"))
+      case "pull_diff": return "Pulled frozen diff from /work/" + string(guest, "space")
+      case "ephemeral_create": return "Booted disposable verifier VM " + string(last, "detail")
+      case "ephemeral_destroy": return "Destroyed disposable verifier VM"
+      default: break
       }
     }
-    .padding(.horizontal, 14).padding(.vertical, 10)
-    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
+    return running
+      ? "Bridging commands to \(string(guest, "name", "SuperagentOS")) over private VSOCK..."
+      : "Completed inside isolated Linux VM /work/\(string(guest, "space"))"
+  }
+
+  private var superagentOSRuntimePanel: some View {
+    let checkpoints = guest["checkpoints"] as? [String] ?? []
+    let runIDs = guest["saos_run_ids"] as? [String] ?? []
+    let traces = guest["saos_traces"] as? [[String: Any]] ?? []
+    let machine = string(guest, "name", string(guest, "machine", "SuperagentOS"))
+    let osVersion = string(guest, "os_version")
+    let space = string(guest, "space", "quorum")
+    let applied = run["applied"] as? Bool == true
+
+    return VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 12) {
+        HStack(spacing: 8) {
+          Image(systemName: "lock.shield.fill")
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(Brand.gradient)
+          VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+              Text(running ? "Running inside SuperagentOS" : "Executed inside SuperagentOS")
+                .font(.system(size: 15.5, weight: .bold))
+              Text(machine + (osVersion.isEmpty ? "" : " · v\(osVersion)"))
+                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 9).padding(.vertical, 3)
+                .background(Color.qPanel, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
+              Text(QuorumMachine.badge(string(guest, "network_mode")))
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 9).padding(.vertical, 3)
+                .background(Color.qPanel, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
+            }
+            Text("Private VSOCK bridge · isolated Linux guest · zero host directory mounts")
+              .font(.system(size: 12.5))
+              .foregroundStyle(.secondary)
+          }
+        }
+
+        Spacer(minLength: 10)
+
+        Button {
+          SuperagentOSAppLauncher.openOrDownload()
+        } label: {
+          Label("Open SuperagentOS.app", systemImage: "arrow.up.forward.app")
+            .font(.system(size: 12.5, weight: .semibold))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
+      }
+
+      HStack(spacing: 10) {
+        guestTelemetryTile(
+          icon: applied ? "checkmark.circle.fill" : "shield.lefthalf.filled",
+          label: "HOST MAC CHECKOUT",
+          value: applied ? "Explicitly applied" : "Untouched & protected",
+          detail: applied ? "Reviewed diff applied to host repo" : "All edits sealed inside guest VM until Apply"
+        )
+        guestTelemetryTile(
+          icon: "square.stack.3d.up.fill",
+          label: "GUEST ISOLATION",
+          value: "/work/\(space)",
+          detail: "\(string(guest, "verifier_isolation") == "ephemeral_vm" ? "Disposable VM" : "OverlayFS forks") · \(checkpoints.count) checkpoints · \(runIDs.count) tracked runs"
+        )
+        guestTelemetryTile(
+          icon: "terminal.fill",
+          label: running ? "LIVE GUEST ACTIVITY" : "GUEST TRACE RECEIPT",
+          value: latestGuestActivity,
+          detail: traces.isEmpty ? "saos exec --track over VSOCK" : "\(traces.count) guest trace records exported"
+        )
+      }
+    }
+    .padding(16)
+    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .strokeBorder(
+          running ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.16)),
+          lineWidth: running ? 1.25 : 1
+        )
+    )
+  }
+
+  private func guestTelemetryTile(icon: String, label: String, value: String, detail: String) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 5) {
+        Image(systemName: icon)
+          .font(.system(size: 11, weight: .semibold))
+          .foregroundStyle(.secondary)
+        Text(label)
+          .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+          .foregroundStyle(.secondary)
+      }
+      Text(value)
+        .font(.system(size: 13.5, weight: .semibold))
+        .lineLimit(1)
+        .textSelection(.enabled)
+      Text(detail)
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+    .padding(.horizontal, 12).padding(.vertical, 9)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Color.primary.opacity(0.028), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
   }
 }
 
@@ -519,6 +644,7 @@ private struct QuorumDebateCard: View {
   let outputCount: Int
   let latestSnippet: String
   let vote: QuorumAgreementSummary.AgentVote?
+  var guestScopeTag: String? = nil
   let onTap: () -> Void
   @State private var hovering = false
   @State private var pulsing = false
@@ -615,6 +741,17 @@ private struct QuorumDebateCard: View {
           .foregroundStyle(isActiveTurn ? .primary : .secondary)
           .lineLimit(2, reservesSpace: true)
           .multilineTextAlignment(.leading)
+          if let guestScopeTag {
+            HStack(spacing: 5) {
+              Image(systemName: "lock.shield")
+                .font(.system(size: 10.5))
+              Text(guestScopeTag)
+                .font(.system(size: 11, design: .monospaced))
+                .lineLimit(1)
+            }
+            .foregroundStyle(.secondary.opacity(0.85))
+            .padding(.top, 2)
+          }
         }
         .padding(.horizontal, 11).padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -695,6 +832,7 @@ private struct QuorumAgentOutputDrawer: View {
   let allMembers: [String]
   let items: [[String: Any]]
   let vote: QuorumAgreementSummary.AgentVote?
+  var guestScopeTag: String? = nil
   let onSelectMember: (String) -> Void
   let onClose: () -> Void
 
@@ -702,8 +840,15 @@ private struct QuorumAgentOutputDrawer: View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 12) {
         HarnessIcon(identity: HarnessIdentity(["id": member]), size: 28)
-        Text("\(agentDisplayName(member)) · Turns & Output")
-          .font(.title3.weight(.bold))
+        VStack(alignment: .leading, spacing: 2) {
+          Text("\(agentDisplayName(member)) · Turns & Output")
+            .font(.title3.weight(.bold))
+          if let guestScopeTag {
+            Label(guestScopeTag, systemImage: "lock.shield")
+              .font(.system(size: 12, design: .monospaced))
+              .foregroundStyle(.secondary)
+          }
+        }
         Spacer()
         HStack(spacing: 6) {
           ForEach(allMembers, id: \.self) { id in
@@ -791,22 +936,15 @@ private struct QuorumAgentOutputDrawer: View {
               }
               if !text.isEmpty {
                 ScrollView {
-                  Text(text)
-                    .font(.system(size: 14))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                  ResponseDocument(text: text)
+                    .padding(.vertical, 4)
                 }
-                .frame(maxHeight: 260)
+                .frame(maxHeight: 340)
               }
               if !diff.isEmpty {
                 DisclosureGroup("Diff (\((item["files_changed"] as? [String])?.count ?? 0) files)") {
-                  ScrollView([.horizontal, .vertical]) {
-                    Text(diff)
-                      .font(.system(size: 13, design: .monospaced))
-                      .textSelection(.enabled)
-                      .frame(maxWidth: .infinity, alignment: .leading)
-                  }
-                  .frame(maxHeight: 220)
+                  ResponseCodeBlock(language: "diff", code: diff)
+                    .padding(.top, 6)
                 }
               }
             }
@@ -955,24 +1093,21 @@ private struct QuorumDebateMessageCard: View {
       }
 
       if !fullText.isEmpty {
-        Text(fullText)
-          .font(.system(size: 14))
-          .foregroundStyle(.primary.opacity(0.9))
-          .lineLimit(expanded ? nil : 3)
-          .textSelection(.enabled)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
-
-      if expanded && !diff.isEmpty {
-        ScrollView([.horizontal, .vertical]) {
-          Text(diff)
-            .font(.system(size: 13, design: .monospaced))
+        if expanded {
+          ResponseDocument(text: fullText)
+            .padding(.top, 2)
+        } else {
+          Text(plainPreviewText(fullText))
+            .font(.system(size: 14))
+            .foregroundStyle(.primary.opacity(0.9))
+            .lineLimit(3)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxHeight: 240)
-        .padding(10)
-        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+      }
+
+      if expanded && !diff.isEmpty {
+        ResponseCodeBlock(language: "diff", code: diff)
       }
 
       if longText {

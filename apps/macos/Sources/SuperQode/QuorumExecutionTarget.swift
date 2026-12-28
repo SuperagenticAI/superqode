@@ -73,6 +73,8 @@ struct QuorumExecutionTarget: View {
   @State private var guidance = ""
   @State private var revision = 0
   @State private var loading = false
+  @State private var startingMachine = false
+  @State private var showSetupSheet = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -124,85 +126,123 @@ struct QuorumExecutionTarget: View {
       if target.guest {
         Divider()
         VStack(alignment: .leading, spacing: 14) {
-          HStack(spacing: 10) {
-            Text("Machine").font(.system(size: 14, weight: .semibold))
-            Picker("Machine", selection: $target.machine) {
-              Text("Select a SuperagentOS machine").tag("")
-              ForEach(target.machines) { row in
-                Text("\(row.name) · \(row.power.capitalized) · \(QuorumMachine.badge(row.network))").tag(row.id)
-              }
-            }
-            .labelsHidden()
-            .controlSize(.large)
-            .disabled(loading || target.machines.isEmpty)
-
-            if loading { ProgressView().controlSize(.small) }
-          }
-
-          if let machine = target.selected {
+          if !target.connected && !loading {
+            disconnectedGuideCard
+          } else if target.connected && target.machines.isEmpty {
+            emptyMachinesGuideCard
+          } else {
             HStack(spacing: 10) {
-              Circle()
-                .fill(machine.power == "running" ? Color.green : Color.secondary)
-                .frame(width: 8, height: 8)
-                .accessibilityHidden(true)
-              Text(machine.power.capitalized)
-                .font(.system(size: 14, weight: .medium))
-              Text(QuorumMachine.badge(machine.network))
-                .font(.system(size: 12.5, weight: .semibold))
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(Color.qPanel, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1))
-              Spacer()
-              Toggle("Auto-start if stopped", isOn: $target.autoStart)
-                .toggleStyle(.switch)
-                .font(.system(size: 13))
-            }
-          }
-
-          if target.network == "nat" && target.connected {
-            Text("Online NAT enabled: guest CLIs can reach their cloud providers.")
-              .font(.callout).foregroundStyle(.secondary)
-          }
-
-          if !guidance.isEmpty {
-            Label(guidance, systemImage: "info.circle")
-              .font(.callout).foregroundStyle(.orange).textSelection(.enabled)
-          }
-
-          if target.connected {
-            HStack(spacing: 10) {
-              Text("Agent Space").font(.system(size: 14, weight: .semibold))
-              HStack(spacing: 4) {
-                Text("/work/").font(.system(size: 14, design: .monospaced)).foregroundStyle(.secondary)
-                TextField("space-name", text: $target.space)
-                  .textFieldStyle(.roundedBorder)
-                  .controlSize(.large)
-                  .font(.system(size: 14, design: .monospaced))
-                  .accessibilityLabel("Agent Space")
+              Text("Machine").font(.system(size: 14, weight: .semibold))
+              Picker("Machine", selection: $target.machine) {
+                Text("Select a SuperagentOS machine").tag("")
+                ForEach(target.machines) { row in
+                  Text("\(row.name) · \(row.power.capitalized) · \(QuorumMachine.badge(row.network))").tag(row.id)
+                }
               }
+              .labelsHidden()
+              .controlSize(.large)
+              .disabled(loading || target.machines.isEmpty)
+
+              if loading { ProgressView().controlSize(.small) }
+
               Button {
-                target.regenerateSpace(projectPath: string(app.project, "path"))
+                SuperagentOSAppLauncher.openOrDownload()
               } label: {
-                Label("Fresh name", systemImage: "arrow.triangle.2.circlepath")
+                Label("Open App", systemImage: "arrow.up.forward.app")
               }
               .buttonStyle(.bordered)
               .controlSize(.regular)
-              .help("Generate a new unique Agent Space name so this run starts clean.")
+              .help("Open SuperagentOS.app to view VM console or create machines")
             }
 
-            if !target.valid {
-              Label("Select a machine and enter a simple space name (letters, numbers, hyphens).", systemImage: "exclamationmark.triangle")
-                .font(.callout).foregroundStyle(.orange)
+            if let machine = target.selected {
+              HStack(spacing: 10) {
+                Circle()
+                  .fill(machine.power == "running" ? Color.green : Color.orange)
+                  .frame(width: 8, height: 8)
+                  .accessibilityHidden(true)
+                Text(machine.power.capitalized)
+                  .font(.system(size: 14, weight: .semibold))
+                Text(QuorumMachine.badge(machine.network))
+                  .font(.system(size: 12.5, weight: .semibold))
+                  .padding(.horizontal, 10).padding(.vertical, 4)
+                  .background(Color.qPanel, in: Capsule())
+                  .overlay(Capsule().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1))
+                Spacer()
+                if machine.power != "running" {
+                  Button {
+                    Task { await startSelectedMachine(machine.id) }
+                  } label: {
+                    HStack(spacing: 6) {
+                      if startingMachine { ProgressView().controlSize(.mini) }
+                      Text(startingMachine ? "Booting VM..." : "Start Machine Now")
+                        .font(.system(size: 13, weight: .bold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Brand.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                  }
+                  .buttonStyle(.plain)
+                  .disabled(startingMachine)
+                } else {
+                  Toggle("Auto-start if stopped", isOn: $target.autoStart)
+                    .toggleStyle(.switch)
+                    .font(.system(size: 13))
+                }
+              }
+
+              if machine.power != "running" {
+                Text("This VM is stopped. Click Start Machine Now above (boots in ~4s over VSOCK) or keep Auto-start on.")
+                  .font(.system(size: 12.5))
+                  .foregroundStyle(.secondary)
+              }
             }
 
-            HStack(spacing: 10) {
-              Text("Verify in").font(.system(size: 14, weight: .semibold))
-              isolationOption("Overlay fork (fast)", value: "overlay_fork")
-              isolationOption("Disposable VM", value: "ephemeral_vm")
+            if target.network == "nat" && target.connected {
+              Text("Online NAT enabled: guest CLIs can reach their cloud providers. Your Mac checkout remains isolated.")
+                .font(.callout).foregroundStyle(.secondary)
             }
 
-            if !members.isEmpty {
-              readiness
+            if !guidance.isEmpty {
+              Label(guidance, systemImage: "info.circle")
+                .font(.callout).foregroundStyle(.orange).textSelection(.enabled)
+            }
+
+            if target.connected {
+              HStack(spacing: 10) {
+                Text("Agent Space").font(.system(size: 14, weight: .semibold))
+                HStack(spacing: 4) {
+                  Text("/work/").font(.system(size: 14, design: .monospaced)).foregroundStyle(.secondary)
+                  TextField("space-name", text: $target.space)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .font(.system(size: 14, design: .monospaced))
+                    .accessibilityLabel("Agent Space")
+                }
+                Button {
+                  target.regenerateSpace(projectPath: string(app.project, "path"))
+                } label: {
+                  Label("Fresh name", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .help("Generate a new unique Agent Space name so this run starts clean.")
+              }
+
+              if !target.valid {
+                Label("Select a machine and enter a simple space name (letters, numbers, hyphens).", systemImage: "exclamationmark.triangle")
+                  .font(.callout).foregroundStyle(.orange)
+              }
+
+              HStack(spacing: 10) {
+                Text("Verify in").font(.system(size: 14, weight: .semibold))
+                isolationOption("Overlay fork (fast)", value: "overlay_fork")
+                isolationOption("Disposable VM", value: "ephemeral_vm")
+              }
+
+              if !members.isEmpty {
+                readiness
+              }
             }
           }
         }
@@ -210,10 +250,116 @@ struct QuorumExecutionTarget: View {
     }
     .padding(18)
     .outlinedSurface(radius: 14)
+    .sheet(isPresented: $showSetupSheet) {
+      if let machine = target.selected {
+        SuperagentOSSetupSheet(machine: machine) {
+          revision += 1
+        }
+      }
+    }
     .task(id: [String(target.guest), String(revision)]) {
       guard target.guest else { return }
       await discover()
     }
+  }
+
+  private var disconnectedGuideCard: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 10) {
+        Image(systemName: "bolt.horizontal.circle.fill")
+          .font(.system(size: 20))
+          .foregroundStyle(Brand.gradient)
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Connect SuperagentOS for Mac")
+            .font(.system(size: 15.5, weight: .bold))
+          Text("Run coding agents inside an isolated Linux VM without exposing your Mac files or keys.")
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+        }
+      }
+
+      VStack(alignment: .leading, spacing: 6) {
+        Text("1. Open SuperagentOS.app (v0.2.0 or later) on this Mac.")
+        Text("2. Keep Local control enabled so SuperQode can bridge commands over private VSOCK.")
+        Text("3. Create or start a Linux agent machine, then click Check Connection below.")
+      }
+      .font(.system(size: 13))
+      .foregroundStyle(.secondary)
+
+      HStack(spacing: 10) {
+        Button {
+          SuperagentOSAppLauncher.openOrDownload()
+        } label: {
+          HStack(spacing: 6) {
+            Image(systemName: SuperagentOSAppLauncher.isInstalled ? "arrow.up.forward.app" : "arrow.down.circle")
+            Text(SuperagentOSAppLauncher.isInstalled ? "Launch SuperagentOS.app" : "Get SuperagentOS for Mac")
+          }
+          .font(.system(size: 13.5, weight: .bold))
+          .foregroundStyle(.white)
+          .padding(.horizontal, 14).padding(.vertical, 8)
+          .background(Brand.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+
+        Button {
+          revision += 1
+        } label: {
+          Label("Check Connection", systemImage: "arrow.clockwise")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
+      }
+    }
+    .padding(14)
+    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.25))
+  }
+
+  private var emptyMachinesGuideCard: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 10) {
+        Image(systemName: "plus.rectangle.on.folder")
+          .font(.system(size: 19))
+          .foregroundStyle(Brand.gradient)
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Create your first SuperagentOS machine")
+            .font(.system(size: 15.5, weight: .bold))
+          Text("SuperagentOS.app is connected, but no Linux agent VMs exist yet.")
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+        }
+      }
+
+      VStack(alignment: .leading, spacing: 6) {
+        Text("1. Open SuperagentOS.app and click + New Machine (for example, name it Quorum).")
+        Text("2. Start with Online (NAT) during first-time CLI sign-in; you can switch to Offline anytime.")
+        Text("3. Boot the machine, then click Refresh Machines below to authorize your coding agents.")
+      }
+      .font(.system(size: 13))
+      .foregroundStyle(.secondary)
+
+      HStack(spacing: 10) {
+        Button {
+          SuperagentOSAppLauncher.openOrDownload()
+        } label: {
+          Label("Open SuperagentOS.app", systemImage: "arrow.up.forward.app")
+            .font(.system(size: 13.5, weight: .semibold))
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.regular)
+
+        Button {
+          revision += 1
+        } label: {
+          Label("Refresh Machines", systemImage: "arrow.clockwise")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
+      }
+    }
+    .padding(14)
+    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.25))
   }
 
   private func isolationOption(_ title: String, value: String) -> some View {
@@ -297,8 +443,30 @@ struct QuorumExecutionTarget: View {
   }
 
   private var readiness: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("Selected guest agents").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+    let anyNeedsSetup = routes.contains { $0["available"] as? Bool == false }
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("Selected guest agents").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+        Spacer()
+        if target.selected != nil {
+          Button {
+            showSetupSheet = true
+          } label: {
+            Label("Setup & Sign In Agents", systemImage: "wrench.and.screwdriver")
+              .font(.system(size: 12.5, weight: anyNeedsSetup ? .bold : .medium))
+              .foregroundStyle(.primary)
+              .padding(.horizontal, 10).padding(.vertical, 5)
+              .background(Color.qPanel, in: Capsule())
+              .overlay(
+                Capsule().strokeBorder(
+                  anyNeedsSetup ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.16)),
+                  lineWidth: anyNeedsSetup ? 1.25 : 1
+                )
+              )
+          }
+          .buttonStyle(.plain)
+        }
+      }
       FlowLayout(spacing: 8) {
         ForEach(members, id: \.self) { id in
           let route = routes.first { string($0, "id") == id }
@@ -318,14 +486,31 @@ struct QuorumExecutionTarget: View {
           .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
         }
       }
-      ForEach(Array(routes.enumerated()), id: \.offset) { _, route in
-        if route["available"] as? Bool == false && string(route, "reason").contains("saos setup") {
-          Text(string(route, "reason"))
-            .font(.caption.monospaced())
+      if anyNeedsSetup {
+        HStack(spacing: 8) {
+          Image(systemName: "info.circle")
             .foregroundStyle(.orange)
-            .textSelection(.enabled)
+          Text("One or more guest CLIs need install or sign-in inside \(target.selected?.name ?? "the VM"). Click Setup & Sign In Agents for exact step-by-step commands.")
+            .font(.system(size: 12.5))
+            .foregroundStyle(.secondary)
         }
       }
+    }
+  }
+
+  private func startSelectedMachine(_ machineID: String) async {
+    startingMachine = true
+    guidance = ""
+    defer { startingMachine = false }
+    do {
+      _ = try await app.engine.call(
+        "quorum.superagentos.start",
+        ["machine": machineID],
+        timeout: .seconds(130)
+      )
+      await discover()
+    } catch {
+      guidance = error.localizedDescription
     }
   }
 

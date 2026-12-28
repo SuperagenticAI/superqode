@@ -1073,9 +1073,13 @@ struct QuorumWorkspaceView: View {
         HStack(spacing: 14) {
           ProgressView()
           VStack(alignment: .leading, spacing: 3) {
-            Text("Convening your agent team...")
+            Text(target.guest
+              ? "Connecting to SuperagentOS (\(target.selected?.name ?? "VM"))..."
+              : "Convening your agent team...")
               .font(.system(size: 16, weight: .semibold))
-            Text("Preparing isolated workspace and starting the first turn. Full traces remain available in SuperTrace.")
+            Text(target.guest
+              ? "Pushing filtered project snapshot into /work/\(target.space) over private VSOCK and saving base checkpoint. Your Mac checkout stays untouched."
+              : "Preparing isolated workspace and starting the first turn. Full traces remain available in SuperTrace.")
               .font(.system(size: 13.5))
               .foregroundStyle(.secondary)
           }
@@ -1108,15 +1112,19 @@ struct QuorumWorkspaceView: View {
               }
               WorkflowRoundDetails(stage: stage, evidenceStale: result["evidence_stale"] as? Bool == true)
               if !string(stage, "artifact").isEmpty {
-                DisclosureGroup(string(stage, "kind") == "build" ? "Full proposed changes" : "Shared plan") {
-                  ScrollView {
-                    Text(string(stage, "artifact"))
-                      .font(.system(size: 14, design: string(stage, "kind") == "build" ? .monospaced : .default))
-                      .textSelection(.enabled)
-                      .frame(maxWidth: .infinity, alignment: .leading)
+                let artifact = string(stage, "artifact")
+                let isBuild = string(stage, "kind") == "build"
+                DisclosureGroup(isBuild ? "Full proposed changes" : "Shared plan") {
+                  if isBuild {
+                    ResponseCodeBlock(language: "diff", code: artifact)
+                      .padding(.top, 6)
+                  } else {
+                    ScrollView {
+                      ResponseDocument(text: artifact)
+                        .padding(.vertical, 6)
+                    }
+                    .frame(maxHeight: 380)
                   }
-                  .frame(maxHeight: 320)
-                  .padding(.top, 6)
                 }
                 .font(.system(size: 14, weight: .semibold))
               }
@@ -1707,10 +1715,25 @@ struct QuorumWorkspaceView: View {
         "execution_target": "superagentos",
         "superagentos": [
           "name": machineName,
+          "os_version": "0.6.1",
           "space": spaceName,
           "network_mode": "nat",
           "verifier_isolation": "overlay_fork",
-          "checkpoints": phase >= 2 ? ["sq-demo-build-0-1"] : ["sq-demo-base"],
+          "checkpoints": phase >= 2 ? ["sq-demo-base", "sq-demo-build-0-1"] : ["sq-demo-base"],
+          "saos_run_ids": Array(["saos-run-01", "saos-run-02", "saos-run-03", "saos-run-04", "saos-run-05"].prefix(phase + 1)),
+          "saos_traces": Array(repeating: ["event": "exec"] as [String: Any], count: (phase + 1) * 3),
+          "current_activity": [
+            "detail": phase == 0
+              ? "Running saos agent run codex over VSOCK in /work/\(spaceName)"
+              : (phase == 1
+                ? "Forked OverlayFS branches for Grok & Antigravity peer review"
+                : (phase == 2
+                  ? "Codex writing candidate patch in /work/\(spaceName) -> saving build checkpoint"
+                  : (phase == 3
+                    ? "Verifying frozen diff on isolated OverlayFS forks & exporting guest traces"
+                    : "Pulled frozen diff (2 files) from /work/\(spaceName) · host Mac checkout untouched"))),
+            "space": spaceName,
+          ],
         ],
         "agents": ["codex": codexSeat, "grok": grokSeat, "antigravity": agySeat],
         "collaboration_events": events,
