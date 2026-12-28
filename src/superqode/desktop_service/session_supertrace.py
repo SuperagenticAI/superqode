@@ -462,3 +462,21 @@ def handle(service, root, action, params):
             return supertrace_export.preview(root, job, **settings)
         return supertrace_export.enqueue(root, job, approved_digest=params["digest"], **settings)
     raise ValueError("Unknown session trace action")
+
+
+def quorum_snapshot(state: dict, progress: dict) -> dict:
+    """Project the in-flight attempt using the same fields as the saved private trace."""
+    from superqode.factory.supertrace import quorum_trace
+
+    for key in (
+        "stage",
+        "round",
+        "execution_target",
+        "superagentos",
+        "agents",
+        "collaboration_events",
+        "provider_calls",
+    ):
+        if key in progress:
+            state[key] = progress[key]
+    return quorum_trace(state)

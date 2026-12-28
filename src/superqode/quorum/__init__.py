@@ -68,6 +68,7 @@ from .scaffold import DoctorCheck, run_doctor, scaffold_qa_stack
 from .spec import QuorumSpec, load_quorum_spec, render_starter_quorum_yaml
 from .workflow import (
     StageSpec,
+    SuperagentOSConfig,
     WorkflowConfig,
     default_workflow_config,
     list_workflow_runs,
@@ -102,6 +103,7 @@ __all__ = [
     "QuorumSpec",
     "RouteVerification",
     "StageSpec",
+    "SuperagentOSConfig",
     "WorkflowConfig",
     "UnverifiedRouteError",
     "approve_proposal",

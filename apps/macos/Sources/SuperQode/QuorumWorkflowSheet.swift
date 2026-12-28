@@ -2,9 +2,24 @@ import AppKit
 import SwiftUI
 
 /// Automated Plan -> Build -> Verify -> Release workflow over native subscription CLIs.
+@MainActor
 struct QuorumWorkflowSheet: View {
   @EnvironmentObject var app: Workspace
-  @State private var seats: [[String: Any]] = []
+  @State private var localSeats: [[String: Any]] = []
+  @State private var target = QuorumTarget()
+  @State private var previewTask: Task<Void, Never>?
+  @State private var localLead = "codex"
+  @State private var localReviewers: [String] = []
+  @State private var localPhases: Set<String> = []
+  @State private var localChecksOnly = false
+  private var seats: [[String: Any]] {
+    guard target.guest else { return localSeats }
+    return [("codex", "OpenAI"), ("grok", "xAI"), ("antigravity", "Google"),
+            ("claude", "Anthropic"), ("superqode", "SuperQode")].map { id, family in
+      ["id": id, "family": family, "available": true, "builder": true,
+       "name": id == "superqode" ? "SuperQode" : id.capitalized] as [String: Any]
+    }
+  }
   @State private var checksOnly = false
   @State private var automatic = false
   @State private var planning = false
@@ -91,6 +106,9 @@ struct QuorumWorkflowSheet: View {
         Text("Installation does not confirm sign-in or remaining quota.")
         Text("This controls Quorum launches. Local inference alone does not restrict tool or model server traffic.")
         Text(string(privacy, "retention"))
+        if target.guest || string(result, "execution_target") == "superagentos" {
+          Text("SuperagentOS retains guest spaces and checkpoints separately.")
+        }
       }.font(.callout).foregroundStyle(.secondary).padding(.top, 6)
     }
   }
@@ -114,7 +132,10 @@ struct QuorumWorkflowSheet: View {
           Text([string(row, "id"), string(row, "destination"), string(row, "permission")].joined(separator: " · "))
         }
         Text("The full trace can include task text, code, reviews and test output.").font(.callout)
-        Text(string(privacy, "retention")).font(.callout).foregroundStyle(.secondary)
+        Text(string(privacy, "retention"))
+        if target.guest || string(result, "execution_target") == "superagentos" {
+          Text("SuperagentOS retains guest spaces and checkpoints separately.")
+        }.font(.callout).foregroundStyle(.secondary)
         Text("Summary includes only status, check flags and counts.").font(.caption)
         Button("Save public summary…") { shareSummary() }
         if !string(result, "locator").isEmpty {
@@ -144,6 +165,7 @@ struct QuorumWorkflowSheet: View {
   private var configParams: [String: Any] {
     var params: [String: Any] = [
       "project": app.projectID,
+      "execution_target": target.guest ? "superagentos" : "local",
       "checks_only": checksOnly && selectedPhases.contains("verify"),
       "challenge": selectedPhases.contains("plan") && mode == "independent_parallel",
       "builder": builder,
@@ -157,17 +179,19 @@ struct QuorumWorkflowSheet: View {
       "max_provider_calls": max(1, maxProviderCalls - formationSpent),
       "max_wall_seconds": maxWallSeconds,
     ]
+    if target.guest { params["superagentos"] = target.parameters }
     if onExhaustion == "chair_resolve" && !chair.isEmpty { params["chair"] = chair }
     return params
   }
 
   private var configKey: String {
-    [String(checksOnly), builder, selectedReviewers.joined(separator: ","), orderedPhases.joined(separator: ","),
+    [target.key, String(checksOnly), builder, selectedReviewers.joined(separator: ","), orderedPhases.joined(separator: ","),
      policy, mode, String(serialReviewers), onExhaustion, chair, String(maxRounds), String(maxProviderCalls - formationSpent), String(maxWallSeconds), app.projectID]
       .joined(separator: "|")
   }
 
   private var configValid: Bool {
+    guard target.valid else { return false }
     guard !automatic || (!planning && proposedFor == proposalKey && !recommendation.isEmpty) else { return false }
     guard !app.projectID.isEmpty, builders.contains(builder), !selectedReviewers.isEmpty,
       selectedReviewers.allSatisfy(availableSeatIDs.contains),
@@ -212,6 +236,33 @@ struct QuorumWorkflowSheet: View {
     .disabled(running)
   }
 
+  private func switchTarget(_ guest: Bool) {
+    error = ""
+    recommendation = ""
+    chair = ""
+    planner = ""
+    automatic = false
+    if guest {
+      localLead = builder
+      localReviewers = selectedReviewers
+      localPhases = selectedPhases
+      localChecksOnly = checksOnly
+      let savedTeam = UserDefaults.standard.dictionary(forKey: presetKey)
+      builder = savedTeam?["lead"] as? String ?? "codex"
+      selectedReviewers = savedTeam?["reviewers"] as? [String] ?? ["grok", "antigravity"]
+      if let phases = savedTeam?["phases"] as? [String] {
+        selectedPhases = Set(phases)
+        checksOnly = savedTeam?["checks"] as? Bool ?? false
+      }
+    } else {
+      target.connected = false
+      builder = localLead
+      selectedReviewers = localReviewers
+      selectedPhases = localPhases
+      checksOnly = localChecksOnly
+    }
+  }
+
   private func toggleReviewer(_ id: String) {
     if selectedReviewers.contains(id) {
       selectedReviewers.removeAll { $0 == id }
@@ -222,10 +273,12 @@ struct QuorumWorkflowSheet: View {
 
   private func load(resetBuilder: Bool = true) async {
     guard app.connected, !app.projectID.isEmpty else { return }
+    guard !target.guest else { return }
     error = ""
     do {
       let routeRes = try await app.engine.call("quorum.routes", ["include_local": true, "all_agents": true]) as? [String: Any] ?? [:]
-      seats = routeRes["seats"] as? [[String: Any]] ?? []
+      localSeats = routeRes["seats"] as? [[String: Any]] ?? []
+      guard !target.guest else { return }
       let preferred = app.harness.isEmpty ? app.provider : app.harness
       if resetBuilder && !preferred.isEmpty && preferred != builder { builder = preferred }
       if resetBuilder, let preset = UserDefaults.standard.dictionary(forKey: presetKey),
@@ -259,17 +312,22 @@ struct QuorumWorkflowSheet: View {
     previewKey = ""
     preview = [:]
     loadingPreview = false
-    guard !viewingHistory, app.connected, configValid else { return }
+    guard !viewingHistory, !running, app.connected, configValid else { return }
     loadingPreview = true
     defer { if key == configKey { loadingPreview = false } }
     do {
-      let response = try await app.engine.call("quorum.workflow.preview", configParams)
+      let response = try await app.engine.call("quorum.workflow.preview", configParams, timeout: .seconds(180))
       guard !Task.isCancelled, key == configKey else { return }
       preview = response as? [String: Any] ?? [:]
+      if target.guest, let info = preview["superagentos"] as? [String: Any],
+         let power = info["power"] as? String,
+         let index = target.machines.firstIndex(where: { $0.id == target.machine }) {
+        target.machines[index].power = power
+      }
       previewKey = key
       error = ""
     } catch {
-      if key == configKey { self.error = error.localizedDescription }
+      if !Task.isCancelled, key == configKey { self.error = error.localizedDescription }
     }
   }
 
@@ -331,7 +389,7 @@ struct QuorumWorkflowSheet: View {
     let repairs = result["repair_history"] as? [[[String: Any]]] ?? []
     let verified = result["verified"] as? Bool == true
     Text(string(result, "task")).font(.headline).textSelection(.enabled)
-    QuorumRunTeam(run: result)
+    QuorumCollaborationBoard(run: result)
     runPrivacy
     if let roster = result["team"] as? [String: Any], !string(roster, "reason").isEmpty {
       DisclosureGroup("Why this team?") { Text(string(roster, "reason")).textSelection(.enabled) }
@@ -476,7 +534,7 @@ struct QuorumWorkflowSheet: View {
         label.hasPrefix("synthesize") ? "combining proposals" : "review"
       return "\(stage.uppercased()): \(member) working\(activity.isEmpty ? "" : " (\(activity))")\(budget)…"
     case "build_call":
-      return "\(stage.uppercased()): \(member) building in isolated worktree\(budget)…"
+      return "\(stage.uppercased()): \(member) building the candidate\(budget)…"
     case "build_review":
       let round = liveProgress["round"] as? Int ?? 0
       let ballots = liveProgress["ballots"] as? [[String: Any]] ?? []
@@ -587,7 +645,7 @@ struct QuorumWorkflowSheet: View {
 
   private var pool: [String] { availableSeatIDs.filter { !excluded.contains($0) } }
   private var proposalKey: String { [app.projectID, task, planner, orderedPhases.joined(), pool.joined(separator: ",")].joined(separator: "|") }
-  private var presetKey: String { "quorum.manual." + app.projectID }
+  private var presetKey: String { (target.guest ? "quorum.guest." : "quorum.manual.") + app.projectID }
   private var needsTeam: Bool { automatic && (proposedFor != proposalKey || recommendation.isEmpty) }
   private var canForm: Bool {
     app.connected && !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
@@ -654,7 +712,7 @@ struct QuorumWorkflowSheet: View {
       HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id, "name": seatName(id)]), size: 30)
       VStack(alignment: .leading, spacing: 2) {
         Text(seatName(id)).font(.system(size: 16, weight: .semibold)).lineLimit(2)
-        Text(role + " · " + string(seats.first { string($0,"id") == id } ?? [:], "family", "unknown") + " · This Mac")
+        Text(role + " · " + string(seats.first { string($0,"id") == id } ?? [:], "family", "unknown") + (target.guest ? " · SuperagentOS" : " · This Mac"))
           .font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(2)
       }
       if running && string(liveProgress, "member") == id {
@@ -675,10 +733,10 @@ struct QuorumWorkflowSheet: View {
         Picker("Team selection", selection: $automatic) {
           Text("Manual").tag(false)
           Text("Automatic").tag(true)
-        }.labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 264).disabled(planning)
+        }.labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 264).disabled(planning || target.guest)
           .onChange(of: automatic) { _, value in
             if value { draftBuilder = builder; draftReviewers = selectedReviewers }
-            else { builder = draftBuilder; selectedReviewers = draftReviewers }
+            else if !target.guest { builder = draftBuilder; selectedReviewers = draftReviewers }
             recommendation = ""
             error = ""
             Task { await refreshPreview() }
@@ -815,6 +873,10 @@ struct QuorumWorkflowSheet: View {
                 .disabled(running)
             }
 
+            QuorumExecutionTarget(target: $target, routes: previewRoutes,
+              members: [builder] + selectedReviewers)
+              .disabled(planning)
+              .onChange(of: target.guest) { _, guest in switchTarget(guest) }
             team.controlSize(.large).font(.system(size: 14))
             if preview["same_family"] as? Bool == true {
               Label("Some models share a family. Independent votes may share blind spots.",systemImage:"person.2").font(.callout).foregroundStyle(.secondary)
@@ -906,12 +968,14 @@ struct QuorumWorkflowSheet: View {
               }
               if !missingRoutes.isEmpty || !blockers.isEmpty {
                 ForEach(Array(missingRoutes.enumerated()), id: \.offset) { _, route in
-                  Text(string(route, "reason")).foregroundStyle(.orange)
+                  if !target.guest || (!string(route, "reason").contains("saos setup") && !blockers.contains(string(route, "reason"))) {
+                    Text(string(route, "reason")).foregroundStyle(.orange)
+                  }
                 }
                 HStack {
                   Button("Check again") { Task { await load(resetBuilder: false); await refreshPreview() } }
                     .disabled(loadingPreview)
-                  if !blockers.isEmpty {
+                  if blockers.contains(where: { $0.contains("SuperGauge") || $0.contains("seal") }) {
                     Button("Open SuperGauge") { app.showQuorumWorkflow = false; app.openTools("gauge") }
                   }
                 }
@@ -1094,7 +1158,7 @@ struct QuorumWorkflowSheet: View {
       Button("Cancel", role: .cancel) {}
       Button("Delete", role: .destructive) { deleteRun() }
     } message: {
-      Text("Remove this run, its evidence and its isolated worktree. Applied changes, separate exports, backups and vendor records remain.")
+      Text("Remove this run, its evidence and its isolated worktree. Applied changes, separate exports, guest spaces, backups and vendor records remain.")
     }
     .alert("Apply this candidate to your checkout?", isPresented: $confirmApply) {
       Button("Cancel", role: .cancel) {}
@@ -1104,7 +1168,7 @@ struct QuorumWorkflowSheet: View {
         ? "The Mac will recheck the reviewed version and your checkout. No commit or release will be created."
         : "No automated checks passed. Apply these changes only after inspecting the diff.")
     }
-    .onDisappear { progressTask?.cancel(); formationTask?.cancel() }
+    .onDisappear { progressTask?.cancel(); formationTask?.cancel(); previewTask?.cancel() }
     .onChange(of: app.projectID) { _, _ in app.showQuorumWorkflow = false }
     .task {
       task = app.quorumDraft
@@ -1118,7 +1182,16 @@ struct QuorumWorkflowSheet: View {
     }
     .onChange(of: configKey) { _, _ in
       saved = false
-      if !preparing && !running { Task { await refreshPreview() } }
+      previewTask?.cancel()
+      if !preparing && !running {
+        preview = [:]
+        previewKey = ""
+        previewTask = Task {
+          if target.guest { try? await Task.sleep(for: .milliseconds(300)) }
+          guard !Task.isCancelled else { return }
+          await refreshPreview()
+        }
+      }
     }
   }
 }

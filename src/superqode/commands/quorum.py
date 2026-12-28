@@ -74,17 +74,50 @@ def privacy_cmd(network, as_json):
     )
 
 
+def _target_options(command):
+    for option in (
+        click.option("--target", type=click.Choice(["local", "superagentos"])),
+        click.option(
+            "--saos-machine", help="Machine ID. Guest execution never forwards host logins."
+        ),
+        click.option("--saos-space", help="Dedicated Agent Space under /work."),
+        click.option("--saos-network", type=click.Choice(["offline", "nat"])),
+        click.option(
+            "--saos-verifier-isolation", type=click.Choice(["overlay_fork", "ephemeral_vm"])
+        ),
+        click.option("--saos-auto-start/--no-saos-auto-start", default=None),
+    ):
+        command = option(command)
+    return command
+
+
+def _target_config(cfg, overrides):
+    data = cfg.to_dict()
+    for key, value in overrides.items():
+        if value is None:
+            continue
+        if key == "target":
+            data["execution_target"] = value
+        else:
+            field = "network_mode" if key == "saos_network" else key.removeprefix("saos_")
+            data["superagentos"][field] = value
+    return workflow_config_from_dict(data)
+
+
 @quorum.command("start")
 @click.argument("goal", required=False)
 @click.option("--team", help="Lead,reviewer. Omit to choose installed agents.")
 @click.option("--preview", is_flag=True, help="Stop after the free local preview.")
-def start_cmd(goal, team, preview):
+@_target_options
+def start_cmd(goal, team, preview, **options):
     """Choose a team for a goal. Nothing runs before confirmation."""
     from superqode.quorum.adapters import WRITABLE_CLI_COMMANDS
     from superqode.quorum.local_reviewer import qualified
 
     if not goal:
         goal = click.prompt("What should the team change?")
+    if not team and options.get("target") == "superagentos":
+        team = "codex,grok,antigravity"
     if not team:
         installed = [agent.member_id for agent in detect_native_clis()]
         from superqode.quorum.local_writer import qualified as local_writer
@@ -103,7 +136,15 @@ def start_cmd(goal, team, preview):
         peers = [agent for agent in installed if agent != lead]
         other = click.prompt("Reviewer", type=click.Choice(peers), default=peers[0])
         team = f"{lead},{other}"
-    args = dict(goal=goal, team=team, allow=None, planner=None, template="standard", as_json=False)
+    args = dict(
+        goal=goal,
+        team=team,
+        allow=None,
+        planner=None,
+        template="standard",
+        as_json=False,
+        **options,
+    )
     _task(**args)
     if not preview and click.confirm("Start with these agents?", default=False):
         _task(**args, execute=True)
@@ -408,10 +449,11 @@ def qualify_local(model):
     "--config", type=click.Path(path_type=Path, exists=True), default=".superqode/workflow.yaml"
 )
 @click.option("--json", "as_json", is_flag=True)
-def workflow_preview_cmd(config, as_json):
+@_target_options
+def workflow_preview_cmd(config, as_json, **options):
     """Check routes, budget and verification without invoking a model."""
     try:
-        cfg = load_workflow_config(config)
+        cfg = _target_config(load_workflow_config(config), options)
         info = workflow_preflight(Path.cwd(), cfg)
     except (ValueError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -503,6 +545,8 @@ def workflow_apply_cmd(run_id, candidate):
 
 
 def _progress(event):
+    if event.get("action") and event["action"] != event["step"]:
+        return
     stage = event.get("stage", "")
     activity = event.get("activity") or event.get("step", "")
     if activity.startswith("grade_"):
@@ -539,7 +583,8 @@ def _progress(event):
     is_flag=True,
     help="Require verified agreement and release readiness when requested.",
 )
-def workflow_run_cmd(config_path: Path, task: str, as_json: bool, strict: bool) -> None:
+@_target_options
+def workflow_run_cmd(config_path: Path, task: str, as_json: bool, strict: bool, **options) -> None:
     """Run a full automated workflow and print its receipt state."""
     root = Path.cwd()
     cfg_file = config_path if config_path.is_absolute() else (root / config_path)
@@ -548,7 +593,7 @@ def workflow_run_cmd(config_path: Path, task: str, as_json: bool, strict: bool) 
             f"Workflow config not found at {cfg_file}. Run `sq quorum workflow init` first."
         )
     try:
-        cfg = load_workflow_config(cfg_file)
+        cfg = _target_config(load_workflow_config(cfg_file), options)
         info = workflow_preflight(root, cfg)
         if not info["budget_sufficient"]:
             raise ValueError(
@@ -888,7 +933,7 @@ def _task_options(command):
         click.option("--json", "as_json", is_flag=True),
     ):
         command = option(command)
-    return command
+    return _target_options(command)
 
 
 def _task(
@@ -903,6 +948,7 @@ def _task(
     execute=False,
     strict=False,
     request_id="",
+    **options,
 ):
     from superqode.quorum.formation import TEMPLATES, form_team, members
     from superqode.quorum.workflow import default_workflow_config
@@ -919,6 +965,8 @@ def _task(
 
             run_id = "wfr-" + hashlib.sha256(request_id.encode()).hexdigest()[:32]
             args = [goal, team, allow, planner, template, strict]
+            if any(v is not None for v in options.values()):
+                args.append({k: v for k, v in options.items() if v is not None})
             if max_calls is not None:
                 args.append(max_calls)
             if team == "manual":
@@ -964,6 +1012,15 @@ def _task(
             selection = dict(selection="manual", planner_calls=0)
         else:
             phases = TEMPLATES[template or "standard"]
+            if team == "auto" and options.get("target") == "superagentos":
+                if planner or not allow:
+                    raise ValueError(
+                        "Use --team lead,reviewer or --allow with guest seats. Recursive host planning is disabled."
+                    )
+                from superqode.quorum.superagentos import CLIENTS
+
+                eligible = [name for name in members(allow) if name in CLIENTS]
+                team = ",".join(eligible[:3])
             if team == "auto":
                 if not allow:
                     raise ValueError(
@@ -1008,6 +1065,7 @@ def _task(
                 challenge="plan" in phases,
                 max_provider_calls=(max_calls or 24) - selection["planner_calls"],
             )
+        cfg = _target_config(cfg, options)
         info = workflow_preflight(root, cfg)
         info["total_call_limit"] = cfg.max_provider_calls + selection["planner_calls"]
         info["minimum_total_calls"] = info["minimum_calls"] + selection["planner_calls"]
@@ -1200,7 +1258,17 @@ def task_watch(run_id, jsonl, timeout):
     while True:
         state = _saved_run(run_id)
         stages = state.get("stages", [])
+        live = {}
+        if state["status"] == "running":
+            try:
+                live = json.loads(Path(state["state_path"]).with_name("progress.json").read_text())
+            except (OSError, ValueError):
+                pass
         event = dict(
+            stage=live.get("stage", state.get("stage", "")),
+            round=live.get("round", state.get("round", 0)),
+            execution_target=state.get("execution_target", "local"),
+            agents=live.get("agents", state.get("agents", {})),
             run_id=run_id,
             status=state["status"],
             provider_calls=state.get("provider_calls", 0),
@@ -1215,7 +1283,7 @@ def task_watch(run_id, jsonl, timeout):
             click.echo(
                 json.dumps(event)
                 if jsonl
-                else f"{run_id} · {event['status']} · {event['usage']['used']}/{event['usage']['limit']} calls · {event['reason']}"
+                else f"{run_id} · {event['status']} · {event['stage']} · {event['usage']['used']}/{event['usage']['limit']} calls · {event['reason']}"
             )
             prior = event
         if state["status"] != "running":

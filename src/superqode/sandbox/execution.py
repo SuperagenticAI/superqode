@@ -83,6 +83,14 @@ SANDBOX_PROVIDERS: dict[str, SandboxProviderDefinition] = {
         description="Local container sandbox using Podman, often rootless on Linux.",
         executable="podman",
     ),
+    "superagentos": SandboxProviderDefinition(
+        backend="superagentos",
+        display_name="SuperagentOS",
+        location=SandboxLocation.LOCAL,
+        tier=SandboxSupportTier.EXPERIMENTAL,
+        account_required=False,
+        description="Explicit snapshot in an isolated SuperagentOS machine.",
+    ),
     "apple-container": SandboxProviderDefinition(
         backend="apple-container",
         display_name="Apple Container",
@@ -165,8 +173,10 @@ SANDBOX_PROVIDERS: dict[str, SandboxProviderDefinition] = {
 
 LOCAL_SANDBOX_BACKENDS = ("local-os", "docker", "podman", "apple-container")
 POPULAR_CLOUD_SANDBOX_BACKENDS = ("e2b", "daytona", "modal", "vercel")
-SUPPORTED_SANDBOX_BACKENDS = LOCAL_SANDBOX_BACKENDS + POPULAR_CLOUD_SANDBOX_BACKENDS
-EXPERIMENTAL_SANDBOX_BACKENDS = ("runloop", "agentcore", "langsmith")
+SUPPORTED_SANDBOX_BACKENDS = (
+    LOCAL_SANDBOX_BACKENDS + POPULAR_CLOUD_SANDBOX_BACKENDS + ("superagentos",)
+)
+EXPERIMENTAL_SANDBOX_BACKENDS = ("superagentos", "runloop", "agentcore", "langsmith")
 
 SANDBOX_PROFILES: dict[str, tuple[str, ...]] = {
     "local-secure": ("docker", "podman", "apple-container", "local-os"),
@@ -292,6 +302,13 @@ def sandbox_profile_backends(profile: str = "local-secure") -> tuple[str, ...]:
 
 def sandbox_provider_status(backend: str) -> SandboxProviderStatus:
     """Return availability status for a sandbox execution backend."""
+    if backend == "superagentos":
+        from .superagentos import SuperagentOSBackend
+
+        info = SuperagentOSBackend(timeout=5).discover()
+        return _status(
+            backend, available=info["connected"], detail=info["guidance"] or info["transport"]
+        )
     if backend == "local-os":
         try:
             from superqode.sandbox.local_sandbox import sandbox_available, sandbox_status
@@ -490,6 +507,28 @@ def run_in_sandbox(
     image: str = "python:3.12-slim",
 ) -> SandboxRunResult:
     """Run a shell command using a sandbox backend."""
+    if backend == "superagentos":
+        from .superagentos import SuperagentOSBackend, project_bundle, identifier
+        from uuid import uuid4
+
+        machine = identifier(os.environ.get("SAOS_MACHINE", ""))
+        space = os.environ.get("SAOS_SPACE") or "sq-" + uuid4().hex[:12]
+        guest = SuperagentOSBackend()
+        info = guest.status(machine)
+        if info.get("power") != "running" or info.get("network") != os.getenv(
+            "SAOS_NETWORK", "offline"
+        ):
+            raise ValueError("Select a running SAOS_MACHINE with the requested SAOS_NETWORK.")
+        guest.push_bundle(machine, space, project_bundle(cwd))
+        result = guest.exec(machine, ["sh", "-c", command], space=space, timeout_sec=timeout)
+        return SandboxRunResult(
+            backend,
+            command,
+            124 if result.get("timed_out") else result["exit_code"],
+            result["stdout"],
+            result["stderr"],
+            f"{machine}/{space}",
+        )
     if backend == "local":
         return _run_local(command, cwd, timeout)
     if backend == "local-os":

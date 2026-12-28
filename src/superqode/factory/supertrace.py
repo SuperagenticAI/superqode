@@ -382,3 +382,31 @@ def receipt(root, reference, artifact_id):
             "coverage": coverage,
         }
     return {"receipt": _receipt(item), "content": item.content[:40_000]}
+
+
+def quorum_trace(state: dict) -> dict:
+    """Private project trace. Never send content to the Factory OTLP exporters."""
+    fields = (
+        "run_id",
+        "repo_id",
+        "created_at",
+        "finished_at",
+        "status",
+        "task",
+        "execution_target",
+        "superagentos",
+        "stage",
+        "round",
+        "agents",
+        "verified",
+        "reviewed",
+        "candidate_digest",
+        "applied",
+        "applied_paths",
+    )
+    return {
+        "format": FORMAT,
+        "source": "quorum",
+        **{key: state[key] for key in fields if key in state},
+        "collaboration_events": state.get("collaboration_events", state.get("events", [])),
+    }

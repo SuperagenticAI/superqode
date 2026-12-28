@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,11 @@ def _collect_proof_artifacts(root: Path, proof_dir_rel: str) -> tuple[list[str],
     return paths, digests
 
 
+command_transcript: ContextVar[list[dict[str, Any]] | None] = ContextVar(
+    "command_transcript", default=None
+)
+
+
 def _run_shell(
     command: str,
     cwd: Path,
@@ -100,6 +106,8 @@ def _run_shell(
         text=True,
         timeout=timeout_s,
     )
+    if (transcript := command_transcript.get()) is not None:
+        transcript.append(dict(exit_code=proc.returncode, stdout=proc.stdout, stderr=proc.stderr))
     return proc.returncode, proc.stdout, proc.stderr
 
 

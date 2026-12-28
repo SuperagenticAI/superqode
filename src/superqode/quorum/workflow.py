@@ -17,6 +17,7 @@ state root. No stage commits, pushes or deploys.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import functools
 import hashlib
 import json
@@ -66,6 +67,7 @@ from .rubric import (
     normalize_phase,
 )
 from .spec import QuorumSpec
+from .superagentos import GuestWorkflow, SuperagentOSConfig, guest_routes
 
 WORKFLOW_FORMAT_VERSION = "superqode.quorum-workflow/1"
 VALID_STAGE_KINDS = frozenset({"consensus", "build"})
@@ -162,10 +164,14 @@ class WorkflowConfig:
     stages: list[StageSpec] = field(default_factory=list)
     challenge: bool = False
     checks_only: bool = False
+    execution_target: str = "local"
+    superagentos: SuperagentOSConfig = field(default_factory=SuperagentOSConfig)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
+            "execution_target": self.execution_target,
+            "superagentos": self.superagentos.to_dict(),
             "policy": self.policy,
             "max_rounds": self.max_rounds,
             "stagnation_rounds": self.stagnation_rounds,
@@ -204,6 +210,8 @@ def _member_list(raw: Any) -> list[str]:
 
 def normalize_workflow_config(config: WorkflowConfig) -> WorkflowConfig:
     """Validate and canonicalize a workflow configuration. Raises ValueError on invalid input."""
+    if config.execution_target not in ("local", "superagentos"):
+        raise ValueError("Choose local or superagentos as the execution target.")
     name = str(config.name or "quorum-workflow").strip() or "quorum-workflow"
     policy = str(config.policy or "severity-gated").strip().lower()
     if policy not in VALID_POLICIES:
@@ -356,6 +364,8 @@ def normalize_workflow_config(config: WorkflowConfig) -> WorkflowConfig:
         last_phase = position
     return WorkflowConfig(
         name=name,
+        execution_target=config.execution_target,
+        superagentos=SuperagentOSConfig.parse(config.superagentos),
         policy=policy,
         max_rounds=max_rounds,
         stagnation_rounds=stagnation_rounds,
@@ -403,6 +413,8 @@ def workflow_config_from_dict(data: dict[str, Any]) -> WorkflowConfig:
         )
     return normalize_workflow_config(
         WorkflowConfig(
+            execution_target=data.get("execution_target", "local"),
+            superagentos=SuperagentOSConfig.parse(data.get("superagentos", {})),
             name=str(data.get("name") or "quorum-workflow"),
             policy=str(data.get("policy") or "severity-gated"),
             max_rounds=int(data.get("max_rounds") or 3),
@@ -507,6 +519,8 @@ def default_workflow_config(
     serial_reviewers: bool = True,
     checks_only: bool = False,
     challenge: bool = False,
+    execution_target: str = "local",
+    superagentos: SuperagentOSConfig | dict[str, Any] | None = None,
 ) -> WorkflowConfig:
     builder_id = canonical_member_id(builder) or "codex"
     reviewer_ids = [canonical_member_id(r) for r in reviewers if canonical_member_id(r)]
@@ -521,6 +535,8 @@ def default_workflow_config(
     return normalize_workflow_config(
         WorkflowConfig(
             name="quorum-workflow",
+            execution_target=execution_target,
+            superagentos=SuperagentOSConfig.parse({} if superagentos is None else superagentos),
             checks_only=checks_only,
             challenge=challenge,
             serial_reviewers=serial_reviewers,
@@ -926,14 +942,49 @@ class _WorkflowContext:
         self.writer_invoker = writer_invoker
         self.cancel_event = cancel_event
         self.progress = progress
-        self.reservation_lock = threading.Lock()
+        self.reservation_lock = threading.RLock()
         self.events: list[dict[str, Any]] = []
+        self.collaboration: list[dict[str, Any]] = []
+        self.agents: dict[str, dict] = {}
+        self.stage = ""
+        self.round = 0
+        self.guest: GuestWorkflow | None = None
+        self.live: dict[str, Any] = {}
+
+    def telemetry(self) -> dict:
+        return dict(
+            stage=self.stage,
+            round=self.round,
+            agents=self.agents,
+            execution_target=self.config.execution_target,
+            superagentos=self.guest.meta if self.guest else {},
+            collaboration_events=self.collaboration,
+        )
 
     def record(
         self, stage: str, action: str, member: str = "", detail: str = "", **extra: Any
     ) -> None:
-        self.events.append(
-            dict(
+        with self.reservation_lock:
+            if action == "finding":
+                location = str(extra.get("location", ""))
+                file, _, line = location.rpartition(":")
+                extra.update(
+                    file=file if line.isdigit() else location,
+                    line=int(line)
+                    if line.isascii() and line.isdigit() and len(line) < 10
+                    else None,
+                )
+            if action == "vote":
+                vote = {"APPROVE": "approve", "REQUEST_CHANGES": "revise", "REJECT": "block"}.get(
+                    extra.get("verdict"), "failed"
+                )
+                extra["vote"] = vote
+                self.agents[member].update(
+                    last_verdict=vote,
+                    state={"approve": "approved", "failed": "failed"}.get(vote, "dissent"),
+                    current_action=vote.capitalize(),
+                )
+            event = dict(
                 time=datetime.now(timezone.utc).isoformat(),
                 stage=stage,
                 action=action,
@@ -943,31 +994,140 @@ class _WorkflowContext:
                 call=self.budget.calls,
                 **extra,
             )
-        )
-
-    def emit_progress(self, payload: dict[str, Any]) -> None:
-        """Best-effort live progress notification; never breaks a run on failure."""
-        if payload.get("step") in {"stage_start", "agent_call", "build_call"}:
-            self.record(
-                payload.get("stage", ""),
-                payload.get("step", ""),
-                payload.get("member", ""),
-                payload.get("activity", ""),
-            )
-        if self.progress is None:
-            return
-        try:
-            self.progress(
+            event.setdefault("round", self.round)
+            self.collaboration.append(event)
+            # Preserve the compact legacy activity feed used by sq quorum watch.
+            self.events.append(
                 {
-                    **payload,
-                    "run_id": self.run_id,
-                    "provider_calls": self.budget.calls,
-                    "max_provider_calls": self.config.max_provider_calls,
-                    "repair": self.repair,
+                    k: v
+                    for k, v in event.items()
+                    if k
+                    not in {
+                        "prompt",
+                        "response",
+                        "diff",
+                        "stdout",
+                        "stderr",
+                        "trace",
+                        "verification",
+                    }
                 }
             )
-        except Exception:
+            if self.live and action != "saos_trace":
+                self._publish(action)
+
+    def _publish(self, action: str = "") -> None:
+        payload = {
+            **self.live,
+            **self.telemetry(),
+            "run_id": self.run_id,
+            "provider_calls": self.budget.calls,
+            "max_provider_calls": self.config.max_provider_calls,
+            "repair": self.repair,
+            "total_rounds": self.config.stage(self.stage).max_rounds,
+        }
+        if action:
+            payload["action"] = action
+        try:
+            temp = self.run_dir / "progress.tmp"
+            temp.write_text(json.dumps(payload))
+            temp.chmod(0o600)
+            temp.replace(self.run_dir / "progress.json")
+        except OSError:
             pass
+        if self.progress:
+            try:
+                self.progress(json.loads(json.dumps(payload)))
+            except Exception:
+                pass
+
+    def emit_progress(self, payload: dict[str, Any]) -> None:
+        with self.reservation_lock:
+            self.live = payload
+            if payload.get("step") in {"stage_start", "agent_call", "build_call"}:
+                self.record(
+                    self.stage,
+                    payload["step"],
+                    payload.get("member", ""),
+                    payload.get("activity", ""),
+                )
+            else:
+                self._publish()
+
+    def invoke(
+        self,
+        member: str,
+        prompt: str,
+        cwd: Path,
+        timeout: int,
+        *,
+        activity: str = "",
+        write: bool = False,
+    ) -> str:
+        start = time.monotonic()
+        if write:
+            state = "revising" if self.round > 1 or self.repair else "building"
+            summary = "Repairing findings" if state == "revising" else "Implementing plan"
+        elif activity.startswith(("propose", "produce", "synthesize", "revise")):
+            state = "revising" if activity.startswith("revise") else "planning"
+            summary = {"synthesize": "Combining proposals", "revise": "Revising proposal"}.get(
+                activity.split("_")[0], "Drafting proposal"
+            )
+        else:
+            state = "reviewing"
+            summary = (
+                "Cross-reviewing frozen diff"
+                if activity == "cross_review"
+                else (
+                    "Challenging peer proposal"
+                    if activity.startswith(("grade", "challenge"))
+                    else "Reviewing evidence"
+                )
+            )
+        with self.reservation_lock:
+            seat = self.agents[member]
+            seat.update(
+                calls=seat["calls"] + 1,
+                state=state,
+                current_action=summary,
+                started_at=time.time(),
+                role="lead"
+                if write
+                or (
+                    self.config.stage(self.stage).phase != "plan"
+                    and any(s.kind == "build" and member in s.producers for s in self.config.stages)
+                )
+                else ("reviewer" if state == "reviewing" else "planner"),
+            )
+            self.record(self.stage, "request", member, summary, prompt=prompt)
+        response, failure = "", ""
+        try:
+            if self.guest:
+                response = self.guest.agent(member, prompt, cwd, timeout, write=write)
+            else:
+                call = self.writer_invoker if write else self.invoker
+                response = str(call(member, prompt, cwd, timeout) or "")
+            return response
+        except Exception as exc:
+            failure = str(exc) or type(exc).__name__
+            raise
+        finally:
+            with self.reservation_lock:
+                elapsed = int((time.monotonic() - start) * 1000)
+                seat.pop("started_at", None)
+                seat.update(
+                    elapsed_ms=seat["elapsed_ms"] + elapsed,
+                    state="failed" if failure else "idle",
+                    current_action=failure or "Call complete",
+                )
+                self.record(
+                    self.stage,
+                    "failed" if failure else "response",
+                    member,
+                    failure or response[:300],
+                    response=response,
+                    elapsed_ms=elapsed,
+                )
 
     def _stage_from_cwd(self, cwd: Path | None) -> tuple[str, str]:
         """Derive (stage_id, activity label) from an isolated workspace path."""
@@ -986,6 +1146,8 @@ class _WorkflowContext:
         safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in label)[:60]
         safe += "-" + hashlib.sha256(label.encode()).hexdigest()[:12]
         target = self.run_dir / "workspaces" / stage_id / safe
+        if self.guest:
+            return target  # A fresh guest fork replaces the local copy.
         # Guard against recursive snapshots when a custom state root lives inside the repo.
         exclude: list[Path] = []
         try:
@@ -1013,7 +1175,9 @@ class _WorkflowContext:
             )
         before = snapshot_directory_digest(cwd)
         try:
-            raw = self.invoker(member, prompt, cwd, self.budget.remaining_timeout(timeout_s))
+            raw = self.invoke(
+                member, prompt, cwd, self.budget.remaining_timeout(timeout_s), activity=activity
+            )
         except InvocationCancelled as exc:
             raise WorkflowCancelled(str(exc)) from exc
         except Exception as exc:
@@ -1061,8 +1225,12 @@ class _WorkflowContext:
         try:
             self.writer_state(True)
             response = str(
-                self.writer_invoker(
-                    member, prompt, cwd or self.root, self.budget.remaining_timeout(timeout_s)
+                self.invoke(
+                    member,
+                    prompt,
+                    cwd or self.root,
+                    self.budget.remaining_timeout(timeout_s),
+                    write=True,
                 )
                 or ""
             )
@@ -1411,7 +1579,23 @@ def _maybe_run_verification(ctx: _WorkflowContext, stage: StageSpec) -> dict[str
                 ],
             }
         directory = ctx.run_dir / "verification" / f"{stage.id}-{ctx.repair}"
-        run = run_verification_suite(target, v_cfg, artifact_dir=directory)
+        from .guest_checks import capture_checks, run_guest_checks
+
+        with capture_checks() as outputs:
+            if ctx.guest:
+                run = run_guest_checks(
+                    ctx.guest, ctx.candidate or ctx.root, directory, stage.timeout_s, outputs
+                )
+            else:
+                run = run_verification_suite(target, v_cfg, artifact_dir=directory)
+        for output in outputs:
+            ctx.record(
+                ctx.stage,
+                "check_output",
+                stdout=output["stdout"],
+                stderr=output["stderr"],
+                exit_code=output["exit_code"],
+            )
         proof_digest = _proof_digest(directory)
     except Exception as exc:
         return {"ran": True, "passed": False, "error": str(exc)}
@@ -1640,7 +1824,14 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
         | ({config.chair} if config.chair else set())
     )
     routes = []
-    for route in map(verify_subscription_route, members):
+    metadata, guest_blockers = {}, []
+    if config.execution_target == "superagentos":
+        metadata, routes, guest_blockers = guest_routes(
+            config.superagentos, members, writers, privacy["execution_allowed"]
+        )
+    for route in map(
+        verify_subscription_route, members if config.execution_target == "local" else []
+    ):
         local = route.member_id.startswith("local-")
         ready, reason = route.available, route.reason
         if (
@@ -1677,7 +1868,7 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
         )
     calls = sum(_stage_calls(config, stage) for stage in config.stages)
     checks = any(s.phase == "qa" for s in config.stages) and (root / config.verify_config).is_file()
-    blockers = [] if privacy["execution_allowed"] else [privacy["notice"]]
+    blockers = guest_blockers if privacy["execution_allowed"] else [privacy["notice"]]
     if config.checks_only and (not checks or not any(s.kind == "build" for s in config.stages)):
         blockers.append(
             "Test needs Build and configured SuperGauge checks. Choose Verify for a team assessment."
@@ -1694,7 +1885,12 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
 
         try:
             _verification_inputs(root, config.verify_config)
-            required_verification_layers(load_verify_config(root / config.verify_config))
+            checks_config = load_verify_config(root / config.verify_config)
+            required_verification_layers(checks_config)
+            if config.execution_target == "superagentos":
+                from .guest_checks import validate_guest_config
+
+                validate_guest_config(checks_config)
             seal = verify_test_seal(root)
             if not seal.passed or not seal.checked_count:
                 blockers.append(
@@ -1704,6 +1900,8 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
             blockers.append(f"Check the SuperGauge configuration: {exc}")
     base = _git_cmd(root, "rev-parse", "--verify", config.base_ref + "^{commit}")
     return {
+        "execution_target": config.execution_target,
+        "superagentos": metadata,
         "base_commit": base.stdout.strip() if base.returncode == 0 else "",
         "routes": routes,
         "same_family": len({r["family"] for r in routes}) < len(routes),
@@ -1860,7 +2058,23 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
             can_apply=False,
             reason="Apply is unconfirmed. Inspect the checkout and saved patch before further changes.",
         )
-        _persist_workflow_state(run_dir, data)
+
+        def audit(action, paths):
+            event = dict(
+                time=datetime.now(timezone.utc).isoformat(),
+                stage="apply",
+                round=data.get("round", 0),
+                action=action,
+                member="",
+                detail=digest,
+                files_changed=paths,
+            )
+            data["stage"] = "apply"
+            data.setdefault("collaboration_events", list(data.get("events", []))).append(event)
+            data.setdefault("events", []).append(event)
+            _persist_workflow_state(run_dir, data)
+
+        audit("apply_requested", [])
         try:
             applied, _ = _sync_worktree_changes(root, tree, base, expected_digest=digest)
         except (ValueError, OSError):
@@ -1870,7 +2084,7 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
                     can_apply=True,
                     reason="Apply stopped. The original checkout was preserved.",
                 )
-                _persist_workflow_state(run_dir, data)
+            audit("apply_failed", [])
             raise
         build.update(applied_paths=applied)
         build.pop("worktree", None)
@@ -1882,7 +2096,7 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
             applied_paths=applied,
             reason="Applied to this checkout. No commit or release created.",
         )
-        _persist_workflow_state(run_dir, data)
+        audit("applied", applied)
         _remove_build_worktree(root, tree)
         return data
     finally:
@@ -2111,6 +2325,14 @@ def _run_text_stage(
     previous_artifacts: dict[str, str],
 ) -> dict[str, Any]:
     verification = _maybe_run_verification(ctx, stage)
+    if verification:
+        ctx.record(
+            stage.id,
+            "verification",
+            detail=verification.get("error", ""),
+            verification=verification,
+            verdict="passed" if verification["passed"] else "failed",
+        )
     if verification and not verification.get("passed"):
         return _stage_result(
             stage,
@@ -2193,6 +2415,7 @@ def _run_text_stage(
                         ).strip()
                         if not review:
                             raise AgentExecutionError(critic, "empty challenge")
+                        ctx.record(stage.id, "challenge", critic, review, draft=proposal["member"])
                         proposal.update(critic=critic, challenge=review)
                         synthesis.append(
                             {
@@ -2235,6 +2458,7 @@ def _run_text_stage(
             if not artifact:
                 raise AgentExecutionError(lead, "empty stage artifact")
             proposals.append({"member": lead, "text": artifact})
+            ctx.record(stage.id, "proposal", lead, artifact)
         except (AgentExecutionError, WorkflowBudgetExceeded, WorkflowCancelled) as exc:
             return _stage_result(
                 stage,
@@ -2256,6 +2480,7 @@ def _run_text_stage(
     last_reason = ""
 
     for round_num in range(1, stage.max_rounds + 1):
+        ctx.round = round_num
         ballots: list[Ballot] = []
         try:
             prompt = _review_prompt(
@@ -2309,6 +2534,8 @@ def _run_text_stage(
             "findings": findings,
             "scoring": scoring,
         }
+        for finding in _findings_for_round(ballots):
+            ctx.record(stage.id, "finding", finding["member_id"], finding["rationale"], **finding)
         for ballot in ballots:
             ctx.record(
                 stage.id,
@@ -2565,6 +2792,7 @@ def _run_build_stage_rounds(
         findings_text = pending["feedback"]
     first_round = int(pending.get("round", 1))
     for round_num in range(first_round, stage.max_rounds + 1):
+        ctx.round = round_num
         try:
             prompt = _build_prompt(
                 ctx.task,
@@ -2660,12 +2888,29 @@ def _run_build_stage_rounds(
         )
         try:
             before_review = _candidate_digest(worktree, ctx.config.base_ref)
+            frozen_diff = capture_git_diff(worktree, ctx.config.base_ref)
+            ctx.record(
+                stage.id,
+                "frozen_diff",
+                builder,
+                diff=frozen_diff,
+                files_changed=[
+                    name for _, name in _worktree_change_operations(worktree, ctx.config.base_ref)
+                ],
+                candidate_digest=before_review,
+            )
             if before_review != pending["digest"]:
                 raise ValueError("Candidate changed before review. Start a fresh workflow.")
 
             def review_invoker(member, prompt, cwd, timeout):
                 # Serial panels can spend most of the deadline on the first reviewer.
-                return ctx.invoker(member, prompt, cwd, ctx.budget.remaining_timeout(timeout))
+                return ctx.invoke(
+                    member,
+                    prompt,
+                    cwd,
+                    ctx.budget.remaining_timeout(timeout),
+                    activity="cross_review",
+                )
 
             review = run_quorum_review(
                 worktree,
@@ -2714,6 +2959,7 @@ def _run_build_stage_rounds(
         round_record = {
             "round": round_num,
             "writer": builder,
+            "diff": frozen_diff,
             "plan_digest": _digest(plan_artifact) if plan_artifact else "",
             "ballots": [b.to_dict() for b in ballots],
             "writer_summary": summary[:4000],
@@ -2727,6 +2973,8 @@ def _run_build_stage_rounds(
             "quorum": _summarize_quorum_receipt(receipt),
             "findings": findings,
         }
+        for finding in _findings_for_round(ballots):
+            ctx.record(stage.id, "finding", finding["member_id"], finding["rationale"], **finding)
         for ballot in ballots:
             ctx.record(
                 stage.id,
@@ -2951,6 +3199,11 @@ def _persist_workflow_state(run_dir: Path, payload: dict[str, Any]) -> None:
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         tmp.chmod(0o600)
         tmp.replace(run_dir / "receipt.json")
+        from superqode.factory.supertrace import quorum_trace
+
+        tmp.write_text(json.dumps(quorum_trace(payload)), encoding="utf-8")
+        tmp.chmod(0o600)
+        tmp.replace(run_dir / "supertrace.json")
 
 
 def _load_resume_state(
@@ -2971,6 +3224,11 @@ def _load_resume_state(
     if prior_state.get("status") not in {"paused", "failed", "running"}:
         raise ValueError("Only paused, failed, or interrupted workflow runs can be resumed")
     expected_digest = _digest(json.dumps(cfg.to_dict(), sort_keys=True))
+    if "execution_target" not in prior_state.get("config", {}) and cfg.execution_target == "local":
+        legacy = cfg.to_dict()
+        legacy.pop("execution_target")
+        legacy.pop("superagentos")
+        expected_digest = _digest(json.dumps(legacy, sort_keys=True))
     if prior_state.get("config_digest") != expected_digest:
         raise ValueError(
             "Workflow config changed since the paused run; resume requires the identical config"
@@ -3052,7 +3310,11 @@ def run_workflow(
 
     # Bind cancellation into the default native-CLI invokers so in-flight provider
     # subprocesses are terminated promptly instead of running to their timeout.
-    if invoker is invoke_native_cli and writer_invoker is invoke_native_cli_write:
+    if (
+        cfg.execution_target == "local"
+        and invoker is invoke_native_cli
+        and writer_invoker is invoke_native_cli_write
+    ):
         require_runnable(workflow_preflight(root_path, cfg, state_root=base_state))
     from superqode.desktop_service.ownership import Lease, project_lease_path
 
@@ -3070,7 +3332,8 @@ def run_workflow(
             if (
                 prior
                 and prior.get("task") == clean_task
-                and prior.get("config") == cfg.to_dict()
+                and prior.get("config")
+                and workflow_config_from_dict(prior["config"]).to_dict() == cfg.to_dict()
                 and prior.get("team", {}) == (team or {})
             ):
                 return prior
@@ -3227,6 +3490,10 @@ def _run_workflow_locked(
         raise ValueError("Verification inputs changed. Start a new workflow.")
     payload["verification_inputs"] = checks
     payload["preflight"] = workflow_preflight(root_path, cfg, state_root=base_state)
+    if cfg.execution_target == "superagentos":
+        require_runnable(payload["preflight"])
+        metadata = payload.setdefault("superagentos", dict(payload["preflight"]["superagentos"]))
+        ctx.guest = GuestWorkflow(ctx, metadata, base_commit)
     payload.setdefault("repair_history", [])
     ctx.repair = len(payload["repair_history"])
     if cfg.base_ref != "HEAD" and base_commit and any(s.kind == "build" for s in cfg.stages):
@@ -3255,6 +3522,7 @@ def _run_workflow_locked(
                 raise ValueError("Source or reviewed candidate changed. Start a fresh workflow.")
 
     def checkpoint():
+        payload.update(ctx.telemetry())
         payload.update(
             provider_calls=budget.calls, elapsed_seconds=round(time.monotonic() - budget.started, 3)
         )
@@ -3265,6 +3533,21 @@ def _run_workflow_locked(
         checkpoint()
 
     ctx.events = payload.setdefault("events", [])
+    ctx.collaboration = payload.setdefault("collaboration_events", list(ctx.events))
+    ctx.agents = payload.setdefault("agents", {})
+    for route in payload["preflight"]["routes"]:
+        seat = ctx.agents.setdefault(
+            route["id"],
+            dict(
+                calls=0,
+                elapsed_ms=0,
+                last_verdict="",
+                role="lead" if route["permission"] == "isolated writer" else "reviewer",
+            ),
+        )
+        seat.pop("started_at", None)
+        seat.update(state="idle", current_action="Waiting")
+    payload.update(ctx.telemetry())
     if not ctx.events:
         roster = payload.get("team") or {}
         for choice in (
@@ -3302,6 +3585,8 @@ def _run_workflow_locked(
     while len(payload["stages"]) < len(cfg.stages):
         stage = cfg.stages[len(payload["stages"])]
         stage_record: dict[str, Any]
+        ctx.stage = stage.id
+        ctx.round = 1
         ctx.emit_progress(
             {
                 "step": "stage_start",
@@ -3314,10 +3599,18 @@ def _run_workflow_locked(
         try:
             if cancel_event is not None and cancel_event.is_set():
                 raise WorkflowCancelled("Workflow was cancelled before the stage started.")
+            if ctx.guest:
+                ctx.guest.prepare()
             if stage.kind == "build":
                 stage_record = _run_build_stage(ctx, stage, previous_artifacts)
             else:
-                stage_record = _run_text_stage(ctx, stage, previous_artifacts)
+                isolation = (
+                    ctx.guest.verifier(ctx.candidate or root_path)
+                    if ctx.guest and stage.phase == "qa"
+                    else nullcontext()
+                )
+                with isolation:
+                    stage_record = _run_text_stage(ctx, stage, previous_artifacts)
         except (WorkflowBudgetExceeded, WorkflowCancelled) as exc:
             stage_record = _stage_result(stage, status="paused", reason=str(exc))
         except Exception as exc:
@@ -3400,6 +3693,7 @@ def _run_workflow_locked(
             if verification:
                 verification["candidate_digest"] = build["candidate_digest"]
         ctx.record(stage.id, stage_record["status"], detail=stage_record.get("reason", ""))
+        payload.update(ctx.telemetry())
         payload["provider_calls"] = budget.calls
         if stage.kind == "build" and stage_record.get("status") == "completed":
             ctx.saved_build.clear()
@@ -3527,6 +3821,7 @@ def _run_workflow_locked(
         payload["reason"] = "Checks passed. No changes have been applied or released."
     _refresh_proof_status(run_dir, payload, reopening=False)
     checkpoint()
+    (run_dir / "progress.json").unlink(missing_ok=True)
     return payload
 
 
@@ -3556,6 +3851,9 @@ def list_workflow_runs(
             {
                 "run_id": data.get("run_id") or path.parent.name,
                 "locator": locator(root_path, path.parent.name),
+                "execution_target": data.get("execution_target", "local"),
+                "stage": data.get("stage", ""),
+                "round": data.get("round", 0),
                 "usage": usage(data),
                 "status": data.get("status") or "unknown",
                 "verified": bool(data.get("verified")),

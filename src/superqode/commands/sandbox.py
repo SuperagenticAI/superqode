@@ -61,6 +61,7 @@ def sandbox_doctor(backend, json_output):
             "docker",
             "podman",
             "apple-container",
+            "superagentos",
             "e2b",
             "daytona",
             "modal",

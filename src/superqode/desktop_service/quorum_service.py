@@ -116,14 +116,6 @@ class QuorumDesktopService:
 
         return write
 
-    def _workflow_progress_writer(self, repo_id: str, run_id: str):
-        path = self.state_root / repo_id / run_id / "progress.json"
-
-        def write(payload: dict[str, Any]) -> None:
-            self._write_json_atomic(path, payload)
-
-        return write
-
     def status(self, params: dict[str, Any]) -> dict[str, Any]:
         """Live status of a manual review attempt (progress while running, receipt when done)."""
         project_id = str(params.get("project") or "").strip()
@@ -565,16 +557,20 @@ class QuorumDesktopService:
 
     def _workflow_config(self, root: Path, params: dict[str, Any]) -> WorkflowConfig:
         raw = params.get("config") or params.get("workflow")
-        if isinstance(raw, dict):
-            return workflow_config_from_dict(raw)
         config_path = str(params.get("config_path") or "").strip()
-        if config_path:
+        if config_path and not isinstance(raw, dict):
             candidate = (root / config_path).resolve()
             if root.resolve() not in candidate.parents and candidate != root.resolve():
                 raise ValueError("Workflow config path must stay inside the selected project")
             if not candidate.is_file():
                 raise ValueError(f"Workflow config not found: {config_path}")
-            return load_workflow_config(candidate)
+            raw = load_workflow_config(candidate).to_dict()
+        if isinstance(raw, dict):
+            # A target selected in the UI must also apply to saved workflows.
+            overrides = {
+                key: params[key] for key in ("execution_target", "superagentos") if key in params
+            }
+            return workflow_config_from_dict({**raw, **overrides})
         reviewers = params.get("reviewers") or ["antigravity"]
         if isinstance(reviewers, str):
             reviewers = [r.strip() for r in reviewers.split(",") if r.strip()]
@@ -583,6 +579,8 @@ class QuorumDesktopService:
             phases = [p.strip() for p in phases.split(",") if p.strip()]
         return default_workflow_config(
             builder=str(params.get("builder") or "codex"),
+            execution_target=params.get("execution_target", "local"),
+            superagentos=params.get("superagentos", {}),
             reviewers=reviewers,
             phases=phases,
             policy=str(params.get("policy") or "severity-gated"),
@@ -655,7 +653,6 @@ class QuorumDesktopService:
                 cancel_event=cancel_ev,
                 run_id=run_id,
                 lease_root=self.service.root,
-                progress=self._workflow_progress_writer(_repo_storage_key(root), run_id),
             )
             state["state_path"] = str(
                 self.state_root / _repo_storage_key(root) / run_id / "state.json"
@@ -695,7 +692,6 @@ class QuorumDesktopService:
                 run_id=run_id,
                 resume=True,
                 lease_root=self.service.root,
-                progress=self._workflow_progress_writer(_repo_storage_key(root), run_id),
             )
             state["state_path"] = str(
                 self.state_root / _repo_storage_key(root) / run_id / "state.json"
@@ -746,6 +742,9 @@ class QuorumDesktopService:
                     data["progress"] = json.loads(progress_path.read_text(encoding="utf-8"))
                 except Exception:
                     pass
+        from .session_supertrace import quorum_snapshot
+
+        data["supertrace"] = quorum_snapshot(data, data.get("progress", {}))
         return data
 
     def workflow_delete(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -820,6 +819,10 @@ class QuorumDesktopService:
     def handle(self, action: str, params: dict[str, Any]) -> Any:
         from superqode.quorum.privacy import policy, public_summary, resolve_id, require_execution
 
+        if action in {"superagentos.status", "superagentos.machines"}:
+            from superqode.sandbox.superagentos import SuperagentOSBackend
+
+            return SuperagentOSBackend(timeout=5).discover()
         if action == "privacy":
             return policy(
                 self.service.project(params["project"]),

@@ -45,6 +45,7 @@ class SandboxCapabilityBackend(str, Enum):
     GIT_WORKTREE = "git-worktree"
     DOCKER = "docker"
     PODMAN = "podman"
+    SUPERAGENTOS = "superagentos"
     APPLE_CONTAINER = "apple-container"
     E2B = "e2b"
     DAYTONA = "daytona"
@@ -428,6 +429,9 @@ def get_sandbox_capabilities(
         ),
         SandboxCapabilityBackend.PODMAN: SandboxCapabilities(
             selected, True, True, True, False, "Local Podman container-isolated workspace."
+        ),
+        SandboxCapabilityBackend.SUPERAGENTOS: SandboxCapabilities(
+            selected, True, True, True, False, "SuperagentOS guest, offline by default."
         ),
         SandboxCapabilityBackend.APPLE_CONTAINER: SandboxCapabilities(
             selected,

@@ -1,6 +1,8 @@
+import AppKit
 import SwiftUI
 
 /// Project-scoped Quorum receipts remain the source of truth for SuperTrace.
+@MainActor
 struct QuorumTraceView: View {
   @EnvironmentObject private var app: Workspace
   @ObservedObject var library: FactoryStudioLibrary
@@ -8,8 +10,9 @@ struct QuorumTraceView: View {
   @State private var runs: [[String: Any]] = []
   @State private var run: [String: Any] = [:]
   @State private var error = ""
-  @State private var showCalls = false
+  @State private var showCalls = true
   @State private var selectedStage = ""
+  @State private var refresh = 0
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -21,8 +24,10 @@ struct QuorumTraceView: View {
               .tag(string(item, "run_id"))
           }
         }.disabled(runs.isEmpty)
-        Button("Refresh", systemImage: "arrow.clockwise") { Task { await list() } }
+        Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }
         if !run.isEmpty {
+          Button("Export JSON", systemImage: "square.and.arrow.up") { exportTrace() }
+            .help("Save this private trace including prompts, responses, patches and check output.")
           Button("Open review") {
             app.workflowToOpen = string(run, "run_id")
             app.showQuorumWorkflow = true
@@ -33,6 +38,7 @@ struct QuorumTraceView: View {
       if !run.isEmpty {
         ScrollView {
           QuorumTraceDetail(run: run, showCalls: $showCalls, selectedStage: $selectedStage)
+            .id(string(run, "run_id"))
             .padding(.trailing, 6)
         }
       } else if runs.isEmpty {
@@ -46,11 +52,11 @@ struct QuorumTraceView: View {
         }
       } else { ProgressView() }
     }
-    .task(id: [app.projectID, String(active)]) {
+    .task(id: [app.projectID, String(active), String(refresh)]) {
       guard active else { return }
       await list()
     }
-    .task(id: [app.projectID, library.traceJob, String(active)]) {
+    .task(id: [app.projectID, library.traceJob, String(active), String(refresh)]) {
       run = [:]; selectedStage = ""
       let id = library.traceJob, project = app.projectID
       guard active, !id.isEmpty, !project.isEmpty else { return }
@@ -65,6 +71,17 @@ struct QuorumTraceView: View {
         } while !Task.isCancelled
       } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
+  }
+
+  private func exportTrace() {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = string(run, "run_id") + ".json"
+    panel.message = "Private trace with code, reviews, prompts and test output"
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    do {
+      let data = try JSONSerialization.data(withJSONObject: run, options: [.prettyPrinted, .sortedKeys])
+      try data.write(to: url, options: .atomic)
+    } catch { self.error = error.localizedDescription }
   }
 
   private func list() async {
@@ -128,23 +145,78 @@ struct QuorumRunTeam: View {
   }
 }
 
+@MainActor
 struct QuorumTraceDetail: View {
   let run: [String: Any]
   @Binding var showCalls: Bool
   @Binding var selectedStage: String
+  @State private var member = ""
+  @State private var round = 0
+  @State private var query = ""
+
+  private var events: [[String: Any]] {
+    run["collaboration_events"] as? [[String: Any]] ?? run["events"] as? [[String: Any]] ?? []
+  }
+  private var matching: [Int] {
+    let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let calls = ["agent_call", "build_call", "request", "response"]
+    let rows = events
+    return rows.indices.filter { i in
+      let item = rows[i]
+      if !member.isEmpty && member != string(item, "member") { return false }
+      if !selectedStage.isEmpty && selectedStage != string(item, "stage") { return false }
+      if round > 0, (item["round"] as? Int) != round { return false }
+      if !search.isEmpty { return pretty(item).localizedCaseInsensitiveContains(search) }
+      return showCalls || !calls.contains(string(item, "action"))
+    }
+  }
+
+  private var activity: some View {
+    let stages = Set(events.map { string($0, "stage") }.filter { !$0.isEmpty }).sorted()
+    let members = Set(events.map { string($0, "member") }.filter { !$0.isEmpty }).sorted()
+    let rounds = Set(events.compactMap { $0["round"] as? Int }.filter { $0 > 0 }).sorted()
+    let indices = matching
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("Activity").font(.headline)
+        Text("\(indices.count) of \(events.count)").monospacedDigit().foregroundStyle(.secondary)
+        Spacer()
+        Toggle("Include calls", isOn: $showCalls)
+      }
+      TextField("Search prompts, findings, files, guest runs and check output", text: $query)
+        .textFieldStyle(.roundedBorder)
+      HStack {
+        Picker("Agent", selection: $member) {
+          Text("All").tag("")
+          ForEach(members, id: \.self) { Text($0.capitalized).tag($0) }
+        }
+        Picker("Stage", selection: $selectedStage) {
+          Text("All").tag("")
+          ForEach(stages, id: \.self) { Text($0.capitalized).tag($0) }
+        }
+        Picker("Round", selection: $round) {
+          Text("All").tag(0)
+          ForEach(rounds, id: \.self) { Text(String($0)).tag($0) }
+        }
+        Button("Clear") { member = ""; selectedStage = ""; round = 0; query = "" }
+      }
+      if indices.isEmpty { Text("No matching activity").foregroundStyle(.secondary) }
+      LazyVStack(alignment: .leading, spacing: 8) {
+        ForEach(indices, id: \.self) { i in QuorumEventRow(event: events[i]) }
+      }
+    }
+  }
 
   var body: some View {
     let team = run["team"] as? [String: Any] ?? [:]
     let planner = team["planner_calls"] as? Int ?? 0
     let stages = run["stages"] as? [[String: Any]] ?? []
     let repairs = run["repair_history"] as? [[[String: Any]]] ?? []
-    let events = run["events"] as? [[String: Any]] ?? []
-    let names = Array(Set(events.map { string($0, "stage") })).sorted()
     let calls = (run["provider_calls"] as? Int ?? 0) + planner
     let cap = (run["max_provider_calls"] as? Int ?? 0) + planner
     VStack(alignment: .leading, spacing: 14) {
       Text(string(run, "task")).font(.title3.bold()).textSelection(.enabled)
-      QuorumRunTeam(run: run)
+      QuorumCollaborationBoard(run: run, showFeed: false)
       if string(run,"status") != "running" { QuorumOutcome(run: run) }
       HStack {
         Label(string(run, "status").capitalized, systemImage: "circle.dotted")
@@ -154,6 +226,10 @@ struct QuorumTraceDetail: View {
       if !string(team, "reason").isEmpty { Text(string(team, "reason")).foregroundStyle(.secondary) }
       if !string(run, "reason").isEmpty { Text(string(run, "reason")).textSelection(.enabled) }
       if run["evidence_stale"] as? Bool == true { Text("Evidence changed. Run fresh checks.").foregroundStyle(.orange) }
+      if !events.isEmpty {
+        activity
+        Divider()
+      }
       ForEach(Array(stages.enumerated()), id: \.offset) { _, stage in
         VStack(alignment: .leading, spacing: 9) {
           HStack {
@@ -180,49 +256,78 @@ struct QuorumTraceDetail: View {
       if let findings = run["finding_ledger"] as? [[String: Any]], !findings.isEmpty {
         WorkflowFindings(items: findings)
       }
-      if !events.isEmpty {
-        Divider()
-        HStack {
-          Text("Activity").font(.headline)
-          Picker("Stage", selection: $selectedStage) {
-            Text("All stages").tag("")
-            ForEach(names, id: \.self) { Text($0.capitalized).tag($0) }
-          }.labelsHidden().frame(maxWidth: 160)
-          Spacer()
-          Toggle("Include calls", isOn: $showCalls)
-        }
-        ForEach(Array(events.enumerated().reversed()), id: \.offset) { _, event in
-          if (selectedStage.isEmpty || selectedStage == string(event, "stage")) &&
-              (showCalls || !["agent_call","build_call"].contains(string(event, "action"))) {
-            QuorumEventRow(event: event)
-          }
-        }
-      }
       Text(string(run,"run_id")).textSelection(.enabled).font(.caption.monospaced()).foregroundStyle(.secondary)
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
-private struct QuorumEventRow: View {
+@MainActor
+struct QuorumEventRow: View {
   let event: [String: Any]
+  var compact = false
+
   var body: some View {
-    let member = string(event,"member")
-    let detail = string(event,"detail")
-    let draft = string(event,"draft")
-    VStack(alignment: .leading, spacing: 4) {
+    let member = string(event, "member")
+    let action = string(event, "action")
+    let verdict = string(event, "vote", string(event, "verdict")).capitalized
+    let draft = string(event, "draft")
+    let detail = string(event, "detail")
+    let diff = string(event, "diff")
+    VStack(alignment: .leading, spacing: 5) {
       HStack {
-        Text(String(string(event,"time").dropFirst(11).prefix(8)) + " UTC").font(.caption.monospaced()).foregroundStyle(.secondary)
+        Text(String(string(event, "time").dropFirst(11).prefix(8)) + " UTC")
+          .font(.caption.monospaced()).foregroundStyle(.secondary)
         if !member.isEmpty {
           HarnessIcon(identity: HarnessIdentity(["id": member]), size: 18)
           Text(member.capitalized).bold()
         }
-        Text(string(event,"stage").capitalized + " · " + string(event,"action").replacingOccurrences(of: "_", with: " "))
+        Text(string(event, "stage").capitalized + " · " + action.replacingOccurrences(of: "_", with: " "))
         if !draft.isEmpty { Text("on " + draft.capitalized + "’s draft") }
         Spacer()
-        Text(string(event,"verdict")).font(.caption.bold())
+        if let number = event["round"] as? Int, number > 0 {
+          Text("R\(number)").font(.caption.monospaced()).foregroundStyle(.secondary)
+        }
+        Text(verdict).font(.caption.bold())
+          .foregroundStyle(["Approve", "Passed"].contains(verdict) ? Color.teal : Color.orange)
       }
-      if !detail.isEmpty { Text(detail).font(.callout).textSelection(.enabled).foregroundStyle(.secondary) }
+      if action == "finding" {
+        Text(string(event, "severity").capitalized + " · " + string(event, "location"))
+          .font(.caption.monospaced()).foregroundStyle(.orange)
+      }
+      if !detail.isEmpty {
+        Text(detail).font(.callout).textSelection(.enabled).foregroundStyle(.secondary)
+          .lineLimit(compact ? 3 : nil)
+      }
+      if !diff.isEmpty {
+        DisclosureGroup("Round diff · \((event["files_changed"] as? [String])?.count ?? 0) files") {
+          Text(diff).font(.callout.monospaced()).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+      }
+      if !compact {
+        DisclosureGroup("Inspect " + action.replacingOccurrences(of: "_", with: " ")) {
+          QuorumEventDetails(event: event)
+        }
+      }
       Divider()
     }
+  }
+}
+
+@MainActor
+private struct QuorumEventDetails: View {
+  let event: [String: Any]
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      ForEach(["prompt", "response", "stdout", "stderr", "receipt", "trace", "verification"], id: \.self) { key in
+        if let value = event[key], !pretty(value).isEmpty {
+          Text(key.capitalized).bold()
+          Text(pretty(value)).font(.callout.monospaced()).textSelection(.enabled)
+        }
+      }
+      DisclosureGroup("Event JSON") {
+        Text(pretty(event)).font(.caption.monospaced()).textSelection(.enabled)
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
   }
 }

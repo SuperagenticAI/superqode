@@ -1,5 +1,6 @@
 """Sandbox backend abstractions."""
 
+from .superagentos import SuperagentOSBackend
 from .backends import (
     SandboxBackend,
     SandboxCapabilities,
@@ -22,6 +23,7 @@ from .execution import (
 )
 
 __all__ = [
+    "SuperagentOSBackend",
     "SandboxBackend",
     "SandboxCapabilities",
     "SandboxProviderDefinition",
