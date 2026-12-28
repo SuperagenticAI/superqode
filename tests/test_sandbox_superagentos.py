@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import sys
 import threading
 
@@ -19,6 +20,20 @@ from test_quorum_workflow import _init_repo
 
 @pytest.fixture
 def vm(tmp_path, monkeypatch):
+    if not shutil.which("timeout"):
+        shim = tmp_path / "timeout"
+        shim.write_text(
+            "#!"
+            + sys.executable
+            + "\n"
+            + "import subprocess, sys\n"
+            + "try:\n"
+            + "    sys.exit(subprocess.call(sys.argv[2:], timeout=float(sys.argv[1])))\n"
+            + "except subprocess.TimeoutExpired:\n"
+            + "    sys.exit(124)\n"
+        )
+        shim.chmod(0o700)
+        monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     script = tmp_path / "saos-vm"
     script.write_text(
         "#!"

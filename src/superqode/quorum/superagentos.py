@@ -110,11 +110,11 @@ def guest_routes(
         if not client:
             problem = f"{member} is unavailable in SuperagentOS. Choose {', '.join(CLIENTS)}."
         elif not problem:
-            setup = f"Inside the guest run saos setup and saos agent run {client} -- login, then check saos ready --space {config.space} --agent {client} --json."
+            setup = f"Inside the guest run saos setup and saos agent run {client} -- login, then check saos ready --agent {client} --json."
             try:
                 reply = backend.exec(
                     config.machine,
-                    ["saos", "ready", "--space", config.space, "--agent", client, "--json"],
+                    ["saos", "ready", "--agent", client, "--json"],
                 )
                 ready = json.loads(reply["stdout"])
                 if (
@@ -213,24 +213,42 @@ def _trace_rows(text: str) -> list[dict]:
 
 
 def _receipt(result: dict) -> dict:
-    # The tracked command's JSON receipt follows the child's output. Never
-    # treat a model's JSON ballot as a receipt.
-    for stream in ("stderr", "stdout"):
-        lines = result[stream].splitlines(keepends=True)
-        if not lines:
-            continue
+    # Real SuperagentOS v0.6.1 `saos exec --track` captures child output into
+    # logs and prints one JSON receipt object on stdout containing inline
+    # stdout/stderr excerpts, byte counts and file-change metadata.
+    raw = result.get("stdout", "").strip()
+    if raw:
         try:
-            row = json.loads(lines[-1])
+            row = json.loads(raw)
         except ValueError:
-            continue
-        if (
-            isinstance(row, dict)
-            and isinstance(row.get("run"), str)
-            and type(row.get("exit_code")) is int
-        ):
-            result[stream] = "".join(lines[:-1])
-            return row
+            row = None
+        if isinstance(row, dict):
+            if isinstance(row.get("error"), str) and "run" not in row:
+                raise SuperagentOSError(f"saos exec failed: {row['error']}")
+            if (
+                isinstance(row.get("run"), str)
+                and type(row.get("exit_code")) is int
+                and isinstance(row.get("stdout"), str)
+                and isinstance(row.get("stderr"), str)
+            ):
+                result["stdout"] = row["stdout"]
+                result["stderr"] = row["stderr"]
+                return row
     raise ValueError("Missing saos exec --track receipt. Check the guest OS version.")
+
+
+def _has_file_changes(receipt: dict) -> bool:
+    if receipt.get("tracking_error"):
+        raise SuperagentOSError(f"Guest file tracking failed: {receipt['tracking_error']}")
+    change_count = receipt.get("change_count")
+    if type(change_count) is int and change_count > 0:
+        return True
+    files_changed = receipt.get("files_changed")
+    if isinstance(files_changed, dict):
+        return any(bool(items) for items in files_changed.values())
+    if isinstance(files_changed, list):
+        return bool(files_changed)
+    raise ValueError("Malformed files_changed in saos exec --track receipt.")
 
 
 class GuestWorkflow:
@@ -248,6 +266,7 @@ class GuestWorkflow:
             metadata.setdefault(key, [])
         self.label = metadata.get("writer_checkpoint", "")
         self.prepared = False
+        self._forks: dict[str, set[str]] = {}
 
     def prepare(self) -> None:
         from .workflow import _prepare_build_worktree
@@ -305,7 +324,73 @@ class GuestWorkflow:
     def fork(self) -> str:
         branch = "review-" + uuid4().hex[:16]
         self.execute(["saos", "checkpoint", "fork", self.space, self.label, branch, "--overlay"])
+        with self.ctx.reservation_lock:
+            self._forks.setdefault(self.machine, set()).add(branch)
         return branch
+
+    def cleanup_forks(self, machine: str | None = None) -> None:
+        """Best-effort unmount and delete read-only overlay forks when idle."""
+        target = machine or self.config.machine
+        if not target:
+            return
+        with self.ctx.reservation_lock:
+            pending = sorted(self._forks.get(target, ()))
+        if not pending:
+            return
+        if self.ctx.cancel_event is not None and self.ctx.cancel_event.is_set():
+            return
+        for branch in pending:
+            try:
+                unmount = self.backend.exec(
+                    target, ["saos", "space", "unmount", branch], timeout_sec=15
+                )
+                if unmount["exit_code"] and "active work" in (
+                    unmount.get("stdout", "") + unmount.get("stderr", "")
+                ):
+                    continue
+                deleted = self.backend.exec(
+                    target, ["saos", "space", "delete", branch, "--confirm"], timeout_sec=15
+                )
+                if deleted["exit_code"] == 0:
+                    with self.ctx.reservation_lock:
+                        self._forks.get(target, set()).discard(branch)
+            except Exception:
+                continue
+
+    def _read_stream(self, run: str, stream: str, max_bytes: int = 16 * 1024 * 1024) -> str:
+        parts: list[str] = []
+        offset = 0
+        total = 0
+        while True:
+            page = self.execute(
+                [
+                    "saos",
+                    "output",
+                    run,
+                    "--stream",
+                    stream,
+                    "--offset",
+                    str(offset),
+                    "--limit",
+                    "65536",
+                ]
+            )
+            payload = json.loads(page["stdout"])
+            if not isinstance(payload, dict) or not isinstance(payload.get("data"), str):
+                raise ValueError(f"Malformed saos output page for {run}.")
+            if payload.get("log_truncated") is True:
+                raise SuperagentOSError(f"Guest {stream} for run {run} exceeded saos log limit.")
+            chunk = payload["data"]
+            total += len(chunk.encode("utf-8"))
+            if total > max_bytes:
+                raise SuperagentOSError(f"Guest {stream} for run {run} exceeded 16 MiB.")
+            parts.append(chunk)
+            next_offset = payload.get("next_offset")
+            if next_offset is None:
+                return "".join(parts)
+            if type(next_offset) is not int or next_offset <= offset:
+                raise ValueError(f"Invalid next_offset in saos output for {run}.")
+            offset = next_offset
 
     @contextmanager
     def verifier(self, tree: Path) -> Iterator[None]:
@@ -336,6 +421,8 @@ class GuestWorkflow:
             self.save("verify")
             yield
         finally:
+            with self.ctx.reservation_lock:
+                self._forks.pop(temporary, None)
             self.machine, self.label = original
             self.backend.ephemeral_destroy(temporary)
             self.ctx.record(self.ctx.stage, "ephemeral_destroy", detail=temporary)
@@ -349,37 +436,77 @@ class GuestWorkflow:
         write: bool = False,
         stdin: bytes | None = None,
     ) -> dict:
+        if stdin is not None:
+            raise ValueError("saos exec closes stdin; stage structured payloads in a temp file.")
         space = self.space if write else self.fork()
-        result = self.backend.exec(
-            self.machine,
-            ["saos", "exec", "--space", space, "--track", "--", *argv],
-            space=space,
-            stdin=stdin,
-            timeout_sec=self.ctx.budget.remaining_timeout(timeout),
-        )
-        receipt = _receipt(result)
-        if "files_changed" not in receipt or type(receipt.get("timed_out")) is not bool:
-            raise ValueError("Incomplete saos exec --track receipt.")
-        run = identifier(receipt["run"])
-        with self.ctx.reservation_lock:
-            self.meta["saos_run_ids"].append(run)
-            self.ctx.record(
-                self.ctx.stage,
-                "saos_exec",
-                member,
-                run,
+        machine = self.machine
+        try:
+            remaining = self.ctx.budget.remaining_timeout(timeout)
+            exec_timeout = max(1, min(86400, int(remaining)))
+            result = self.backend.exec(
+                machine,
+                [
+                    "saos",
+                    "exec",
+                    "--space",
+                    space,
+                    "--track",
+                    "--timeout",
+                    str(exec_timeout),
+                    "--inline",
+                    "65536",
+                    "--",
+                    *argv,
+                ],
                 space=space,
-                machine=self.machine,
-                receipt=receipt,
-                stderr=result["stderr"],
+                timeout_sec=remaining,
             )
-        trace = self.execute(["saos", "trace", "export", run])
-        self.ingest(_trace_rows(trace["stdout"]), member, run)
-        if any(r.get("timed_out") or r["exit_code"] for r in (result, receipt)):
-            raise SuperagentOSError(f"Guest run {run} failed: {result['stderr'][:500]}")
-        if member and not write and receipt.get("files_changed"):
-            raise SuperagentOSError("A read-only guest agent modified its fork.")
-        return result
+            receipt = _receipt(result)
+            if receipt.get("tracking_error"):
+                raise SuperagentOSError(f"Guest file tracking failed: {receipt['tracking_error']}")
+            if "files_changed" not in receipt or type(receipt.get("timed_out")) is not bool:
+                raise ValueError("Incomplete saos exec --track receipt.")
+            run = identifier(receipt["run"])
+            if receipt.get("inline_truncated") is True:
+                sizes = receipt.get("bytes") if isinstance(receipt.get("bytes"), dict) else {}
+                log_truncated = (
+                    receipt.get("log_truncated")
+                    if isinstance(receipt.get("log_truncated"), dict)
+                    else {}
+                )
+                for stream in ("stdout", "stderr"):
+                    if log_truncated.get(stream) is True:
+                        raise SuperagentOSError(
+                            f"Guest {stream} for run {run} exceeded saos log limit."
+                        )
+                    expected = sizes.get(stream)
+                    if type(expected) is int and (
+                        expected > 65536 or expected > len(result[stream].encode("utf-8"))
+                    ):
+                        result[stream] = self._read_stream(run, stream)
+            stored_receipt = {k: v for k, v in receipt.items() if k not in ("stdout", "stderr")}
+            with self.ctx.reservation_lock:
+                self.meta["saos_run_ids"].append(run)
+                self.ctx.record(
+                    self.ctx.stage,
+                    "saos_exec",
+                    member,
+                    run,
+                    space=space,
+                    machine=machine,
+                    receipt=stored_receipt,
+                    stderr=result["stderr"],
+                )
+            trace = self.execute(["saos", "trace", "export", run])
+            self.ingest(_trace_rows(trace["stdout"]), member, run)
+            if any(r.get("timed_out") or r["exit_code"] for r in (result, receipt)):
+                raise SuperagentOSError(f"Guest run {run} failed: {result['stderr'][:500]}")
+            if member and not write and _has_file_changes(receipt):
+                raise SuperagentOSError("A read-only guest agent modified its fork.")
+            return result
+        finally:
+            if not write:
+                self.cleanup_forks(machine)
 
     def ingest(self, rows: list[dict], member: str, run: str = "") -> None:
         with self.ctx.reservation_lock:

@@ -131,32 +131,40 @@ as numbers. Power is `running` or `stopped` and network is `offline` or `nat`.
 
 ### Guest commands and evidence
 
-The client probes `saos ready --space SPACE --agent CLIENT --json` for
-`{"ready":true}`. The seat mapping is codex → codex, grok → grok,
-antigravity → agy, claude → claude and superqode → superqode. The SuperQode
-headless seat uses the guest Codex CLI subscription runtime. Choose distinct
-vendor seats when independent vendor accounts are required.
+Preflight probes `saos ready --agent CLIENT --json` for `{"ready":true}` so a
+brand-new space name can be created during `push_bundle`. After importing into a
+disposable verifier, the client checks `saos ready --space SPACE --agent CLIENT --json`.
+The seat mapping is codex → codex, grok → grok, antigravity → agy, claude → claude
+and superqode → superqode. The SuperQode headless seat uses the guest Codex CLI
+subscription runtime. Choose distinct vendor seats when independent vendor
+accounts are required.
 
 ```text
 saos checkpoint save SPACE LABEL
 saos checkpoint fork SPACE LABEL BRANCH --overlay
-saos exec --space BRANCH --track -- saos agent run CLIENT -- ARGS...
-saos exec --space SPACE --track -- saos agent run LEAD -- WRITABLE_ARGS...
-saos exec --space BRANCH --track -- python3 -I -m superqode.quorum.guest_checks
+saos exec --space BRANCH --track --timeout SEC --inline 65536 -- saos agent run CLIENT -- ARGS...
+saos exec --space SPACE --track --timeout SEC --inline 65536 -- saos agent run LEAD -- WRITABLE_ARGS...
+saos exec --space BRANCH --track --timeout SEC --inline 65536 -- python3 -I -m superqode.quorum.guest_checks --request-file PATH
+saos output RUN --stream stdout --offset OFFSET --limit 65536
 saos trace export RUN
+saos space unmount BRANCH
+saos space delete BRANCH --confirm
 ```
 
-Each branch is a separate /work/BRANCH view of the checkpoint. Only the builder
-uses the main space. Freeze and save after every writer round. Return child
-stdout verbatim. For tracked execution put a separate final JSON line on stderr
-(or stdout) containing the receipt, for example
-`{"run":"r-123","exit_code":0,"duration_ms":21,"files_changed":[],"timed_out":false}`.
-The run ID uses the same simple syntax as a space. An empty list or zero means
-no changes. Trace export writes JSONL objects on stdout. Keep guest credentials
-out of receipts, errors and traces. The verification bridge accepts the approved
-config and seal over stdin, compares the candidate before executing checks and
-returns a SuperGauge record and manifest. The host retains evidence, rechecks
-the candidate digest and requires an explicit Apply.
+Each branch is a separate `/work/BRANCH` view of the checkpoint and is unmounted
+and deleted once read-only work finishes. Only the builder uses the main space.
+Freeze and save after every writer round. On SuperagentOS v0.6.1, `saos exec --track`
+captures child output to logs and prints a single JSON receipt object on stdout:
+`{"run":"<32-hex>","exit_code":0,"duration_ms":21,"timed_out":false,"files_changed":{"added":[],"removed":[],"modified":[]},"change_count":0,"bytes":{"stdout":12,"stderr":0},"inline_truncated":false,"log_truncated":{"stdout":false,"stderr":false},"stdout":"...","stderr":"..."}`.
+When `inline_truncated` is true, the client pages full child streams with
+`saos output RUN --stream stdout|stderr --offset OFFSET --limit 65536`.
+Trace export writes JSONL objects on stdout. Keep guest credentials out of
+receipts, errors and traces. Because `saos exec` closes child stdin, the
+verification bridge stages the approved config and seal into a private 0600 file
+outside `/work` via `exec` before invoking `guest_checks --request-file PATH`,
+which unlinks the request file, verifies the frozen candidate digest and returns
+a SuperGauge record and manifest. The host retains evidence, rechecks the
+candidate digest and requires an explicit Apply.
 
 ### Other transports and discovery
 

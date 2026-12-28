@@ -3820,6 +3820,8 @@ def _run_workflow_locked(
     elif agreed and verified:
         payload["reason"] = "Checks passed. No changes have been applied or released."
     _refresh_proof_status(run_dir, payload, reopening=False)
+    if ctx.guest:
+        ctx.guest.cleanup_forks()
     checkpoint()
     (run_dir / "progress.json").unlink(missing_ok=True)
     return payload

@@ -4,11 +4,13 @@ import base64
 import io
 import json
 import os
+from pathlib import Path
 import shutil
 import socketserver
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 from uuid import UUID, uuid4
 
@@ -77,6 +79,12 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
         self.archives = []
         self.missing = set()
         self.destroyed = []
+        self.outputs = {}
+        self.unmounted = []
+        self.deleted_spaces = []
+        self.exec_timeouts = []
+        self.busy_unmount_once = False
+        self.large_proposal = False
         self.machine = dict(
             id="dev",
             name="Debian",
@@ -155,9 +163,41 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
         machine = self.root / p["machine"]
         if args == ["stream"]:
             return b"a\xc3\xa9", b"diagnostic", 0
+        if args[:3] == ["python3", "-I", "-c"]:
+            tmp_dir = machine / ".tmp"
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            stdin_data = base64.b64decode(p["stdin_b64"]) if "stdin_b64" in p else b""
+            proc = subprocess.run(
+                [sys.executable, *args[1:]],
+                input=stdin_data,
+                cwd=machine,
+                env={"PATH": os.environ["PATH"], "HOME": str(machine), "TMPDIR": str(tmp_dir)},
+                capture_output=True,
+                timeout=15,
+            )
+            return proc.stdout, proc.stderr, proc.returncode
         if args[:2] == ["saos", "ready"]:
-            assert args[2:5] == ["--space", "quorum", "--agent"] and args[-1] == "--json"
-            return json.dumps(dict(ready=args[5] not in self.missing)).encode(), b"", 0
+            assert args[-1] == "--json"
+            if args[2:4] == ["--space", args[3]] and len(args) == 7:
+                space, client = args[3], args[5]
+                assert args[4] == "--agent"
+                if not (machine / space).is_dir():
+                    return (
+                        json.dumps(
+                            dict(
+                                schema=1,
+                                ready=False,
+                                checks=[dict(name="space", status="unavailable")],
+                            )
+                        ).encode(),
+                        b"",
+                        1,
+                    )
+            else:
+                assert len(args) == 5 and args[2] == "--agent"
+                client = args[3]
+            ok = client not in self.missing
+            return json.dumps(dict(schema=1, ready=ok)).encode(), b"", 0 if ok else 1
         if args[:3] == ["saos", "checkpoint", "save"]:
             shutil.copytree(machine / args[3], machine / args[4])
             return b"", b"", 0
@@ -165,22 +205,65 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
             assert args[-1] == "--overlay"
             shutil.copytree(machine / args[4], machine / args[5])
             return b"", b"", 0
+        if args[:3] == ["saos", "space", "unmount"]:
+            branch = args[3]
+            if self.busy_unmount_once:
+                self.busy_unmount_once = False
+                return (
+                    json.dumps({"error": "active work or maintenance in progress"}).encode(),
+                    b"",
+                    2,
+                )
+            self.unmounted.append(branch)
+            return json.dumps({"path": f"/work/{branch}"}).encode(), b"", 0
+        if args[:3] == ["saos", "space", "delete"]:
+            branch = args[3]
+            assert args[4:] == ["--confirm"]
+            shutil.rmtree(machine / branch, ignore_errors=True)
+            self.deleted_spaces.append(branch)
+            return json.dumps({"deleted": f"/work/{branch}"}).encode(), b"", 0
+        if args[:2] == ["saos", "output"]:
+            run = args[2]
+            opts = dict(zip(args[3::2], args[4::2]))
+            stream = opts["--stream"]
+            offset = int(opts["--offset"])
+            limit = int(opts["--limit"])
+            assert 1 <= limit <= 65536
+            raw = self.outputs[run][stream]
+            chunk = raw[offset : offset + limit]
+            next_offset = offset + len(chunk) if offset + len(chunk) < len(raw) else None
+            payload = dict(
+                data=chunk.decode("utf-8", "replace"),
+                next_offset=next_offset,
+                log_truncated=False,
+            )
+            return (json.dumps(payload, sort_keys=True) + "\n").encode(), b"", 0
         if args[:3] == ["saos", "trace", "export"]:
             return (json.dumps(dict(event="finished", run=args[-1])) + "\n").encode(), b"", 0
-        assert args[:6] == ["saos", "exec", "--space", p["space"], "--track", "--"]
-        assert p["cwd"] == "/work/" + p["space"]
+        assert args[:2] == ["saos", "exec"] and "--" in args
+        assert "stdin_b64" not in p
+        sep = args.index("--")
+        flags_in = args[2:sep]
+        cmd = args[sep + 1 :]
+        assert "--track" in flags_in
+        space_val = flags_in[flags_in.index("--space") + 1]
+        assert space_val == p["space"] and p["cwd"] == "/work/" + p["space"]
+        timeout_val = int(flags_in[flags_in.index("--timeout") + 1])
+        inline_val = int(flags_in[flags_in.index("--inline") + 1])
+        assert 1 <= timeout_val <= 86400 and 0 <= inline_val <= 65536
+        self.exec_timeouts.append(timeout_val)
         tree = machine / p["space"]
-        run = "r-" + uuid4().hex[:7]
-        changes = []
+        run = uuid4().hex
+        changes = {"added": [], "removed": [], "modified": []}
         code = 0
         err = b""
-        if args[6:] == ["python3", "-I", "-m", "superqode.quorum.guest_checks"]:
+        if cmd[:4] == ["python3", "-I", "-m", "superqode.quorum.guest_checks"]:
             assert "a + b" in (tree / "app.py").read_text()
             if self.fail_check:
                 raise ValueError("guest verifier offline")
             proc = subprocess.run(
-                [sys.executable, *args[7:]],
-                input=base64.b64decode(p["stdin_b64"]),
+                [sys.executable, *cmd[1:]],
+                stdin=subprocess.DEVNULL,
                 cwd=tree,
                 env={"PATH": os.environ["PATH"], "HOME": str(machine)},
                 capture_output=True,
@@ -188,24 +271,27 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
             )
             out, err, code = proc.stdout, proc.stderr, proc.returncode
         else:
-            assert args[6:9] == ["saos", "agent", "run"] and args[10] == "--"
-            client, flags = args[9], args[11:]
+            assert cmd[:3] == ["saos", "agent", "run"] and cmd[4] == "--"
+            client, flags = cmd[3], cmd[5:]
             self.agents.append((client, flags, p["space"], p["machine"]))
             if self.hold:
                 self.started.set()
                 self.release.wait(10)
             if p["space"] == "quorum":
                 self.writes += 1
-                changes = ["app.py"]
+                changes["modified"].append("app.py")
                 operator = "*" if self.reject_once and self.writes == 1 else "+"
                 (tree / "app.py").write_text(f"def add(a, b):\n    return a {operator} b\n")
                 out = b"Updated app.py"
             else:
                 if self.mutate_reader:
-                    changes = ["unexpected"]
+                    changes["added"].append("unexpected")
                 prompt = max(flags, key=len)
                 if "one participant in an automated" in prompt:
-                    out = f"{client} proposal".encode()
+                    body = f"{client} proposal"
+                    if self.large_proposal:
+                        body += "\n" + ("P" * 70000) + "\nEND_LARGE_PROPOSAL"
+                    out = body.encode()
                 elif "lead/synthesizer" in prompt:
                     out = b"Consolidated."
                 elif self.reject_once and "a * b" in (tree / "app.py").read_text():
@@ -221,16 +307,28 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
                             for c in get_phase_rubric(phase)
                         }
                     ).encode()
-        receipt = json.dumps(
-            dict(run=run, exit_code=code, duration_ms=3, timed_out=False, files_changed=changes)
+        self.outputs[run] = {"stdout": out, "stderr": err}
+        receipt = dict(
+            run=run,
+            exit_code=code,
+            duration_ms=3,
+            timed_out=False,
+            files_changed=changes,
+            change_count=sum(len(v) for v in changes.values()),
+            bytes={"stdout": len(out), "stderr": len(err)},
+            inline_truncated=(len(out) > inline_val or len(err) > inline_val),
+            log_truncated={"stdout": False, "stderr": False},
+            stdout=out[:inline_val].decode("utf-8", "replace"),
+            stderr=err[:inline_val].decode("utf-8", "replace"),
         )
-        return out, err + b"\n" + receipt.encode() + b"\n", code
+        return (json.dumps(receipt, sort_keys=True) + "\n").encode(), b"", code
 
 
 @pytest.fixture
-def control(tmp_path, monkeypatch):
-    root = tmp_path / "s"
-    root.mkdir(mode=0o700)
+def control(monkeypatch):
+    # macOS caps AF_UNIX socket paths at 104 bytes; keep the mock dir short under /tmp.
+    root = Path(tempfile.mkdtemp(prefix="sq-", dir="/tmp"))
+    root.chmod(0o700)
     server = ControlServer(root)
     monkeypatch.setenv("SAOS_MAC_CONTROL_SOCK", str(server.path))
     monkeypatch.delenv("SAOS_TRANSPORT", raising=False)
@@ -243,3 +341,4 @@ def control(tmp_path, monkeypatch):
         server.shutdown()
         server.server_close()
         thread.join()
+        shutil.rmtree(root, ignore_errors=True)

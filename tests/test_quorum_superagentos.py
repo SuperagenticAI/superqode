@@ -200,6 +200,11 @@ def test_guest_workflow(control, tmp_path, monkeypatch, mode):
     assert control.destroyed == (["disposable"] if mode == "ephemeral_vm" else [])
     if mode == "ephemeral_vm":
         assert any(m == "disposable" for *_, m in control.agents)
+    else:
+        assert not [
+            p.name for p in (control.root / "dev").iterdir() if p.name.startswith("review-")
+        ]
+        assert not list((control.root / "dev" / ".tmp").glob("sq-check-*"))
     assert any(p["agents"]["codex"]["state"] == "building" for p in progress)
     assert result["superagentos"]["saos_run_ids"] and result["superagentos"]["saos_traces"]
     assert sum(s["calls"] for s in result["agents"].values()) == result["provider_calls"]
@@ -432,3 +437,33 @@ def test_resume_uses_saved_guest_checkpoint(control, tmp_path):
     assert len(control.archives) == 1 and completed["resume_count"] == 1
     assert completed["superagentos"]["checkpoints"][0] == paused["superagentos"]["checkpoints"][0]
     assert any(e["action"] == "resumed" for e in completed["collaboration_events"])
+
+
+def test_real_v061_paging_fresh_space_and_fork_cleanup(control, tmp_path):
+    root = _init_repo(tmp_path / "project")
+    state = tmp_path / "state"
+    # Preflight must pass for a brand-new space name that does not exist yet.
+    fresh = config(space="fresh-space")
+    pre = workflow_preflight(root, fresh)
+    assert not pre["blockers"] and all(r["available"] for r in pre["routes"])
+    # Exercise >64 KiB stdout pagination via `saos output` and deferred fork cleanup
+    # when a parallel reviewer briefly holds SuperagentOS usage.lock.
+    control.large_proposal = True
+    control.busy_unmount_once = True
+    cfg = default_workflow_config(
+        phases=["plan"],
+        execution_target="superagentos",
+        superagentos={"machine": "dev", "space": "fresh-space"},
+        reviewers=["grok", "antigravity"],
+        serial_reviewers=False,
+    )
+    result = run_workflow(root, cfg, "Plan changes", state_root=state)
+    assert result["status"] == "completed", result["reason"]
+    assert control.exec_timeouts and all(1 <= t <= 86400 for t in control.exec_timeouts)
+    assert any(r["params"].get("argv", [])[:2] == ["saos", "output"] for r in control.requests)
+    # Full >64 KiB proposal output must survive pagination into the lead synthesizer prompt.
+    assert any("END_LARGE_PROPOSAL" in " ".join(flags) for _, flags, _, _ in control.agents)
+    # Every read-only review-* overlay fork must be unmounted and deleted.
+    leftovers = [p.name for p in (control.root / "dev").iterdir() if p.name.startswith("review-")]
+    assert not leftovers and control.deleted_spaces
+    assert not list((control.root / "dev" / ".tmp").glob("sq-check-*"))

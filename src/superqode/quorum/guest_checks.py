@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+import argparse
+from contextlib import contextmanager, suppress
 from dataclasses import asdict
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -36,9 +38,37 @@ def _digest(root: Path) -> str:
     return hashlib.sha256(gzip.decompress(project_bundle(root))).hexdigest()
 
 
-def guest_main() -> None:
-    request = json.load(sys.stdin)
-    root = Path.cwd()
+_STAGE_REQUEST = (
+    "import os, sys, tempfile; "
+    "fd, path = tempfile.mkstemp(prefix='sq-check-', suffix='.json'); "
+    "os.fchmod(fd, 0o600); "
+    "f = os.fdopen(fd, 'wb'); f.write(sys.stdin.buffer.read()); f.close(); "
+    "print(os.path.realpath(path))"
+)
+_CLEANUP_REQUEST = (
+    "import os, sys; p = sys.argv[1]; os.path.lexists(p) and not os.path.islink(p) and os.unlink(p)"
+)
+
+
+def guest_main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--request-file")
+    args = parser.parse_args(argv)
+    root = Path.cwd().resolve(strict=True)
+    if args.request_file:
+        req_path = Path(args.request_file)
+        if req_path.is_symlink() or not req_path.is_absolute():
+            raise ValueError("Invalid verification request path.")
+        resolved = req_path.resolve(strict=True)
+        if resolved.is_relative_to(root):
+            raise ValueError("Keep verification request outside the workspace.")
+        try:
+            with os.fdopen(os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW), "rb") as handle:
+                request = json.load(handle)
+        finally:
+            resolved.unlink(missing_ok=True)
+    else:
+        request = json.load(sys.stdin)
     if _digest(root) != request["snapshot"]:
         raise ValueError("Verifier fork does not match the frozen candidate.")
     # Never follow links created by a writer when installing the independent seal.
@@ -97,9 +127,31 @@ def run_guest_checks(
         )
     ).encode()
     with guest.verifier(tree):
-        result = guest.tracked(
-            "", ["python3", "-I", "-m", "superqode.quorum.guest_checks"], timeout, stdin=data
-        )
+        req_path = guest.execute(["python3", "-I", "-c", _STAGE_REQUEST], timeout=30, stdin=data)[
+            "stdout"
+        ].strip()
+        if not req_path.startswith("/") or "\n" in req_path or "\0" in req_path:
+            raise ValueError("Invalid guest verification request path.")
+        try:
+            result = guest.tracked(
+                "",
+                [
+                    "python3",
+                    "-I",
+                    "-m",
+                    "superqode.quorum.guest_checks",
+                    "--request-file",
+                    req_path,
+                ],
+                timeout,
+            )
+        finally:
+            with suppress(Exception):
+                guest.backend.exec(
+                    guest.machine,
+                    ["python3", "-I", "-c", _CLEANUP_REQUEST, req_path],
+                    timeout_sec=10,
+                )
     proof = json.loads(result["stdout"])
     manifest, record = proof["manifest"], proof["record"]
     if manifest["config_digest"] != sha256_bytes(encoded_config):

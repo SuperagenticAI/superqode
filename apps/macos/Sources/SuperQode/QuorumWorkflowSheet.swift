@@ -135,7 +135,9 @@ struct QuorumWorkflowSheet: View {
         Text(string(privacy, "retention"))
         if target.guest || string(result, "execution_target") == "superagentos" {
           Text("SuperagentOS retains guest spaces and checkpoints separately.")
-        }.font(.callout).foregroundStyle(.secondary)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
         Text("Summary includes only status, check flags and counts.").font(.caption)
         Button("Save public summary…") { shareSummary() }
         if !string(result, "locator").isEmpty {
