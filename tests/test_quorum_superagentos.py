@@ -196,7 +196,7 @@ def test_guest_workflow(control, tmp_path, monkeypatch, mode):
         if space == "quorum":
             assert client == "codex" and "workspace-write" in flags
         else:
-            assert {"codex": "read-only", "grok": "dontAsk", "agy": "plan"}[client] in flags
+            assert {"codex": "read-only", "grok": "plan", "agy": "plan"}[client] in flags
     assert control.destroyed == (["disposable"] if mode == "ephemeral_vm" else [])
     if mode == "ephemeral_vm":
         assert any(m == "disposable" for *_, m in control.agents)
@@ -343,7 +343,7 @@ def test_only_chosen_lead_can_write(control, tmp_path, lead, client, flag):
     assert {item[0] for item in readers} == set(reviewers)
     for name, flags, space, _ in readers:
         assert space.startswith("review-")
-        assert ("dontAsk" if name == "grok" else "plan") in flags
+        assert "plan" in flags
 
 
 def test_dispose_on_cancellation(control, tmp_path):

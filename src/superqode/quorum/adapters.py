@@ -47,7 +47,9 @@ NATIVE_CLI_COMMANDS: dict[str, list[str]] = {
         "--output-format",
         "plain",
         "--permission-mode",
-        "dontAsk",
+        "plan",
+        "--tools",
+        "Read,Glob,Grep",
     ],
     # Review snapshots intentionally exclude .git and the original worktree.
     "codex": ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "{prompt}"],
