@@ -7,7 +7,7 @@ struct WritingField<Footer: View>: View {
     case goal, standard, note
     var height: CGFloat {
       switch self {
-      case .goal: 148
+      case .goal: 172
       case .standard: 112
       case .note: 82
       }

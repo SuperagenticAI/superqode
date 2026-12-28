@@ -16,22 +16,44 @@ struct QuorumTraceView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      HStack {
+      HStack(spacing: 10) {
         Picker("Run", selection: $library.traceJob) {
-          if library.traceJob.isEmpty { Text("Choose a run").tag("") }
+          if library.traceJob.isEmpty { Text("Choose a Quorum run").tag("") }
           ForEach(Array(runs.enumerated()), id: \.offset) { _, item in
-            Text(String(string(item, "task").prefix(52)) + " · " + string(item, "created_at").prefix(16))
+            Text(String(string(item, "task").prefix(56)) + " · " + string(item, "created_at").prefix(16))
               .tag(string(item, "run_id"))
           }
-        }.disabled(runs.isEmpty)
-        Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }
+        }
+        .labelsHidden()
+        .controlSize(.large)
+        .disabled(runs.isEmpty)
+
+        Button {
+          refresh += 1
+        } label: {
+          Label("Refresh", systemImage: "arrow.clockwise")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+
         if !run.isEmpty {
-          Button("Export JSON", systemImage: "square.and.arrow.up") { exportTrace() }
-            .help("Save this private trace including prompts, responses, patches and check output.")
-          Button("Open review") {
-            app.workflowToOpen = string(run, "run_id")
-            app.showQuorumWorkflow = true
+          Button {
+            exportTrace()
+          } label: {
+            Label("Export JSON", systemImage: "square.and.arrow.up")
           }
+          .buttonStyle(.bordered)
+          .controlSize(.large)
+          .help("Save this private trace including prompts, responses, patches and check output.")
+
+          Button {
+            app.workflowToOpen = string(run, "run_id")
+            app.section = "Quorum"
+          } label: {
+            Label("Open in Quorum", systemImage: "arrow.up.forward.app")
+          }
+          .buttonStyle(.borderedProminent)
+          .controlSize(.large)
         }
       }
       if !error.isEmpty { Text(error).foregroundStyle(.orange) }

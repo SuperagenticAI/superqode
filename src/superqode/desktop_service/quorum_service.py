@@ -300,7 +300,7 @@ class QuorumDesktopService:
         max_rounds = (
             1 if len(reviewers) == 1 else min(max(int(params.get("max_review_rounds") or 2), 1), 2)
         )
-        timeout_s = min(max(int(params.get("timeout_s") or 180), 10), 600)
+        timeout_s = min(max(int(params.get("timeout_s") or 300), 10), 600)
         max_chars = int(params.get("max_prompt_chars") or DEFAULT_MAX_PROMPT_CHARS)
 
         # Atomically reserve attempt_id and register cancel_ev BEFORE snapshot capture.
@@ -577,9 +577,16 @@ class QuorumDesktopService:
         phases = params.get("phases") or ["plan", "build", "verify"]
         if isinstance(phases, str):
             phases = [p.strip() for p in phases.split(",") if p.strip()]
+        execution_target = params.get("execution_target", "local")
+        serial_param = params.get("serial_reviewers")
+        serial_reviewers = (
+            (execution_target != "superagentos")
+            if serial_param is None
+            else (serial_param is not False)
+        )
         return default_workflow_config(
             builder=str(params.get("builder") or "codex"),
-            execution_target=params.get("execution_target", "local"),
+            execution_target=execution_target,
             superagentos=params.get("superagentos", {}),
             reviewers=reviewers,
             phases=phases,
@@ -589,12 +596,12 @@ class QuorumDesktopService:
             chair=str(params.get("chair") or ""),
             max_provider_calls=int(params.get("max_provider_calls") or 24),
             max_wall_seconds=int(params.get("max_wall_seconds") or 1800),
-            timeout_s=int(params.get("timeout_s") or 180),
+            timeout_s=int(params.get("timeout_s") or 300),
             base_ref=str(params.get("base_ref") or "HEAD"),
             mode=str(params.get("mode") or "independent_parallel"),
             checks_only=params.get("checks_only") is True,
             challenge=params.get("challenge") is True,
-            serial_reviewers=params.get("serial_reviewers") is not False,
+            serial_reviewers=serial_reviewers,
         )
 
     def workflow_preview(self, params: dict[str, Any]) -> dict[str, Any]:

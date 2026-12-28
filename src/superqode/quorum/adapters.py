@@ -52,6 +52,8 @@ NATIVE_CLI_COMMANDS: dict[str, list[str]] = {
         "plan",
         "--tools",
         "Read,Glob,Grep",
+        "--no-memory",
+        "--no-subagents",
     ],
     # Review snapshots intentionally exclude .git and the original worktree.
     "codex": ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "{prompt}"],

@@ -27,13 +27,28 @@ struct QuorumMachine: Identifiable, Sendable {
 struct QuorumTarget: Sendable {
   var guest = false
   var machine = ""
-  var space = "quorum"
+  var space = QuorumTarget.freshSpaceName(for: "")
   var isolation = "overlay_fork"
-  var autoStart = false
+  var autoStart = true
   var connected = false
+  var appVersion = ""
   var machines: [QuorumMachine] = []
   var selected: QuorumMachine? { machines.first { $0.id == machine } }
   var network: String { selected?.network ?? "unknown" }
+
+  static func freshSpaceName(for projectPath: String) -> String {
+    let raw = URL(fileURLWithPath: projectPath).lastPathComponent.lowercased()
+    let cleaned = raw.map { ($0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-")) ? $0 : "-" }
+    let trimmed = String(cleaned).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    let base = trimmed.isEmpty ? "quorum" : String(trimmed.prefix(24))
+    let suffix = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(4))
+    return "\(base)-\(suffix)"
+  }
+
+  mutating func regenerateSpace(projectPath: String) {
+    space = Self.freshSpaceName(for: projectPath)
+  }
+
   var valid: Bool {
     !guest || (connected && selected != nil && ["offline", "nat"].contains(network)
       && space.range(of: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$", options: .regularExpression) != nil)
@@ -60,98 +75,228 @@ struct QuorumExecutionTarget: View {
   @State private var loading = false
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: 14) {
       HStack {
-        Label("Run on", systemImage: "desktopcomputer").font(.headline)
+        Label("Where to run", systemImage: "desktopcomputer")
+          .font(.title3.weight(.semibold))
         Spacer()
-        Picker("Execution target", selection: $target.guest) {
-          Text("This Mac").tag(false)
-          Text("SuperagentOS").tag(true)
+        if target.guest {
+          Button {
+            revision += 1
+          } label: {
+            Label("Refresh", systemImage: "arrow.clockwise")
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.regular)
+          .disabled(loading)
         }
-        .pickerStyle(.segmented).labelsHidden().frame(width: 270)
-        .accessibilityIdentifier("quorum.executionTarget")
       }
+
+      HStack(spacing: 12) {
+        destinationCard(
+          selected: !target.guest,
+          icon: "laptopcomputer",
+          title: "This Mac",
+          subtitle: "Run your local subscription CLIs directly on macOS",
+          badge: nil,
+          badgeTint: .teal
+        ) {
+          target.guest = false
+        }
+
+        destinationCard(
+          selected: target.guest,
+          icon: "lock.shield",
+          title: "SuperagentOS",
+          subtitle: "Isolated Linux VM over VSOCK with OverlayFS forks",
+          badge: target.guest
+            ? (target.connected
+              ? (target.appVersion.isEmpty ? "Connected" : "v\(target.appVersion) Connected")
+              : (loading ? "Connecting..." : "Not connected"))
+            : nil,
+          badgeTint: target.connected ? .green : .orange
+        ) {
+          target.guest = true
+        }
+      }
+      .accessibilityIdentifier("quorum.executionTarget")
+
       if target.guest {
         Divider()
-        HStack {
-          Picker("Machine", selection: $target.machine) {
-            Text("Choose a machine").tag("")
-            ForEach(target.machines) { row in
-              Text(row.name + " · " + row.power.capitalized).tag(row.id)
+        VStack(alignment: .leading, spacing: 12) {
+          HStack(spacing: 10) {
+            Text("Machine").font(.system(size: 14, weight: .semibold))
+            Picker("Machine", selection: $target.machine) {
+              Text("Select a SuperagentOS machine").tag("")
+              ForEach(target.machines) { row in
+                Text("\(row.name) · \(row.power.capitalized) · \(QuorumMachine.badge(row.network))").tag(row.id)
+              }
             }
-          }.disabled(loading || target.machines.isEmpty)
+            .labelsHidden()
+            .controlSize(.large)
+            .disabled(loading || target.machines.isEmpty)
+
+            if loading { ProgressView().controlSize(.small) }
+          }
+
           if let machine = target.selected {
-            Circle().fill(machine.power == "running" ? Color.green : Color.secondary)
-              .frame(width: 8, height: 8).accessibilityHidden(true)
-            Text(machine.power.capitalized)
-            Text(QuorumMachine.badge(machine.network)).font(.caption.bold())
-              .padding(.horizontal, 9).padding(.vertical, 5)
-              .background((machine.network == "nat" ? Color.orange : Color.teal).opacity(0.12), in: Capsule())
+            HStack(spacing: 10) {
+              Circle()
+                .fill(machine.power == "running" ? Color.green : Color.secondary)
+                .frame(width: 9, height: 9)
+                .accessibilityHidden(true)
+              Text(machine.power.capitalized)
+                .font(.system(size: 14, weight: .medium))
+              Text(QuorumMachine.badge(machine.network))
+                .font(.system(size: 13, weight: .semibold))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background((machine.network == "nat" ? Color.orange : Color.teal).opacity(0.14), in: Capsule())
+              Spacer()
+              Toggle("Auto-start if stopped", isOn: $target.autoStart)
+                .toggleStyle(.switch)
+                .font(.system(size: 13))
+            }
           }
-          if loading { ProgressView().controlSize(.small) }
-          Button("Refresh machines", systemImage: "arrow.clockwise") { revision += 1 }
-            .labelStyle(.iconOnly).disabled(loading)
-        }
-        if target.network == "nat" && target.connected {
-          Label("This machine has internet access. Vendor usage applies.", systemImage: "network")
-            .font(.callout).foregroundStyle(.orange)
-        }
-        if !guidance.isEmpty {
-          Label(guidance, systemImage: "info.circle").foregroundStyle(.orange).textSelection(.enabled)
-        }
-        if target.connected {
-          HStack {
-            Text("Agent Space")
-            TextField("quorum", text: $target.space).textFieldStyle(.roundedBorder)
-              .font(.body.monospaced()).accessibilityLabel("Agent Space")
-            Toggle("Start if stopped", isOn: $target.autoStart)
-              .help("Start the selected machine when Quorum checks its readiness.")
-          }
-          if !target.valid {
-            Text("Choose a machine with a known network mode and a simple space name up to 63 characters.")
-              .foregroundStyle(.orange)
-          } else {
-            Text("Use a dedicated empty space at /work/" + target.space + ". Guest files and checkpoints stay in SuperagentOS.")
+
+          if target.network == "nat" && target.connected {
+            Label("Online NAT machine selected: cloud CLIs inside the VM can reach their providers.", systemImage: "network")
               .font(.callout).foregroundStyle(.secondary)
           }
-          Picker("Verify in", selection: $target.isolation) {
-            Text("Overlay fork").tag("overlay_fork")
-            Text("Fresh disposable VM").tag("ephemeral_vm")
-          }.pickerStyle(.segmented)
-          readiness
+
+          if !guidance.isEmpty {
+            Label(guidance, systemImage: "info.circle")
+              .font(.callout).foregroundStyle(.orange).textSelection(.enabled)
+          }
+
+          if target.connected {
+            HStack(spacing: 10) {
+              Text("Agent Space").font(.system(size: 14, weight: .semibold))
+              HStack(spacing: 4) {
+                Text("/work/").font(.system(size: 14, design: .monospaced)).foregroundStyle(.secondary)
+                TextField("space-name", text: $target.space)
+                  .textFieldStyle(.roundedBorder)
+                  .controlSize(.large)
+                  .font(.system(size: 14, design: .monospaced))
+                  .accessibilityLabel("Agent Space")
+              }
+              Button {
+                target.regenerateSpace(projectPath: string(app.project, "path"))
+              } label: {
+                Label("Fresh name", systemImage: "sparkles")
+              }
+              .buttonStyle(.bordered)
+              .controlSize(.regular)
+              .help("Generate a new unique Agent Space name so this run starts clean.")
+            }
+
+            if !target.valid {
+              Label("Select a running or auto-startable machine and use a simple space name (letters, numbers, hyphens).", systemImage: "exclamationmark.triangle")
+                .font(.callout).foregroundStyle(.orange)
+            }
+
+            HStack(spacing: 10) {
+              Text("Verify in").font(.system(size: 14, weight: .semibold))
+              Picker("Verify in", selection: $target.isolation) {
+                Text("Overlay fork (fast)").tag("overlay_fork")
+                Text("Fresh disposable VM").tag("ephemeral_vm")
+              }
+              .labelsHidden()
+              .pickerStyle(.segmented)
+              .controlSize(.large)
+            }
+
+            if !members.isEmpty {
+              readiness
+            }
+          }
         }
       }
     }
-    .padding(14).outlinedSurface(radius: 12)
+    .padding(18)
+    .outlinedSurface(radius: 14)
     .task(id: [String(target.guest), String(revision)]) {
       guard target.guest else { return }
       await discover()
     }
   }
 
-  private var readiness: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack {
-          ForEach(members, id: \.self) { id in
-            let route = routes.first { string($0, "id") == id }
-            let ready = route?["available"] as? Bool
-            let tint = ready == nil ? Color.secondary : ready == true ? Color.teal : Color.orange
-            HStack(spacing: 6) {
-              HarnessIcon(identity: HarnessIdentity(["id": id]), size: 17)
-              Text(id == "superqode" ? "SuperQode" : id.capitalized)
-              Text(ready == nil ? "Pending" : ready == true ? "Ready" : "Check setup")
-                .foregroundStyle(tint)
-            }
-            .font(.callout.weight(.medium)).padding(.vertical, 5).padding(.horizontal, 9)
-            .background(tint.opacity(0.09), in: Capsule())
+  private func destinationCard(
+    selected: Bool,
+    icon: String,
+    title: String,
+    subtitle: String,
+    badge: String?,
+    badgeTint: Color,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 10) {
+          Image(systemName: icon)
+            .font(.system(size: 20, weight: .semibold))
+            .foregroundStyle(selected ? Color.teal : Color.secondary)
+          Text(title)
+            .font(.system(size: 16, weight: .bold))
+            .foregroundStyle(.primary)
+          Spacer(minLength: 4)
+          Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: 18))
+            .foregroundStyle(selected ? Color.teal : Color.secondary.opacity(0.45))
+        }
+        Text(subtitle)
+          .font(.system(size: 13))
+          .foregroundStyle(.secondary)
+          .multilineTextAlignment(.leading)
+          .fixedSize(horizontal: false, vertical: true)
+        if let badge {
+          HStack(spacing: 6) {
+            Circle().fill(badgeTint).frame(width: 7, height: 7)
+            Text(badge).font(.system(size: 12, weight: .semibold)).foregroundStyle(badgeTint)
           }
+          .padding(.horizontal, 9).padding(.vertical, 4)
+          .background(badgeTint.opacity(0.12), in: Capsule())
+        }
+      }
+      .padding(14)
+      .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+      .background(selected ? Color.teal.opacity(0.10) : Color.primary.opacity(0.03),
+                  in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+          .strokeBorder(selected ? Color.teal.opacity(0.75) : Color.primary.opacity(0.12),
+                        lineWidth: selected ? 1.8 : 1)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+
+  private var readiness: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("Guest agent readiness").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+      FlowLayout(spacing: 8) {
+        ForEach(members, id: \.self) { id in
+          let route = routes.first { string($0, "id") == id }
+          let ready = route?["available"] as? Bool
+          let tint: Color = ready == nil ? .secondary : ready == true ? .teal : .orange
+          HStack(spacing: 7) {
+            HarnessIcon(identity: HarnessIdentity(["id": id]), size: 20)
+            Text(id == "superqode" ? "SuperQode" : id.capitalized)
+              .font(.system(size: 13, weight: .semibold))
+            Text(ready == nil ? "Checking" : ready == true ? "Ready" : "Needs setup")
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(tint)
+          }
+          .padding(.vertical, 6).padding(.horizontal, 11)
+          .background(tint.opacity(0.10), in: Capsule())
         }
       }
       ForEach(Array(routes.enumerated()), id: \.offset) { _, route in
         if route["available"] as? Bool == false && string(route, "reason").contains("saos setup") {
-          Text(string(route, "reason")).font(.caption.monospaced())
-            .foregroundStyle(.orange).textSelection(.enabled)
+          Text(string(route, "reason"))
+            .font(.caption.monospaced())
+            .foregroundStyle(.orange)
+            .textSelection(.enabled)
         }
       }
     }
@@ -169,17 +314,60 @@ struct QuorumExecutionTarget: View {
       var seen = Set<String>()
       let previousNetwork = target.network
       target.machines = rows.compactMap { QuorumMachine($0) }.filter { seen.insert($0.id).inserted }
+      target.appVersion = string(result, "app_version")
       if target.selected == nil || (target.network == "nat" && previousNetwork != "nat") {
-        // NAT must be chosen explicitly, even when it is the only machine.
+        // Prefer an offline machine for auto-selection; require explicit user pick for NAT machines.
         target.machine = target.machines.first { $0.network == "offline" }?.id ?? ""
       }
       target.connected = result["connected"] as? Bool == true
       guidance = string(result, "guidance")
       if target.connected && target.machines.isEmpty {
-        guidance = "Create a machine in SuperagentOS and refresh this list."
+        guidance = "Create a machine in SuperagentOS.app and click Refresh."
+      } else if target.connected && target.machine.isEmpty && !target.machines.isEmpty {
+        guidance = "Select your machine above (NAT machines require explicit selection)."
       }
     } catch {
       if !Task.isCancelled { guidance = error.localizedDescription }
+    }
+  }
+}
+
+/// Simple wrapping horizontal layout for roomy chips without clipping.
+struct FlowLayout: Layout {
+  var spacing: CGFloat = 8
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let maxWidth = proposal.width ?? .infinity
+    var x: CGFloat = 0
+    var y: CGFloat = 0
+    var rowHeight: CGFloat = 0
+    for view in subviews {
+      let size = view.sizeThatFits(.unspecified)
+      if x + size.width > maxWidth && x > 0 {
+        x = 0
+        y += rowHeight + spacing
+        rowHeight = 0
+      }
+      rowHeight = max(rowHeight, size.height)
+      x += size.width + spacing
+    }
+    return CGSize(width: min(maxWidth, max(x, 0)), height: y + rowHeight)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    var x = bounds.minX
+    var y = bounds.minY
+    var rowHeight: CGFloat = 0
+    for view in subviews {
+      let size = view.sizeThatFits(.unspecified)
+      if x + size.width > bounds.maxX && x > bounds.minX {
+        x = bounds.minX
+        y += rowHeight + spacing
+        rowHeight = 0
+      }
+      view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+      rowHeight = max(rowHeight, size.height)
+      x += size.width + spacing
     }
   }
 }

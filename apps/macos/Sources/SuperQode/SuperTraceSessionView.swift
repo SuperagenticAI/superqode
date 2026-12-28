@@ -21,22 +21,41 @@ struct FactoryObserveView: View {
   var body: some View {
     let isFactory = library.traceSource == .factory
     VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        Text("Export destinations").font(.headline)
-        Spacer()
+      HStack(spacing: 12) {
+        Picker("Trace source", selection: Binding(get: { library.traceSource }, set: library.selectTraceSource)) {
+          ForEach(SuperTraceSource.allCases, id: \.self) { source in Text(source.title).tag(source) }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .controlSize(.large)
+        .accessibilityIdentifier("supertrace.sources")
+
+        Spacer(minLength: 8)
+
+        Button {
+          library.navigation.select("TraceDestinations")
+        } label: {
+          Label("Export destinations", systemImage: "square.and.arrow.up")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
+
         Button {
           library.navigation.select("TraceFindings")
         } label: {
           Label("Findings", systemImage: "waveform.path.ecg")
-        }.buttonStyle(.bordered)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
       }
-      SuperTraceDestinationGrid(identifier: "supertrace.overview") { destination in
-        library.traceDestination = destination
-        library.navigation.select("TraceDestinations")
+
+      // Keep the destination tile grid only on Factory runs; keep Quorum and session traces clean.
+      if isFactory {
+        SuperTraceDestinationGrid(identifier: "supertrace.overview") { destination in
+          library.traceDestination = destination
+          library.navigation.select("TraceDestinations")
+        }
       }
-      Picker("Trace source", selection: Binding(get: { library.traceSource }, set: library.selectTraceSource)) {
-        ForEach(SuperTraceSource.allCases, id: \.self) { source in Text(source.title).tag(source) }
-      }.pickerStyle(.segmented).accessibilityIdentifier("supertrace.sources")
       Divider()
       ZStack {
         FactorySuperTraceView(library: library, active: active && isFactory)

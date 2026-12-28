@@ -249,6 +249,8 @@ struct QuorumWorkflowSheet: View {
       localReviewers = selectedReviewers
       localPhases = selectedPhases
       localChecksOnly = checksOnly
+      serialReviewers = false
+      target.regenerateSpace(projectPath: string(app.project, "path"))
       let savedTeam = UserDefaults.standard.dictionary(forKey: presetKey)
       builder = savedTeam?["lead"] as? String ?? "codex"
       selectedReviewers = savedTeam?["reviewers"] as? [String] ?? ["grok", "antigravity"]
@@ -258,6 +260,7 @@ struct QuorumWorkflowSheet: View {
       }
     } else {
       target.connected = false
+      serialReviewers = true
       builder = localLead
       selectedReviewers = localReviewers
       selectedPhases = localPhases

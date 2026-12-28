@@ -157,7 +157,7 @@ class WorkflowConfig:
     chair: str = ""
     max_provider_calls: int = 24
     max_wall_seconds: int = 1800
-    timeout_s: int = 180
+    timeout_s: int = 300
     base_ref: str = "HEAD"
     serial_reviewers: bool = True
     verify_config: str = ".superqode/verify.yaml"
@@ -513,15 +513,17 @@ def default_workflow_config(
     chair: str = "",
     max_provider_calls: int = 24,
     max_wall_seconds: int = 1800,
-    timeout_s: int = 180,
+    timeout_s: int = 300,
     base_ref: str = "HEAD",
     mode: str = "independent_parallel",
-    serial_reviewers: bool = True,
+    serial_reviewers: bool | None = None,
     checks_only: bool = False,
     challenge: bool = False,
     execution_target: str = "local",
     superagentos: SuperagentOSConfig | dict[str, Any] | None = None,
 ) -> WorkflowConfig:
+    if serial_reviewers is None:
+        serial_reviewers = execution_target != "superagentos"
     builder_id = canonical_member_id(builder) or "codex"
     reviewer_ids = [canonical_member_id(r) for r in reviewers if canonical_member_id(r)]
     if not reviewer_ids:

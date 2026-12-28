@@ -460,7 +460,7 @@ class GuestWorkflow:
                     *argv,
                 ],
                 space=space,
-                timeout_sec=remaining,
+                timeout_sec=remaining + 15,
             )
             receipt = _receipt(result)
             if receipt.get("tracking_error"):
@@ -500,7 +500,12 @@ class GuestWorkflow:
                 )
             trace = self.execute(["saos", "trace", "export", run])
             self.ingest(_trace_rows(trace["stdout"]), member, run)
-            if any(r.get("timed_out") or r["exit_code"] for r in (result, receipt)):
+            if receipt.get("timed_out") or result.get("timed_out"):
+                label = member.capitalize() if member else "Guest command"
+                raise SuperagentOSError(
+                    f"{label} timed out after {exec_timeout}s in SuperagentOS (run {run})."
+                )
+            if any(r["exit_code"] for r in (result, receipt)):
                 raise SuperagentOSError(f"Guest run {run} failed: {result['stderr'][:500]}")
             if member and not write and _has_file_changes(receipt):
                 raise SuperagentOSError("A read-only guest agent modified its fork.")

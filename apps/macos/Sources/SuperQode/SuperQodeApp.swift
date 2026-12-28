@@ -330,7 +330,7 @@ struct RootView: View {
   }
   @ViewBuilder private var featureContent: some View {
     switch app.section {
-    case "Quorum": SuperagentsHubView(quorumOnly: true).id(app.projectID)
+    case "Quorum": QuorumWorkspaceView().id(app.projectID)
     case "Superagents": SuperagentsHubView().id(app.projectID)
     case "Threads": ThreadsView(library: app.threadLibrary(for: app.projectID)).id(app.projectID)
     case "Agent activity": AgentFleetView()
