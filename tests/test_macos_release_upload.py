@@ -203,3 +203,29 @@ def test_update_homebrew_cask_supports_split_and_unified_versions(tmp_path):
     assert '  version "2.53.0"' in updated
     assert f'  sha256 "{"a" * 64}"' in updated
     assert "download/v#{version}/SuperQode-#{version}-#{arch}.dmg" in updated
+
+
+def test_promote_github_latest_invokes_gh_release_edit(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, check=False, **kwargs):
+        calls.append((cmd, check))
+
+    monkeypatch.setattr(upload.subprocess, "run", fake_run)
+    upload.promote_github_latest(
+        "v2.53.0", repo="SuperagenticAI/superqode", gh="/opt/homebrew/bin/gh"
+    )
+    assert calls == [
+        (
+            [
+                "/opt/homebrew/bin/gh",
+                "release",
+                "edit",
+                "v2.53.0",
+                "-R",
+                "SuperagenticAI/superqode",
+                "--latest",
+            ],
+            True,
+        )
+    ]

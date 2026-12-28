@@ -224,6 +224,16 @@ def verify_github_public(tag, filename, digest, *, repo=GITHUB_REPO):
         print(f"Verified GitHub Release DMG and checksum: {url}")
 
 
+def promote_github_latest(tag, *, repo=GITHUB_REPO, gh=None):
+    """Mark a GitHub Release as Latest only after its notarized DMG is verified live."""
+    gh = gh or find_gh()
+    subprocess.run(
+        [gh, "release", "edit", tag, "-R", repo, "--latest"],
+        check=True,
+    )
+    print(f"Promoted GitHub Release {tag} to Latest")
+
+
 def update_homebrew_cask(tap_dir, mac_version, release_tag, digest):
     """Update version and sha256 in a local SuperagenticAI/homebrew-tap checkout."""
     cask = Path(tap_dir).expanduser().resolve() / "Casks/superqode.rb"
@@ -391,6 +401,11 @@ def main():
         help="GitHub release tag (defaults to v<pyproject.toml version>)",
     )
     parser.add_argument(
+        "--no-promote-latest",
+        action="store_true",
+        help="Upload DMG assets to --tag without changing GitHub's Latest release pointer",
+    )
+    parser.add_argument(
         "--update-tap",
         type=Path,
         help="Optional local path to SuperagenticAI/homebrew-tap to update Casks/superqode.rb",
@@ -424,6 +439,8 @@ def main():
             tag = args.tag or default_release_tag()
             publish_github(dmg, tag, digest, repo=args.repo)
             verify_github_public(tag, dmg.name, digest, repo=args.repo)
+            if not args.no_promote_latest:
+                promote_github_latest(tag, repo=args.repo)
             if args.update_tap:
                 update_homebrew_cask(args.update_tap, version, tag, digest)
         else:

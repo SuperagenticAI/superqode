@@ -67,7 +67,7 @@ jobs:
                  gh release edit "$tag" --draft=false --notes-file "${RUNNER_TEMP}/notes.md"; then
                 exit 0
               fi
-            elif gh release create "$tag" dist/* --verify-tag --title "$version" --notes-file "${RUNNER_TEMP}/notes.md"; then
+            elif gh release create "$tag" dist/* --verify-tag --latest=false --title "$version" --notes-file "${RUNNER_TEMP}/notes.md"; then
               exit 0
             fi
             sleep 5
