@@ -194,8 +194,7 @@ def test_update_homebrew_cask_supports_split_and_unified_versions(tmp_path):
         '  arch arm: "arm64"\n'
         '  version "0.8.58,2.52.0"\n'
         '  sha256 "old"\n'
-        '  url "https://github.com/SuperagenticAI/superqode/releases/download/v#{version.csv.second}/SuperQode-#{version.csv.first}-#{arch}.dmg",\n'
-        '      verified: "github.com/SuperagenticAI/superqode/"\n'
+        '  url "https://github.com/SuperagenticAI/superqode/releases/download/v#{version.csv.second}/SuperQode-#{version.csv.first}-#{arch}.dmg"\n'
         "end\n",
         encoding="utf-8",
     )

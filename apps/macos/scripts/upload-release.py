@@ -233,14 +233,14 @@ def update_homebrew_cask(tap_dir, mac_version, release_tag, digest):
     text = cask.read_text(encoding="utf-8")
     if mac_version == pkg_version:
         version_line = f'  version "{pkg_version}"'
-        url_line = '  url "https://github.com/SuperagenticAI/superqode/releases/download/v#{version}/SuperQode-#{version}-#{arch}.dmg",'
+        url_line = '  url "https://github.com/SuperagenticAI/superqode/releases/download/v#{version}/SuperQode-#{version}-#{arch}.dmg"'
     else:
         version_line = f'  version "{mac_version},{pkg_version}"'
-        url_line = '  url "https://github.com/SuperagenticAI/superqode/releases/download/v#{version.csv.second}/SuperQode-#{version.csv.first}-#{arch}.dmg",'
+        url_line = '  url "https://github.com/SuperagenticAI/superqode/releases/download/v#{version.csv.second}/SuperQode-#{version.csv.first}-#{arch}.dmg"'
     text = re.sub(r'^  version ".*"$', version_line, text, count=1, flags=re.MULTILINE)
     text = re.sub(r'^  sha256 ".*"$', f'  sha256 "{digest}"', text, count=1, flags=re.MULTILINE)
     text = re.sub(
-        r'^  url "https://github\.com/SuperagenticAI/superqode/releases/download/.*",$',
+        r'^  url "https://github\.com/SuperagenticAI/superqode/releases/download/.*",?$',
         url_line,
         text,
         count=1,
