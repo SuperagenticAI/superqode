@@ -147,6 +147,7 @@ def _install_patch(tree: Path, patch: str, base: str) -> None:
     """Validate a cumulative, untrusted patch in a disposable index before any writes."""
     from .workflow import _worktree_change_operations
 
+    tree = tree.resolve(strict=True)
     with tempfile.TemporaryDirectory(dir=tree.parent) as folder:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(folder) / "index"))
 
