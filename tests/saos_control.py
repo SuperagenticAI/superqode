@@ -271,6 +271,8 @@ class ControlServer(socketserver.ThreadingUnixStreamServer):
             )
             out, err, code = proc.stdout, proc.stderr, proc.returncode
         else:
+            if cmd[:2] == ["env", "SSH_TTY=vsock"]:
+                cmd = cmd[2:]
             assert cmd[:3] == ["saos", "agent", "run"] and cmd[4] == "--"
             client, flags = cmd[3], cmd[5:]
             self.agents.append((client, flags, p["space"], p["machine"]))

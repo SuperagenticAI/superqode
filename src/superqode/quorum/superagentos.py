@@ -537,9 +537,12 @@ class GuestWorkflow:
             args = [prompt if arg == "{prompt}" else arg for arg in commands[member][1:]]
             if member == "claude" and not write:
                 args.extend(["--permission-mode", "plan"])
-        result = self.tracked(
-            member, ["saos", "agent", "run", CLIENTS[member], "--", *args], timeout, write=write
-        )
+        command = ["saos", "agent", "run", CLIENTS[member], "--", *args]
+        if member == "antigravity":
+            # Headless agy selects file-based OAuth storage (instead of GNOME Keyring)
+            # when SSH_TTY is set, and SuperagentOS access.py preserves SSH_TTY.
+            command = ["env", "SSH_TTY=vsock", *command]
+        result = self.tracked(member, command, timeout, write=write)
         if write:
             self.save(f"build-{self.ctx.repair}-{self.ctx.round}")
             frozen = self.backend.pull_diff(self.machine, self.space, self.base)

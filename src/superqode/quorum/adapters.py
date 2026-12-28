@@ -38,6 +38,8 @@ NATIVE_CLI_COMMANDS: dict[str, list[str]] = {
         "--sandbox",
         "--mode",
         "plan",
+        "--settings",
+        '{"permissions":{"deny":["command(*)"]}}',
     ],
     "gemini": ["gemini", "-p", "{prompt}"],
     "grok": [
