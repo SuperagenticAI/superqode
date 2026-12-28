@@ -12,7 +12,7 @@
 #   SIGNING_IDENTITY  "Developer ID Application: Name (TEAMID)"
 #   NOTARY_PROFILE    Keychain profile from notarytool (default superqode-notary)
 #   SKIP_ENGINE=1     reuse the existing engine payload instead of rebuilding it
-#   UPLOAD=1          also publish to superqode.dev with upload-release.py
+#   UPLOAD=1          also publish to GitHub Releases with upload-release.py
 set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT_DIR="$(cd "$APP_DIR/../.." && pwd)"
@@ -104,8 +104,8 @@ step "Writing the checksum"
 cat "$DMG.sha256"
 
 if [ "${UPLOAD:-0}" = "1" ]; then
-    step "Publishing to superqode.dev"
-    python3 "$APP_DIR/scripts/upload-release.py" --upload "$DMG"
+    step "Publishing to GitHub Releases"
+    python3 "$APP_DIR/scripts/upload-release.py" --target github --upload "$DMG"
 fi
 
 printf '\nReady to share:\n  %s\n  %s\n' "$DMG" "$DMG.sha256"

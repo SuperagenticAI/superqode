@@ -29,7 +29,13 @@ archive before using it. Use **Configure Goose** or **Configure Fast Agent** to
 open the agent's setup command in the project terminal. SuperQode checks the
 ACP session after setup exits successfully.
 
-[**Download the latest public beta**](https://superqode.dev/downloads/macos/latest/SuperQode-arm64.dmg)
+[**Download the latest public beta (GitHub Releases)**](https://github.com/SuperagenticAI/superqode/releases/latest/download/SuperQode-arm64.dmg) · [SHA-256 checksum](https://github.com/SuperagenticAI/superqode/releases/latest/download/SuperQode-arm64.dmg.sha256) · [All releases](https://github.com/SuperagenticAI/superqode/releases)
+
+Or install with Homebrew:
+
+```sh
+brew install --cask superagenticai/tap/superqode
+```
 
 **Apple Silicon · macOS 14 or later · Signed and notarized · Python engine included**
 

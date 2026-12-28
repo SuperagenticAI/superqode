@@ -1,7 +1,8 @@
-"""Check GoDaddy FTPS access, or publish an already notarized macOS DMG.
+"""Publish a notarized macOS DMG to GitHub Releases (default) or legacy GoDaddy FTPS.
 
-Default operation is read-only. Credentials come from outside the repository or
-environment variables; they are never interpreted as shell commands or printed.
+Default operation is read-only. Credentials come from `gh` CLI (GitHub Releases)
+or from an external 0600 file / environment variables (legacy FTPS); they are
+never interpreted as shell commands or printed.
 """
 
 import argparse
@@ -12,15 +13,20 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import ssl
 import subprocess
 import sys
+import tempfile
+import tomllib
 import urllib.request
 import uuid
 
 
 ROOT = Path(__file__).resolve().parents[3]
 PUBLIC = "https://superqode.dev/downloads/macos"
+GITHUB_REPO = "SuperagenticAI/superqode"
+GITHUB_PUBLIC = f"https://github.com/{GITHUB_REPO}/releases"
 DEFAULT_CONFIG = Path.home() / ".env.macos-release"
 CONFIG_FIELDS = (
     "FTP_HOST",
@@ -88,6 +94,15 @@ def automatic_dmg(root=ROOT):
     return dmg
 
 
+def default_release_tag(root=ROOT):
+    """Resolve the unified GitHub release tag (vX.Y.Z) from pyproject.toml."""
+    data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    version = data["project"]["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("Package version in pyproject.toml must use X.Y.Z")
+    return f"v{version}"
+
+
 def validate_dmg(dmg):
     env = dict(os.environ)
     env.setdefault("DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Developer")
@@ -97,6 +112,147 @@ def validate_dmg(dmg):
         ["spctl", "--assess", "--type", "open", "--context", "context:primary-signature", str(dmg)],
     ):
         subprocess.run(command, check=True, env=env)
+
+
+def checksum_line(digest, filename):
+    return f"{digest}  {filename}\n".encode()
+
+
+def file_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# GitHub Releases publisher (default)
+# ---------------------------------------------------------------------------
+
+
+def find_gh():
+    gh = shutil.which("gh")
+    if gh:
+        return gh
+    for candidate in ("/opt/homebrew/bin/gh", "/usr/local/bin/gh"):
+        if Path(candidate).is_file():
+            return candidate
+    raise ValueError("GitHub CLI (gh) not found. Install it with: brew install gh")
+
+
+def check_github(repo=GITHUB_REPO, *, gh=None):
+    gh = gh or find_gh()
+    subprocess.run([gh, "auth", "status"], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([gh, "repo", "view", repo], check=True, stdout=subprocess.DEVNULL)
+    print(f"Verified GitHub CLI access to {repo}")
+
+
+def prepare_github_assets(dmg, digest, staging_dir):
+    """Stage versioned and stable latest DMG files with matching SHA-256 manifests."""
+    versioned_dmg = staging_dir / dmg.name
+    versioned_sha = staging_dir / f"{dmg.name}.sha256"
+    latest_dmg = staging_dir / "SuperQode-arm64.dmg"
+    latest_sha = staging_dir / "SuperQode-arm64.dmg.sha256"
+
+    shutil.copy2(dmg, versioned_dmg)
+    versioned_sha.write_bytes(checksum_line(digest, dmg.name))
+    shutil.copy2(dmg, latest_dmg)
+    latest_sha.write_bytes(checksum_line(digest, "SuperQode-arm64.dmg"))
+    return [versioned_dmg, versioned_sha, latest_dmg, latest_sha]
+
+
+def publish_github(dmg, tag, digest, *, repo=GITHUB_REPO, gh=None, root=ROOT):
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        raise ValueError(f"Expected a vX.Y.Z release tag, got: {tag}")
+    gh = gh or find_gh()
+    with tempfile.TemporaryDirectory(prefix="superqode-gh-release-") as tmp:
+        assets = prepare_github_assets(dmg, digest, Path(tmp))
+        view = subprocess.run(
+            [gh, "release", "view", tag, "-R", repo],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if view.returncode == 0:
+            subprocess.run(
+                [gh, "release", "upload", tag, *[str(p) for p in assets], "-R", repo, "--clobber"],
+                check=True,
+            )
+            print(f"Uploaded macOS DMG assets to existing GitHub Release {tag}")
+        else:
+            notes_script = root / "scripts/changelog_notes.py"
+            notes = f"SuperQode {tag.removeprefix('v')}"
+            if notes_script.is_file():
+                notes = subprocess.check_output(
+                    [sys.executable, str(notes_script), tag], text=True, cwd=root
+                )
+            notes_file = Path(tmp) / "notes.md"
+            notes_file.write_text(notes, encoding="utf-8")
+            subprocess.run(
+                [
+                    gh,
+                    "release",
+                    "create",
+                    tag,
+                    *[str(p) for p in assets],
+                    "-R",
+                    repo,
+                    "--verify-tag",
+                    "--title",
+                    tag.removeprefix("v"),
+                    "--notes-file",
+                    str(notes_file),
+                ],
+                check=True,
+            )
+            print(f"Created GitHub Release {tag} with macOS DMG assets")
+
+
+def verify_github_public(tag, filename, digest, *, repo=GITHUB_REPO):
+    base = f"https://github.com/{repo}/releases/download/{tag}"
+    for name in (filename, "SuperQode-arm64.dmg"):
+        url = f"{base}/{name}"
+        sha_url = f"{url}.sha256"
+        req_sha = urllib.request.Request(sha_url, headers={"Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req_sha, timeout=120) as response:
+            if response.read(16385).strip() != checksum_line(digest, name).strip():
+                raise ValueError(f"GitHub checksum mismatch: {sha_url}")
+        req_dmg = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req_dmg, timeout=300) as response:
+            actual = hashlib.sha256()
+            while chunk := response.read(1024 * 1024):
+                actual.update(chunk)
+            if actual.hexdigest() != digest:
+                raise ValueError(f"GitHub DMG mismatch: {url}")
+        print(f"Verified GitHub Release DMG and checksum: {url}")
+
+
+def update_homebrew_cask(tap_dir, mac_version, release_tag, digest):
+    """Update version and sha256 in a local SuperagenticAI/homebrew-tap checkout."""
+    cask = Path(tap_dir).expanduser().resolve() / "Casks/superqode.rb"
+    if not cask.is_file():
+        raise ValueError(f"Homebrew cask not found: {cask}")
+    pkg_version = release_tag.removeprefix("v")
+    text = cask.read_text(encoding="utf-8")
+    if mac_version == pkg_version:
+        version_line = f'  version "{pkg_version}"'
+        url_line = '  url "https://github.com/SuperagenticAI/superqode/releases/download/v#{version}/SuperQode-#{version}-#{arch}.dmg",'
+    else:
+        version_line = f'  version "{mac_version},{pkg_version}"'
+        url_line = '  url "https://github.com/SuperagenticAI/superqode/releases/download/v#{version.csv.second}/SuperQode-#{version.csv.first}-#{arch}.dmg",'
+    text = re.sub(r'^  version ".*"$', version_line, text, count=1, flags=re.MULTILINE)
+    text = re.sub(r'^  sha256 ".*"$', f'  sha256 "{digest}"', text, count=1, flags=re.MULTILINE)
+    text = re.sub(
+        r'^  url "https://github\.com/SuperagenticAI/superqode/releases/download/.*",$',
+        url_line,
+        text,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    cask.write_text(text, encoding="utf-8")
+    print(f"Updated Homebrew cask: {cask}")
+
+
+# ---------------------------------------------------------------------------
+# Legacy GoDaddy FTPS publisher (preserved for compatibility)
+# ---------------------------------------------------------------------------
 
 
 def connect(config):
@@ -124,10 +280,6 @@ def read_remote(ftp, name):
     return output.getvalue()
 
 
-def checksum_line(digest, filename):
-    return f"{digest}  {filename}\n".encode()
-
-
 def check_destination(ftp):
     base = ftp.pwd()
     print(f"Connected using encrypted FTPS. Remote directory: {base}")
@@ -141,11 +293,6 @@ def check_destination(ftp):
         raise ValueError("Existing latest checksum has an unexpected format or filename")
     print(f"Found latest DMG and checksum: {checksum}")
     ftp.cwd(base)
-
-
-def file_digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def stage_and_promote(ftp, dmg, filename, digest):
@@ -229,7 +376,27 @@ def verify_public(version, digest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--config", type=Path, help="External credentials file (environment overrides file)"
+        "--target",
+        choices=("github", "ftps"),
+        default="github",
+        help="Publish destination: GitHub Releases (default) or legacy GoDaddy FTPS",
+    )
+    parser.add_argument(
+        "--repo",
+        default=GITHUB_REPO,
+        help=f"GitHub repository for --target github (default: {GITHUB_REPO})",
+    )
+    parser.add_argument(
+        "--tag",
+        help="GitHub release tag (defaults to v<pyproject.toml version>)",
+    )
+    parser.add_argument(
+        "--update-tap",
+        type=Path,
+        help="Optional local path to SuperagenticAI/homebrew-tap to update Casks/superqode.rb",
+    )
+    parser.add_argument(
+        "--config", type=Path, help="External credentials file for legacy FTPS mode"
     )
     parser.add_argument(
         "--upload",
@@ -239,8 +406,8 @@ def main():
         help="Upload the current app version automatically, or specify a DMG explicitly",
     )
     args = parser.parse_args()
-    config = load_config(args.config)
-    version = digest = None
+
+    version = digest = dmg = None
     if args.upload:
         dmg = automatic_dmg() if args.upload == "auto" else Path(args.upload).expanduser().resolve()
         match = re.fullmatch(r"SuperQode-(\d+\.\d+\.\d+)-arm64\.dmg", dmg.name)
@@ -250,6 +417,20 @@ def main():
         print(f"Selected release: {dmg.name}")
         validate_dmg(dmg)
         digest = file_digest(dmg)
+
+    if args.target == "github":
+        check_github(args.repo)
+        if args.upload:
+            tag = args.tag or default_release_tag()
+            publish_github(dmg, tag, digest, repo=args.repo)
+            verify_github_public(tag, dmg.name, digest, repo=args.repo)
+            if args.update_tap:
+                update_homebrew_cask(args.update_tap, version, tag, digest)
+        else:
+            print("Read-only GitHub release check passed. No files changed.")
+        return
+
+    config = load_config(args.config)
     with connect(config) as ftp:
         check_destination(ftp)
         if args.upload:

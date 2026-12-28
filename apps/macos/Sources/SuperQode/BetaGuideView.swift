@@ -6,7 +6,7 @@ enum BetaRelease {
     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
       ?? "Development"
   }
-  static let downloads = URL(string: "https://superqode.dev")!
+  static let downloads = URL(string: "https://github.com/SuperagenticAI/superqode/releases")!
   static let feedback = URL(string: "https://github.com/SuperagenticAI/superqode/issues")!
 }
 

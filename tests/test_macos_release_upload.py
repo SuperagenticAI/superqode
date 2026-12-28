@@ -161,3 +161,46 @@ def test_automatic_version_rejects_stale_packaged_app(tmp_path):
     )
     with pytest.raises(ValueError, match="Packaged app metadata differs"):
         upload.automatic_dmg(tmp_path)
+
+
+def test_prepare_github_assets_writes_versioned_and_latest_checksums(tmp_path):
+    dmg = tmp_path / "SuperQode-0.8.58-arm64.dmg"
+    dmg.write_bytes(b"notarized-dmg-bytes")
+    digest = upload.file_digest(dmg)
+    staging = tmp_path / "stage"
+    staging.mkdir()
+    assets = upload.prepare_github_assets(dmg, digest, staging)
+    names = [p.name for p in assets]
+    assert names == [
+        "SuperQode-0.8.58-arm64.dmg",
+        "SuperQode-0.8.58-arm64.dmg.sha256",
+        "SuperQode-arm64.dmg",
+        "SuperQode-arm64.dmg.sha256",
+    ]
+    assert (staging / "SuperQode-0.8.58-arm64.dmg.sha256").read_bytes() == upload.checksum_line(
+        digest, "SuperQode-0.8.58-arm64.dmg"
+    )
+    assert (staging / "SuperQode-arm64.dmg.sha256").read_bytes() == upload.checksum_line(
+        digest, "SuperQode-arm64.dmg"
+    )
+
+
+def test_update_homebrew_cask_supports_split_and_unified_versions(tmp_path):
+    casks = tmp_path / "Casks"
+    casks.mkdir()
+    cask = casks / "superqode.rb"
+    cask.write_text(
+        'cask "superqode" do\n'
+        '  arch arm: "arm64"\n'
+        '  version "0.8.58,2.52.0"\n'
+        '  sha256 "old"\n'
+        '  url "https://github.com/SuperagenticAI/superqode/releases/download/v#{version.csv.second}/SuperQode-#{version.csv.first}-#{arch}.dmg",\n'
+        '      verified: "github.com/SuperagenticAI/superqode/"\n'
+        "end\n",
+        encoding="utf-8",
+    )
+    upload.update_homebrew_cask(tmp_path, "2.53.0", "v2.53.0", "a" * 64)
+    updated = cask.read_text(encoding="utf-8")
+    assert '  version "2.53.0"' in updated
+    assert f'  sha256 "{"a" * 64}"' in updated
+    assert "download/v#{version}/SuperQode-#{version}-#{arch}.dmg" in updated
