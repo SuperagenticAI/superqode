@@ -1,10 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// Full-page Quorum onboarding, team formation, and live multi-agent collaboration studio.
+/// Full-page Quorum onboarding, Tier-1 team formation, and live multi-agent Debate Room.
 @MainActor
 struct QuorumWorkspaceView: View {
   @EnvironmentObject var app: Workspace
+
+  // Tier-1 flagship agents only (Google Gemini retired; other harnesses live in "More agents...")
+  private static let tierOneOrder = ["codex", "claude", "antigravity", "grok"]
+  private static let retiredAgents: Set<String> = ["gemini"]
 
   // Goal & workflow setup
   @State private var task = ""
@@ -23,6 +27,7 @@ struct QuorumWorkspaceView: View {
   @State private var maxProviderCalls = 24
   @State private var maxWallSeconds = 1800
   @State private var showAdvanced = false
+  @State private var showMoreAgents = false
   @State private var privacy: [String: Any] = [:]
 
   // Preview & execution state
@@ -50,9 +55,9 @@ struct QuorumWorkspaceView: View {
   private var guestSeatCatalog: [[String: Any]] {
     [
       ("codex", "OpenAI"),
-      ("grok", "xAI"),
-      ("antigravity", "Google"),
       ("claude", "Anthropic"),
+      ("antigravity", "Google"),
+      ("grok", "xAI"),
       ("superqode", "SuperQode"),
     ].map { id, family in
       [
@@ -65,12 +70,13 @@ struct QuorumWorkspaceView: View {
     }
   }
 
-  private var seats: [[String: Any]] {
-    target.guest ? guestSeatCatalog : localSeats
+  private var allSeats: [[String: Any]] {
+    let raw = target.guest ? guestSeatCatalog : localSeats
+    return raw.filter { !Self.retiredAgents.contains(string($0, "id").lowercased()) }
   }
 
   private var availableSeatIDs: [String] {
-    seats
+    allSeats
       .filter { ($0["available"] as? Bool ?? $0["verified"] as? Bool) == true }
       .map { string($0, "id") }
       .filter { !$0.isEmpty }
@@ -79,7 +85,40 @@ struct QuorumWorkspaceView: View {
   private var builders: [String] {
     availableSeatIDs.filter { id in
       (!id.hasPrefix("local-") || id.hasPrefix("local-write-"))
-        && seats.first(where: { string($0, "id") == id })?["builder"] as? Bool != false
+        && allSeats.first(where: { string($0, "id") == id })?["builder"] as? Bool != false
+    }
+  }
+
+  /// Main screen shows strictly the 4 Tier-1 agents (plus any extra seat explicitly chosen in "More agents...").
+  private var primaryRosterSeats: [[String: Any]] {
+    let chosenExtras = Set([builder] + selectedReviewers).subtracting(Self.tierOneOrder)
+    var rows: [[String: Any]] = []
+    for id in Self.tierOneOrder {
+      if let found = allSeats.first(where: { string($0, "id") == id }) {
+        rows.append(found)
+      } else {
+        let family = id == "codex" ? "OpenAI" : id == "claude" ? "Anthropic" : id == "antigravity" ? "Google" : "xAI"
+        rows.append([
+          "id": id,
+          "family": family,
+          "available": target.guest,
+          "builder": true,
+          "name": agentDisplayName(id),
+        ])
+      }
+    }
+    for id in chosenExtras.sorted() {
+      if let found = allSeats.first(where: { string($0, "id") == id }) {
+        rows.append(found)
+      }
+    }
+    return rows
+  }
+
+  private var secondarySeats: [[String: Any]] {
+    allSeats.filter { seat in
+      let id = string(seat, "id")
+      return !Self.tierOneOrder.contains(id) && !Self.retiredAgents.contains(id.lowercased())
     }
   }
 
@@ -175,13 +214,13 @@ struct QuorumWorkspaceView: View {
         headerBar
 
         if !error.isEmpty {
-          HStack(spacing: 10) {
+          HStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
               .font(.system(size: 18))
               .foregroundStyle(.orange)
             Text(error)
               .font(.system(size: 14, weight: .medium))
-              .foregroundStyle(.orange)
+              .foregroundStyle(.primary)
               .textSelection(.enabled)
             Spacer()
             Button("Dismiss") { error = "" }
@@ -189,7 +228,8 @@ struct QuorumWorkspaceView: View {
               .controlSize(.small)
           }
           .padding(14)
-          .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+          .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.orange.opacity(0.65), lineWidth: 1.5))
         }
 
         if !app.connected {
@@ -214,6 +254,9 @@ struct QuorumWorkspaceView: View {
       .padding(28)
       .frame(maxWidth: 1180, alignment: .leading)
       .frame(maxWidth: .infinity, alignment: .center)
+    }
+    .sheet(isPresented: $showMoreAgents) {
+      moreAgentsSheet
     }
     .alert("Apply this candidate to your checkout?", isPresented: $confirmApply) {
       Button("Cancel", role: .cancel) {}
@@ -288,7 +331,8 @@ struct QuorumWorkspaceView: View {
             Text(URL(fileURLWithPath: string(app.project, "path")).lastPathComponent)
               .font(.system(size: 13, weight: .semibold, design: .monospaced))
               .padding(.horizontal, 10).padding(.vertical, 4)
-              .background(Color.primary.opacity(0.07), in: Capsule())
+              .background(Color.qPanel, in: Capsule())
+              .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
           }
         }
         Text("Have multiple coding agents plan, build, and cross-review one goal. You decide what gets applied.")
@@ -304,9 +348,11 @@ struct QuorumWorkspaceView: View {
             } label: {
               Label("New Quorum Task", systemImage: "plus.circle.fill")
                 .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 12).padding(.vertical, 6)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .buttonStyle(.plain)
+            .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.8))
             .disabled(running || applying)
           } else {
             Button {
@@ -336,10 +382,10 @@ struct QuorumWorkspaceView: View {
 
   private var emptyProjectOnboarding: some View {
     VStack(alignment: .leading, spacing: 24) {
-      VStack(alignment: .leading, spacing: 12) {
+      VStack(alignment: .leading, spacing: 14) {
         Text("Start your first multi-agent Quorum")
           .font(.system(size: 24, weight: .bold))
-        Text("Open any Git repository to let Codex, Grok, Antigravity, and Claude collaborate on your Mac or inside an isolated SuperagentOS VM.")
+        Text("Open any Git repository to let Codex, Claude Code, Google Antigravity, and Grok collaborate on your Mac or inside an isolated SuperagentOS VM.")
           .font(.system(size: 16))
           .foregroundStyle(.secondary)
         Button {
@@ -351,11 +397,12 @@ struct QuorumWorkspaceView: View {
           }
         } label: {
           Label("Open Git Repository", systemImage: "folder.badge.plus")
-            .font(.system(size: 16, weight: .semibold))
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .font(.system(size: 16, weight: .bold))
+            .padding(.horizontal, 18).padding(.vertical, 10)
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
+        .buttonStyle(.plain)
+        .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 2))
       }
       .padding(24)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -363,8 +410,8 @@ struct QuorumWorkspaceView: View {
 
       HStack(alignment: .top, spacing: 16) {
         onboardingStep("1", "Describe one goal", "Pick a template like Plan -> Build or Plan -> Build -> Test.")
-        onboardingStep("2", "Pick target & team", "Choose This Mac or an isolated SuperagentOS VM, then pick your Builder and Reviewers.")
-        onboardingStep("3", "Watch consensus live", "Follow each agent's turn, inspect agreement scores, and apply changes only when you approve.")
+        onboardingStep("2", "Pick target & team", "Choose This Mac or SuperagentOS, then pick your Builder and Reviewers.")
+        onboardingStep("3", "Watch the live debate", "See each agent take turns, track panel agreement, and inspect every trace in SuperTrace.")
       }
     }
   }
@@ -373,7 +420,7 @@ struct QuorumWorkspaceView: View {
     VStack(alignment: .leading, spacing: 10) {
       Text("STEP \(num)")
         .font(.system(size: 12, weight: .bold, design: .monospaced))
-        .foregroundStyle(.teal)
+        .foregroundStyle(Brand.gradient)
       Text(title).font(.system(size: 17, weight: .bold))
       Text(detail).font(.system(size: 14)).foregroundStyle(.secondary)
     }
@@ -408,8 +455,23 @@ struct QuorumWorkspaceView: View {
         )
         .accessibilityIdentifier("quorum.workflow.goal")
 
-        VStack(alignment: .leading, spacing: 8) {
-          Text("Workflow template").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+          HStack {
+            Text("Workflow template").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.secondary)
+            Spacer()
+            Menu("All templates") {
+              ForEach(QuorumTemplate.allCases) { tpl in
+                Button {
+                  selectedPhases = tpl.phases
+                  checksOnly = tpl.testsOnly
+                } label: {
+                  Text(tpl.rawValue)
+                }
+              }
+            }
+            .controlSize(.regular)
+            .fixedSize()
+          }
           HStack(spacing: 12) {
             templateCard(.plan, title: "Plan only", detail: "Draft & debate a plan")
             templateCard(.planBuild, title: "Plan -> Build", detail: "Plan, build & cross-review")
@@ -421,7 +483,7 @@ struct QuorumWorkspaceView: View {
       .padding(20)
       .outlinedSurface(radius: 16)
 
-      // 2. Spacious 2-Column Setup: Where to Run + Form Your Team
+      // 2. Spacious 2-Column Setup: Where to Run + Tier-1 Team Builder
       ViewThatFits(in: .horizontal) {
         HStack(alignment: .top, spacing: 18) {
           executionCard.frame(maxWidth: .infinity)
@@ -433,7 +495,7 @@ struct QuorumWorkspaceView: View {
         }
       }
 
-      // 3. Clear Readiness & Prominent Launch Bar
+      // 3. Clear Readiness & Prominent Brand-Bordered Launch Bar
       launchActionBar
     }
   }
@@ -444,11 +506,11 @@ struct QuorumWorkspaceView: View {
       selectedPhases = template.phases
       checksOnly = template.testsOnly
     } label: {
-      VStack(alignment: .leading, spacing: 4) {
-        HStack(spacing: 6) {
+      VStack(alignment: .leading, spacing: 5) {
+        HStack(spacing: 7) {
           Image(systemName: selected ? "checkmark.circle.fill" : "circle")
             .font(.system(size: 15))
-            .foregroundStyle(selected ? Color.teal : Color.secondary.opacity(0.5))
+            .foregroundStyle(selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.secondary.opacity(0.45)))
           Text(title)
             .font(.system(size: 15, weight: .bold))
             .foregroundStyle(.primary)
@@ -460,13 +522,14 @@ struct QuorumWorkspaceView: View {
           .lineLimit(2)
       }
       .padding(.horizontal, 14).padding(.vertical, 12)
-      .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
-      .background(selected ? Color.teal.opacity(0.11) : Color.primary.opacity(0.03),
-                  in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+      .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+      .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 11, style: .continuous)
-          .strokeBorder(selected ? Color.teal.opacity(0.75) : Color.primary.opacity(0.12),
-                        lineWidth: selected ? 1.8 : 1)
+          .strokeBorder(
+            selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
+            lineWidth: selected ? 2.0 : 1
+          )
       )
       .contentShape(Rectangle())
     }
@@ -500,121 +563,198 @@ struct QuorumWorkspaceView: View {
     }
   }
 
+  private func agentTermsNote(for id: String) -> String? {
+    switch id {
+    case "claude":
+      return "Check Anthropic terms before automated use."
+    case "antigravity":
+      return "Check Google terms; use with Antigravity harness only."
+    default:
+      return nil
+    }
+  }
+
   private var teamBuilderCard: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack {
         Label("Form your team", systemImage: "person.3.fill")
           .font(.title3.weight(.semibold))
         Spacer()
-        if !target.guest {
+        if !secondarySeats.isEmpty {
           Button {
-            Task { await loadLocalSeats(); await refreshPreview() }
+            showMoreAgents = true
           } label: {
-            Label("Refresh", systemImage: "arrow.clockwise")
+            Label("More agents (\(secondarySeats.count))", systemImage: "plus.circle")
+              .font(.system(size: 13, weight: .medium))
           }
           .buttonStyle(.bordered)
           .controlSize(.regular)
         }
+        if !target.guest {
+          Button {
+            Task { await loadLocalSeats(); await refreshPreview() }
+          } label: {
+            Image(systemName: "arrow.clockwise")
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.regular)
+          .help("Refresh detected coding agents")
+        }
       }
 
-      // 1-click Team Presets
+      // Clean 1-click Team Presets (neutral surface + brand border when active)
       HStack(spacing: 8) {
         teamPresetButton("Codex + Grok + Antigravity", lead: "codex", reviewers: ["grok", "antigravity"])
         teamPresetButton("Codex + Claude", lead: "codex", reviewers: ["claude"])
-        teamPresetButton("Grok + Codex", lead: "grok", reviewers: ["codex"])
+        teamPresetButton("Claude + Codex + Grok", lead: "claude", reviewers: ["codex", "grok"])
       }
 
-      Text("Pick one Builder (Lead) who writes code and at least one independent Reviewer.")
+      Text("Pick one Builder (writes code) and at least one independent Reviewer.")
         .font(.system(size: 13))
         .foregroundStyle(.secondary)
 
-      // Spacious visual agent cards with real logos and direct Lead / Reviewer buttons
+      // Tier-1 4-Agent Roster: clean neutral surfaces, SuperQode brand border on selection
       VStack(spacing: 10) {
-        let displaySeats = seats.filter {
-          target.guest || ($0["available"] as? Bool ?? $0["verified"] as? Bool) == true
-        }
-        if displaySeats.isEmpty {
-          Text("No coding agents detected yet. Sign in to two CLIs on this Mac or switch to SuperagentOS.")
-            .font(.system(size: 14))
-            .foregroundStyle(.orange)
-            .padding(.vertical, 12)
-        } else {
-          ForEach(Array(displaySeats.enumerated()), id: \.offset) { _, seat in
-            let id = string(seat, "id")
-            let isBuilder = builder == id
-            let isReviewer = selectedReviewers.contains(id)
-            let canBuild = builders.contains(id)
-            let family = string(seat, "family", "CLI")
-            let route = previewRoutes.first { string($0, "id") == id }
-            let routeReady = route?["available"] as? Bool
-
-            HStack(spacing: 12) {
-              HarnessIcon(
-                identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id]),
-                size: 36
-              )
-              VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                  Text(agentDisplayName(id))
-                    .font(.system(size: 16, weight: .bold))
-                  if let routeReady {
-                    Circle()
-                      .fill(routeReady ? Color.green : Color.orange)
-                      .frame(width: 8, height: 8)
-                  }
-                }
-                Text(family + (target.guest ? " · Guest CLI" : " · Local CLI"))
-                  .font(.system(size: 13))
-                  .foregroundStyle(.secondary)
-              }
-              Spacer(minLength: 8)
-
-              Button {
-                selectBuilder(id)
-              } label: {
-                Text(isBuilder ? "Builder ✓" : "Builder")
-                  .font(.system(size: 13, weight: .semibold))
-                  .padding(.horizontal, 12).padding(.vertical, 7)
-                  .background(isBuilder ? Color.indigo : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                  .foregroundStyle(isBuilder ? .white : .primary)
-              }
-              .buttonStyle(.plain)
-              .disabled(!canBuild)
-
-              Button {
-                toggleReviewer(id)
-              } label: {
-                Text(isReviewer ? "Reviewer ✓" : "Reviewer")
-                  .font(.system(size: 13, weight: .semibold))
-                  .padding(.horizontal, 12).padding(.vertical, 7)
-                  .background(isReviewer ? Color.teal : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                  .foregroundStyle(isReviewer ? .white : .primary)
-              }
-              .buttonStyle(.plain)
-              .disabled(isBuilder || id.hasPrefix("local-write-"))
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(
-              isBuilder
-                ? Color.indigo.opacity(0.09)
-                : (isReviewer ? Color.teal.opacity(0.09) : Color.primary.opacity(0.025)),
-              in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(
-                  isBuilder
-                    ? Color.indigo.opacity(0.55)
-                    : (isReviewer ? Color.teal.opacity(0.55) : Color.primary.opacity(0.10)),
-                  lineWidth: (isBuilder || isReviewer) ? 1.5 : 1
-                )
-            )
-          }
+        ForEach(Array(primaryRosterSeats.enumerated()), id: \.offset) { _, seat in
+          agentSelectionRow(seat)
         }
       }
     }
     .padding(18)
     .outlinedSurface(radius: 14)
+  }
+
+  private func agentSelectionRow(_ seat: [String: Any]) -> some View {
+    let id = string(seat, "id")
+    let isBuilder = builder == id
+    let isReviewer = selectedReviewers.contains(id)
+    let isSelected = isBuilder || isReviewer
+    let available = availableSeatIDs.contains(id)
+    let canBuild = builders.contains(id)
+    let family = string(seat, "family", "CLI")
+    let route = previewRoutes.first { string($0, "id") == id }
+    let routeReady = route?["available"] as? Bool
+    let terms = agentTermsNote(for: id)
+
+    return HStack(spacing: 12) {
+      HarnessIcon(
+        identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id]),
+        size: 36
+      )
+      .opacity(available ? 1 : 0.45)
+
+      VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 7) {
+          Text(agentDisplayName(id))
+            .font(.system(size: 16, weight: .bold))
+            .foregroundStyle(available ? .primary : .secondary)
+          if let routeReady {
+            Circle()
+              .fill(routeReady ? Color.green : Color.orange)
+              .frame(width: 7, height: 7)
+          } else if !available {
+            Text("Not detected")
+              .font(.system(size: 11.5, weight: .medium))
+              .foregroundStyle(.secondary)
+          }
+        }
+        Text(family + (target.guest ? " · SuperagentOS" : " · Local CLI"))
+          .font(.system(size: 12.5))
+          .foregroundStyle(.secondary)
+        if let terms {
+          Text(terms)
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary.opacity(0.85))
+            .lineLimit(1)
+        }
+      }
+
+      Spacer(minLength: 8)
+
+      Button {
+        selectBuilder(id)
+      } label: {
+        Text(isBuilder ? "Builder ✓" : "Builder")
+          .font(.system(size: 13, weight: isBuilder ? .bold : .medium))
+          .foregroundStyle(isBuilder ? .primary : .secondary)
+          .padding(.horizontal, 12).padding(.vertical, 7)
+          .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+              .strokeBorder(
+                isBuilder ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.16)),
+                lineWidth: isBuilder ? 1.8 : 1
+              )
+          )
+      }
+      .buttonStyle(.plain)
+      .disabled(!canBuild)
+      .opacity(canBuild ? 1 : 0.4)
+
+      Button {
+        toggleReviewer(id)
+      } label: {
+        Text(isReviewer ? "Reviewer ✓" : "Reviewer")
+          .font(.system(size: 13, weight: isReviewer ? .bold : .medium))
+          .foregroundStyle(isReviewer ? .primary : .secondary)
+          .padding(.horizontal, 12).padding(.vertical, 7)
+          .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+              .strokeBorder(
+                isReviewer ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.16)),
+                lineWidth: isReviewer ? 1.8 : 1
+              )
+          )
+      }
+      .buttonStyle(.plain)
+      .disabled(!available || isBuilder || id.hasPrefix("local-write-"))
+      .opacity((!available || isBuilder || id.hasPrefix("local-write-")) ? 0.4 : 1)
+    }
+    .padding(.horizontal, 14).padding(.vertical, 11)
+    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 11, style: .continuous)
+        .strokeBorder(
+          isSelected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.12)),
+          lineWidth: isSelected ? 1.8 : 1
+        )
+    )
+  }
+
+  private var moreAgentsSheet: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      HStack {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("Additional Coding Agents")
+            .font(.title2.bold())
+          Text("Add optional or local models to your current Quorum team.")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button("Done") { showMoreAgents = false }
+          .keyboardShortcut(.cancelAction)
+          .buttonStyle(.borderedProminent)
+          .controlSize(.large)
+      }
+      Divider()
+      ScrollView {
+        VStack(spacing: 10) {
+          if secondarySeats.isEmpty {
+            Text("No additional agents detected on this target.")
+              .foregroundStyle(.secondary)
+              .padding(24)
+          } else {
+            ForEach(Array(secondarySeats.enumerated()), id: \.offset) { _, seat in
+              agentSelectionRow(seat)
+            }
+          }
+        }
+      }
+    }
+    .padding(22)
+    .frame(width: 620, height: 480)
   }
 
   private func teamPresetButton(_ title: String, lead: String, reviewers: [String]) -> some View {
@@ -626,14 +766,20 @@ struct QuorumWorkspaceView: View {
       selectedReviewers = reviewers
     } label: {
       Text(title)
-        .font(.system(size: 12, weight: .semibold))
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(active ? Color.teal.opacity(0.16) : Color.primary.opacity(0.05), in: Capsule())
-        .overlay(Capsule().strokeBorder(active ? Color.teal.opacity(0.6) : Color.primary.opacity(0.10)))
+        .font(.system(size: 12.5, weight: active ? .bold : .medium))
+        .foregroundStyle(active ? .primary : .secondary)
+        .padding(.horizontal, 11).padding(.vertical, 6)
+        .background(Color.qPanel, in: Capsule())
+        .overlay(
+          Capsule().strokeBorder(
+            active ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
+            lineWidth: active ? 1.6 : 1
+          )
+        )
     }
     .buttonStyle(.plain)
     .disabled(!supported)
-    .opacity(supported ? 1 : 0.45)
+    .opacity(supported ? 1 : 0.4)
   }
 
   private func selectBuilder(_ id: String) {
@@ -664,10 +810,12 @@ struct QuorumWorkspaceView: View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(alignment: .center, spacing: 16) {
         VStack(alignment: .leading, spacing: 5) {
-          let reviewerText = selectedReviewers.isEmpty ? "Choose at least one reviewer" : selectedReviewers.map(agentDisplayName).joined(separator: ", ")
+          let reviewerText = selectedReviewers.isEmpty
+            ? "Choose at least one reviewer"
+            : selectedReviewers.map(agentDisplayName).joined(separator: ", ")
           Text("\(agentDisplayName(builder)) (Builder) + \(reviewerText) (Reviewers)")
             .font(.system(size: 16, weight: .bold))
-          HStack(spacing: 10) {
+          HStack(spacing: 8) {
             Text(target.guest
               ? "SuperagentOS · \(target.selected?.name ?? "Select machine") · \(serialReviewers ? "Sequential" : "Parallel forks")"
               : "This Mac · \(serialReviewers ? "Sequential" : "Parallel")")
@@ -698,14 +846,17 @@ struct QuorumWorkspaceView: View {
             Text("Start Quorum")
           }
           .font(.system(size: 16, weight: .bold))
-          .padding(.horizontal, 18).padding(.vertical, 8)
+          .foregroundStyle(canRun ? Color.white : Color.secondary)
+          .padding(.horizontal, 22).padding(.vertical, 12)
+          .background(
+            canRun ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.08)),
+            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+          )
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
+        .buttonStyle(.plain)
         .disabled(!canRun)
       }
 
-      // Concise blockers (only shown when something actually blocks Start)
       if !blockers.isEmpty || !missingRoutes.isEmpty {
         VStack(alignment: .leading, spacing: 6) {
           ForEach(blockers, id: \.self) { reason in
@@ -730,9 +881,10 @@ struct QuorumWorkspaceView: View {
           .disabled(loadingPreview)
         }
         .padding(12)
-        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.orange.opacity(0.55), lineWidth: 1))
       } else if task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        Text("Enter your goal in the box above to enable Start Quorum.")
+        Text("Enter your goal in the box above to start Quorum.")
           .font(.system(size: 14))
           .foregroundStyle(.secondary)
       }
@@ -796,29 +948,33 @@ struct QuorumWorkspaceView: View {
     .padding(.top, 4)
   }
 
-  // MARK: - Active Run & Results Stage
+  // MARK: - Active Run & Debate Room View
 
   private var activeRunView: some View {
     VStack(alignment: .leading, spacing: 20) {
-      // Top Goal & Action Strip
       VStack(alignment: .leading, spacing: 14) {
         HStack(alignment: .top, spacing: 14) {
           VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
               let status = running ? "running" : string(result, "status", "running")
-              let tint: Color = status.hasPrefix("completed") ? .green : (status == "running" ? .teal : (status == "paused" ? .orange : .red))
+              let dot: Color = status.hasPrefix("completed") ? .green : (status == "running" ? Brand.pink : (status == "paused" ? .orange : .red))
               HStack(spacing: 6) {
                 if running {
                   ProgressView().controlSize(.mini)
                 } else {
-                  Circle().fill(tint).frame(width: 8, height: 8)
+                  Circle().fill(dot).frame(width: 8, height: 8)
                 }
                 Text(status.replacingOccurrences(of: "_", with: " ").capitalized)
                   .font(.system(size: 13, weight: .bold))
-                  .foregroundStyle(tint)
               }
-              .padding(.horizontal, 10).padding(.vertical, 4)
-              .background(tint.opacity(0.14), in: Capsule())
+              .padding(.horizontal, 11).padding(.vertical, 5)
+              .background(Color.qPanel, in: Capsule())
+              .overlay(
+                Capsule().strokeBorder(
+                  running ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(dot.opacity(0.6)),
+                  lineWidth: 1.4
+                )
+              )
 
               if !runID.isEmpty {
                 Text(runID)
@@ -839,7 +995,7 @@ struct QuorumWorkspaceView: View {
             } else if !string(result, "reason").isEmpty {
               Text(string(result, "reason"))
                 .font(.system(size: 14))
-                .foregroundStyle(string(result, "status") == "failed" ? .red : .secondary)
+                .foregroundStyle(string(result, "status") == "failed" ? Color.red : Color.secondary)
                 .textSelection(.enabled)
             }
           }
@@ -851,7 +1007,8 @@ struct QuorumWorkspaceView: View {
               Button {
                 app.openSessionTrace(runID, source: .quorum)
               } label: {
-                Label("SuperTrace", systemImage: "waveform.path.ecg")
+                Label("Open in SuperTrace", systemImage: "waveform.path.ecg")
+                  .font(.system(size: 14, weight: .semibold))
               }
               .buttonStyle(.bordered)
               .controlSize(.large)
@@ -881,11 +1038,16 @@ struct QuorumWorkspaceView: View {
                 Button {
                   confirmApply = true
                 } label: {
-                  Label("Apply Changes...", systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 14, weight: .bold))
+                  HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                    Text("Apply Changes...")
+                  }
+                  .font(.system(size: 14, weight: .bold))
+                  .foregroundStyle(.white)
+                  .padding(.horizontal, 16).padding(.vertical, 9)
+                  .background(Brand.gradient, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(.plain)
                 .disabled(applying || !app.connected)
               }
               Button(role: .destructive) {
@@ -909,22 +1071,25 @@ struct QuorumWorkspaceView: View {
       .padding(20)
       .outlinedSurface(radius: 16)
 
-      // Animated Active-Turn Stage + Agreement Score + Expandable Agent Outputs + Team Discussion
+      // Animated Debate Room + Agreement Score + Expandable Agent Outputs + Live Transcript
       if !result.isEmpty {
         QuorumCollaborationBoard(run: result, showFeed: true)
       } else {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
           ProgressView()
-          Text("Starting agents and preparing isolated Agent Space...")
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(.secondary)
+          VStack(alignment: .leading, spacing: 3) {
+            Text("Convening your agent team...")
+              .font(.system(size: 16, weight: .semibold))
+            Text("Preparing isolated workspace and starting the first turn. Full traces remain available in SuperTrace.")
+              .font(.system(size: 13.5))
+              .foregroundStyle(.secondary)
+          }
         }
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .leading)
         .outlinedSurface(radius: 14)
       }
 
-      // Stage deliverables (Plans, Diffs, Findings, Checks)
       if let stages = result["stages"] as? [[String: Any]], !stages.isEmpty {
         VStack(alignment: .leading, spacing: 14) {
           Text("Deliverables & Verification")
@@ -982,10 +1147,10 @@ struct QuorumWorkspaceView: View {
     let maxCalls = liveProgress["max_provider_calls"] as? Int ?? maxProviderCalls
     let budget = maxCalls > 0 ? " · \(calls)/\(maxCalls) calls" : ""
     switch step {
-    case "agent_call": return "\(stage): \(member) is taking its turn\(budget)..."
-    case "build_call": return "\(stage): \(member) is writing the patch\(budget)..."
-    case "build_review": return "\(stage): independent reviewers are voting\(budget)..."
-    default: return "Coordinating team\(budget)..."
+    case "agent_call": return "\(stage): \(member) has the floor\(budget)..."
+    case "build_call": return "\(stage): \(member) is building the candidate patch\(budget)..."
+    case "build_review": return "\(stage): reviewers are evaluating the candidate\(budget)..."
+    default: return "Coordinating agent debate\(budget)..."
     }
   }
 
@@ -1011,14 +1176,17 @@ struct QuorumWorkspaceView: View {
           let id = string(run, "run_id")
           let status = string(run, "status", "unknown")
           let isGuest = string(run, "execution_target") == "superagentos"
-          let tint: Color = run["verified"] as? Bool == true || status == "completed" ? .green : (status == "paused" ? .orange : (status == "running" ? .teal : .red))
+          let dot: Color = run["verified"] as? Bool == true || status == "completed" ? .green : (status == "paused" ? .orange : (status == "running" ? Brand.pink : .red))
           HStack(spacing: 14) {
-            Text(status.replacingOccurrences(of: "_", with: " ").capitalized)
-              .font(.system(size: 13, weight: .bold))
-              .foregroundStyle(tint)
-              .padding(.horizontal, 10).padding(.vertical, 5)
-              .background(tint.opacity(0.12), in: Capsule())
-              .frame(width: 96, alignment: .center)
+            HStack(spacing: 6) {
+              Circle().fill(dot).frame(width: 7, height: 7)
+              Text(status.replacingOccurrences(of: "_", with: " ").capitalized)
+                .font(.system(size: 13, weight: .semibold))
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Color.qPanel, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
+            .frame(width: 112, alignment: .leading)
 
             VStack(alignment: .leading, spacing: 4) {
               Text(string(run, "task", id))
@@ -1027,7 +1195,7 @@ struct QuorumWorkspaceView: View {
               HStack(spacing: 8) {
                 Label(isGuest ? "SuperagentOS" : "This Mac", systemImage: isGuest ? "lock.shield" : "laptopcomputer")
                   .font(.system(size: 12, weight: .medium))
-                  .foregroundStyle(isGuest ? .indigo : .secondary)
+                  .foregroundStyle(.secondary)
                 Text("· \(run["provider_calls"] as? Int ?? 0)/\(run["max_provider_calls"] as? Int ?? 0) calls")
                   .font(.system(size: 12))
                   .foregroundStyle(.secondary)
@@ -1042,20 +1210,14 @@ struct QuorumWorkspaceView: View {
 
             Spacer(minLength: 8)
 
-            Button {
-              Task { await reopen(id) }
-            } label: {
-              Text("Open")
-                .font(.system(size: 13, weight: .semibold))
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
+            Button("Open") { Task { await reopen(id) } }
+              .buttonStyle(.bordered)
+              .controlSize(.regular)
 
             Button {
               app.openSessionTrace(id, source: .quorum)
             } label: {
               Label("SuperTrace", systemImage: "waveform.path.ecg")
-                .font(.system(size: 13, weight: .medium))
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
@@ -1089,12 +1251,19 @@ struct QuorumWorkspaceView: View {
     guard app.connected, !app.projectID.isEmpty else { return }
     do {
       let routeRes = try await app.engine.call("quorum.routes", ["include_local": true, "all_agents": true]) as? [String: Any] ?? [:]
-      localSeats = routeRes["seats"] as? [[String: Any]] ?? []
+      localSeats = (routeRes["seats"] as? [[String: Any]] ?? []).filter {
+        !Self.retiredAgents.contains(string($0, "id").lowercased())
+      }
       if !target.guest {
-        if !builders.contains(builder), let first = builders.first { builder = first }
+        let tierAvailable = Self.tierOneOrder.filter { availableSeatIDs.contains($0) }
+        if !builders.contains(builder) {
+          builder = tierAvailable.first(where: builders.contains) ?? builders.first ?? "codex"
+        }
         selectedReviewers = selectedReviewers.filter { availableSeatIDs.contains($0) && $0 != builder }
         if selectedReviewers.isEmpty {
-          selectedReviewers = Array(availableSeatIDs.filter { $0 != builder && !$0.hasPrefix("local-write-") }.prefix(2))
+          let preferred = tierAvailable.filter { $0 != builder }
+          let fallback = availableSeatIDs.filter { $0 != builder && !$0.hasPrefix("local-write-") }
+          selectedReviewers = Array((preferred.isEmpty ? fallback : preferred).prefix(2))
         }
       }
     } catch {

@@ -75,7 +75,7 @@ struct QuorumExecutionTarget: View {
   @State private var loading = false
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
+    VStack(alignment: .leading, spacing: 16) {
       HStack {
         Label("Where to run", systemImage: "desktopcomputer")
           .font(.title3.weight(.semibold))
@@ -97,9 +97,9 @@ struct QuorumExecutionTarget: View {
           selected: !target.guest,
           icon: "laptopcomputer",
           title: "This Mac",
-          subtitle: "Run your local subscription CLIs directly on macOS",
-          badge: nil,
-          badgeTint: .teal
+          subtitle: "Run local subscription CLIs directly on macOS",
+          statusText: nil,
+          statusDot: nil
         ) {
           target.guest = false
         }
@@ -109,12 +109,12 @@ struct QuorumExecutionTarget: View {
           icon: "lock.shield",
           title: "SuperagentOS",
           subtitle: "Isolated Linux VM over VSOCK with OverlayFS forks",
-          badge: target.guest
+          statusText: target.guest
             ? (target.connected
-              ? (target.appVersion.isEmpty ? "Connected" : "v\(target.appVersion) Connected")
-              : (loading ? "Connecting..." : "Not connected"))
+              ? (target.appVersion.isEmpty ? "Connected" : "v\(target.appVersion) connected")
+              : (loading ? "Connecting..." : "Open SuperagentOS.app"))
             : nil,
-          badgeTint: target.connected ? .green : .orange
+          statusDot: target.connected ? Color.green : Color.orange
         ) {
           target.guest = true
         }
@@ -123,7 +123,7 @@ struct QuorumExecutionTarget: View {
 
       if target.guest {
         Divider()
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
           HStack(spacing: 10) {
             Text("Machine").font(.system(size: 14, weight: .semibold))
             Picker("Machine", selection: $target.machine) {
@@ -143,14 +143,15 @@ struct QuorumExecutionTarget: View {
             HStack(spacing: 10) {
               Circle()
                 .fill(machine.power == "running" ? Color.green : Color.secondary)
-                .frame(width: 9, height: 9)
+                .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
               Text(machine.power.capitalized)
                 .font(.system(size: 14, weight: .medium))
               Text(QuorumMachine.badge(machine.network))
-                .font(.system(size: 13, weight: .semibold))
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background((machine.network == "nat" ? Color.orange : Color.teal).opacity(0.14), in: Capsule())
+                .font(.system(size: 12.5, weight: .semibold))
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Color.qPanel, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1))
               Spacer()
               Toggle("Auto-start if stopped", isOn: $target.autoStart)
                 .toggleStyle(.switch)
@@ -159,7 +160,7 @@ struct QuorumExecutionTarget: View {
           }
 
           if target.network == "nat" && target.connected {
-            Label("Online NAT machine selected: cloud CLIs inside the VM can reach their providers.", systemImage: "network")
+            Text("Online NAT enabled: guest CLIs can reach their cloud providers.")
               .font(.callout).foregroundStyle(.secondary)
           }
 
@@ -182,7 +183,7 @@ struct QuorumExecutionTarget: View {
               Button {
                 target.regenerateSpace(projectPath: string(app.project, "path"))
               } label: {
-                Label("Fresh name", systemImage: "sparkles")
+                Label("Fresh name", systemImage: "arrow.triangle.2.circlepath")
               }
               .buttonStyle(.bordered)
               .controlSize(.regular)
@@ -190,19 +191,14 @@ struct QuorumExecutionTarget: View {
             }
 
             if !target.valid {
-              Label("Select a running or auto-startable machine and use a simple space name (letters, numbers, hyphens).", systemImage: "exclamationmark.triangle")
+              Label("Select a machine and enter a simple space name (letters, numbers, hyphens).", systemImage: "exclamationmark.triangle")
                 .font(.callout).foregroundStyle(.orange)
             }
 
             HStack(spacing: 10) {
               Text("Verify in").font(.system(size: 14, weight: .semibold))
-              Picker("Verify in", selection: $target.isolation) {
-                Text("Overlay fork (fast)").tag("overlay_fork")
-                Text("Fresh disposable VM").tag("ephemeral_vm")
-              }
-              .labelsHidden()
-              .pickerStyle(.segmented)
-              .controlSize(.large)
+              isolationOption("Overlay fork (fast)", value: "overlay_fork")
+              isolationOption("Disposable VM", value: "ephemeral_vm")
             }
 
             if !members.isEmpty {
@@ -220,13 +216,36 @@ struct QuorumExecutionTarget: View {
     }
   }
 
+  private func isolationOption(_ title: String, value: String) -> some View {
+    let selected = target.isolation == value
+    return Button {
+      target.isolation = value
+    } label: {
+      Text(title)
+        .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
+        .foregroundStyle(selected ? .primary : .secondary)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(
+              selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
+              lineWidth: selected ? 1.8 : 1
+            )
+        )
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+
   private func destinationCard(
     selected: Bool,
     icon: String,
     title: String,
     subtitle: String,
-    badge: String?,
-    badgeTint: Color,
+    statusText: String?,
+    statusDot: Color?,
     action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
@@ -234,37 +253,43 @@ struct QuorumExecutionTarget: View {
         HStack(spacing: 10) {
           Image(systemName: icon)
             .font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(selected ? Color.teal : Color.secondary)
+            .foregroundStyle(selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.secondary))
           Text(title)
             .font(.system(size: 16, weight: .bold))
             .foregroundStyle(.primary)
           Spacer(minLength: 4)
           Image(systemName: selected ? "checkmark.circle.fill" : "circle")
             .font(.system(size: 18))
-            .foregroundStyle(selected ? Color.teal : Color.secondary.opacity(0.45))
+            .foregroundStyle(selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.secondary.opacity(0.45)))
         }
         Text(subtitle)
           .font(.system(size: 13))
           .foregroundStyle(.secondary)
           .multilineTextAlignment(.leading)
           .fixedSize(horizontal: false, vertical: true)
-        if let badge {
+        if let statusText {
           HStack(spacing: 6) {
-            Circle().fill(badgeTint).frame(width: 7, height: 7)
-            Text(badge).font(.system(size: 12, weight: .semibold)).foregroundStyle(badgeTint)
+            if let statusDot {
+              Circle().fill(statusDot).frame(width: 7, height: 7)
+            }
+            Text(statusText)
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(.secondary)
           }
           .padding(.horizontal, 9).padding(.vertical, 4)
-          .background(badgeTint.opacity(0.12), in: Capsule())
+          .background(Color.qPanel, in: Capsule())
+          .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
         }
       }
       .padding(14)
-      .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
-      .background(selected ? Color.teal.opacity(0.10) : Color.primary.opacity(0.03),
-                  in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+      .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .strokeBorder(selected ? Color.teal.opacity(0.75) : Color.primary.opacity(0.12),
-                        lineWidth: selected ? 1.8 : 1)
+          .strokeBorder(
+            selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
+            lineWidth: selected ? 2.0 : 1
+          )
       )
       .contentShape(Rectangle())
     }
@@ -273,22 +298,24 @@ struct QuorumExecutionTarget: View {
 
   private var readiness: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("Guest agent readiness").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+      Text("Selected guest agents").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
       FlowLayout(spacing: 8) {
         ForEach(members, id: \.self) { id in
           let route = routes.first { string($0, "id") == id }
           let ready = route?["available"] as? Bool
-          let tint: Color = ready == nil ? .secondary : ready == true ? .teal : .orange
+          let dot: Color = ready == nil ? .secondary : (ready == true ? .green : .orange)
           HStack(spacing: 7) {
             HarnessIcon(identity: HarnessIdentity(["id": id]), size: 20)
-            Text(id == "superqode" ? "SuperQode" : id.capitalized)
+            Text(agentDisplayName(id))
               .font(.system(size: 13, weight: .semibold))
-            Text(ready == nil ? "Checking" : ready == true ? "Ready" : "Needs setup")
+            Circle().fill(dot).frame(width: 7, height: 7)
+            Text(ready == nil ? "Checking" : (ready == true ? "Ready" : "Setup needed"))
               .font(.system(size: 12, weight: .medium))
-              .foregroundStyle(tint)
+              .foregroundStyle(.secondary)
           }
           .padding(.vertical, 6).padding(.horizontal, 11)
-          .background(tint.opacity(0.10), in: Capsule())
+          .background(Color.qPanel, in: Capsule())
+          .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
         }
       }
       ForEach(Array(routes.enumerated()), id: \.offset) { _, route in
@@ -316,7 +343,6 @@ struct QuorumExecutionTarget: View {
       target.machines = rows.compactMap { QuorumMachine($0) }.filter { seen.insert($0.id).inserted }
       target.appVersion = string(result, "app_version")
       if target.selected == nil || (target.network == "nat" && previousNetwork != "nat") {
-        // Prefer an offline machine for auto-selection; require explicit user pick for NAT machines.
         target.machine = target.machines.first { $0.network == "offline" }?.id ?? ""
       }
       target.connected = result["connected"] as? Bool == true
@@ -332,7 +358,7 @@ struct QuorumExecutionTarget: View {
   }
 }
 
-/// Simple wrapping horizontal layout for roomy chips without clipping.
+/// Wrapping horizontal layout for roomy chips without clipping.
 struct FlowLayout: Layout {
   var spacing: CGFloat = 8
 

@@ -352,8 +352,213 @@ private struct SuperTraceSessionView: View {
     factoryStudio.traceSource = source
     factoryStudio.traceJob = job
     factoryStudio.traceThread = thread
-    factoryStudio.navigation.select("SuperTrace")
     showWelcome = false
-    section = "Factory Studio"
+    section = "SuperTrace"
+  }
+}
+
+/// Top-level unified SuperTrace hub surfacing Quorum, coding sessions, MCP telemetry, and Factory traces.
+@MainActor
+struct SuperTraceHubView: View {
+  enum Tab: String, CaseIterable, Identifiable {
+    case quorum = "Quorum"
+    case coding = "Coding Sessions"
+    case mcp = "MCP Telemetry"
+    case factory = "Factory"
+    case checks = "Checks"
+    case imported = "Imported"
+
+    var id: String { rawValue }
+    var icon: String {
+      switch self {
+      case .quorum: "person.3.fill"
+      case .coding: "terminal"
+      case .mcp: "puzzlepiece.extension"
+      case .factory: "building.2"
+      case .checks: "checkmark.seal"
+      case .imported: "tray.and.arrow.down"
+      }
+    }
+  }
+
+  @EnvironmentObject private var app: Workspace
+  @State private var tab: Tab = .quorum
+  @State private var showDestinations = false
+
+  private var library: FactoryStudioLibrary { app.factoryStudio }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      // Clean unified top bar with SuperQode brand-bordered tabs, zero export-logo wall
+      VStack(alignment: .leading, spacing: 14) {
+        HStack(alignment: .center, spacing: 14) {
+          Image("SuperTraceMark")
+            .resizable()
+            .scaledToFit()
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.5))
+
+          VStack(alignment: .leading, spacing: 3) {
+            Text("SuperTrace")
+              .font(.system(size: 26, weight: .bold))
+            Text("Inspect every Quorum debate, coding session, MCP call, and verification trace locally.")
+              .font(.system(size: 14))
+              .foregroundStyle(.secondary)
+          }
+
+          Spacer(minLength: 12)
+
+          if !app.projectID.isEmpty {
+            Button {
+              showDestinations = true
+            } label: {
+              Label("Export Destinations", systemImage: "square.and.arrow.up")
+                .font(.system(size: 13, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+          }
+        }
+
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            ForEach(Tab.allCases) { item in
+              let selected = tab == item
+              Button {
+                tab = item
+                syncSource(for: item)
+              } label: {
+                HStack(spacing: 7) {
+                  Image(systemName: item.icon)
+                    .font(.system(size: 13, weight: .semibold))
+                  Text(item.rawValue)
+                    .font(.system(size: 14, weight: selected ? .bold : .medium))
+                }
+                .foregroundStyle(selected ? .primary : .secondary)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                  RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                      selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
+                      lineWidth: selected ? 1.8 : 1
+                    )
+                )
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+      }
+      .padding(.horizontal, 24)
+      .padding(.top, 20)
+      .padding(.bottom, 14)
+
+      Divider()
+
+      Group {
+        switch tab {
+        case .mcp:
+          SuperTraceMCPView()
+        case .quorum:
+          if app.projectID.isEmpty {
+            noProjectPrompt
+          } else {
+            QuorumTraceView(library: library, active: true)
+              .padding(24)
+          }
+        case .factory:
+          if app.projectID.isEmpty {
+            noProjectPrompt
+          } else {
+            FactorySuperTraceView(library: library, active: true)
+              .padding(24)
+          }
+        case .imported:
+          if app.projectID.isEmpty {
+            noProjectPrompt
+          } else {
+            SuperTraceImportView(library: library, active: true)
+              .padding(24)
+          }
+        case .coding, .checks:
+          if app.projectID.isEmpty {
+            noProjectPrompt
+          } else {
+            SuperTraceSessionView(library: library, active: true, source: tab == .coding ? .coding : .checks)
+              .id(tab)
+              .padding(24)
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .sheet(isPresented: $showDestinations) {
+      VStack(alignment: .leading, spacing: 14) {
+        HStack {
+          Text("Export Destinations").font(.title2.bold())
+          Spacer()
+          Button("Done") { showDestinations = false }.keyboardShortcut(.cancelAction)
+        }
+        SuperTraceDestinationsView(library: library, active: showDestinations)
+          .environmentObject(app)
+      }
+      .padding(22)
+      .frame(width: 780, height: 600)
+    }
+    .onAppear {
+      if !app.projectID.isEmpty {
+        library.enter(app.projectID)
+        switch library.traceSource {
+        case .quorum: tab = .quorum
+        case .coding: tab = .coding
+        case .factory: tab = .factory
+        case .checks: tab = .checks
+        case .imported: tab = .imported
+        }
+      } else {
+        tab = .mcp
+      }
+    }
+  }
+
+  private var noProjectPrompt: some View {
+    VStack(spacing: 14) {
+      Image(systemName: "folder.badge.questionmark")
+        .font(.system(size: 34))
+        .foregroundStyle(.secondary)
+      Text("Open a Git repository to view project traces")
+        .font(.title3.weight(.semibold))
+      Text("MCP Telemetry is always available in the tab above even without an open repository.")
+        .font(.callout)
+        .foregroundStyle(.secondary)
+      Button {
+        app.chooseProject { path in
+          app.perform {
+            try await app.open(path, landing: .agentSpace)
+            app.section = "SuperTrace"
+          }
+        }
+      } label: {
+        Label("Open Git Repository", systemImage: "folder.badge.plus")
+          .font(.system(size: 15, weight: .semibold))
+          .padding(.horizontal, 10).padding(.vertical, 4)
+      }
+      .buttonStyle(.borderedProminent)
+      .controlSize(.large)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private func syncSource(for item: Tab) {
+    switch item {
+    case .quorum: library.selectTraceSource(.quorum)
+    case .coding: library.selectTraceSource(.coding)
+    case .factory: library.selectTraceSource(.factory)
+    case .checks: library.selectTraceSource(.checks)
+    case .imported: library.selectTraceSource(.imported)
+    case .mcp: break
+    }
   }
 }

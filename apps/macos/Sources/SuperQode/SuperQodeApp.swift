@@ -341,7 +341,7 @@ struct RootView: View {
     case "A2A": A2AView()
     case "MCP": MCPView()
     case "ACP": ACPView()
-    case "SuperTrace": SuperTraceMCPView()
+    case "SuperTrace": SuperTraceHubView().id(app.projectID)
     case "SuperClaw": SuperClawReviewView().id(app.projectID)
     case "Features": FeatureBrowserView()
     case "Evaluations", "Optimization":
@@ -353,6 +353,7 @@ struct RootView: View {
     ("Workspace", "Threads", "bubble.left.and.bubble.right", false),
     ("Superagents", "Superagents", "sparkles", false),
     ("Quorum", "Quorum", "checkmark.shield", false),
+    ("SuperTrace", "SuperTrace", "waveform.path.ecg", false),
     ("Harness Studio", "Harness Studio", "slider.horizontal.3", true),
     ("Factory Studio", "Factory Studio", "building.2", true),
     ("Models", "Local AI", "cpu", false),

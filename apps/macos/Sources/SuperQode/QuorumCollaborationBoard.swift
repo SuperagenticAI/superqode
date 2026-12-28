@@ -44,7 +44,6 @@ struct QuorumAgreementSummary {
       }
     }
 
-    // While a stage is still mid-round, pull live votes from collaboration_events.
     if latestBallots.isEmpty {
       var byMember: [String: [String: Any]] = [:]
       for event in events where string(event, "action") == "vote" {
@@ -120,6 +119,41 @@ struct QuorumAgreementSummary {
   }
 }
 
+func agentDisplayName(_ id: String) -> String {
+  switch id.lowercased() {
+  case "superqode": return "SuperQode"
+  case "antigravity", "agy": return "Google Antigravity"
+  case "codex": return "OpenAI Codex"
+  case "grok": return "Grok"
+  case "claude": return "Claude Code"
+  default: return id.capitalized
+  }
+}
+
+func agentShortName(_ id: String) -> String {
+  switch id.lowercased() {
+  case "superqode": return "SuperQode"
+  case "antigravity", "agy": return "Antigravity"
+  case "codex": return "Codex"
+  case "grok": return "Grok"
+  case "claude": return "Claude"
+  default: return id.capitalized
+  }
+}
+
+/// Strips accidental token or credential lines from live UI display text.
+private func sanitizePublicDisplay(_ text: String) -> String {
+  let sensitive = ["bearer ", "api_key=", "token=", "secret=", "password=", "oauth-callback", "client_secret"]
+  let filtered = text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+    let lower = line.lowercased()
+    if sensitive.contains(where: { lower.contains($0) }) {
+      return "[redacted sensitive line]"
+    }
+    return String(line)
+  }
+  return filtered.joined(separator: "\n")
+}
+
 @MainActor
 struct QuorumCollaborationBoard: View {
   let run: [String: Any]
@@ -146,10 +180,12 @@ struct QuorumCollaborationBoard: View {
     })
   }
 
-  private var handoffs: [[String: Any]] {
-    let actions = Set(["proposal", "peer_grade", "challenge", "synthesis", "implementation", "frozen_diff",
-                       "revision", "repair", "vote", "decision", "finding", "verification", "defect",
-                       "applied", "apply_failed", "failed"])
+  private var debateEvents: [[String: Any]] {
+    let actions = Set([
+      "proposal", "peer_grade", "challenge", "synthesis", "implementation",
+      "frozen_diff", "revision", "repair", "vote", "decision", "finding",
+      "verification", "defect", "applied", "apply_failed", "failed",
+    ])
     return events.filter { actions.contains(string($0, "action")) }
   }
 
@@ -173,25 +209,30 @@ struct QuorumCollaborationBoard: View {
     } else {
       let agreement = QuorumAgreementSummary.compute(from: run)
       let activeIDs = activeMemberIDs
-      VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: 18) {
         pipeline
-        if string(run, "execution_target") == "superagentos" { isolation }
+        if string(run, "execution_target") == "superagentos" { isolationStrip }
         QuorumAgreementBanner(summary: agreement, running: running)
 
-        // Animated Active-Turn Spotlight Arena
-        VStack(alignment: .leading, spacing: 10) {
-          HStack {
-            Label(
-              running
-                ? (activeIDs.isEmpty ? "Coordinating next turn" : "Active on stage: " + activeIDs.sorted().map(agentDisplayName).joined(separator: ", "))
-                : "Agent team · click any agent to inspect output",
-              systemImage: running ? "waveform.circle.fill" : "person.3.fill"
-            )
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(running ? Color.teal : Color.primary)
+        // Animated Live Debate Roundtable
+        VStack(alignment: .leading, spacing: 12) {
+          HStack(spacing: 10) {
+            if running && !activeIDs.isEmpty {
+              DebateTypingDots()
+              Text("On the floor: " + activeIDs.sorted().map(agentShortName).joined(separator: " + "))
+                .font(.system(size: 15, weight: .bold))
+            } else if running {
+              ProgressView().controlSize(.small)
+              Text("Handing off to the next agent...")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.secondary)
+            } else {
+              Label("Agent Roundtable · click any agent to inspect their full output", systemImage: "person.3.fill")
+                .font(.system(size: 15, weight: .semibold))
+            }
             Spacer()
             if inspectedAgent != nil {
-              Button("Hide output") {
+              Button("Close output") {
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) { inspectedAgent = nil }
               }
               .buttonStyle(.bordered)
@@ -200,7 +241,7 @@ struct QuorumCollaborationBoard: View {
           }
 
           LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 255), spacing: 14)],
+            columns: [GridItem(.adaptive(minimum: 265), spacing: 14)],
             alignment: .leading,
             spacing: 14
           ) {
@@ -208,16 +249,19 @@ struct QuorumCollaborationBoard: View {
               let isActive = activeIDs.contains(id)
               let someoneActive = !activeIDs.isEmpty
               let isSelected = inspectedAgent == id
-              let outputCount = agentOutputs(for: id).count
+              let outputs = agentOutputs(for: id)
+              let lastSnippet = latestSnippet(for: id, outputs: outputs)
               let vote = agreement.votes.first { $0.id == id }
-              QuorumSpotlightCard(
+
+              QuorumDebateCard(
                 member: id,
                 seat: agents[id] ?? [:],
                 running: running,
                 isActiveTurn: isActive,
                 receded: someoneActive && !isActive && !isSelected,
                 isSelected: isSelected,
-                outputCount: outputCount,
+                outputCount: outputs.count,
+                latestSnippet: lastSnippet,
                 vote: vote
               ) {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
@@ -226,10 +270,10 @@ struct QuorumCollaborationBoard: View {
               }
             }
           }
-          .animation(.spring(response: 0.45, dampingFraction: 0.78), value: activeIDs.sorted().joined(separator: ","))
+          .animation(.spring(response: 0.48, dampingFraction: 0.78), value: activeIDs.sorted().joined(separator: ","))
         }
 
-        // Expandable Agent Output Inspector right under the arena
+        // Expandable Agent Output Inspector directly beneath the Roundtable
         if let selected = inspectedAgent {
           QuorumAgentOutputDrawer(
             member: selected,
@@ -246,8 +290,13 @@ struct QuorumCollaborationBoard: View {
           .transition(.opacity.combined(with: .move(edge: .top)))
         }
 
-        if showFeed && !handoffs.isEmpty {
-          QuorumConversationFeed(items: handoffs)
+        // Interactive Debate Transcript
+        if showFeed && !debateEvents.isEmpty {
+          QuorumDebateTranscript(
+            items: debateEvents,
+            members: orderedIDs,
+            running: running
+          )
         }
       }
     }
@@ -258,11 +307,19 @@ struct QuorumCollaborationBoard: View {
     var list = events.filter {
       string($0, "member") == member && interesting.contains(string($0, "action"))
     }
-    // Deduplicate adjacent identical response + proposal pairs so reading feels clean.
     if list.contains(where: { string($0, "action") == "proposal" }) {
       list.removeAll { string($0, "action") == "response" && string($0, "stage") == "plan" }
     }
     return list
+  }
+
+  private func latestSnippet(for member: String, outputs: [[String: Any]]) -> String {
+    guard let last = outputs.last else { return "" }
+    let raw = sanitizePublicDisplay(string(last, "detail", string(last, "response")))
+      .replacingOccurrences(of: "\n", with: " ")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if raw.count <= 110 { return raw }
+    return String(raw.prefix(108)) + "..."
   }
 
   private var pipeline: some View {
@@ -275,53 +332,60 @@ struct QuorumCollaborationBoard: View {
         if i > 0 {
           Image(systemName: "chevron.right")
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.secondary.opacity(0.6))
+            .foregroundStyle(.secondary.opacity(0.55))
         }
         let selected = steps[i] == active
         let completed = i < activeIndex
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
           if completed {
             Image(systemName: "checkmark.circle.fill")
               .font(.system(size: 13))
-              .foregroundStyle(.teal)
+              .foregroundStyle(Brand.gradient)
           } else if selected && running {
             ProgressView().controlSize(.mini)
           }
           Text(titles[i])
             .font(.system(size: 14, weight: selected ? .bold : .medium))
-            .foregroundStyle(selected ? Color.teal : completed ? Color.primary : Color.secondary)
+            .foregroundStyle(selected || completed ? Color.primary : Color.secondary)
         }
         .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(Color.teal.opacity(selected ? 0.16 : completed ? 0.06 : 0), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.teal.opacity(selected ? 0.5 : 0), lineWidth: 1))
+        .background(Color.qPanel, in: Capsule())
+        .overlay(
+          Capsule().strokeBorder(
+            selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(completed ? 0.22 : 0.10)),
+            lineWidth: selected ? 1.8 : 1
+          )
+        )
         .accessibilityAddTraits(selected ? .isSelected : [])
       }
       Spacer(minLength: 8)
       if active == "release" {
-        Text("Release").font(.system(size: 14, weight: .bold)).foregroundStyle(.teal)
+        Text("Release").font(.system(size: 14, weight: .bold))
       }
       Text("Round \(run["round"] as? Int ?? 1)")
-        .font(.system(size: 14, weight: .semibold, design: .monospaced))
-        .padding(.horizontal, 10).padding(.vertical, 5)
-        .background(Color.primary.opacity(0.06), in: Capsule())
+        .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+        .padding(.horizontal, 11).padding(.vertical, 6)
+        .background(Color.qPanel, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
     }
     .lineLimit(1).minimumScaleFactor(0.8)
   }
 
-  private var isolation: some View {
+  private var isolationStrip: some View {
     let checkpoint = (guest["checkpoints"] as? [String])?.last
     let machine = string(guest, "name", string(guest, "machine"))
     return HStack(spacing: 14) {
       Label(machine.isEmpty ? "SuperagentOS" : machine, systemImage: "lock.shield.fill")
         .font(.system(size: 14, weight: .bold))
-        .foregroundStyle(.indigo)
       Text("/work/" + string(guest, "space"))
         .font(.system(size: 13, design: .monospaced))
+        .foregroundStyle(.secondary)
         .textSelection(.enabled)
       Text(QuorumMachine.badge(string(guest, "network_mode")))
         .font(.system(size: 12, weight: .semibold))
         .padding(.horizontal, 9).padding(.vertical, 4)
-        .background(Color.primary.opacity(0.07), in: Capsule())
+        .background(Color.qPanel, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
       Text(string(guest, "verifier_isolation") == "ephemeral_vm" ? "Disposable VM" : "Overlay fork")
         .font(.system(size: 13)).foregroundStyle(.secondary)
       Spacer()
@@ -333,19 +397,34 @@ struct QuorumCollaborationBoard: View {
       }
     }
     .padding(.horizontal, 14).padding(.vertical, 10)
-    .background(Color.indigo.opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.indigo.opacity(0.22)))
+    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
   }
 }
 
-func agentDisplayName(_ id: String) -> String {
-  switch id.lowercased() {
-  case "superqode": return "SuperQode"
-  case "antigravity", "agy": return "Antigravity"
-  case "codex": return "Codex"
-  case "grok": return "Grok"
-  case "claude": return "Claude"
-  default: return id.capitalized
+/// Animated 3-dot speaking indicator for whichever agent currently has the floor.
+@MainActor
+private struct DebateTypingDots: View {
+  @State private var phase = 0
+
+  var body: some View {
+    HStack(spacing: 4) {
+      ForEach(0..<3, id: \.self) { index in
+        Circle()
+          .fill(Brand.gradient)
+          .frame(width: 6, height: 6)
+          .scaleEffect(phase == index ? 1.35 : 0.75)
+          .opacity(phase == index ? 1.0 : 0.4)
+      }
+    }
+    .task {
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(320))
+        withAnimation(.easeInOut(duration: 0.25)) {
+          phase = (phase + 1) % 3
+        }
+      }
+    }
   }
 }
 
@@ -355,16 +434,16 @@ struct QuorumAgreementBanner: View {
   let running: Bool
 
   var body: some View {
-    let tint: Color = !summary.hasVotes
-      ? (running ? .indigo : .secondary)
-      : (summary.blockers > 0 ? .orange : summary.percent >= 80 ? .green : .orange)
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: 12) {
       HStack(alignment: .center, spacing: 12) {
         Image(systemName: summary.consensusReached ? "checkmark.seal.fill" : "chart.bar.doc.horizontal.fill")
           .font(.system(size: 20))
-          .foregroundStyle(tint)
+          .foregroundStyle(summary.hasVotes ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.secondary))
+
         VStack(alignment: .leading, spacing: 2) {
-          Text(summary.hasVotes ? "\(summary.percent)% Panel Agreement" : (running ? "Gathering agent proposals and votes..." : "No ballots recorded yet"))
+          Text(summary.hasVotes
+            ? "\(summary.percent)% Panel Agreement"
+            : (running ? "Agents are drafting and debating..." : "No panel ballots recorded yet"))
             .font(.system(size: 16, weight: .bold))
           if summary.hasVotes {
             let parts = [
@@ -377,21 +456,28 @@ struct QuorumAgreementBanner: View {
               .foregroundStyle(.secondary)
           }
         }
+
         Spacer()
+
         if summary.hasVotes {
           HStack(spacing: 8) {
             ForEach(summary.votes) { vote in
               let ok = vote.verdict == "APPROVE"
-              let vt: Color = ok ? .green : .orange
               HStack(spacing: 6) {
                 HarnessIcon(identity: HarnessIdentity(["id": vote.id]), size: 18)
-                Text(agentDisplayName(vote.id)).font(.system(size: 13, weight: .semibold))
+                Text(agentShortName(vote.id)).font(.system(size: 13, weight: .semibold))
                 Text(vote.total > 0 ? "\(vote.met)/\(vote.total)" : vote.verdict.capitalized)
                   .font(.system(size: 12, weight: .bold, design: .monospaced))
-                  .foregroundStyle(vt)
+                  .foregroundStyle(ok ? Color.green : Color.orange)
               }
               .padding(.horizontal, 10).padding(.vertical, 5)
-              .background(vt.opacity(0.12), in: Capsule())
+              .background(Color.qPanel, in: Capsule())
+              .overlay(
+                Capsule().strokeBorder(
+                  ok ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.orange.opacity(0.6)),
+                  lineWidth: 1.2
+                )
+              )
             }
           }
         }
@@ -402,22 +488,28 @@ struct QuorumAgreementBanner: View {
           ZStack(alignment: .leading) {
             Capsule().fill(Color.primary.opacity(0.08))
             Capsule()
-              .fill(tint)
-              .frame(width: max(8, geo.size.width * CGFloat(summary.percent) / 100.0))
+              .fill(summary.blockers > 0 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(Brand.gradient))
+              .frame(width: max(10, geo.size.width * CGFloat(summary.percent) / 100.0))
               .animation(.spring(response: 0.5, dampingFraction: 0.8), value: summary.percent)
           }
         }
-        .frame(height: 9)
+        .frame(height: 8)
       }
     }
-    .padding(14)
-    .background(tint.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.20)))
+    .padding(16)
+    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .strokeBorder(
+          summary.consensusReached ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
+          lineWidth: summary.consensusReached ? 1.8 : 1
+        )
+    )
   }
 }
 
 @MainActor
-private struct QuorumSpotlightCard: View {
+private struct QuorumDebateCard: View {
   let member: String
   let seat: [String: Any]
   let running: Bool
@@ -425,20 +517,30 @@ private struct QuorumSpotlightCard: View {
   let receded: Bool
   let isSelected: Bool
   let outputCount: Int
+  let latestSnippet: String
   let vote: QuorumAgreementSummary.AgentVote?
   let onTap: () -> Void
   @State private var hovering = false
   @State private var pulsing = false
 
+  private var liveVerb: String {
+    let state = string(seat, "state", "idle").lowercased()
+    switch state {
+    case "planning": return "PLANNING"
+    case "building": return "BUILDING"
+    case "challenging": return "DEBATING"
+    case "reviewing", "grading": return "REVIEWING"
+    case "synthesizing": return "SYNTHESIZING"
+    default: return "WORKING"
+    }
+  }
+
   var body: some View {
     let state = string(seat, "state", "idle")
     let role = string(seat, "role", "reviewer")
-    let tint: Color = ["failed", "dissent"].contains(state)
-      ? .orange
-      : (state == "approved" || vote?.verdict == "APPROVE"
-        ? .green
-        : (isActiveTurn ? .teal : (role == "lead" ? .indigo : .teal)))
+    let failed = ["failed", "dissent"].contains(state)
     let elapsed = Double(seat["elapsed_ms"] as? Int ?? 0) / 1000.0
+    let actionText = sanitizePublicDisplay(string(seat, "current_action"))
 
     Button(action: onTap) {
       VStack(alignment: .leading, spacing: 12) {
@@ -446,68 +548,77 @@ private struct QuorumSpotlightCard: View {
           ZStack {
             if isActiveTurn {
               Circle()
-                .stroke(tint.opacity(pulsing ? 0.25 : 0.75), lineWidth: 2.5)
-                .frame(width: 54, height: 54)
-                .scaleEffect(pulsing ? 1.12 : 0.98)
-              Circle()
-                .fill(tint.opacity(0.14))
-                .frame(width: 50, height: 50)
+                .stroke(Brand.gradient, lineWidth: 2.5)
+                .frame(width: 58, height: 58)
+                .scaleEffect(pulsing ? 1.10 : 0.98)
+                .opacity(pulsing ? 0.35 : 0.95)
             }
             HarnessIcon(
               identity: HarnessIdentity(["id": member.hasPrefix("local-") ? "ollama" : member]),
-              size: 42
+              size: 46
             )
           }
-          .frame(width: 54, height: 54)
+          .frame(width: 58, height: 58)
 
-          VStack(alignment: .leading, spacing: 4) {
+          VStack(alignment: .leading, spacing: 5) {
             Text(agentDisplayName(member))
               .font(.system(size: 17, weight: .bold))
               .foregroundStyle(.primary)
               .lineLimit(1)
+
             HStack(spacing: 6) {
               Text(role == "lead" ? "Builder" : role.capitalized)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(role == "lead" ? Color.indigo : Color.teal)
+                .foregroundStyle(.secondary)
                 .padding(.horizontal, 8).padding(.vertical, 3)
-                .background((role == "lead" ? Color.indigo : Color.teal).opacity(0.12), in: Capsule())
+                .background(Color.qPanel, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
 
               if isActiveTurn {
-                HStack(spacing: 4) {
-                  Image(systemName: "circle.fill")
-                    .font(.system(size: 7))
-                    .foregroundStyle(.teal)
-                    .symbolEffect(.pulse, options: .repeating, isActive: true)
-                  Text("WORKING")
+                HStack(spacing: 5) {
+                  DebateTypingDots()
+                  Text(liveVerb)
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.teal)
                 }
                 .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(Color.teal.opacity(0.14), in: Capsule())
+                .background(Color.qPanel, in: Capsule())
+                .overlay(Capsule().strokeBorder(Brand.gradient, lineWidth: 1.2))
               } else if let vote {
                 let ok = vote.verdict == "APPROVE"
                 Text(vote.total > 0 ? "\(vote.verdict.capitalized) · \(vote.met)/\(vote.total)" : vote.verdict.capitalized)
                   .font(.system(size: 11, weight: .bold))
                   .foregroundStyle(ok ? Color.green : Color.orange)
                   .padding(.horizontal, 8).padding(.vertical, 3)
-                  .background((ok ? Color.green : Color.orange).opacity(0.14), in: Capsule())
+                  .background(Color.qPanel, in: Capsule())
+                  .overlay(Capsule().strokeBorder((ok ? Color.green : Color.orange).opacity(0.6), lineWidth: 1))
+              } else if failed {
+                Text("Attention")
+                  .font(.system(size: 11, weight: .bold))
+                  .foregroundStyle(.orange)
+                  .padding(.horizontal, 8).padding(.vertical, 3)
+                  .background(Color.qPanel, in: Capsule())
+                  .overlay(Capsule().strokeBorder(Color.orange.opacity(0.6), lineWidth: 1))
               }
             }
           }
           Spacer(minLength: 0)
         }
 
-        Text(
-          string(seat, "current_action").isEmpty
-            ? (isActiveTurn ? "Working on current turn..." : state.capitalized)
-            : string(seat, "current_action")
-        )
-        .font(.system(size: 14))
-        .foregroundStyle(isActiveTurn ? .primary : .secondary)
-        .lineLimit(2, reservesSpace: true)
-        .multilineTextAlignment(.leading)
-
-        Divider()
+        // Live speech / status bubble
+        VStack(alignment: .leading, spacing: 4) {
+          Text(
+            isActiveTurn
+              ? (actionText.isEmpty ? "Working on current turn..." : actionText)
+              : (!latestSnippet.isEmpty ? "\"\(latestSnippet)\"" : (actionText.isEmpty ? "Standing by" : actionText))
+          )
+          .font(.system(size: 13.5))
+          .foregroundStyle(isActiveTurn ? .primary : .secondary)
+          .lineLimit(2, reservesSpace: true)
+          .multilineTextAlignment(.leading)
+        }
+        .padding(.horizontal, 11).padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
         HStack(spacing: 10) {
           HStack(spacing: 5) {
@@ -534,28 +645,25 @@ private struct QuorumSpotlightCard: View {
             Image(systemName: isSelected ? "chevron.up" : "chevron.down")
               .font(.system(size: 11, weight: .semibold))
           }
-          .foregroundStyle(isSelected ? tint : .primary)
+          .foregroundStyle(isSelected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary))
         }
       }
       .padding(16)
-      .background(
-        isActiveTurn
-          ? tint.opacity(0.12)
-          : (isSelected ? tint.opacity(0.09) : Color.primary.opacity(0.035)),
-        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-      )
+      .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 14, style: .continuous)
           .strokeBorder(
-            isActiveTurn
-              ? tint.opacity(0.85)
-              : (isSelected ? tint.opacity(0.65) : Color.primary.opacity(hovering ? 0.24 : 0.12)),
-            lineWidth: isActiveTurn ? 2.2 : (isSelected ? 1.8 : 1)
+            (isActiveTurn || isSelected)
+              ? AnyShapeStyle(Brand.gradient)
+              : (failed
+                ? AnyShapeStyle(Color.orange.opacity(0.65))
+                : AnyShapeStyle(Color.primary.opacity(hovering ? 0.30 : 0.14))),
+            lineWidth: isActiveTurn ? 2.4 : (isSelected ? 2.0 : 1)
           )
       )
-      .shadow(color: isActiveTurn ? tint.opacity(0.22) : .clear, radius: isActiveTurn ? 12 : 0, y: isActiveTurn ? 4 : 0)
-      .scaleEffect(isActiveTurn ? 1.02 : (receded && !hovering ? 0.96 : 1.0))
-      .opacity(receded && !hovering ? 0.68 : 1.0)
+      .shadow(color: isActiveTurn ? Brand.purple.opacity(0.24) : .clear, radius: isActiveTurn ? 14 : 0, y: isActiveTurn ? 4 : 0)
+      .scaleEffect(isActiveTurn ? 1.025 : (receded && !hovering ? 0.96 : 1.0))
+      .opacity(receded && !hovering ? 0.65 : 1.0)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -576,7 +684,7 @@ private struct QuorumSpotlightCard: View {
         withAnimation(.easeOut(duration: 0.2)) { pulsing = false }
       }
     }
-    .animation(.spring(response: 0.4, dampingFraction: 0.8), value: isActiveTurn)
+    .animation(.spring(response: 0.42, dampingFraction: 0.8), value: isActiveTurn)
     .animation(.easeInOut(duration: 0.18), value: hovering)
   }
 }
@@ -594,27 +702,34 @@ private struct QuorumAgentOutputDrawer: View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 12) {
         HarnessIcon(identity: HarnessIdentity(["id": member]), size: 28)
-        Text("\(agentDisplayName(member)) output")
+        Text("\(agentDisplayName(member)) · Turns & Output")
           .font(.title3.weight(.bold))
         Spacer()
         HStack(spacing: 6) {
           ForEach(allMembers, id: \.self) { id in
+            let selected = id == member
             Button {
               onSelectMember(id)
             } label: {
               HStack(spacing: 5) {
                 HarnessIcon(identity: HarnessIdentity(["id": id]), size: 16)
-                Text(agentDisplayName(id)).font(.system(size: 13, weight: id == member ? .bold : .medium))
+                Text(agentShortName(id)).font(.system(size: 13, weight: selected ? .bold : .medium))
               }
               .padding(.horizontal, 10).padding(.vertical, 5)
-              .background(id == member ? Color.teal.opacity(0.16) : Color.primary.opacity(0.05), in: Capsule())
+              .background(Color.qPanel, in: Capsule())
+              .overlay(
+                Capsule().strokeBorder(
+                  selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
+                  lineWidth: selected ? 1.6 : 1
+                )
+              )
             }
             .buttonStyle(.plain)
           }
         }
         Button(action: onClose) {
           Image(systemName: "xmark.circle.fill")
-            .font(.system(size: 18))
+            .font(.system(size: 19))
             .foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
@@ -629,7 +744,7 @@ private struct QuorumAgentOutputDrawer: View {
             ForEach(vote.criteria.keys.sorted(), id: \.self) { key in
               let status = vote.criteria[key] ?? "PENDING"
               let met = status.uppercased() == "MET"
-              HStack(spacing: 5) {
+              HStack(spacing: 6) {
                 Image(systemName: met ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                   .foregroundStyle(met ? Color.green : Color.orange)
                 Text(key.replacingOccurrences(of: "_", with: " ").capitalized)
@@ -639,12 +754,13 @@ private struct QuorumAgentOutputDrawer: View {
                   .foregroundStyle(met ? Color.green : Color.orange)
               }
               .padding(.horizontal, 10).padding(.vertical, 5)
-              .background((met ? Color.green : Color.orange).opacity(0.10), in: Capsule())
+              .background(Color.qPanel, in: Capsule())
+              .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
             }
           }
         }
         .padding(12)
-        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
+        .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 10))
       }
 
       if items.isEmpty {
@@ -657,7 +773,7 @@ private struct QuorumAgentOutputDrawer: View {
           ForEach(Array(items.enumerated()), id: \.offset) { _, item in
             let action = string(item, "action").replacingOccurrences(of: "_", with: " ").capitalized
             let stage = string(item, "stage").capitalized
-            let text = string(item, "response", string(item, "detail"))
+            let text = sanitizePublicDisplay(string(item, "response", string(item, "detail")))
             let diff = string(item, "diff")
             VStack(alignment: .leading, spacing: 8) {
               HStack {
@@ -680,7 +796,7 @@ private struct QuorumAgentOutputDrawer: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 240)
+                .frame(maxHeight: 260)
               }
               if !diff.isEmpty {
                 DisclosureGroup("Diff (\((item["files_changed"] as? [String])?.count ?? 0) files)") {
@@ -695,68 +811,129 @@ private struct QuorumAgentOutputDrawer: View {
               }
             }
             .padding(14)
-            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+            .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
           }
         }
       }
     }
     .padding(18)
-    .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.teal.opacity(0.35), lineWidth: 1.5))
+    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.8))
   }
 }
 
 @MainActor
-private struct QuorumConversationFeed: View {
+private struct QuorumDebateTranscript: View {
   let items: [[String: Any]]
+  let members: [String]
+  let running: Bool
+  @State private var filterMember = ""
   @State private var showAll = false
 
+  private var filtered: [[String: Any]] {
+    guard !filterMember.isEmpty else { return items }
+    return items.filter { string($0, "member") == filterMember }
+  }
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        Label("Team discussion", systemImage: "bubble.left.and.bubble.right.fill")
-          .font(.title3.weight(.semibold))
-        Text("\(items.count) updates")
+    VStack(alignment: .leading, spacing: 14) {
+      HStack(spacing: 10) {
+        Label("Live Debate", systemImage: "bubble.left.and.bubble.right.fill")
+          .font(.title3.weight(.bold))
+        Text("\(filtered.count) turns")
           .font(.system(size: 13)).foregroundStyle(.secondary)
         Spacer()
-        if items.count > 6 {
-          Button(showAll ? "Show latest 6" : "Show all \(items.count)") { showAll.toggle() }
+        HStack(spacing: 6) {
+          filterChip("All", id: "")
+          ForEach(members, id: \.self) { id in
+            filterChip(agentShortName(id), id: id)
+          }
+        }
+        if filtered.count > 6 {
+          Button(showAll ? "Latest 6" : "Show all \(filtered.count)") { showAll.toggle() }
             .buttonStyle(.bordered)
             .controlSize(.regular)
         }
       }
-      let start = showAll ? 0 : max(0, items.count - 6)
-      ForEach(start..<items.count, id: \.self) { index in
-        QuorumDiscussionCard(event: items[index])
+
+      let start = showAll ? 0 : max(0, filtered.count - 6)
+      ForEach(start..<filtered.count, id: \.self) { index in
+        QuorumDebateMessageCard(
+          event: filtered[index],
+          isLatestLive: running && index == filtered.count - 1
+        )
       }
     }
-    .padding(16)
+    .padding(18)
     .outlinedSurface(radius: 14)
+  }
+
+  private func filterChip(_ title: String, id: String) -> some View {
+    let selected = filterMember == id
+    return Button {
+      filterMember = id
+    } label: {
+      HStack(spacing: 5) {
+        if !id.isEmpty {
+          HarnessIcon(identity: HarnessIdentity(["id": id]), size: 15)
+        }
+        Text(title).font(.system(size: 12.5, weight: selected ? .bold : .medium))
+      }
+      .padding(.horizontal, 10).padding(.vertical, 5)
+      .background(Color.qPanel, in: Capsule())
+      .overlay(
+        Capsule().strokeBorder(
+          selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.14)),
+          lineWidth: selected ? 1.5 : 1
+        )
+      )
+    }
+    .buttonStyle(.plain)
   }
 }
 
 @MainActor
-private struct QuorumDiscussionCard: View {
+private struct QuorumDebateMessageCard: View {
   let event: [String: Any]
+  let isLatestLive: Bool
   @State private var expanded = false
+
+  private func actionVerb(_ action: String, draft: String) -> String {
+    switch action {
+    case "proposal": return "proposed a plan"
+    case "challenge": return draft.isEmpty ? "challenged peer proposals" : "challenged \(agentShortName(draft))'s draft"
+    case "peer_grade": return draft.isEmpty ? "graded a draft" : "graded \(agentShortName(draft))'s draft"
+    case "synthesis": return "synthesized the shared plan"
+    case "implementation": return "implemented changes"
+    case "frozen_diff": return "published a frozen candidate diff"
+    case "vote": return "cast a ballot"
+    case "decision": return "recorded panel decision"
+    case "finding": return "flagged a review finding"
+    case "verification": return "completed verification checks"
+    case "applied": return "applied changes to checkout"
+    case "failed": return "reported a failure"
+    default: return action.replacingOccurrences(of: "_", with: " ")
+    }
+  }
 
   var body: some View {
     let member = string(event, "member")
     let action = string(event, "action")
+    let draft = string(event, "draft")
     let verdict = string(event, "vote", string(event, "verdict")).capitalized
-    let fullText = string(event, "response", string(event, "detail"))
+    let fullText = sanitizePublicDisplay(string(event, "response", string(event, "detail")))
     let diff = string(event, "diff")
     let longText = fullText.count > 260 || !diff.isEmpty
 
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: 9) {
       HStack(spacing: 10) {
         if !member.isEmpty {
-          HarnessIcon(identity: HarnessIdentity(["id": member]), size: 24)
-          Text(agentDisplayName(member))
+          HarnessIcon(identity: HarnessIdentity(["id": member]), size: 26)
+          Text(agentShortName(member))
             .font(.system(size: 15, weight: .bold))
         }
-        Text(string(event, "stage").capitalized + " · " + action.replacingOccurrences(of: "_", with: " ").capitalized)
+        Text(actionVerb(action, draft: draft))
           .font(.system(size: 14, weight: .medium))
           .foregroundStyle(.secondary)
         Spacer()
@@ -769,7 +946,8 @@ private struct QuorumDiscussionCard: View {
             .font(.system(size: 12, weight: .bold))
             .foregroundStyle(positive ? Color.green : Color.orange)
             .padding(.horizontal, 9).padding(.vertical, 3)
-            .background((positive ? Color.green : Color.orange).opacity(0.14), in: Capsule())
+            .background(Color.qPanel, in: Capsule())
+            .overlay(Capsule().strokeBorder((positive ? Color.green : Color.orange).opacity(0.6), lineWidth: 1))
         }
         Text(String(string(event, "time").dropFirst(11).prefix(8)))
           .font(.caption.monospaced())
@@ -779,7 +957,7 @@ private struct QuorumDiscussionCard: View {
       if !fullText.isEmpty {
         Text(fullText)
           .font(.system(size: 14))
-          .foregroundStyle(.primary.opacity(0.88))
+          .foregroundStyle(.primary.opacity(0.9))
           .lineLimit(expanded ? nil : 3)
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -792,16 +970,16 @@ private struct QuorumDiscussionCard: View {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxHeight: 220)
+        .frame(maxHeight: 240)
         .padding(10)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
       }
 
       if longText {
         Button {
           withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
         } label: {
-          Label(expanded ? "Collapse output" : "Expand full output",
+          Label(expanded ? "Collapse" : "Read full turn",
                 systemImage: expanded ? "chevron.up" : "chevron.down")
             .font(.system(size: 13, weight: .semibold))
         }
@@ -809,7 +987,13 @@ private struct QuorumDiscussionCard: View {
       }
     }
     .padding(14)
-    .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 11, style: .continuous)
+        .strokeBorder(
+          isLatestLive ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.12)),
+          lineWidth: isLatestLive ? 1.6 : 1
+        )
+    )
   }
 }

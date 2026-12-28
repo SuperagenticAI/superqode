@@ -97,10 +97,10 @@ struct WorkspaceNavigationGroup: Identifiable {
 }
 
 struct WorkspaceNavigationRail: View {
-  static let starterSections = ["Workspace", "Superagents", "Quorum", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"]
-  static let buildSections = ["Workspace", "Superagents", "Quorum"]
+  static let starterSections = ["Workspace", "Superagents", "Quorum", "SuperTrace", "Harness Hub", "Factory Studio", "SuperClaw", "Evaluations", "MCP", "Features"]
+  static let buildSections = ["Workspace", "Superagents", "Quorum", "SuperTrace"]
   static let studioSections = ["Harness Hub", "Factory Studio", "Models", "Recursive agents"]
-  static let qualitySections = ["SuperTrace", "Evaluations", "Optimization", "SuperClaw"]
+  static let qualitySections = ["Evaluations", "Optimization", "SuperClaw"]
   static let protocolSections = ["ACP", "MCP", "A2A"]
   static let titles = [
     "Workspace": "Threads",
@@ -125,7 +125,7 @@ struct WorkspaceNavigationRail: View {
   @AppStorage("sidebarProtocolsExpanded") private var protocolsExpanded = false
 
   private static let directRowSections: Set<String> = Set(
-    studioSections + qualitySections + protocolSections + ["Features"]
+    ["SuperTrace"] + studioSections + qualitySections + protocolSections + ["Features"]
   )
 
   private func isSelected(_ section: String) -> Bool {
