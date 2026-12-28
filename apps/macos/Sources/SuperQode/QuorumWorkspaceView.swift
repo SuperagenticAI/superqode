@@ -27,7 +27,7 @@ struct QuorumWorkspaceView: View {
   @State private var maxProviderCalls = 24
   @State private var maxWallSeconds = 1800
   @State private var showAdvanced = false
-  @State private var showMoreAgents = false
+  @State private var showLocalModels = false
   @State private var previewDemoTask: Task<Void, Never>?
   @State private var isDemoPreview = false
   @State private var privacy: [String: Any] = [:]
@@ -91,9 +91,8 @@ struct QuorumWorkspaceView: View {
     }
   }
 
-  /// Main screen shows strictly the 4 Tier-1 agents (plus any extra seat explicitly chosen in "More agents...").
+  /// Main screen shows strictly the 4 Tier-1 frontier CLIs plus any qualified local model seats on This Mac.
   private var primaryRosterSeats: [[String: Any]] {
-    let chosenExtras = Set([builder] + selectedReviewers).subtracting(Self.tierOneOrder)
     var rows: [[String: Any]] = []
     for id in Self.tierOneOrder {
       if let found = allSeats.first(where: { string($0, "id") == id }) {
@@ -109,19 +108,25 @@ struct QuorumWorkspaceView: View {
         ])
       }
     }
-    for id in chosenExtras.sorted() {
-      if let found = allSeats.first(where: { string($0, "id") == id }) {
-        rows.append(found)
+    if !target.guest {
+      for seat in allSeats where string(seat, "id").hasPrefix("local-") {
+        rows.append(seat)
       }
     }
     return rows
   }
 
-  private var secondarySeats: [[String: Any]] {
-    allSeats.filter { seat in
-      let id = string(seat, "id")
-      return !Self.tierOneOrder.contains(id) && !Self.retiredAgents.contains(id.lowercased())
+  private var qualifiedLocalCount: Int {
+    guard !target.guest else { return 0 }
+    return allSeats.filter { string($0, "id").hasPrefix("local-") }.count
+  }
+
+  private func seatTitle(_ id: String) -> String {
+    if let seat = allSeats.first(where: { string($0, "id") == id }) {
+      let custom = string(seat, "name")
+      if !custom.isEmpty { return custom }
     }
+    return agentDisplayName(id)
   }
 
   private var orderedPhases: [String] {
@@ -254,8 +259,19 @@ struct QuorumWorkspaceView: View {
       .frame(maxWidth: 1180, alignment: .leading)
       .frame(maxWidth: .infinity, alignment: .center)
     }
-    .sheet(isPresented: $showMoreAgents) {
-      moreAgentsSheet
+    .sheet(isPresented: $showLocalModels) {
+      QuorumLocalModelsSheet { newBuilderID, newReviewerID in
+        Task {
+          await loadLocalSeats()
+          if let b = newBuilderID, builders.contains(b) {
+            selectBuilder(b)
+          }
+          if let r = newReviewerID, availableSeatIDs.contains(r), r != builder, !selectedReviewers.contains(r) {
+            selectedReviewers.append(r)
+          }
+          await refreshPreview()
+        }
+      }
     }
     .alert("Apply this candidate to your checkout?", isPresented: $confirmApply) {
       Button("Cancel", role: .cancel) {}
@@ -590,17 +606,27 @@ struct QuorumWorkspaceView: View {
         Label("Form your team", systemImage: "person.3.fill")
           .font(.title3.weight(.semibold))
         Spacer()
-        if !secondarySeats.isEmpty {
-          Button {
-            showMoreAgents = true
-          } label: {
-            Label("More agents (\(secondarySeats.count))", systemImage: "plus.circle")
-              .font(.system(size: 13, weight: .medium))
-          }
-          .buttonStyle(.bordered)
-          .controlSize(.regular)
-        }
         if !target.guest {
+          Button {
+            showLocalModels = true
+          } label: {
+            HStack(spacing: 6) {
+              Image(systemName: "cpu")
+              Text(qualifiedLocalCount > 0 ? "Local AI Models (\(qualifiedLocalCount))" : "Local AI Models")
+                .font(.system(size: 13, weight: qualifiedLocalCount > 0 ? .semibold : .medium))
+            }
+            .padding(.horizontal, 11).padding(.vertical, 6)
+            .background(Color.qPanel, in: Capsule())
+            .overlay(
+              Capsule().strokeBorder(
+                qualifiedLocalCount > 0 ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.primary.opacity(0.16)),
+                lineWidth: qualifiedLocalCount > 0 ? 1.25 : 1
+              )
+            )
+          }
+          .buttonStyle(.plain)
+          .help("Qualify Ollama, LM Studio, MLX, or llama.cpp models as local Quorum seats")
+
           Button {
             Task { await loadLocalSeats(); await refreshPreview() }
           } label: {
@@ -623,11 +649,17 @@ struct QuorumWorkspaceView: View {
         .font(.system(size: 13))
         .foregroundStyle(.secondary)
 
-      // Tier-1 4-Agent Roster: clean neutral surfaces, SuperQode brand border on selection
+      // Tier-1 4-Agent Roster + Qualified Local Models on This Mac
       VStack(spacing: 10) {
         ForEach(Array(primaryRosterSeats.enumerated()), id: \.offset) { _, seat in
           agentSelectionRow(seat)
         }
+      }
+
+      if target.guest {
+        Text("Local GPU models (Ollama, LM Studio, MLX, llama.cpp) are available when running on This Mac.")
+          .font(.system(size: 12))
+          .foregroundStyle(.secondary)
       }
     }
     .padding(18)
@@ -636,27 +668,30 @@ struct QuorumWorkspaceView: View {
 
   private func agentSelectionRow(_ seat: [String: Any]) -> some View {
     let id = string(seat, "id")
+    let isLocal = id.hasPrefix("local-")
     let isBuilder = builder == id
     let isReviewer = selectedReviewers.contains(id)
     let available = availableSeatIDs.contains(id)
     let canBuild = builders.contains(id)
-    let family = string(seat, "family", "CLI")
+    let family = string(seat, "family", isLocal ? "Local Model" : "CLI")
+    let displayName = string(seat, "name").isEmpty ? agentDisplayName(id) : string(seat, "name")
     let route = previewRoutes.first { string($0, "id") == id }
     let routeReady = route?["available"] as? Bool
     let terms = agentTermsNote(for: id)
 
     return HStack(spacing: 12) {
       HarnessIcon(
-        identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id]),
+        identity: HarnessIdentity(["id": isLocal ? "ollama" : id]),
         size: 36
       )
       .opacity(available ? 1 : 0.45)
 
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 7) {
-          Text(agentDisplayName(id))
+          Text(displayName)
             .font(.system(size: 16, weight: .bold))
             .foregroundStyle(available ? .primary : .secondary)
+            .lineLimit(1)
           if let routeReady {
             Circle()
               .fill(routeReady ? Color.green : Color.orange)
@@ -667,7 +702,7 @@ struct QuorumWorkspaceView: View {
               .foregroundStyle(.secondary)
           }
         }
-        Text(family + (target.guest ? " · SuperagentOS" : " · Local CLI"))
+        Text(isLocal ? family : (family + (target.guest ? " · SuperagentOS" : " · Local CLI")))
           .font(.system(size: 12.5))
           .foregroundStyle(.secondary)
         if let terms {
@@ -728,41 +763,6 @@ struct QuorumWorkspaceView: View {
     )
   }
 
-  private var moreAgentsSheet: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      HStack {
-        VStack(alignment: .leading, spacing: 3) {
-          Text("Additional Coding Agents")
-            .font(.title2.bold())
-          Text("Add optional or local models to your current Quorum team.")
-            .font(.callout)
-            .foregroundStyle(.secondary)
-        }
-        Spacer()
-        Button("Done") { showMoreAgents = false }
-          .keyboardShortcut(.cancelAction)
-          .buttonStyle(.borderedProminent)
-          .controlSize(.large)
-      }
-      Divider()
-      ScrollView {
-        VStack(spacing: 10) {
-          if secondarySeats.isEmpty {
-            Text("No additional agents detected on this target.")
-              .foregroundStyle(.secondary)
-              .padding(24)
-          } else {
-            ForEach(Array(secondarySeats.enumerated()), id: \.offset) { _, seat in
-              agentSelectionRow(seat)
-            }
-          }
-        }
-      }
-    }
-    .padding(22)
-    .frame(width: 620, height: 480)
-  }
-
   private func teamPresetButton(_ title: String, lead: String, reviewers: [String]) -> some View {
     let available = Set(availableSeatIDs)
     let supported = builders.contains(lead) && reviewers.allSatisfy(available.contains)
@@ -818,8 +818,8 @@ struct QuorumWorkspaceView: View {
         VStack(alignment: .leading, spacing: 5) {
           let reviewerText = selectedReviewers.isEmpty
             ? "Choose at least one reviewer"
-            : selectedReviewers.map(agentDisplayName).joined(separator: ", ")
-          Text("\(agentDisplayName(builder)) (Builder) + \(reviewerText) (Reviewers)")
+            : selectedReviewers.map(seatTitle).joined(separator: ", ")
+          Text("\(seatTitle(builder)) (Builder) + \(reviewerText) (Reviewers)")
             .font(.system(size: 16, weight: .bold))
           HStack(spacing: 8) {
             Text(target.guest

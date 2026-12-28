@@ -178,29 +178,37 @@ class QuorumDesktopService:
                 }
             )
         if params.get("include_local"):
-            from superqode.quorum.local_reviewer import qualified
+            from superqode.quorum.local_reviewer import engine_label, qualified
 
             record = qualified()
             if record:
+                eng = record.get("engine", "ollama")
+                label = engine_label(eng)
                 seats.append(
                     {
                         "id": record["id"],
                         "available": True,
                         "review_only": True,
-                        "family": record.get("family", "Ollama"),
+                        "engine": eng,
+                        "model": record["model"],
+                        "family": f"{label} · Local",
                         "builder": False,
-                        "name": "Ollama · " + record["model"],
+                        "name": f"{label} · {record['model']}",
                     }
                 )
             from superqode.quorum.local_writer import qualified as writer
 
-            if writer():
-                w = writer()
+            w = writer()
+            if w:
+                eng = w.get("engine", "ollama")
+                label = engine_label(eng)
                 seats.append(
                     dict(
                         id=w["id"],
-                        name="Ollama · " + w["model"],
-                        family=w["family"],
+                        name=f"{label} · {w['model']}",
+                        engine=eng,
+                        model=w["model"],
+                        family=f"{label} · Local",
                         builder=True,
                         available=True,
                         writer_only=True,
@@ -860,13 +868,39 @@ class QuorumDesktopService:
             )
         if action in {"review", "workflow.run", "workflow.resume"} and params.get("project"):
             require_execution(self.service.project(params["project"]), self.state_root)
+        if action == "local_engines":
+            from superqode.quorum.local_reviewer import discover_local_engines
+
+            return discover_local_engines()
+        if action == "clear_local":
+            role = str(params.get("role") or "all").strip().lower()
+            if role in {"reviewer", "all"}:
+                from superqode.quorum.local_reviewer import clear_qualified
+
+                clear_qualified()
+            if role in {"builder", "writer", "all"}:
+                from superqode.quorum.local_writer import clear_qualified as clear_writer
+
+                clear_writer()
+            from superqode.quorum.local_reviewer import discover_local_engines
+
+            return discover_local_engines()
         if action == "qualify_local":
             if not params.get("project"):
-                raise ValueError("Choose a project before qualifying a reviewer.")
+                raise ValueError("Choose a project before qualifying a local model seat.")
             require_execution(self.service.project(params["project"]), self.state_root)
+            engine = str(params.get("engine") or "ollama")
+            model = str(params.get("model") or "").strip()
+            role = str(params.get("role") or "reviewer").strip().lower()
+            if not model:
+                raise ValueError("Select a local model first.")
+            if role in {"builder", "writer"}:
+                from superqode.quorum.local_writer import qualify as qualify_writer
+
+                return qualify_writer(model, engine=engine)
             from superqode.quorum.local_reviewer import qualify
 
-            return qualify(str(params.get("model", "")))
+            return qualify(model, engine=engine)
         if action == "workflow.apply":
             return apply_workflow(
                 self.service.project(params["project"]),

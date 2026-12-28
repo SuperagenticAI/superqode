@@ -443,6 +443,8 @@ def verify_subscription_route(
     user's preauthenticated official CLI.
     """
     if member_id.startswith("local-"):
+        from .local_reviewer import engine_label
+
         if member_id.startswith("local-write-"):
             from .local_writer import qualified
         else:
@@ -450,14 +452,13 @@ def verify_subscription_route(
 
         record = qualified()
         ready = bool(record and member_id == record["id"])
+        label = engine_label(record.get("engine")) if ready and record else "Local"
         return RouteVerification(
             member_id=member_id,
             verified=ready,
             status="available" if ready else "unavailable",
             read_only_enforced=True,
-            reason="Ollama · " + record["model"]
-            if ready
-            else "Qualify a local Ollama reviewer first.",
+            reason=f"{label} · {record['model']}" if ready else "Qualify a local model seat first.",
         )
     _ = probe_auth  # Unused; auth is always vendor-owned.
     cid = canonical_member_id(member_id)

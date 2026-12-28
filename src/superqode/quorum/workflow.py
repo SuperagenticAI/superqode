@@ -1843,16 +1843,29 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
         ):
             ready, reason = False, "Choose an installed writer. This agent can only review."
         family = MODEL_FAMILY.get(route.member_id, "local" if local else "unknown")
-        if local and ready and privacy["execution_allowed"]:
-            from .local_reviewer import check_model
+        local_engine = "ollama"
+        if local:
+            from .local_reviewer import check_model, engine_label, qualified as qualified_reviewer
+            from .local_writer import check as check_writer, qualified as qualified_writer
 
-            try:
-                if route.member_id.startswith("local-write-"):
-                    from .local_writer import check as check_model
-                info = check_model(route.member_id)
-                family = info.get("family", family)
-            except ValueError as exc:
-                ready, reason = False, str(exc)
+            cached = (
+                qualified_writer()
+                if route.member_id.startswith("local-write-")
+                else qualified_reviewer()
+            )
+            if cached and cached.get("id") == route.member_id:
+                local_engine = cached.get("engine", "ollama")
+            if ready and privacy["execution_allowed"]:
+                try:
+                    info = (
+                        check_writer(route.member_id)
+                        if route.member_id.startswith("local-write-")
+                        else check_model(route.member_id)
+                    )
+                    family = info.get("family", family)
+                    local_engine = info.get("engine", local_engine)
+                except ValueError as exc:
+                    ready, reason = False, str(exc)
         routes.append(
             {
                 "id": route.member_id,
@@ -1863,7 +1876,9 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
                 "permission": "isolated writer"
                 if route.member_id in writers
                 else ("read-only" if route.read_only_enforced else "review with change detection"),
-                "destination": "Ollama on this machine" if local else "Vendor CLI",
+                "destination": f"{engine_label(local_engine)} on this machine"
+                if local
+                else "Vendor CLI",
                 "billing": "Local inference" if local else "Vendor account and limits",
                 "read_only_enforced": route.read_only_enforced,
             }

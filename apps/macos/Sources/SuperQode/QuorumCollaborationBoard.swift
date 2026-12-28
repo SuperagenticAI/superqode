@@ -120,7 +120,10 @@ struct QuorumAgreementSummary {
 }
 
 func agentDisplayName(_ id: String) -> String {
-  switch id.lowercased() {
+  let lower = id.lowercased()
+  if lower.hasPrefix("local-write-") { return "Local AI Builder" }
+  if lower.hasPrefix("local-") { return "Local AI Reviewer" }
+  switch lower {
   case "superqode": return "SuperQode"
   case "antigravity", "agy": return "Google Antigravity"
   case "codex": return "OpenAI Codex"
@@ -131,7 +134,10 @@ func agentDisplayName(_ id: String) -> String {
 }
 
 func agentShortName(_ id: String) -> String {
-  switch id.lowercased() {
+  let lower = id.lowercased()
+  if lower.hasPrefix("local-write-") { return "Local Builder" }
+  if lower.hasPrefix("local-") { return "Local Model" }
+  switch lower {
   case "superqode": return "SuperQode"
   case "antigravity", "agy": return "Antigravity"
   case "codex": return "Codex"

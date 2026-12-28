@@ -1,39 +1,143 @@
-"""Opt-in Ollama review seat. Only the review prompt reaches the loopback service."""
+"""Opt-in local model review seat for Ollama, LM Studio, MLX, and llama.cpp.
 
+Only loopback requests on 127.0.0.1 are permitted; prompts never leave this machine.
+"""
+
+from __future__ import annotations
+
+import hashlib
 import http.client
 import json
 import os
+from pathlib import Path
 import re
 import time
+from typing import Any
 
 from .ballot import parse_ballot_from_text
 
+SUPPORTED_ENGINES = ("ollama", "lmstudio", "mlx", "llama.cpp")
 
-def _path():
+ENGINE_LABELS: dict[str, str] = {
+    "ollama": "Ollama",
+    "lmstudio": "LM Studio",
+    "mlx": "MLX",
+    "llama.cpp": "llama.cpp",
+}
+
+ENGINE_DEFAULT_PORTS: dict[str, int] = {
+    "ollama": 11434,
+    "lmstudio": 1234,
+    "mlx": 8080,
+    "llama.cpp": 8081,
+}
+
+ENGINE_PORT_ENVS: dict[str, str] = {
+    "ollama": "SUPERQODE_OLLAMA_PORT",
+    "lmstudio": "SUPERQODE_LMSTUDIO_PORT",
+    "mlx": "SUPERQODE_MLX_PORT",
+    "llama.cpp": "SUPERQODE_LLAMACPP_PORT",
+}
+
+ENGINE_START_HINTS: dict[str, str] = {
+    "ollama": "Start Ollama app or run: ollama serve",
+    "lmstudio": "Open LM Studio and start the local server on port 1234 (or run: lms server start)",
+    "mlx": "Start an MLX server in Local AI or run: superqode local serve mlx --model <model>",
+    "llama.cpp": "Start llama-server in Local AI or run: llama-server -m <model.gguf> --port 8081",
+}
+
+
+def normalize_engine(engine: str | None) -> str:
+    raw = str(engine or "ollama").strip().lower()
+    aliases = {
+        "": "ollama",
+        "ollama": "ollama",
+        "lmstudio": "lmstudio",
+        "lm-studio": "lmstudio",
+        "lm_studio": "lmstudio",
+        "mlx": "mlx",
+        "mlx-lm": "mlx",
+        "mlx_lm": "mlx",
+        "llama.cpp": "llama.cpp",
+        "llamacpp": "llama.cpp",
+        "llama_cpp": "llama.cpp",
+        "llama-cpp": "llama.cpp",
+    }
+    if raw not in aliases:
+        raise ValueError(
+            f"Unsupported local engine: {engine!r}. Choose ollama, lmstudio, mlx, or llama.cpp."
+        )
+    return aliases[raw]
+
+
+def engine_label(engine: str | None) -> str:
+    try:
+        key = normalize_engine(engine)
+    except ValueError:
+        return "Local"
+    return ENGINE_LABELS[key]
+
+
+def _managed_server_port(engine: str) -> int | None:
+    try:
+        path = Path.home() / ".superqode" / "servers" / f"{engine}.json"
+        if not path.is_file() or path.is_symlink():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        port = data.get("port")
+        if isinstance(port, int) and 1 <= port <= 65535:
+            return port
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+
+def engine_port(engine: str | None = "ollama") -> int:
+    eng = normalize_engine(engine)
+    env_var = ENGINE_PORT_ENVS[eng]
+    if env_var in os.environ and os.environ[env_var].strip():
+        return int(os.environ[env_var])
+    if eng != "ollama":
+        managed = _managed_server_port(eng)
+        if managed is not None:
+            return managed
+    return ENGINE_DEFAULT_PORTS[eng]
+
+
+def _path() -> Path:
     from .engine import default_quorum_state_root
 
     return default_quorum_state_root() / "ollama-reviewer.json"
 
 
-def qualified():
+def _openai_identity(engine: str, model: str, port: int) -> str:
+    return hashlib.sha256(f"{engine}:{port}:{model}".encode("utf-8")).hexdigest()
+
+
+def qualified() -> dict[str, Any] | None:
     try:
         record = json.loads(_path().read_text())
+        eng = normalize_engine(record.get("engine", "ollama"))
+        expected_port = engine_port(eng)
         if (
             0 <= time.time() - record["checked"] < 86400
-            and record.get("port", 11434) == int(os.environ.get("SUPERQODE_OLLAMA_PORT", "11434"))
+            and record.get("port", expected_port) == expected_port
             and record["model"]
             and record["id"] == "local-" + record["digest"][:16]
         ):
+            record.setdefault("engine", eng)
             return record
     except (OSError, ValueError, TypeError, KeyError):
         pass
     return None
 
 
-def _api(method, body=None, timeout=5):
-    connection = http.client.HTTPConnection(
-        "127.0.0.1", int(os.environ.get("SUPERQODE_OLLAMA_PORT", "11434")), timeout=timeout
-    )
+def clear_qualified() -> None:
+    _path().unlink(missing_ok=True)
+
+
+def _api(method: str, body: dict[str, Any] | None = None, timeout: int = 5) -> dict[str, Any]:
+    connection = http.client.HTTPConnection("127.0.0.1", engine_port("ollama"), timeout=timeout)
     try:
         connection.request(
             "POST" if body else "GET",
@@ -54,46 +158,135 @@ def _api(method, body=None, timeout=5):
         connection.close()
 
 
-def _installed(model):
-    rows = _api("tags").get("models", [])
-    row = next((r for r in rows if r.get("name") == model), None)
-    if not row or not re.fullmatch("[0-9a-f]{64}", row.get("digest", "")):
-        raise ValueError("Select an installed Ollama model by its exact name and tag.")
-    show = _api("show", {"model": model})
-    if (
-        any(r.get("remote_model") or r.get("remote_host") for r in (show, row))
-        or "cloud" in model.lower()
-        or "completion" not in show.get("capabilities", [])
-    ):
-        raise ValueError("Choose local weights with completion support.")
-    return row["digest"]
+def _openai_api(
+    engine: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    timeout: int = 5,
+    port: int | None = None,
+) -> dict[str, Any]:
+    eng = normalize_engine(engine)
+    target_port = engine_port(eng) if port is None else port
+    label = engine_label(eng)
+    connection = http.client.HTTPConnection("127.0.0.1", target_port, timeout=timeout)
+    try:
+        headers = {"Content-Type": "application/json"} if body is not None else {}
+        connection.request(
+            "POST" if body is not None else "GET",
+            path,
+            json.dumps(body) if body is not None else None,
+            headers,
+        )
+        response = connection.getresponse()
+        raw = response.read(4_000_000)
+        if response.status != 200:
+            raise ValueError(f"Check the running {label} server on 127.0.0.1:{target_port}.")
+        data = json.loads(raw)
+        if not isinstance(data, dict) or data.get("error"):
+            raise ValueError(f"Unexpected {label} response.")
+        return data
+    except (OSError, http.client.HTTPException) as exc:
+        raise ValueError(
+            f"Start {label} on this machine at 127.0.0.1:{target_port} and retry."
+        ) from exc
+    finally:
+        connection.close()
 
 
-def _ask(model, prompt, timeout):
-    answer = _api(
-        "generate",
+def _is_chat_model_id(name: str) -> bool:
+    lower = name.lower()
+    return bool(name.strip()) and not any(
+        tok in lower for tok in ("embed", "embedding", "rerank", "whisper", "tts", "bge-")
+    )
+
+
+def _installed(model: str, engine: str = "ollama") -> str:
+    eng = normalize_engine(engine)
+    if eng == "ollama":
+        rows = _api("tags").get("models", [])
+        row = next((r for r in rows if r.get("name") == model), None)
+        if not row or not re.fullmatch("[0-9a-f]{64}", row.get("digest", "")):
+            raise ValueError("Select an installed Ollama model by its exact name and tag.")
+        show = _api("show", {"model": model})
+        if (
+            any(r.get("remote_model") or r.get("remote_host") for r in (show, row))
+            or "cloud" in model.lower()
+            or "completion" not in show.get("capabilities", [])
+        ):
+            raise ValueError("Choose local weights with completion support.")
+        return row["digest"]
+
+    port = engine_port(eng)
+    data = _openai_api(eng, "/v1/models", timeout=5, port=port)
+    rows = data.get("data", []) if isinstance(data.get("data"), list) else []
+    ids = [str(r.get("id") or "").strip() for r in rows if isinstance(r, dict)]
+    if model not in ids:
+        raise ValueError(f"Select a loaded {engine_label(eng)} model on 127.0.0.1:{port}.")
+    if "cloud" in model.lower():
+        raise ValueError("Choose local weights rather than a cloud route.")
+    return _openai_identity(eng, model, port)
+
+
+def _clean_reply(text: str) -> str:
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.IGNORECASE).strip()
+    fence = re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned, flags=re.IGNORECASE)
+    if fence:
+        cleaned = fence.group(1).strip()
+    return cleaned
+
+
+def _ask(model: str, prompt: str, timeout: int, *, engine: str = "ollama") -> str:
+    eng = normalize_engine(engine)
+    if eng == "ollama":
+        answer = _api(
+            "generate",
+            {
+                "model": model,
+                "prompt": prompt,
+                "format": "json",
+                "stream": False,
+                "think": False,
+                "options": {"temperature": 0, "num_ctx": 16384, "num_predict": 2048},
+            },
+            timeout=timeout,
+        )
+        if not answer.get("done") or answer.get("done_reason") == "length":
+            raise ValueError("Incomplete review. Use a model with more context.")
+        return str(answer.get("response", ""))
+
+    port = engine_port(eng)
+    answer = _openai_api(
+        eng,
+        "/v1/chat/completions",
         {
             "model": model,
-            "prompt": prompt,
-            "format": "json",
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0,
+            "max_tokens": 2048,
             "stream": False,
-            "think": False,
-            "options": {"temperature": 0, "num_ctx": 16384, "num_predict": 2048},
         },
         timeout=timeout,
+        port=port,
     )
-    if not answer.get("done") or answer.get("done_reason") == "length":
-        raise ValueError("Incomplete review. Use a model with more context.")
-    return str(answer.get("response", ""))
+    choices = answer.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise ValueError(f"{engine_label(eng)} returned an empty response.")
+    first = choices[0]
+    if first.get("finish_reason") == "length":
+        raise ValueError("Incomplete review. Increase context length or choose a larger window.")
+    message = first.get("message") if isinstance(first, dict) else {}
+    content = message.get("content", "") if isinstance(message, dict) else ""
+    return _clean_reply(str(content))
 
 
-def qualify(model):
+def qualify(model: str, engine: str = "ollama") -> dict[str, Any]:
+    eng = normalize_engine(engine)
     started = time.monotonic()
     previous = qualified()
-    if previous and previous["model"] == model:
+    if previous and previous["model"] == model and previous.get("engine", "ollama") == eng:
         # A failed re-test must not leave this seat marked ready.
         _path().unlink(missing_ok=True)
-    digest = _installed(model)
+    digest = _installed(model, engine=eng)
     member = "local-" + digest[:16]
     prompt = (
         "Review this Python function. It must add two integers. app.py:1 def add(a,b): return a-b\n"
@@ -101,7 +294,7 @@ def qualify(model):
         '[{"severity":"high","location":"app.py:1","rationale":"specific error"}],"summary":"review"}.'
         "Use an empty issues list only if correct."
     )
-    ballot = parse_ballot_from_text(member, "build", 1, _ask(model, prompt, 90))
+    ballot = parse_ballot_from_text(member, "build", 1, _ask(model, prompt, 90, engine=eng))
     if (
         not ballot.is_valid
         or ballot.verdict != "REQUEST_CHANGES"
@@ -113,15 +306,21 @@ def qualify(model):
         raise ValueError(
             "The model missed the known defect or returned an invalid review. Try another model."
         )
-    if _installed(model) != digest:
+    if _installed(model, engine=eng) != digest:
         raise ValueError("Model changed during qualification.")
+    family = engine_label(eng)
+    if eng == "ollama":
+        family = (
+            _api("show", {"model": model})
+            .get("model_info", {})
+            .get("general.architecture", model.split(":")[0])
+        )
     record = dict(
+        engine=eng,
         requested_context=16384,
         model=model,
-        port=int(os.environ.get("SUPERQODE_OLLAMA_PORT", "11434")),
-        family=_api("show", {"model": model})
-        .get("model_info", {})
-        .get("general.architecture", model.split(":")[0]),
+        port=engine_port(eng),
+        family=str(family),
         id=member,
         digest=digest,
         checked=time.time(),
@@ -133,27 +332,101 @@ def qualify(model):
     return record
 
 
-def check_model(member):
+def check_model(member: str) -> dict[str, Any]:
     """Verify the pinned local weights without a generation or a download."""
     record = qualified()
+    eng = normalize_engine(record.get("engine", "ollama")) if record else "ollama"
     if (
         not record
-        or record.get("port", 11434) != int(os.environ.get("SUPERQODE_OLLAMA_PORT", "11434"))
+        or record.get("port", engine_port(eng)) != engine_port(eng)
         or record["id"] != member
-        or _installed(record["model"]) != record["digest"]
+        or _installed(record["model"], engine=eng) != record["digest"]
     ):
         raise ValueError("Local reviewer is missing, expired or changed. Qualify it again.")
     return record
 
 
-def invoke(member, prompt, timeout):
+def invoke(member: str, prompt: str, timeout: int) -> str:
     if member.startswith("local-write-"):
         from .local_writer import check
 
         record = check(member)
     else:
         record = check_model(member)
-    result = _ask(record["model"], prompt, timeout)
-    if _installed(record["model"]) != record["digest"]:
+    eng = normalize_engine(record.get("engine", "ollama"))
+    result = _ask(record["model"], prompt, timeout, engine=eng)
+    if _installed(record["model"], engine=eng) != record["digest"]:
         raise ValueError("Local reviewer changed during review.")
     return result
+
+
+def discover_local_engines() -> dict[str, Any]:
+    """Inspect Ollama, LM Studio, MLX, and llama.cpp loopback servers and loaded models."""
+    from superqode.local.engines import (
+        detect_llama_cpp,
+        detect_lmstudio,
+        detect_mlx_lm,
+        detect_ollama,
+    )
+    from .local_writer import qualified as qualified_writer
+
+    detectors = {
+        "ollama": detect_ollama,
+        "lmstudio": detect_lmstudio,
+        "mlx": detect_mlx_lm,
+        "llama.cpp": detect_llama_cpp,
+    }
+    engines_out: list[dict[str, Any]] = []
+    for eng in SUPPORTED_ENGINES:
+        port = engine_port(eng)
+        status = detectors[eng]()
+        running = bool(status.running)
+        installed = bool(status.installed)
+        models: list[str] = []
+        if eng == "ollama":
+            try:
+                rows = _api("tags", timeout=2).get("models", [])
+                running = True
+                installed = True
+                for row in rows:
+                    name = str(row.get("name") or "").strip()
+                    if (
+                        _is_chat_model_id(name)
+                        and "cloud" not in name.lower()
+                        and not row.get("remote_model")
+                        and not row.get("remote_host")
+                    ):
+                        models.append(name)
+            except ValueError:
+                pass
+        else:
+            try:
+                payload = _openai_api(eng, "/v1/models", timeout=2, port=port)
+                running = True
+                installed = True
+                rows = payload.get("data", []) if isinstance(payload.get("data"), list) else []
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    mid = str(row.get("id") or "").strip()
+                    if _is_chat_model_id(mid) and "cloud" not in mid.lower():
+                        models.append(mid)
+            except ValueError:
+                pass
+        engines_out.append(
+            {
+                "engine": eng,
+                "label": ENGINE_LABELS[eng],
+                "port": port,
+                "installed": installed,
+                "running": running,
+                "version": status.version,
+                "models": models,
+                "start_hint": ENGINE_START_HINTS[eng],
+            }
+        )
+    return {
+        "engines": engines_out,
+        "qualified_reviewer": qualified(),
+        "qualified_writer": qualified_writer(),
+    }
