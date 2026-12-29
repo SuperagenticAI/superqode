@@ -312,9 +312,15 @@ def _ask(model: str, prompt: str, timeout: int, *, engine: str = "ollama") -> st
         "/v1/chat/completions",
         {
             "model": model,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "Return only compact, valid JSON matching the requested schema. Keep reasoning very brief and emit no extra prose.",
+                },
+                {"role": "user", "content": prompt},
+            ],
             "temperature": 0,
-            "max_tokens": 2048,
+            "max_tokens": 4096,
             "stream": False,
         },
         timeout=timeout,

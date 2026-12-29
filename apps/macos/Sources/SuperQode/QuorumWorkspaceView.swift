@@ -1225,7 +1225,9 @@ struct QuorumWorkspaceView: View {
   private var progressSummary: String {
     let step = string(liveProgress, "step")
     let stage = string(liveProgress, "stage").uppercased()
-    let member = agentDisplayName(string(liveProgress, "member"))
+    let rawMember = string(liveProgress, "member")
+    let agentsMap = result["agents"] as? [String: [String: Any]] ?? [:]
+    let member = rawMember.isEmpty ? "" : agentFloorLabel(rawMember, agents: agentsMap)
     let calls = liveProgress["provider_calls"] as? Int ?? 0
     let maxCalls = liveProgress["max_provider_calls"] as? Int ?? maxProviderCalls
     let budget = maxCalls > 0 ? " · \(calls)/\(maxCalls) calls" : ""

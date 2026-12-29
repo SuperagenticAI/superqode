@@ -757,6 +757,55 @@ class QuorumDesktopService:
                     data["progress"] = json.loads(progress_path.read_text(encoding="utf-8"))
                 except Exception:
                     pass
+        # Backfill local model + engine display names on existing runs so Debate Room / SuperTrace
+        # always show the exact engine and model name instead of opaque local-<hash> IDs.
+        agents = data.get("agents")
+        if isinstance(agents, dict):
+            from superqode.quorum.local_reviewer import (
+                engine_label,
+                qualified_for as local_reviewer_for,
+            )
+            from superqode.quorum.local_writer import qualified_for as local_writer_for
+
+            preflight_routes = {
+                str(r.get("id") or ""): r
+                for r in ((data.get("preflight") or {}).get("routes") or [])
+                if isinstance(r, dict)
+            }
+            for member_id, seat in agents.items():
+                if not isinstance(seat, dict) or not str(member_id).startswith("local-"):
+                    continue
+                if seat.get("model") and seat.get("engine_label"):
+                    continue
+                route = preflight_routes.get(member_id) or {}
+                if route.get("model"):
+                    seat.setdefault("model", route["model"])
+                    seat.setdefault("display_name", route.get("display_name") or route["model"])
+                    seat.setdefault("engine", route.get("engine") or "ollama")
+                    seat.setdefault(
+                        "engine_label",
+                        route.get("engine_label") or engine_label(seat["engine"]),
+                    )
+                    continue
+                rec = (
+                    local_writer_for(member_id)
+                    if str(member_id).startswith("local-write-")
+                    else local_reviewer_for(member_id)
+                )
+                if rec and rec.get("model"):
+                    eng = rec.get("engine", "ollama")
+                    seat["model"] = rec["model"]
+                    seat["display_name"] = rec["model"]
+                    seat["engine"] = eng
+                    seat["engine_label"] = engine_label(eng)
+                else:
+                    reason = str(route.get("reason") or "")
+                    if " · " in reason:
+                        eng_lbl, mdl = reason.split(" · ", 1)
+                        seat.setdefault("engine_label", eng_lbl.strip())
+                        seat.setdefault("model", mdl.strip())
+                        seat.setdefault("display_name", mdl.strip())
+
         from .session_supertrace import quorum_snapshot
 
         data["supertrace"] = quorum_snapshot(data, data.get("progress", {}))

@@ -147,6 +147,31 @@ func agentShortName(_ id: String) -> String {
   }
 }
 
+func agentTitle(_ id: String, agents: [String: [String: Any]]) -> String {
+  if let seat = agents[id] {
+    let model = string(seat, "model", string(seat, "display_name"))
+    if !model.isEmpty { return model }
+  }
+  return agentDisplayName(id)
+}
+
+func agentEngineBadge(_ id: String, agents: [String: [String: Any]]) -> String? {
+  guard let seat = agents[id] else { return nil }
+  let label = string(seat, "engine_label")
+  return label.isEmpty ? nil : label
+}
+
+func agentFloorLabel(_ id: String, agents: [String: [String: Any]]) -> String {
+  if let seat = agents[id] {
+    let model = string(seat, "model", string(seat, "display_name"))
+    let engine = string(seat, "engine_label")
+    if !model.isEmpty {
+      return engine.isEmpty ? model : "\(engine) · \(model)"
+    }
+  }
+  return agentShortName(id)
+}
+
 /// Strips accidental token or credential lines from live UI display text.
 private func sanitizePublicDisplay(_ text: String) -> String {
   let sensitive = ["bearer ", "api_key=", "token=", "secret=", "password=", "oauth-callback", "client_secret"]
@@ -237,15 +262,16 @@ struct QuorumCollaborationBoard: View {
       VStack(alignment: .leading, spacing: 18) {
         pipeline
         if string(run, "execution_target") == "superagentos" { superagentOSRuntimePanel }
-        QuorumAgreementBanner(summary: agreement, running: running)
+        QuorumAgreementBanner(summary: agreement, agents: agents, running: running)
 
         // Animated Live Debate Roundtable
         VStack(alignment: .leading, spacing: 12) {
           HStack(spacing: 10) {
             if running && !activeIDs.isEmpty {
               DebateTypingDots()
-              Text("On the floor: " + activeIDs.sorted().map(agentShortName).joined(separator: " + "))
+              Text("On the floor: " + activeIDs.sorted().map { agentFloorLabel($0, agents: agents) }.joined(separator: " + "))
                 .font(.system(size: 15, weight: .bold))
+                .lineLimit(1)
             } else if running {
               ProgressView().controlSize(.small)
               Text("Handing off to the next agent...")
@@ -304,6 +330,7 @@ struct QuorumCollaborationBoard: View {
           QuorumAgentOutputDrawer(
             member: selected,
             allMembers: orderedIDs,
+            agents: agents,
             items: agentOutputs(for: selected),
             vote: agreement.votes.first { $0.id == selected },
             guestScopeTag: guestScopeTag(for: selected, role: string(agents[selected] ?? [:], "role", "reviewer")),
@@ -322,6 +349,7 @@ struct QuorumCollaborationBoard: View {
           QuorumDebateTranscript(
             items: debateEvents,
             members: orderedIDs,
+            agents: agents,
             running: running
           )
         }
@@ -562,6 +590,7 @@ private struct DebateTypingDots: View {
 @MainActor
 struct QuorumAgreementBanner: View {
   let summary: QuorumAgreementSummary
+  var agents: [String: [String: Any]] = [:]
   let running: Bool
 
   var body: some View {
@@ -595,8 +624,8 @@ struct QuorumAgreementBanner: View {
             ForEach(summary.votes) { vote in
               let ok = vote.verdict == "APPROVE"
               HStack(spacing: 6) {
-                HarnessIcon(identity: HarnessIdentity(["id": vote.id]), size: 18)
-                Text(agentShortName(vote.id)).font(.system(size: 13, weight: .semibold))
+                HarnessIcon(identity: HarnessIdentity(["id": vote.id.hasPrefix("local-") ? "ollama" : vote.id]), size: 18)
+                Text(agentFloorLabel(vote.id, agents: agents)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Text(vote.total > 0 ? "\(vote.met)/\(vote.total)" : vote.verdict.capitalized)
                   .font(.system(size: 12, weight: .bold, design: .monospaced))
                   .foregroundStyle(ok ? Color.green : Color.orange)
@@ -693,12 +722,22 @@ private struct QuorumDebateCard: View {
           .frame(width: 58, height: 58)
 
           VStack(alignment: .leading, spacing: 5) {
-            Text(agentDisplayName(member))
+            let modelTitle = string(seat, "model", string(seat, "display_name"))
+            let engineLabel = string(seat, "engine_label")
+            Text(modelTitle.isEmpty ? agentDisplayName(member) : modelTitle)
               .font(.system(size: 17, weight: .bold))
               .foregroundStyle(.primary)
               .lineLimit(1)
 
             HStack(spacing: 6) {
+              if !engineLabel.isEmpty {
+                Text(engineLabel)
+                  .font(.system(size: 12, weight: .bold))
+                  .foregroundStyle(.primary)
+                  .padding(.horizontal, 8).padding(.vertical, 3)
+                  .background(Color.qPanel, in: Capsule())
+                  .overlay(Capsule().strokeBorder(Color.primary.opacity(0.22), lineWidth: 1))
+              }
               Text(role == "lead" ? "Builder" : role.capitalized)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
@@ -836,6 +875,7 @@ private struct QuorumDebateCard: View {
 private struct QuorumAgentOutputDrawer: View {
   let member: String
   let allMembers: [String]
+  let agents: [String: [String: Any]]
   let items: [[String: Any]]
   let vote: QuorumAgreementSummary.AgentVote?
   var guestScopeTag: String? = nil
@@ -845,9 +885,9 @@ private struct QuorumAgentOutputDrawer: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 12) {
-        HarnessIcon(identity: HarnessIdentity(["id": member]), size: 28)
+        HarnessIcon(identity: HarnessIdentity(["id": member.hasPrefix("local-") ? "ollama" : member]), size: 28)
         VStack(alignment: .leading, spacing: 2) {
-          Text("\(agentDisplayName(member)) · Turns & Output")
+          Text("\(agentFloorLabel(member, agents: agents)) · Turns & Output")
             .font(.title3.weight(.bold))
           if let guestScopeTag {
             Label(guestScopeTag, systemImage: "lock.shield")
@@ -863,8 +903,8 @@ private struct QuorumAgentOutputDrawer: View {
               onSelectMember(id)
             } label: {
               HStack(spacing: 5) {
-                HarnessIcon(identity: HarnessIdentity(["id": id]), size: 16)
-                Text(agentShortName(id)).font(.system(size: 13, weight: selected ? .bold : .medium))
+                HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id]), size: 16)
+                Text(agentTitle(id, agents: agents)).font(.system(size: 13, weight: selected ? .bold : .medium)).lineLimit(1)
               }
               .padding(.horizontal, 10).padding(.vertical, 5)
               .background(Color.qPanel, in: Capsule())
@@ -915,7 +955,7 @@ private struct QuorumAgentOutputDrawer: View {
       }
 
       if items.isEmpty {
-        Text("No output recorded yet from \(agentDisplayName(member)). Output appears here as each turn finishes.")
+        Text("No output recorded yet from \(agentFloorLabel(member, agents: agents)). Output appears here as each turn finishes.")
           .font(.system(size: 14))
           .foregroundStyle(.secondary)
           .padding(.vertical, 8)
@@ -971,6 +1011,7 @@ private struct QuorumAgentOutputDrawer: View {
 private struct QuorumDebateTranscript: View {
   let items: [[String: Any]]
   let members: [String]
+  let agents: [String: [String: Any]]
   let running: Bool
   @State private var filterMember = ""
   @State private var showAll = false
@@ -991,7 +1032,7 @@ private struct QuorumDebateTranscript: View {
         HStack(spacing: 6) {
           filterChip("All", id: "")
           ForEach(members, id: \.self) { id in
-            filterChip(agentShortName(id), id: id)
+            filterChip(agentTitle(id, agents: agents), id: id)
           }
         }
         if filtered.count > 6 {
@@ -1005,6 +1046,7 @@ private struct QuorumDebateTranscript: View {
       ForEach(start..<filtered.count, id: \.self) { index in
         QuorumDebateMessageCard(
           event: filtered[index],
+          agents: agents,
           isLatestLive: running && index == filtered.count - 1
         )
       }
@@ -1020,9 +1062,9 @@ private struct QuorumDebateTranscript: View {
     } label: {
       HStack(spacing: 5) {
         if !id.isEmpty {
-          HarnessIcon(identity: HarnessIdentity(["id": id]), size: 15)
+          HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id]), size: 15)
         }
-        Text(title).font(.system(size: 12.5, weight: selected ? .bold : .medium))
+        Text(title).font(.system(size: 12.5, weight: selected ? .bold : .medium)).lineLimit(1)
       }
       .padding(.horizontal, 10).padding(.vertical, 5)
       .background(Color.qPanel, in: Capsule())
@@ -1040,14 +1082,15 @@ private struct QuorumDebateTranscript: View {
 @MainActor
 private struct QuorumDebateMessageCard: View {
   let event: [String: Any]
+  let agents: [String: [String: Any]]
   let isLatestLive: Bool
   @State private var expanded = false
 
   private func actionVerb(_ action: String, draft: String) -> String {
     switch action {
     case "proposal": return "proposed a plan"
-    case "challenge": return draft.isEmpty ? "challenged peer proposals" : "challenged \(agentShortName(draft))'s draft"
-    case "peer_grade": return draft.isEmpty ? "graded a draft" : "graded \(agentShortName(draft))'s draft"
+    case "challenge": return draft.isEmpty ? "challenged peer proposals" : "challenged \(agentFloorLabel(draft, agents: agents))'s draft"
+    case "peer_grade": return draft.isEmpty ? "graded a draft" : "graded \(agentFloorLabel(draft, agents: agents))'s draft"
     case "synthesis": return "synthesized the shared plan"
     case "implementation": return "implemented changes"
     case "frozen_diff": return "published a frozen candidate diff"
@@ -1073,9 +1116,10 @@ private struct QuorumDebateMessageCard: View {
     VStack(alignment: .leading, spacing: 9) {
       HStack(spacing: 10) {
         if !member.isEmpty {
-          HarnessIcon(identity: HarnessIdentity(["id": member]), size: 26)
-          Text(agentShortName(member))
+          HarnessIcon(identity: HarnessIdentity(["id": member.hasPrefix("local-") ? "ollama" : member]), size: 26)
+          Text(agentFloorLabel(member, agents: agents))
             .font(.system(size: 15, weight: .bold))
+            .lineLimit(1)
         }
         Text(actionVerb(action, draft: draft))
           .font(.system(size: 14, weight: .medium))

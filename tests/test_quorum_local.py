@@ -142,7 +142,7 @@ def test_openai_loopback_engines_qualify_review_and_write(
         if path == "/v1/models":
             return {"data": [{"id": model}, {"id": "text-embedding-nomic"}]}
         assert path == "/v1/chat/completions"
-        prompt = body["messages"][0]["content"]
+        prompt = body["messages"][-1]["content"]
         if "Review this Python function" in prompt or prompt == "review":
             content = (
                 "```json\n"

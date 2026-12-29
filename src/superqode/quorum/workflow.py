@@ -1845,6 +1845,7 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
             ready, reason = False, "Choose an installed writer. This agent can only review."
         family = MODEL_FAMILY.get(route.member_id, "local" if local else "unknown")
         local_engine = "ollama"
+        local_model = ""
         if local:
             from .local_reviewer import check_model, engine_label, qualified_for as reviewer_for
             from .local_writer import check as check_writer, qualified_for as writer_for
@@ -1856,6 +1857,7 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
             )
             if cached and cached.get("id") == route.member_id:
                 local_engine = cached.get("engine", "ollama")
+                local_model = str(cached.get("model") or "")
             if ready and privacy["execution_allowed"]:
                 try:
                     info = (
@@ -1865,25 +1867,32 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
                     )
                     family = info.get("family", family)
                     local_engine = info.get("engine", local_engine)
+                    local_model = str(info.get("model") or local_model)
                 except ValueError as exc:
                     ready, reason = False, str(exc)
-        routes.append(
-            {
-                "id": route.member_id,
-                "available": ready,
-                "reason": reason,
-                "host": "This computer",
-                "family": family,
-                "permission": "isolated writer"
-                if route.member_id in writers
-                else ("read-only" if route.read_only_enforced else "review with change detection"),
-                "destination": f"{engine_label(local_engine)} on this machine"
-                if local
-                else "Vendor CLI",
-                "billing": "Local inference" if local else "Vendor account and limits",
-                "read_only_enforced": route.read_only_enforced,
-            }
-        )
+        route_entry = {
+            "id": route.member_id,
+            "available": ready,
+            "reason": reason,
+            "host": "This computer",
+            "family": family,
+            "permission": "isolated writer"
+            if route.member_id in writers
+            else ("read-only" if route.read_only_enforced else "review with change detection"),
+            "destination": f"{engine_label(local_engine)} on this machine"
+            if local
+            else "Vendor CLI",
+            "billing": "Local inference" if local else "Vendor account and limits",
+            "read_only_enforced": route.read_only_enforced,
+        }
+        if local and local_model:
+            route_entry.update(
+                engine=local_engine,
+                engine_label=engine_label(local_engine),
+                model=local_model,
+                display_name=local_model,
+            )
+        routes.append(route_entry)
     calls = sum(_stage_calls(config, stage) for stage in config.stages)
     checks = any(s.phase == "qa" for s in config.stages) and (root / config.verify_config).is_file()
     blockers = guest_blockers if privacy["execution_allowed"] else [privacy["notice"]]
@@ -3563,6 +3572,9 @@ def _run_workflow_locked(
                 role="lead" if route["permission"] == "isolated writer" else "reviewer",
             ),
         )
+        for meta_key in ("engine", "engine_label", "model", "display_name"):
+            if route.get(meta_key):
+                seat[meta_key] = route[meta_key]
         seat.pop("started_at", None)
         seat.update(state="idle", current_action="Waiting")
     payload.update(ctx.telemetry())
