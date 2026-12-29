@@ -227,6 +227,7 @@ nav:
 
   - Applications:
     - macOS: apps/macos.md
+    - Quorum: quorum.md
     - iPhone and iPad: apps/companion.md
     - Apple Watch: apps/watch.md
     - Superagents: cli-reference/superagent-commands.md

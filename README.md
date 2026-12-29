@@ -39,13 +39,19 @@
   <a href="https://github.com/SuperagenticAI/superqode/stargazers"><img src="https://img.shields.io/github/stars/SuperagenticAI/superqode?style=flat-square&color=f59e0b" alt="Stars"></a>
 </p>
 
-## Try the local-first workflow in this checkout
+## SuperQode Quorum: Automated Multi-Agent Consensus
 
-Give Quorum one goal. Pick a team, preview the call limit, then follow independent proposals, votes and checks in SuperTrace. Use **Agent Space → Project Desk** on Mac or `sq desk` in a Git checkout to see what needs attention. Pair your own devices through Tailscale if you want remote access.
+One coding model regularly misses defects that another model catches immediately. SuperQode Quorum replaces manual copy-pasting between coding agents with a governed closed-circuit debate loop at every stage (**Plan**, **Build**, **Verify**, and **Release**).
 
-[Get started with screenshots](docs/cli-reference/desk-commands.md)
+```text
+  Blind Propose / Build -> 5-Criterion Cross-Review -> Blocking Repair -> Agreement Vote -> Sealed Check -> Digest-Bound Apply
+```
 
-These instructions describe the development checkout. The download above is the published beta.
+- **Mix any team:** combine US CLIs (`Codex`, `Claude Code`, `Antigravity`, `Grok`), China CLIs (`Qwen Code`, `Kimi Code` as Builder), and Local AI (`Ollama`, `LM Studio`, `llama.cpp`, `MLX`) with canonical self-review prevention and subscription environment filtering.
+- **Run on Mac or SuperagentOS:** isolate builds in a Git worktree on your Mac or inside an offline **SuperagentOS** VM over private VSOCK with overlay forks and disposable verifier VMs.
+- **Connect Software Factories & Companion:** import `.superqode/factory.yaml` into Quorum with human gates preserved, export back to Factory YAML, inspect every vote in **SuperTrace**, and approve gates or diffs from Mac, CLI (`sq quorum`), or iPhone/iPad.
+
+[Read the Quorum Guide](docs/quorum.md) · [Explore SuperQode Quorum](https://superqode.dev/quorum) · [CLI Reference](docs/cli-reference/quorum-commands.md)
 
 ## Watch the demo (Mac, iPhone &amp; Apple Watch)
 
