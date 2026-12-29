@@ -540,6 +540,46 @@ class QuorumDesktopService:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
         return {"items": selected}
 
+    def factory_inspect(self, params: dict[str, Any]) -> dict[str, Any]:
+        from superqode.quorum.factory_preset import inspect_project_factory
+
+        project_id = str(params.get("project") or "").strip()
+        if not project_id:
+            return {"exists": False}
+        root = Path(self.service.project(project_id)).resolve()
+        return inspect_project_factory(root)
+
+    def factory_import(self, params: dict[str, Any]) -> dict[str, Any]:
+        from superqode.quorum.factory_preset import import_factory_to_quorum_config
+
+        project_id = str(params.get("project") or "").strip()
+        if not project_id:
+            raise ValueError("Choose a project before importing a Software Factory into Quorum")
+        root = Path(self.service.project(project_id)).resolve()
+        reviewers = params.get("reviewers", ["grok"])
+        if isinstance(reviewers, str):
+            reviewers = [r.strip() for r in reviewers.split(",") if r.strip()]
+        return import_factory_to_quorum_config(
+            root,
+            builder=str(params.get("builder") or "codex"),
+            reviewers=reviewers,
+            policy=str(params.get("policy") or "severity-gated"),
+            execution_target=str(params.get("execution_target") or "local"),
+            superagentos=params.get("superagentos")
+            if isinstance(params.get("superagentos"), dict)
+            else {},
+            use_selected_team=bool(params.get("use_selected_team", True)),
+            max_rounds=int(params.get("max_rounds") or 3),
+            on_exhaustion=str(params.get("on_exhaustion") or "pause"),
+            chair=str(params.get("chair") or ""),
+            max_provider_calls=int(params.get("max_provider_calls") or 24),
+            serial_reviewers=params.get("serial_reviewers"),
+            max_wall_seconds=int(params.get("max_wall_seconds") or 1800),
+            timeout_s=int(params.get("timeout_s") or 300),
+            mode=str(params.get("mode") or "independent_parallel"),
+            factory_digest=str(params.get("factory_digest") or ""),
+        )
+
     def factory_preview(self, params: dict[str, Any]) -> dict[str, Any]:
         from superqode.quorum.factory_preset import preview_factory_preset
 
@@ -557,8 +597,12 @@ class QuorumDesktopService:
             builder=str(params.get("builder") or "antigravity"),
             reviewers=params.get("reviewers") or ["codex"],
             phases=params.get("phases") or ["plan", "build", "qa", "release"],
+            policy=str(params.get("policy") or "severity-gated"),
             auto_repair=bool(params.get("auto_repair", True)),
             max_iterations=int(params.get("max_iterations") or 2),
+            execution_target=str(params.get("execution_target") or "local"),
+            acceptance_criteria=params.get("acceptance_criteria") or (),
+            checks_only=params.get("checks_only") is True,
         )
 
     def factory_save(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -568,17 +612,26 @@ class QuorumDesktopService:
         if not project_id:
             raise ValueError("Choose a project before saving Factory preset")
         root = Path(self.service.project(project_id)).resolve()
-        return save_factory_preset(
-            root,
-            name=str(params.get("name") or root.name or "quorum-superagent"),
-            builder=str(params.get("builder") or "antigravity"),
-            reviewers=params.get("reviewers") or ["codex"],
-            phases=params.get("phases") or ["plan", "build", "qa", "release"],
-            auto_repair=bool(params.get("auto_repair", True)),
-            max_iterations=int(params.get("max_iterations") or 2),
-            confirmed=bool(params.get("confirmed", False)),
-            overwrite_custom=bool(params.get("overwrite_custom", False)),
-        )
+        lease = Lease(project_lease_path(self.service.root, root))
+        try:
+            return save_factory_preset(
+                root,
+                name=str(params.get("name") or root.name or "quorum-superagent"),
+                builder=str(params.get("builder") or "antigravity"),
+                reviewers=params.get("reviewers") or ["codex"],
+                phases=params.get("phases") or ["plan", "build", "qa", "release"],
+                policy=str(params.get("policy") or "severity-gated"),
+                auto_repair=bool(params.get("auto_repair", True)),
+                max_iterations=int(params.get("max_iterations") or 2),
+                execution_target=str(params.get("execution_target") or "local"),
+                acceptance_criteria=params.get("acceptance_criteria") or (),
+                checks_only=params.get("checks_only") is True,
+                confirmed=params.get("confirmed") is True,
+                overwrite_custom=params.get("overwrite_custom") is True,
+                preview_digest=str(params.get("preview_digest") or ""),
+            )
+        finally:
+            lease.close()
 
     def _workflow_config(self, root: Path, params: dict[str, Any]) -> WorkflowConfig:
         raw = params.get("config") or params.get("workflow")
@@ -1225,6 +1278,10 @@ class QuorumDesktopService:
             return self.list_receipts(params)
         if action == "delete":
             return self.delete_receipt(params)
+        if action == "factory.inspect":
+            return self.factory_inspect(params)
+        if action == "factory.import":
+            return self.factory_import(params)
         if action == "factory.preview":
             return self.factory_preview(params)
         if action == "factory.save":

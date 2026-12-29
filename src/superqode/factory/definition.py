@@ -284,14 +284,24 @@ SCHEMA = obj(
                             "quorum": obj(
                                 {
                                     "builder": TEXT,
+                                    "producers": strings(TEXT, 1),
                                     "members": strings(TEXT, 1),
                                     "policy": {"enum": ["severity-gated", "unanimous", "majority"]},
                                     "phase": {"enum": ["plan", "build", "qa", "release"]},
                                     "max_review_rounds": {
                                         "type": "integer",
                                         "minimum": 1,
-                                        "maximum": 2,
+                                        "maximum": 8,
                                     },
+                                    "max_repairs": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 7,
+                                    },
+                                    "closed_circuit": {"type": "boolean"},
+                                    "checks_only": {"type": "boolean"},
+                                    "acceptance_criteria": strings(TEXT),
+                                    "execution_target": {"enum": ["local", "superagentos"]},
                                 },
                                 ("members",),
                             ),

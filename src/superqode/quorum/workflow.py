@@ -133,9 +133,11 @@ class StageSpec:
     policy: str = ""
     max_rounds: int = 0
     timeout_s: int = 0
+    goal: str = ""
+    human_gate: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "id": self.id,
             "kind": self.kind,
             "phase": self.phase,
@@ -147,6 +149,11 @@ class StageSpec:
             "max_rounds": self.max_rounds,
             "timeout_s": self.timeout_s,
         }
+        if self.goal:
+            payload["goal"] = self.goal
+        if self.human_gate:
+            payload["human_gate"] = True
+        return payload
 
 
 @dataclass
@@ -381,6 +388,8 @@ def normalize_workflow_config(config: WorkflowConfig) -> WorkflowConfig:
                 policy=stage_policy,
                 max_rounds=stage_rounds,
                 timeout_s=stage_timeout,
+                goal=str(raw_stage.goal or "").strip()[:8192],
+                human_gate=raw_stage.human_gate is True,
             )
         )
     if sum(s.kind == "build" for s in stages) > 1:
@@ -455,6 +464,8 @@ def workflow_config_from_dict(data: dict[str, Any]) -> WorkflowConfig:
                 policy=str(raw.get("policy") or ""),
                 max_rounds=int(raw.get("max_rounds") or 0),
                 timeout_s=int(raw.get("timeout_s") or 0),
+                goal=str(raw.get("goal") or "").strip()[:8192],
+                human_gate=raw.get("human_gate") is True,
             )
         )
     return normalize_workflow_config(
@@ -2390,15 +2401,18 @@ def _detect_concurrent_archived_edits(
     archive_records: Sequence[dict[str, Any]],
     *,
     watcher: _VnodeMutationWatcher | None = None,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], str]:
     """Detect displaced pre-apply originals modified via an open FD after Apply cutoff.
 
+    Returns ``(confirmed_edits, monitor_warning)`` so monitoring uncertainty on a
+    post-commit watcher poll failure stays distinct from confirmed file edits.
     When `watcher` is supplied, polls the kernel vnode watcher atomically AFTER scanning
     all archive records so a concurrent write to file 1 during file 2's scan is still
     captured deterministically.
     """
     edited_by_path: dict[str, dict[str, Any]] = {}
     records_by_path: dict[str, dict[str, Any]] = {}
+    monitor_warning = ""
 
     def _inspect_record(rec: dict[str, Any], *, force_kernel_flagged: bool = False) -> None:
         rel = str(rec.get("path") or "")
@@ -2449,21 +2463,21 @@ def _detect_concurrent_archived_edits(
         try:
             kernel_flagged = watcher.poll_mutated(backups_only=True)
         except OSError as exc:
-            # Post-cutoff watcher failure must surface explicitly rather than stay silent.
-            for rel, rec in records_by_path.items():
-                if rel not in edited_by_path:
-                    edited_by_path[rel] = {
-                        "path": rel,
-                        "backup_path": str(rec.get("backup_path") or ""),
-                        "expected_sha256": str(rec.get("sha256") or ""),
-                        "actual_sha256": "",
-                        "mode_changed": False,
-                        "detail": (
-                            f"Post-cutoff mutation monitor failed ({exc}); inspect preserved "
-                            f"pre-apply archive at {rec.get('backup_path') or ''}."
-                        ),
-                    }
-            return list(edited_by_path.values())
+            # Distinguish monitoring uncertainty from confirmed edits: never fabricate
+            # concurrent_archived_edits for unchanged files, while surfacing a clear warning.
+            backups = ", ".join(
+                dict.fromkeys(
+                    str(r.get("backup_path") or "")
+                    for r in records_by_path.values()
+                    if r.get("backup_path")
+                )
+            )
+            monitor_warning = (
+                f"Post-cutoff mutation monitor failed ({exc}); pre-apply backups remain intact"
+                + (f" ({backups})" if backups else "")
+                + ". Inspect archives if an external editor held files open."
+            )
+            return list(edited_by_path.values()), monitor_warning
         for rel in kernel_flagged:
             rec = records_by_path.get(rel)
             if rec is not None:
@@ -2478,7 +2492,7 @@ def _detect_concurrent_archived_edits(
                     "detail": f"Original file {rel} changed via an open descriptor after Apply cutoff.",
                 }
 
-    return list(edited_by_path.values())
+    return list(edited_by_path.values()), monitor_warning
 
 
 def _surface_concurrent_archived_edits(
@@ -2486,12 +2500,17 @@ def _surface_concurrent_archived_edits(
     *,
     watcher: _VnodeMutationWatcher | None = None,
 ) -> list[dict[str, Any]]:
-    """Populate `concurrent_archived_edits` and `apply_warning` if archived originals changed."""
+    """Populate `concurrent_archived_edits`, `apply_monitor_warning`, and `apply_warning`."""
     records = data.get("pre_apply_archive_records")
     if not data.get("applied") or not isinstance(records, list) or not records:
         return []
-    edited = _detect_concurrent_archived_edits(records, watcher=watcher)
+    edited, monitor_warning = _detect_concurrent_archived_edits(records, watcher=watcher)
+    if monitor_warning:
+        data["apply_monitor_warning"] = monitor_warning
     if not edited:
+        if monitor_warning:
+            data["apply_warning"] = monitor_warning
+            data["reason"] = monitor_warning
         return []
     paths_str = ", ".join(dict.fromkeys(str(item.get("path") or "") for item in edited[:5]))
     backups_str = ", ".join(
@@ -2501,6 +2520,8 @@ def _surface_concurrent_archived_edits(
         f"Concurrent open-file edit detected after Apply cutoff for {paths_str}; "
         f"preserved in pre-apply archive ({backups_str}). Inspect and merge if needed."
     )
+    if monitor_warning:
+        warning = f"{warning} {monitor_warning}"
     data["concurrent_archived_edits"] = edited
     data["apply_warning"] = warning
     data["reason"] = warning
@@ -4647,6 +4668,8 @@ def _run_workflow_locked(
             planner_calls=roster.get("planner_calls", 0),
         )
     else:
+        if gate := payload.pop("pending_human_gate", None):
+            ctx.record(gate, "human_approved", detail="User resumed the paused Factory stage.")
         ctx.record("workflow", "resumed")
     ctx.witnesses = payload.setdefault("defect_witnesses", [])
     ctx.saved_build = payload.setdefault("awaiting_review", {})
@@ -4663,6 +4686,11 @@ def _run_workflow_locked(
         stage = cfg.stages[len(payload["stages"])]
         stage_record: dict[str, Any]
         ctx.stage = stage.id
+        ctx.task = clean_task
+        if stage.goal:
+            ctx.task += (
+                f"\n\nFACTORY STAGE {stage.id} — objectives and acceptance criteria:\n{stage.goal}"
+            )
         ctx.round = 1
         ctx.emit_progress(
             {
@@ -4749,7 +4777,7 @@ def _run_workflow_locked(
                         _blocking_findings(stage_record["findings"])
                     )
                 if (
-                    ctx.repair < min(cfg.max_rounds - 1, 2)
+                    ctx.repair < min(cfg.max_rounds - 1, cfg.stage(build["id"]).max_rounds - 1, 2)
                     and request != payload.get("repair_request")
                     and budget.calls
                     + sum(
@@ -4794,6 +4822,15 @@ def _run_workflow_locked(
             payload["status"] = "paused" if stage_record.get("status") == "paused" else "failed"
             payload["reason"] = str(stage_record.get("reason") or "")
             _persist_workflow_state(run_dir, payload)
+            cancelled = True
+            break
+        if stage.human_gate:
+            payload.update(
+                status="paused",
+                pending_human_gate=stage.id,
+                reason=f"Review the results of {stage.id}. Approve and resume to continue.",
+            )
+            ctx.record(stage.id, "awaiting_human_approval")
             cancelled = True
             break
         _persist_workflow_state(run_dir, payload)
