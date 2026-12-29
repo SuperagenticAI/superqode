@@ -114,11 +114,7 @@ harness command or editing its persistent configuration.
 
 ## Build your factory
 
-Factory Studio in the Mac app walks through a focused five-step journey (Describe, Connect, Review, Run and Verify) to design a software factory, configure its harness and model, run protected verification, and compare improvements before saving. Choose **Play demo** on the welcome screen or **Watch a demo** in Factory Studio to step through an interactive scripted checkout-total repair with zero model calls or file changes. The same definition runs from the CLI and the TUI.
-
-<p align="center">
-  <img src="assets/SuperQode_landing.jpg" alt="SuperQode for macOS showing Agent Space, Factory Studio, SuperTrace, SuperClaw, and paired iPhone &amp; Watch" width="960">
-</p>
+Factory Studio in the Mac app walks through a focused five-step journey (Describe, Connect, Review, Run and Verify) to design a software factory, configure its harness and model, run protected verification or a closed-circuit Quorum loop, and compare improvements before saving. Choose **Play demo** on the welcome screen or **Watch a demo** in Factory Studio to step through an interactive scripted checkout-total repair with zero model calls or file changes. The same definition runs from the CLI and the TUI.
 
 [Software Factory guide](advanced/software-factory.md){ .md-button .md-button--primary }
 
@@ -141,6 +137,14 @@ Private, zero-cloud Coding Harnesses and Software Factories running on real Mac,
 ---
 
 ## Installation and first run
+
+Install the macOS app with Homebrew or download the notarized DMG from [GitHub Releases](https://github.com/SuperagenticAI/superqode/releases/latest/download/SuperQode-arm64.dmg):
+
+```bash
+brew install --cask superagenticai/tap/superqode
+```
+
+Or install the cross-platform CLI and TUI (Linux and macOS, Python 3.12+):
 
 ```bash
 curl -fsSL https://superqode.dev/install.sh | sh

@@ -39,10 +39,6 @@
   <a href="https://github.com/SuperagenticAI/superqode/stargazers"><img src="https://img.shields.io/github/stars/SuperagenticAI/superqode?style=flat-square&color=f59e0b" alt="Stars"></a>
 </p>
 
-<p align="center">
-  <img src="assets/SuperQode_landing.jpg" alt="SuperQode for macOS showing Agent Space, Factory Studio, SuperTrace, SuperClaw, and paired iPhone &amp; Watch" width="960">
-</p>
-
 ## Try the local-first workflow in this checkout
 
 Give Quorum one goal. Pick a team, preview the call limit, then follow independent proposals, votes and checks in SuperTrace. Use **Agent Space → Project Desk** on Mac or `sq desk` in a Git checkout to see what needs attention. Pair your own devices through Tailscale if you want remote access.
@@ -71,26 +67,28 @@ See private, zero-cloud **Coding Harnesses and Software Factories** running on r
 
 ## Start with the Mac app
 
-1. [Download the macOS beta](https://superqode.dev/downloads/macos/latest/SuperQode-arm64.dmg) and open the DMG.
-2. Drag **SuperQode** to **Applications**, then launch it from Applications.
-3. Open a project and choose **Connect**. Use an existing coding agent, a provider API key or a supported local model.
-4. Describe a small change, review permissions and inspect the diff before keeping the result.
+1. Install with Homebrew (`brew install --cask superagenticai/tap/superqode`) or [download the latest macOS DMG](https://github.com/SuperagenticAI/superqode/releases/latest/download/SuperQode-arm64.dmg) and drag **SuperQode** to **Applications**.
+2. Open a project and choose **Connect** (⌘N) to pick a SuperQode harness, an installed coding CLI, a protocol server (ACP, MCP, A2A), a model provider, or a local AI server.
+3. Run turns directly on your Mac or inside an isolated **SuperagentOS** VM with persistent per-thread workspaces and explicit Review & Apply.
+4. Describe a small change, review permissions, and inspect the diff before keeping the result.
 
-The app bundles its Python engine. You do not need to install Python, use the App Store or create a SuperQode account. External agents and local model servers may require their own setup. Provider subscriptions and usage charges still apply.
+The app bundles its Python engine. You do not need to install Python, use the Mac App Store, or create a SuperQode account. External agents and local model servers may require their own setup. Provider subscriptions and usage charges still apply.
 
-The **public beta** supports Apple Silicon Macs running macOS 14 or later. Some integrations and advanced workflows are experimental. Updates are manual. See the [beta notes](apps/macos/BETA-NOTES.md) and [download checksum](https://superqode.dev/downloads/macos/latest/SuperQode-arm64.dmg.sha256).
+The **public beta** supports Apple Silicon Macs running macOS 14 or later. See the [beta notes](apps/macos/BETA-NOTES.md), [GitHub Releases](https://github.com/SuperagenticAI/superqode/releases), and [SHA-256 checksum](https://github.com/SuperagenticAI/superqode/releases/latest/download/SuperQode-arm64.dmg.sha256).
 
 ## Code, measure and improve in one workspace
 
-- **Code and review:** stream agent responses, approve tools, edit source, inspect Git changes and use the integrated terminal.
-- **Bring your connection:** connect existing agents, subscription-backed routes, provider keys or supported local models. Availability depends on the selected runtime and account.
+- **Multi-agent Quorum:** run independent Builder and Reviewer teams across US labs (Codex, Claude Code, Antigravity, Grok), China frontier CLIs (Qwen Code, Kimi Code), local AI engines (Ollama, LM Studio, llama.cpp, MLX), and SuperagentOS VMs with digest-bound Apply and atomic recovery.
+- **Persistent SuperagentOS VM threads:** bind a coding thread to its own `/work/thread-*` Agent Space with 3-way Mac/VM sync and explicit Review & Apply back to your Mac.
+- **Factory <-> Quorum bridge:** import `.superqode/factory.yaml` into Quorum with preserved human approval gates, launch Quorum loops from Factory Studio, and save or export portable Factory YAML.
+- **iPhone, iPad & Apple Watch Companion:** continue threads, inspect SuperagentOS VM diffs, monitor and launch Quorum runs, approve Factory gates, and explicitly apply reviewed changes over your own Tailscale network.
+- **Code and review:** stream agent responses, approve tools, edit source, inspect Git changes, and use the integrated terminal.
+- **Bring your connection:** discover installed coding CLIs, configure Web Search inline, connect subscription-backed routes, provider keys, or local models.
 - **Continue across agents:** keep your local conversation when changing agents, with bounded context handoffs and compatible session resume where supported.
-- **Factory Studio:** build a software factory, configure its harness and model, compare an improvement, and export it. On the welcome guide, **Build your factory** opens Factory Studio.
-- **[Local workflows](docs/local-workflows.md)** · Inspect harnesses, assign a repository engineer or have Quorum review and verify a change before you apply it.
-- **Harness Hub:** explore shared harness definitions and choose the setup for your task.
-- **Evaluate:** compare baseline and candidate results, per-task outcomes, cost and regressions.
-- **Optimize:** run bounded optimization, review candidate diffs and adopt a validated harness revision.
-- **Keep control:** inspect recorded work, manage queued tasks and use guarded checkpoints for recovery.
+- **Factory Studio:** build a software factory, configure its harness and model, compare an improvement, and export it.
+- **[Local workflows](docs/local-workflows.md)** · Inspect harnesses, assign a repository engineer, or have Quorum review and verify a change before you apply it.
+- **Harness Hub, Evaluate & Optimize:** explore shared harness definitions, compare baseline and candidate outcomes, and adopt validated revisions.
+- **Keep control:** inspect recorded work in SuperTrace, manage queued tasks, and use guarded checkpoints for recovery.
 
 Projects and history remain on your Mac. Requests and selected context go to the agent or provider you choose.
 

@@ -1,5 +1,15 @@
 # SuperQode for macOS public beta
 
+## 2.53.0 (build 136)
+
+This version syncs the macOS app version with bundled Python engine 2.53.0 and pairs with iOS, watchOS, and Widget Companion 0.3.0 (build 21).
+
+- **Quorum multi-agent workflows** span US labs (Codex, Claude Code, Antigravity, Grok), China frontier CLIs (Qwen Code, Kimi Code), local AI engines (Ollama, LM Studio, llama.cpp, MLX), and isolated SuperagentOS VMs with digest-bound Apply, atomic rollback, macOS `kqueue` cutoff, and isolated recovery archives.
+- **Persistent SuperagentOS coding threads** maintain a dedicated `/work/thread-*` workspace per conversation with native Codex session resume, 3-way Mac/VM sync, explicit Review & Apply, and verified VM workspace cleanup on thread delete.
+- **Bidirectional Factory and Quorum bridge** imports `.superqode/factory.yaml` into Quorum with preserved human gates, launches Quorum loops directly from Factory Studio, and previews, saves, or exports portable Factory YAML.
+- **New Thread, CLI catalog, Web Search & Composer** streamline onboarding with a branded connection picker, CLI discovery catalog, inline Web Search API key Save & Use with Return support, and a spacious expanded prompt box (80 pt to 220 pt).
+- **Companion 0.3.0 (build 21)** adds SuperagentOS thread visibility, VM diff Review & Apply, Quorum workflow monitoring and launch, digest-bound Factory human-gate approvals, and Factory Quorum loops on iPhone and iPad.
+
 ## 0.8.58 (build 135)
 
 This version bundles Python engine 2.52.0.

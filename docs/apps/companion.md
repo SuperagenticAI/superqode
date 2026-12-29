@@ -30,13 +30,13 @@ Search by project or title. Use **Browse all projects and older sessions** to fi
 
 | Workflow | Access and limits |
 | --- | --- |
-| New task | Choose a shared connection. Use Code for work, Direct Chat for a connected model or Plan where supported. |
+| New task | Choose a shared Mac connection (Code, Direct Chat, or Plan where supported) or run directly on a connected **SuperagentOS** VM with a ready guest CLI. Review and explicitly apply VM diffs to the Mac when approval permission is enabled. |
 | Context and files | Preview up to ten project text files and attach up to four supported images. Refresh changed files before submitting a revision-bound edit. |
 | Review | Compare a turn, branch or working tree. Select lines for feedback. Staging requires a separate Review grant. Inspect exports before sharing Markdown, JSON or HTML. |
 | Queues and checkpoints | Queue controls and checkpoint restore require separate grants. Manage WorkOrders on the Mac. |
 | Superagents | Task access permits bound sessions. A custom invitation with administration access permits changes to engineers and memory. Deletion also needs approval access. Re-pair older devices to add administration. |
-| Quorum | Inspect evidence, stop an authorized run or start a Mac-approved preset. Apply changes on the Mac. |
-| Factory trials | On the Mac authorize the saved revision under **Remote → Factory trials**. On the phone select a goal and **Start trial on Mac**. If admission succeeded but execution failed, open that trial in Factory Studio before submitting another. Sign and apply on the Mac. |
+| Quorum | Launch new multi-agent Quorum workflows (on This Mac or SuperagentOS), follow live stage progress and round agreement, inspect reviewer findings and ballots, stop an authorized run, approve paused Factory human gates, and explicitly Review & Apply approved candidates (requires Approval access). |
+| Factory trials & Quorum loops | Authorize the saved revision under **Remote → Factory trials** to run native trials, or tap **Run with Quorum Loop** on Factories with closed-circuit `quorum:` stages and approve human gates right from your device. |
 | Evaluation and optimization | Review configured models, splits and budgets. Authorize live evaluation explicitly. Review staged candidates on the Mac for adoption. |
 
 If a control is missing, check the Mac version, device permissions, shared project and connection capabilities. For expired invitations, generate a new code. If the Mac is unreachable, verify both Tailscale identities and the listener before changing permissions. See [Watch sharing](watch.md) and the [companion build and compatibility guide](https://github.com/SuperagenticAI/superqode/blob/main/apps/ios/README.md).

@@ -10,8 +10,6 @@ sq quorum start "Prevent duplicate orders on retry" --preview
 
 Remove `--preview` to get a confirmation prompt. The first team member builds. A different agent reviews. Default planning with two eligible coding agents includes independent proposals, peer critiques and two votes on the same revision. A blocking defect can stop the run. See [Quorum](quorum-commands.md) for templates and voting rules.
 
-![Project Desk with three example decisions](../images/desk/inbox.png)
-
 ## Come back to a result
 
 Choose an inbox row to inspect the work. **SuperTrace** shows the proposals, revisions and votes. **Evidence** accepts the run reference copied from the CLI. Check three separate results.
@@ -43,8 +41,6 @@ sq quorum detect
 Use exact installed Ollama tags. Each qualification runs a small local test and expires after 24 hours. In Quorum choose **Build + Test** with protected checks for a short local task. The editor can make one exact replacement per invocation in an eligible tracked text file. It cannot run model-provided commands. Same-family models may share errors. Local roles run serially. The model server runs on loopback, normally port 11434. `SUPERQODE_OLLAMA_PORT` changes only the port.
 
 **Privacy** controls Quorum execution. Deny blocks agents and repository checks, including local runs. Selected vendor CLIs, configured verification commands, user-run tools and the optional GitHub fetch can use their own network connections. Only run trusted project checks. There is no SuperQode cloud relay, account or hosted scheduler.
-
-![Manual Quorum preview with fixture agents](../images/desk/quorum.png)
 
 ## Other actions when you need them
 

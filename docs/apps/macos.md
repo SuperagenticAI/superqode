@@ -1,6 +1,8 @@
 # SuperQode for macOS
 
-Open a Git checkout and choose **New thread** (Command-N). A new thread starts disconnected. Open the connection picker to select an authenticated coding agent, a harness with a provider or a [local model](../local/index.md). If a connection fails, open **Connection Diagnostics** and inspect the executable, sign-in state and advertised capabilities before retrying.
+Install with Homebrew (`brew install --cask superagenticai/tap/superqode`) or download the latest notarized DMG from [GitHub Releases](https://github.com/SuperagenticAI/superqode/releases/latest/download/SuperQode-arm64.dmg).
+
+Open a Git checkout and choose **New thread** (Command-N). A new thread starts disconnected. Open the connection picker to select a SuperQode harness (with inline Web Search setup), an authenticated coding CLI from the discovery catalog, a protocol server (ACP, MCP, A2A), a model provider, a [local model](../local/index.md), or an isolated **SuperagentOS** VM. If a connection fails, open **Connection Diagnostics** and inspect the executable, sign-in state and advertised capabilities before retrying.
 
 ## Send a task
 
@@ -11,7 +13,8 @@ Open a Git checkout and choose **New thread** (Command-N). A new thread starts d
 
 ## Keep changes separate
 
-Use **Tasks → Isolate draft in a worktree** before sending. The new branch starts at the current commit. Uncommitted changes remain in the original checkout. The prompt, images and available attachments move with the draft. Recheck missing files in the original draft.
+- **SuperagentOS VM threads:** pick a running SuperagentOS machine and ready guest CLI (`Codex`, `Claude Code`, `Antigravity`, or `Grok`). Each thread keeps its own persistent `/work/thread-*` workspace, syncs Mac changes before each turn, and leaves VM edits isolated until you open **Review VM changes** and explicitly apply them.
+- **Git worktrees:** use **Tasks → Isolate draft in a worktree** before sending. The new branch starts at the current commit. Uncommitted changes remain in the original checkout. The prompt, images and available attachments move with the draft. Recheck missing files in the original draft.
 
 Ignored local credentials are left behind by default. **Worktree → Choose local files** copies selected files once. The agent can read those copies. Git includes tracked files even when they contain secrets.
 
@@ -30,9 +33,9 @@ Ignored local credentials are left behind by default. **Worktree → Choose loca
 ## Choose a workspace
 
 - **Superagents** binds [repository engineers](../cli-reference/superagent-commands.md) to a project and its approved memory.
-- **Project Desk** (Option-Command-I) collects decisions. Use [Quorum](../cli-reference/quorum-commands.md) for separate builders, reviewers and protected checks.
+- **Quorum & Project Desk** (Option-Command-I) orchestrates multi-agent workflows across US labs, China CLIs, local AI engines, and SuperagentOS VMs with digest-bound Apply. Import `.superqode/factory.yaml` into Quorum or save and export Quorum templates as Factory YAML. See [Quorum](../cli-reference/quorum-commands.md).
 - **Harness Studio** lists connected harnesses and editable definitions. Start from an existing definition under **My harnesses**, inspect its model, tools and permissions, then validate it before a live run. See [harness authoring](../getting-started/bring-your-own-harness.md).
-- **Factory Studio** manages saved workflows, trials, evidence and release decisions. Start with a [disposable Factory demo](../cli-reference/factory-commands.md). Review the candidate and gate results before applying it.
+- **Factory Studio** manages saved workflows, closed-circuit Quorum loops, trials, evidence and release decisions. Start with a [disposable Factory demo](../cli-reference/factory-commands.md). Review the candidate and gate results before applying it.
 - **Evaluations** and **Optimization** use configured models and budgets. Inspect the task split and cost limits before allowing live calls. Compare candidate evidence against the baseline before adoption.
 - **Local AI** manages [engines and weights](../local/library.md). **Recursive Agents** can delegate work across [separate routes](../advanced/rlm-routes.md).
 - **Settings → Remote** controls [companion access](companion.md). **Settings → Appearance** controls the Mac theme and accent independently of terminal themes.
