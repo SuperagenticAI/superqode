@@ -81,6 +81,13 @@ struct JobScreen: View {
   @State private var replyConnection: [String: JSONValue]?
   @State private var scrollToAnchor = ""
   private var job: RemoteRecord { RemoteRecord(raw: detail) }
+  private var guest: GuestDestination? { GuestDestination.from(job) }
+  private var guestProfile: RemoteRecord? {
+    store.profiles.first { $0.text("project") == job.text("project") && !$0.flag("local_only") }
+  }
+  private var canReplyHere: Bool {
+    guest == nil || (guest?.complete == true && store.features.flag("superagentos_threads") && guestProfile != nil)
+  }
   private var approvalRequest: [String: JSONValue] { detail.object("pending_approval") }
   /// Shown where the reply would be. Explicit errors stay visible even when the run is still marked complete.
   private var runProblem: String {
@@ -145,6 +152,10 @@ struct JobScreen: View {
   }
   /// One current action under the working bar, matching the macOS activity parser.
   private var currentActivity: String {
+    if guest != nil {
+      let phase = GuestDestination.progress(events)
+      if !phase.isEmpty { return phase }
+    }
     let starts = ["tool_call", "tool_start", "tool.requested", "tool.started", "tool.start", "tool_execution_start"]
     let updates = ["tool_update", "tool_call_update", "tool.updated", "tool.update", "tool_execution_update"]
     let ends = ["tool_result", "tool_end", "tool.completed", "tool.result", "tool.end", "tool_execution_end"]
@@ -232,6 +243,15 @@ struct JobScreen: View {
             Spacer()
             Text(job.text("status").replacingOccurrences(of: "_", with: " ").capitalized)
               .font(.caption).foregroundStyle(job.text("status") == "needs_approval" ? CompanionTheme.warning : Color.secondary)
+          }
+          if let guest {
+            GuestBadge(guest: guest)
+            let phase = GuestDestination.progress(events)
+            if job.active && !phase.isEmpty {
+              Label(phase, systemImage: "waveform").font(.subheadline).foregroundStyle(.secondary)
+            }
+            GuestReviewCard(project: job.text("project"), jobID: shownID,
+              receipt: detail.object("result").object("superagentos")) { await load() }.id(shownID)
           }
           if !job.mcpProgress.isEmpty {
             Label(job.mcpProgress, systemImage: "link").font(.subheadline.weight(.semibold))
@@ -554,62 +574,14 @@ struct JobScreen: View {
           showTurn(newerTurn)
         }.disabled(acting || confirmApproval || confirmStop)
       }
-      Menu {
-        if connections.isEmpty {
-          Button("Open the Mac once so its harnesses can be listed") {}.disabled(true)
-        }
-        ForEach(HarnessChoiceGroup.sections(connections)) { section in
-          Section(section.title) {
-            ForEach(section.rows) { choice in
-              Button(connectionLabel(choice)) { Task { await chooseHarness(choice) } }
-                .disabled(!HarnessChoiceGroup.readyOnMac(choice))
-            }
-          }
-        }
-      } label: {
-        HStack(spacing: 6) {
-          if let current = nextConnection ?? selectedRequestConnection {
-            HarnessMark(name: current.text("name"), iconKey: current.text("icon_key"), size: 16)
-          }
-          Text(selectedConnectionLabel).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-          Image(systemName: "chevron.up.chevron.down")
-        }
-        .font(.caption.weight(.semibold))
+      if let guest {
+        Label(canReplyHere ? "\(GuestDestination.labels[guest.agent] ?? guest.agent) · \(guest.name)" :
+                "Continue on your Mac or share the VM project.", systemImage: "lock.fill")
+          .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+      } else {
+        replyHarness
       }
-      .accessibilityIdentifier("thread.harness")
-      .accessibilityLabel("Harness")
-      .accessibilityValue(selectedConnectionLabel)
-      .accessibilityHint("Choose the harness and model for the next message")
-      .disabled(loadedTurn != shownID || acting || !store.canMutate)
-      HStack(alignment: .bottom, spacing: 8) {
-        TextField("Message", text: $reply, axis: .vertical)
-          .lineLimit(1...5)
-          .font(.body)
-          .focused($composing)
-          .padding(10)
-          .background(CompanionTheme.panel, in: RoundedRectangle(cornerRadius: 12))
-          .accessibilityIdentifier("thread.message")
-        Button { Task { await sendReply() } } label: {
-          Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 44, height: 44)
-        }
-        .buttonStyle(.plain).foregroundStyle(CompanionTheme.accent)
-        .keyboardShortcut(.return, modifiers: .command)
-        .accessibilityLabel("Send")
-        .accessibilityIdentifier("thread.send")
-        .disabled(!canSendReply)
-      }
-      if pendingHold && !issue.isEmpty {
-        Button(checkingAcceptance ? "Check Mac for this reply" : "Try again") {
-          if checkingAcceptance, let first = pending.first {
-            acting = true
-            Task { await reconcile(first); acting = false }
-          } else {
-            pendingHold = false
-            issue = ""
-            Task { await deliverPending() }
-          }
-        }.disabled(acting).font(.subheadline.weight(.semibold))
-      }
+      replyInput
     }
     .padding(.horizontal, 12)
     .padding(.top, 8)
@@ -617,8 +589,70 @@ struct JobScreen: View {
     .background(.bar)
   }
 
+  private var replyHarness: some View {
+    Menu {
+      if connections.isEmpty {
+        Button("Open the Mac once so its harnesses can be listed") {}.disabled(true)
+      }
+      ForEach(HarnessChoiceGroup.sections(connections)) { section in
+        Section(section.title) {
+          ForEach(section.rows) { choice in
+            Button(connectionLabel(choice)) { Task { await chooseHarness(choice) } }
+              .disabled(!HarnessChoiceGroup.readyOnMac(choice))
+          }
+        }
+      }
+    } label: {
+      HStack(spacing: 6) {
+        if let current = nextConnection ?? selectedRequestConnection {
+          HarnessMark(name: current.text("name"), iconKey: current.text("icon_key"), size: 16)
+        }
+        Text(selectedConnectionLabel).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        Image(systemName: "chevron.up.chevron.down")
+      }
+      .font(.caption.weight(.semibold))
+    }
+    .accessibilityIdentifier("thread.harness")
+    .accessibilityLabel("Harness")
+    .accessibilityValue(selectedConnectionLabel)
+    .accessibilityHint("Choose the harness and model for the next message")
+    .disabled(loadedTurn != shownID || acting || !store.canMutate)
+  }
+
+  @ViewBuilder private var replyInput: some View {
+    HStack(alignment: .bottom, spacing: 8) {
+      TextField("Message", text: $reply, axis: .vertical)
+        .lineLimit(1...5)
+        .font(.body)
+        .focused($composing)
+        .padding(10)
+        .background(CompanionTheme.panel, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityIdentifier("thread.message")
+      Button { Task { await sendReply() } } label: {
+        Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 44, height: 44)
+      }
+      .buttonStyle(.plain).foregroundStyle(CompanionTheme.accent)
+      .keyboardShortcut(.return, modifiers: .command)
+      .accessibilityLabel("Send")
+      .accessibilityIdentifier("thread.send")
+      .disabled(!canSendReply)
+    }
+    if pendingHold && !issue.isEmpty {
+      Button(checkingAcceptance ? "Check Mac for this reply" : "Try again") {
+        if checkingAcceptance, let first = pending.first {
+          acting = true
+          Task { await reconcile(first); acting = false }
+        } else {
+          pendingHold = false
+          issue = ""
+          Task { await deliverPending() }
+        }
+      }.disabled(acting).font(.subheadline.weight(.semibold))
+    }
+  }
+
   private var canSendReply: Bool {
-    !pendingHold && loadedTurn == shownID && newerTurn.isEmpty && !acting && !detail.isEmpty && store.canMutate
+    canReplyHere && !pendingHold && loadedTurn == shownID && newerTurn.isEmpty && !acting && !detail.isEmpty && store.canMutate
       && store.permissions.contains("tasks")
       && !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
@@ -668,7 +702,7 @@ struct JobScreen: View {
   }
 
   private func loadConnections() async {
-    guard let api = store.api, !store.isPreview, !job.text("project").isEmpty else { return }
+    guard guest == nil, let api = store.api, !store.isPreview, !job.text("project").isEmpty else { return }
     do {
       connections = try await api.rpc("project.connections", ["project": .string(job.text("project"))]).array.map { RemoteRecord(raw: $0.object) }
       if nextConnection == nil {
@@ -779,7 +813,10 @@ struct JobScreen: View {
         "interaction_mode": .string(mode.isEmpty ? "code" : mode),
       ]
       if item.skipMemory { params["private_task"] = .bool(true) }
-      if store.features.flag("session_replies") {
+      if let guest {
+        guard canReplyHere, let profile = guestProfile else { throw CompanionError("Continue this VM thread on your Mac.") }
+        try guest.add(to: &params, profile: profile.id)
+      } else if store.features.flag("session_replies") {
         if let connection = item.connection { params["reply_connection"] = .object(connection) }
       } else if let profile = projectProfile {
         params["profile"] = .string(profile.id)
@@ -1095,6 +1132,10 @@ func activityEventSummary(_ event: RemoteRecord) -> ActivityEventSummary {
   let name = data.text("event", type)
   let payload = data.object("payload").isEmpty ? data : data.object("payload")
   let status = payload.text("status").lowercased()
+  if name == "superagentos.status" {
+    return ActivityEventSummary(title: "SuperagentOS · " + payload.text("phase").capitalized,
+      subtitle: payload.text("detail"), symbol: "lock.shield", tint: CompanionTheme.accent)
+  }
   if type == "error" || ["error", "failure", "failed"].contains(name) {
     return ActivityEventSummary(
       title: "Error",

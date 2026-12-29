@@ -72,7 +72,12 @@ enum MacConnectionPhase: Equatable {
       guard !Task.isCancelled, request == generation else { return }
       do {
         let page = try await api.rpc("factory.list", ["project": .string(project.id)])
-        pages.append(FactoryPage(id: project.id, data: page.object))
+        var data = page.object
+        if features.flag("quorum_workflows"),
+           let summary = try? await projectRequest("quorum.factory.inspect", project: project.id) {
+          data["quorum"] = .object(summary)
+        }
+        pages.append(FactoryPage(id: project.id, data: data))
       } catch {
         guard request == generation, !handleRevocation(error) else { return }
         missing.append(projectLabel(project.id))
@@ -99,6 +104,28 @@ enum MacConnectionPhase: Equatable {
   var reachable: Bool { phase == .connected }
   var waitingForApproval: Bool { phase == .waitingForApproval }
   var canMutate: Bool { reachable && !isPreview }
+
+  func canLaunchWorkflow(_ project: String) -> Bool {
+    canMutate && features.flag("quorum_workflows") && permissions.isSuperset(of: ["tasks", "review"])
+      && profiles.contains { $0.text("project") == project && !$0.flag("local_only") }
+  }
+
+  /// Discard stale results when a device disconnects or the Mac changes.
+  func projectRequest(_ method: String, project: String, fields: [String: JSONValue] = [:],
+                      key: String? = nil) async throws -> [String: JSONValue] {
+    guard let api, reachable, !isPreview, toolProjects.contains(where: { $0.id == project }) else {
+      throw CompanionError("Reconnect and share this project on the Mac.")
+    }
+    let request = generation
+    var params = fields
+    params["project"] = .string(project)
+    let result = try await api.rpc(method, params, key: key).object
+    try Task.checkCancellation()
+    guard generation == request, reachable, toolProjects.contains(where: { $0.id == project }) else {
+      throw CompanionError("The shared project changed. Reopen it on this device.")
+    }
+    return result
+  }
   var macName: String {
     (URLComponents(string: address)?.host?.components(separatedBy: ".").first ?? "Your Mac")
       .replacingOccurrences(of: "-", with: " ").capitalized

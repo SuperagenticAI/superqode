@@ -149,11 +149,13 @@ struct SessionsScreen: View {
       }
       if viewMode == "quorum" {
         Section {
-          Label("Review progress and stop work on your Mac. Only approved presets can start from this device.", systemImage:"checkmark.shield")
+          Label(store.features.flag("quorum_workflows")
+            ? "Follow reviews, approve Factory stages and apply reviewed changes to your Mac."
+            : "Review progress and stop work on your Mac. Only approved presets can start from this device.", systemImage:"checkmark.shield")
             .font(.callout).foregroundStyle(.secondary)
         }
         .listRowBackground(Color.orange.opacity(0.08))
-        let shared = store.projects.filter {
+        let shared = (store.features.flag("quorum_workflows") ? store.toolProjects : store.projects).filter {
           (project.isEmpty || $0.id == project) &&
           (query.isEmpty || store.projectLabel($0.id).localizedCaseInsensitiveContains(query))
         }
@@ -296,6 +298,7 @@ struct SessionsScreen: View {
             Text(Date(timeIntervalSince1970: job.raw.number("updated")), style: .relative)
           }
         }.font(.caption).foregroundStyle(.secondary)
+        if let guest = GuestDestination.from(job) { GuestBadge(guest: guest) }
         JobRow(job: job)
       }.padding(.vertical, 4)
     }.buttonStyle(.plain).accessibilityIdentifier("session." + key.conversation)
@@ -806,6 +809,15 @@ private struct QuorumHistory: View {
   @State private var loading = false
   @State private var refreshID = UUID()
   @State private var issue = ""
+  private var supportsWorkflows: Bool {
+    store.features.flag("quorum_workflows") && store.toolProjects.contains { $0.id == project }
+  }
+  private var workflows: [RemoteRecord] {
+    let recent = store.quorumWorkflows[project] ?? []
+    guard supportsWorkflows else { return recent }
+    let known = Set(recent.map(\.id))
+    return recent + (store.workReviews[project] ?? []).filter { !known.contains($0.id) }
+  }
 
   var body: some View {
     Group {
@@ -814,13 +826,22 @@ private struct QuorumHistory: View {
       } else if store.isPreview {
         Text("Run a review on a paired Mac to see results here.")
       } else if let items = store.quorumReceipts[project] {
+        if supportsWorkflows {
+          NavigationLink { QuorumLaunchView(project: project) } label: {
+            Label("New Quorum workflow", systemImage: "plus.circle")
+          }.disabled(!store.canLaunchWorkflow(project))
+          if !store.canLaunchWorkflow(project) {
+            Text("Allow tasks and reviews for a shared project with agent access on your Mac to launch workflows.")
+              .font(.caption).foregroundStyle(.secondary)
+          }
+        }
         HStack {
           if let stamp=store.workSync[project] { Text("Updated \(stamp,style:.relative) ago").font(.caption) }
           else { Text("Workflow status unavailable").font(.caption) }
           Spacer()
           Button("Refresh"){refreshID=UUID()}
         }
-        ForEach(store.workReviews[project] ?? []) { row in
+        ForEach(supportsWorkflows ? [] : store.workReviews[project] ?? []) { row in
           VStack(alignment:.leading,spacing:5){
             Text(row.text("status").capitalized+" · "+row.text("tests")).font(.headline)
             Text("\(Int(row.raw.number("calls")))/\(Int(row.raw.number("limit"))) calls").font(.caption)
@@ -843,30 +864,37 @@ private struct QuorumHistory: View {
             }
           }
         }
-        let workflows = store.quorumWorkflows[project] ?? []
         ForEach(workflows) { run in
-          DisclosureGroup {
-            Text(run.id).font(.caption.monospaced())
-            Text(run.flag("reviewed") ? "Reviewers agreed" : "No agreement recorded")
-            Text(run.flag("verified") ? "Automated checks passed" : "No passing verification")
-            if run.flag("evidence_stale") {
-              Label("Verification evidence changed. Review on Mac.", systemImage: "exclamationmark.triangle")
+          if supportsWorkflows {
+            NavigationLink { QuorumDetailView(project: project, runID: run.id) } label: {
+              WorkflowRow(run: run)
             }
-            Text(run.flag("apply_pending") ? "Apply unconfirmed. Inspect the Mac." :
-              run.flag("applied") ? "Applied on Mac" : "Not applied")
-            Text(run.flag("release_ready") ? "Release ready" : "Release not cleared")
-            ForEach(run.raw.records("stages")) { stage in
-              Text("\(stage.id.capitalized) · \(stage.text("status")) · \(Int(stage.raw.number("rounds"))) rounds")
-            }
-            Text("Inspect changes and take action on your Mac.").foregroundStyle(.secondary)
-          } label: {
-            VStack(alignment: .leading) {
-              Label("Workflow · \(run.text("status").replacingOccurrences(of: "_", with: " "))", systemImage: "checkmark.shield")
-              Text("\(Int(run.raw.number("provider_calls"))) of \(Int(run.raw.number("max_provider_calls"))) calls").font(.subheadline).foregroundStyle(.secondary)
+          } else {
+            DisclosureGroup {
+              Text(run.id).font(.caption.monospaced())
+              Text(run.flag("reviewed") ? "Reviewers agreed" : "No agreement recorded")
+              Text(run.flag("verified") ? "Automated checks passed" : "No passing verification")
+              if run.flag("evidence_stale") {
+                Label("Verification evidence changed. Review on Mac.", systemImage: "exclamationmark.triangle")
+              }
+              Text(run.flag("apply_pending") ? "Apply unconfirmed. Inspect the Mac." :
+                run.flag("applied") ? "Applied on Mac" : "Not applied")
+              Text(run.flag("release_ready") ? "Release ready" : "Release not cleared")
+              ForEach(run.raw.records("stages")) { stage in
+                Text("\(stage.id.capitalized) · \(stage.text("status")) · \(Int(stage.raw.number("rounds"))) rounds")
+              }
+              Text("Inspect changes and take action on your Mac.").foregroundStyle(.secondary)
+            } label: {
+              VStack(alignment: .leading) {
+                Label("Workflow · \(run.text("status").replacingOccurrences(of: "_", with: " "))", systemImage: "checkmark.shield")
+                Text("\(Int(run.raw.number("provider_calls"))) of \(Int(run.raw.number("max_provider_calls"))) calls").font(.subheadline).foregroundStyle(.secondary)
+              }
             }
           }
         }
-        if items.isEmpty && workflows.isEmpty && (store.workReviews[project] ?? []).isEmpty { Text("No reviews yet. Start one on your Mac.").foregroundStyle(.secondary) }
+        if items.isEmpty && workflows.isEmpty && (store.workReviews[project] ?? []).isEmpty {
+          Text(supportsWorkflows ? "No workflows yet." : "No reviews yet. Start one on your Mac.").foregroundStyle(.secondary)
+        }
         ForEach(items) { item in
           quorumRow(item)
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -901,6 +929,7 @@ private struct QuorumHistory: View {
       while store.reachable && !Task.isCancelled && !store.isPreview {
         await store.syncWork(project)
         do { try await Task.sleep(for:.seconds(10)) } catch {return}
+        if supportsWorkflows { _ = await store.loadQuorumReceipts(project: project, publish: false) }
       }
     }
   }

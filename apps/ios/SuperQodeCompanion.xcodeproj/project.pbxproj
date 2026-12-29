@@ -75,24 +75,15 @@
 		C00000000000000000000002 /* SuperQodeWatchWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SuperQodeWatchWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
-/* Begin PBXFileSystemSynchronizedRootGroup section */
-		A00000000000000000000004 /* SuperQode */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = SuperQode; sourceTree = "<group>"; };
-		A00000000000000000000005 /* Tests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Tests; sourceTree = "<group>"; };
-		A00000000000000000000006 /* Resources */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Resources; sourceTree = "<group>"; };
-		A00000000000000000000007 /* UITests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = UITests; sourceTree = "<group>"; };
-		B00000000000000000000001 /* Watch */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C00000000000000000000014 /* Exceptions for "Watch" folder in "SuperQodeWatchWidget" */, ); explicitFileTypes = {}; explicitFolders = (); path = Watch; sourceTree = "<group>"; };
-		C00000000000000000000001 /* WatchWidget */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C00000000000000000000015 /* Exceptions for "WatchWidget" folder in "SuperQodeWatchWidget" */, ); explicitFileTypes = {}; explicitFolders = (); path = WatchWidget; sourceTree = "<group>"; };
-/* End PBXFileSystemSynchronizedRootGroup section */
-
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		C00000000000000000000014 /* Exceptions for "Watch" folder in "SuperQodeWatchWidget" */ = {
+		C00000000000000000000014 /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				WatchGlance.swift,
 			);
 			target = C00000000000000000000010 /* SuperQodeWatchWidget */;
 		};
-		C00000000000000000000015 /* Exceptions for "WatchWidget" folder in "SuperQodeWatchWidget" */ = {
+		C00000000000000000000015 /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
@@ -100,6 +91,15 @@
 			target = C00000000000000000000010 /* SuperQodeWatchWidget */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		A00000000000000000000004 /* SuperQode */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = SuperQode; sourceTree = "<group>"; };
+		A00000000000000000000005 /* Tests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Tests; sourceTree = "<group>"; };
+		A00000000000000000000006 /* Resources */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Resources; sourceTree = "<group>"; };
+		A00000000000000000000007 /* UITests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = UITests; sourceTree = "<group>"; };
+		B00000000000000000000001 /* Watch */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C00000000000000000000014 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = Watch; sourceTree = "<group>"; };
+		C00000000000000000000001 /* WatchWidget */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C00000000000000000000015 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = WatchWidget; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A00000000000000000000013 /* Frameworks */ = {
@@ -456,6 +456,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 20;
+				DEVELOPMENT_TEAM = E8YSTT4EW3;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Resources/Info.plist;
@@ -476,6 +477,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 20;
+				DEVELOPMENT_TEAM = E8YSTT4EW3;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Resources/Info.plist;
@@ -547,6 +549,7 @@
 				CODE_SIGN_ENTITLEMENTS = Watch/SuperQodeWatch.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 20;
+				DEVELOPMENT_TEAM = E8YSTT4EW3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = SuperQode;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = "$(SQ_COMPANION_ID)";
@@ -568,6 +571,7 @@
 				CODE_SIGN_ENTITLEMENTS = Watch/SuperQodeWatch.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 20;
+				DEVELOPMENT_TEAM = E8YSTT4EW3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = SuperQode;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = "$(SQ_COMPANION_ID)";
@@ -588,6 +592,7 @@
 				CODE_SIGN_ENTITLEMENTS = WatchWidget/SuperQodeWatchWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 20;
+				DEVELOPMENT_TEAM = E8YSTT4EW3;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = WatchWidget/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -613,6 +618,7 @@
 				CODE_SIGN_ENTITLEMENTS = WatchWidget/SuperQodeWatchWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 20;
+				DEVELOPMENT_TEAM = E8YSTT4EW3;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = WatchWidget/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

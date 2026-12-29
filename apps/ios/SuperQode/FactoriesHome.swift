@@ -25,7 +25,7 @@ struct FactoriesHome: View {
         ConnectionStatus()
         if !store.factoryIssue.isEmpty { Text(store.factoryIssue).foregroundStyle(CompanionTheme.warning) }
         if pages.isEmpty && store.fetchingFactories { ProgressView("Checking your Mac…") }
-        else if !pages.contains(where: { !$0.launch.isEmpty || !$0.runs.isEmpty }) {
+        else if !pages.contains(where: { !$0.launch.isEmpty || !$0.runs.isEmpty || $0.data.object("quorum").flag("exists") }) {
           ContentUnavailableView("Your factories", systemImage: "building.2",
             description: Text("Save a factory in Factory Studio on your Mac. In Settings → Remote, open Factory trials under this device to allow launches."))
         }
@@ -61,6 +61,12 @@ struct FactoriesHome: View {
                 }
               }
             }.buttonStyle(.plain).accessibilityIdentifier("factory.new." + page.id)
+          }
+        }
+        ForEach(pages.filter { $0.data.object("quorum").flag("exists") }) { page in
+          CompanionCard {
+            Text(store.projectLabel(page.id)).font(.subheadline).foregroundStyle(.secondary)
+            FactoryQuorumLink(project: page.id, info: page.data.object("quorum"))
           }
         }
         if !store.projects.isEmpty {

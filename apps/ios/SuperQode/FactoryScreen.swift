@@ -408,6 +408,7 @@ struct FactoryRunsScreen: View {
   @Environment(\.scenePhase) private var scenePhase
   @State private var runs: [RemoteRecord] = []
   @State private var revisionCount = 0
+  @State private var factoryInfo: [String: JSONValue] = [:]
   @State private var truncated = false
   @State private var loading = false
   @State private var issue = ""
@@ -429,6 +430,9 @@ struct FactoryRunsScreen: View {
           }
         }
         .padding(.vertical, 4)
+        if factoryInfo.flag("exists") {
+          FactoryQuorumLink(project: project, info: factoryInfo)
+        }
         if revisionCount > 0 {
           LabeledContent("Saved factory revisions", value: String(revisionCount))
             .font(.subheadline)
@@ -541,6 +545,9 @@ struct FactoryRunsScreen: View {
     defer { loading = false }
     do {
       let page = try await api.rpc("factory.list", ["project": .string(project)]).object
+      if store.features.flag("quorum_workflows") {
+        factoryInfo = (try? await store.projectRequest("quorum.factory.inspect", project: project)) ?? [:]
+      }
       if store.features.flag("factory_team_inbox") {
         let team = try await api.rpc("factory.team.inbox", ["project": .string(project)]).object
         try Task.checkCancellation()

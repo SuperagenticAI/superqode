@@ -15,6 +15,7 @@ struct LocalDraft: Codable, Identifiable, Equatable, Sendable {
   var profile = ""
   var prompt = ""
   var mode = "code"
+  var guest: GuestDestination? = nil
   var contextFiles: [String]? = nil
   var images: [DraftImage]? = nil
   var fileEdit: SavedFileEdit? = nil

@@ -96,8 +96,14 @@ struct ComposeTaskScreen: View {
     draft.mode == "code" || (draft.mode == "plan" && profile?.flag("enforces_controls") == true)
       || (draft.mode == "chat" && profile?.flag("chat") == true)
   }
+  private var supportsGuest: Bool {
+    parent == nil && boundEngineer == nil && draft.enqueue != true && profile?.flag("local_only") == false
+      && store.features.flag("superagentos_threads") && (draft.images ?? []).isEmpty
+      && stagedAttachments.isEmpty && (draft.contextFiles ?? []).isEmpty
+  }
   private var canSend: Bool {
     !submitting && store.canMutate && store.permissions.contains("tasks")
+      && (draft.guest == nil || (supportsGuest && draft.guest?.complete == true))
       && (draft.enqueue != true || store.permissions.contains("queue")) && !wrongMac && supportedMode
       && !(draft.mode == "chat" && !(draft.contextFiles ?? []).isEmpty) && !draft.profile.isEmpty
       && !draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.prompt.count <= 32000
@@ -123,18 +129,20 @@ struct ComposeTaskScreen: View {
             .font(.headline).lineLimit(2)
         }
         connectionCard
-        if draft.mode == "code", let note = profile?.text("permission_note"), !note.isEmpty {
+        if draft.guest == nil, draft.mode == "code", let note = profile?.text("permission_note"), !note.isEmpty {
           Label(note, systemImage: "hand.raised").font(.subheadline).foregroundStyle(.secondary)
         }
         if let agentID = boundEngineer {
           superagentBindingCard(agentID)
         }
-        let attachmentCount = (draft.contextFiles?.count ?? 0) + (draft.images?.count ?? 0) + stagedAttachments.count
-        DisclosureGroup("Attachments (files, PDF, audio, video, images) · \(attachmentCount)", isExpanded: $showingAttachments) {
-          multimodalAttachmentsCard
-          contextCard
-          MobileImageAttachments(draft: $draft, frozen: frozen || submitting)
-        }.font(.subheadline)
+        if draft.guest == nil {
+          let attachmentCount = (draft.contextFiles?.count ?? 0) + (draft.images?.count ?? 0) + stagedAttachments.count
+          DisclosureGroup("Attachments (files, PDF, audio, video, images) · \(attachmentCount)", isExpanded: $showingAttachments) {
+            multimodalAttachmentsCard
+            contextCard
+            MobileImageAttachments(draft: $draft, frozen: frozen || submitting)
+          }.font(.subheadline)
+        }
         promptField
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .layoutPriority(1)
@@ -300,6 +308,9 @@ struct ComposeTaskScreen: View {
   /// The full-width control keeps the `composer.send` identifier the UI tests use.
   private var composerKeyboardSend: some ToolbarContent {
     ToolbarItemGroup(placement: .keyboard) {
+      if draft.guest != nil {
+        Button("Change VM") { editing = false }.disabled(submitting)
+      }
       Button {
         beginSend()
       } label: {
@@ -410,21 +421,33 @@ struct ComposeTaskScreen: View {
       if parent == nil && !store.isPreview {
         projectPickerPill
       }
-      if !connections.isEmpty || profile != nil {
-        HStack(spacing: 8) {
-          harnessPillButton
-          if isNativeHarness { modelPillButton }
-          Spacer(minLength: 0)
-          if choosingHarness { ProgressView().controlSize(.small) }
-        }
+      if supportsGuest {
+        GuestDestinationPicker(project: activeProject, target: $draft.guest, compact: editing && draft.guest?.complete == true)
+          .id(activeProject).disabled(frozen || submitting || choosingHarness)
+          .onChange(of: draft.guest != nil) { _, enabled in if enabled { draft.mode = "code" } }
+      } else if draft.guest != nil {
+        Text("This VM is unavailable for this project.").foregroundStyle(CompanionTheme.warning)
+        Button("Switch to This Mac") { draft.guest = nil }
       }
-      Picker("Mode", selection: $draft.mode) {
-        Text("Code").tag("code")
-        Text("Plan").tag("plan").disabled(profile?.flag("enforces_controls") != true)
-        Text("Chat").tag("chat").disabled(profile?.flag("chat") != true)
-      }.pickerStyle(.segmented).disabled(frozen || submitting)
-        .accessibilityIdentifier("composer.mode")
+      if draft.guest == nil { macConnection }
     }
+  }
+
+  @ViewBuilder private var macConnection: some View {
+    if !connections.isEmpty || profile != nil {
+      HStack(spacing: 8) {
+        harnessPillButton
+        if isNativeHarness { modelPillButton }
+        Spacer(minLength: 0)
+        if choosingHarness { ProgressView().controlSize(.small) }
+      }
+    }
+    Picker("Mode", selection: $draft.mode) {
+      Text("Code").tag("code")
+      Text("Plan").tag("plan").disabled(profile?.flag("enforces_controls") != true)
+      Text("Chat").tag("chat").disabled(profile?.flag("chat") != true)
+    }.pickerStyle(.segmented).disabled(frozen || submitting)
+      .accessibilityIdentifier("composer.mode")
   }
 
   /// Shows which repository Superagent will receive this task and its memory.
@@ -842,6 +865,11 @@ struct ComposeTaskScreen: View {
     defer { submitting = false }
     if draft.attempt == nil {
       var params: [String: JSONValue] = ["profile": .string(draft.profile), "prompt": .string(draft.prompt), "interaction_mode": .string(draft.mode)]
+      if let guest = draft.guest {
+        guard supportsGuest else { issue = "Choose an available VM on your Mac."; return }
+        do { try guest.add(to: &params, profile: draft.profile) }
+        catch { issue = error.localizedDescription; return }
+      }
       if draft.enqueue != true, let parent = draft.parent { params["parent_id"] = .string(parent) }
       if let agentID = draft.superagentID, !agentID.isEmpty {
         params["superagent_id"] = .string(agentID)
