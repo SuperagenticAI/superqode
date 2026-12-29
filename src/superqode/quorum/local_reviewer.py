@@ -8,18 +8,27 @@ llama.cpp).
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
 import re
+import shutil
+import socket
+import tempfile
+import threading
 import time
-from typing import Any
+from typing import Any, Iterator
 
+from .adapters import InvocationCancelled
 from .ballot import parse_ballot_from_text
 
 SUPPORTED_ENGINES = ("ollama", "lmstudio", "mlx", "llama.cpp")
+
+MAX_LOCAL_RESPONSE_BYTES = 4_000_000
 
 ENGINE_LABELS: dict[str, str] = {
     "ollama": "Ollama",
@@ -81,6 +90,16 @@ def engine_label(engine: str | None) -> str:
     return ENGINE_LABELS[key]
 
 
+def _validate_port(raw: Any, engine: str) -> int:
+    try:
+        port = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid loopback port for {engine}: {raw!r}.") from exc
+    if not (1 <= port <= 65535):
+        raise ValueError(f"Loopback port for {engine} must be between 1 and 65535 (got {port}).")
+    return port
+
+
 def _managed_server_port(engine: str) -> int | None:
     try:
         path = Path.home() / ".superqode" / "servers" / f"{engine}.json"
@@ -88,7 +107,7 @@ def _managed_server_port(engine: str) -> int | None:
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
         port = data.get("port")
-        if isinstance(port, int) and 1 <= port <= 65535:
+        if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
             return port
     except (OSError, ValueError, TypeError):
         pass
@@ -99,7 +118,7 @@ def engine_port(engine: str | None = "ollama") -> int:
     eng = normalize_engine(engine)
     env_var = ENGINE_PORT_ENVS[eng]
     if env_var in os.environ and os.environ[env_var].strip():
-        return int(os.environ[env_var])
+        return _validate_port(os.environ[env_var].strip(), eng)
     if eng != "ollama":
         managed = _managed_server_port(eng)
         if managed is not None:
@@ -117,8 +136,138 @@ def _registry_path() -> Path:
     return _path().with_name("local-reviewers.json")
 
 
+def _lock_path(reg_path: Path) -> Path:
+    return reg_path.with_suffix(".lock")
+
+
+@contextmanager
+def registry_lock(reg_path: Path) -> Iterator[None]:
+    """Cross-process exclusive lock for atomic local seat registry updates."""
+    lock_file = _lock_path(reg_path)
+    lock_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(str(lock_file), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def read_registry_state(
+    reg_path: Path, legacy_path: Path, validator
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Read a registry file + optional legacy single-record file with generation metadata."""
+    meta: dict[str, Any] = {"generation": 0, "clear_all_generation": 0, "cleared_ids": {}}
+    records: dict[str, dict[str, Any]] = {}
+    has_modern_file = False
+    try:
+        raw = json.loads(reg_path.read_text(encoding="utf-8"))
+        has_modern_file = True
+        if isinstance(raw, dict) and "records" in raw:
+            meta["generation"] = int(raw.get("generation") or 0)
+            meta["clear_all_generation"] = int(raw.get("clear_all_generation") or 0)
+            cleared = raw.get("cleared_ids")
+            if isinstance(cleared, dict):
+                meta["cleared_ids"] = {str(k): int(v) for k, v in cleared.items()}
+            items = raw.get("records") if isinstance(raw.get("records"), list) else []
+        elif isinstance(raw, list):
+            items = raw
+        else:
+            items = [raw]
+        for item in items:
+            valid = validator(item)
+            if valid:
+                records[valid["id"]] = valid
+    except (OSError, ValueError, TypeError):
+        pass
+
+    if not has_modern_file:
+        try:
+            raw_legacy = json.loads(legacy_path.read_text(encoding="utf-8"))
+            items = raw_legacy if isinstance(raw_legacy, list) else [raw_legacy]
+            for item in items:
+                valid = validator(item)
+                if valid:
+                    records[valid["id"]] = valid
+        except (OSError, ValueError, TypeError):
+            pass
+
+    ordered = sorted(records.values(), key=lambda r: float(r.get("checked", 0)))
+    return ordered, meta
+
+
+def write_registry_state(
+    reg_path: Path,
+    legacy_path: Path,
+    records: list[dict[str, Any]],
+    meta: dict[str, Any],
+) -> None:
+    """Atomically write the registry envelope and keep the legacy pointer in sync."""
+    reg_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    envelope = {
+        "generation": int(meta.get("generation") or 0),
+        "clear_all_generation": int(meta.get("clear_all_generation") or 0),
+        "cleared_ids": dict(meta.get("cleared_ids") or {}),
+        "records": records,
+    }
+    fd, tmp_name = tempfile.mkstemp(dir=reg_path.parent, prefix=".reg-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(envelope, handle)
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, reg_path)
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+    if records:
+        fd2, tmp_legacy = tempfile.mkstemp(dir=legacy_path.parent, prefix=".leg-")
+        try:
+            with os.fdopen(fd2, "w", encoding="utf-8") as handle:
+                json.dump(records[-1], handle)
+            os.chmod(tmp_legacy, 0o600)
+            os.replace(tmp_legacy, legacy_path)
+        finally:
+            if os.path.exists(tmp_legacy):
+                try:
+                    os.unlink(tmp_legacy)
+                except OSError:
+                    pass
+    else:
+        legacy_path.unlink(missing_ok=True)
+
+
 def _openai_identity(engine: str, model: str, port: int) -> str:
     return hashlib.sha256(f"{engine}:{port}:{model}".encode("utf-8")).hexdigest()
+
+
+def canonical_identity(record: dict[str, Any] | None) -> str:
+    """Return a role- and engine-label-independent local endpoint/model identity.
+
+    Two OpenAI-compatible engine wrappers (for example MLX and llama.cpp) pointing
+    to the same 127.0.0.1:<port> and model string map to the same identity so one
+    model cannot serve as both Builder and Reviewer.
+    """
+    if not isinstance(record, dict):
+        return ""
+    eng = normalize_engine(record.get("engine", "ollama"))
+    model = str(record.get("model") or "").strip().lower()
+    digest = str(record.get("digest") or "").strip().lower()
+    port = record.get("port")
+    if port is None:
+        try:
+            port = engine_port(eng)
+        except ValueError:
+            port = ENGINE_DEFAULT_PORTS.get(eng, 0)
+    if eng == "ollama" and re.fullmatch(r"[0-9a-f]{64}", digest):
+        return f"ollama:{digest}"
+    return f"loopback:127.0.0.1:{int(port)}:{model}"
 
 
 def _valid_record(record: Any) -> dict[str, Any] | None:
@@ -135,36 +284,27 @@ def _valid_record(record: Any) -> dict[str, Any] | None:
         ):
             copy = dict(record)
             copy["engine"] = eng
+            copy["canonical_identity"] = canonical_identity(copy)
             return copy
     except (ValueError, TypeError, KeyError):
         pass
     return None
 
 
-def _save_registry(records: list[dict[str, Any]]) -> None:
+def _save_registry(records: list[dict[str, Any]], meta: dict[str, Any] | None = None) -> None:
     reg_path = _registry_path()
-    reg_path.parent.mkdir(parents=True, exist_ok=True)
-    if records:
-        reg_path.write_text(json.dumps(records))
-        _path().write_text(json.dumps(records[-1]))
-    else:
-        reg_path.unlink(missing_ok=True)
-        _path().unlink(missing_ok=True)
+    legacy = _path()
+    with registry_lock(reg_path):
+        _, current_meta = read_registry_state(reg_path, legacy, _valid_record)
+        write_registry_state(reg_path, legacy, records, meta or current_meta)
 
 
 def qualified_all() -> list[dict[str, Any]]:
-    records: dict[str, dict[str, Any]] = {}
-    for candidate_path in (_registry_path(), _path()):
-        try:
-            raw = json.loads(candidate_path.read_text())
-        except (OSError, ValueError):
-            continue
-        items = raw if isinstance(raw, list) else [raw]
-        for item in items:
-            valid = _valid_record(item)
-            if valid:
-                records[valid["id"]] = valid
-    return sorted(records.values(), key=lambda r: float(r.get("checked", 0)))
+    reg_path = _registry_path()
+    legacy = _path()
+    with registry_lock(reg_path):
+        records, _ = read_registry_state(reg_path, legacy, _valid_record)
+        return records
 
 
 def qualified_for(member_id: str) -> dict[str, Any] | None:
@@ -180,47 +320,67 @@ def qualified() -> dict[str, Any] | None:
 
 
 def clear_qualified(member_id: str | None = None) -> None:
-    if not member_id:
-        _registry_path().unlink(missing_ok=True)
-        _path().unlink(missing_ok=True)
-        return
-    remaining = [r for r in qualified_all() if r["id"] != member_id]
-    _save_registry(remaining)
+    reg_path = _registry_path()
+    legacy = _path()
+    with registry_lock(reg_path):
+        records, meta = read_registry_state(reg_path, legacy, _valid_record)
+        next_gen = int(meta.get("generation") or 0) + 1
+        meta["generation"] = next_gen
+        if not member_id:
+            meta["clear_all_generation"] = next_gen
+            write_registry_state(reg_path, legacy, [], meta)
+            return
+        cleared = dict(meta.get("cleared_ids") or {})
+        cleared[member_id] = next_gen
+        meta["cleared_ids"] = cleared
+        remaining = [r for r in records if r["id"] != member_id]
+        write_registry_state(reg_path, legacy, remaining, meta)
 
 
-def _api(method: str, body: dict[str, Any] | None = None, timeout: int = 5) -> dict[str, Any]:
-    connection = http.client.HTTPConnection("127.0.0.1", engine_port("ollama"), timeout=timeout)
-    try:
-        connection.request(
-            "POST" if body else "GET",
-            "/api/" + method,
-            json.dumps(body) if body else None,
-            {"Content-Type": "application/json"},
-        )
-        response = connection.getresponse()
-        if response.status != 200:
-            raise ValueError("Check the running Ollama server and installed model.")
-        data = json.loads(response.read(4_000_000))
-        if not isinstance(data, dict) or data.get("error"):
-            raise ValueError("Unexpected Ollama response.")
-        return data
-    except (OSError, http.client.HTTPException) as exc:
-        raise ValueError("Start Ollama on this machine at 127.0.0.1:11434 and retry.") from exc
-    finally:
-        connection.close()
-
-
-def _openai_api(
-    engine: str,
+def _loopback_json_request(
+    port: int,
     path: str,
+    *,
     body: dict[str, Any] | None = None,
     timeout: int = 5,
-    port: int | None = None,
+    label: str = "Local server",
+    connect_error: str = "",
+    status_error: str = "",
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
-    eng = normalize_engine(engine)
-    target_port = engine_port(eng) if port is None else port
-    label = engine_label(eng)
-    connection = http.client.HTTPConnection("127.0.0.1", target_port, timeout=timeout)
+    """Strict 127.0.0.1 loopback JSON request with no proxies, no redirects,
+    bounded size, absolute deadline, and prompt cancellation interruption.
+    """
+    valid_port = _validate_port(port, label)
+    if cancel_event is not None and cancel_event.is_set():
+        raise InvocationCancelled(f"{label} request was cancelled.")
+
+    deadline = time.monotonic() + max(0.5, float(timeout))
+    connection = http.client.HTTPConnection(
+        "127.0.0.1", valid_port, timeout=max(0.5, float(timeout))
+    )
+    done = threading.Event()
+    watcher: threading.Thread | None = None
+    if cancel_event is not None:
+
+        def _watch_cancel() -> None:
+            while not done.wait(0.05):
+                if cancel_event.is_set():
+                    try:
+                        sock = getattr(connection, "sock", None)
+                        if sock is not None:
+                            sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    try:
+                        connection.close()
+                    except OSError:
+                        pass
+                    return
+
+        watcher = threading.Thread(target=_watch_cancel, daemon=True)
+        watcher.start()
+
     try:
         headers = {"Content-Type": "application/json"} if body is not None else {}
         connection.request(
@@ -229,20 +389,93 @@ def _openai_api(
             json.dumps(body) if body is not None else None,
             headers,
         )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"{label} timed out.")
+        if connection.sock is not None:
+            connection.sock.settimeout(max(0.1, remaining))
         response = connection.getresponse()
-        raw = response.read(4_000_000)
+        if 300 <= response.status < 400:
+            raise ValueError(
+                f"{label} returned an HTTP redirect ({response.status}); redirects are rejected."
+            )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"{label} timed out before reading response.")
+        if connection.sock is not None:
+            connection.sock.settimeout(max(0.1, remaining))
+        raw = response.read(MAX_LOCAL_RESPONSE_BYTES + 1)
+        if len(raw) > MAX_LOCAL_RESPONSE_BYTES:
+            raise ValueError(
+                f"{label} response exceeded the {MAX_LOCAL_RESPONSE_BYTES // 1_000_000} MB safety limit."
+            )
         if response.status != 200:
-            raise ValueError(f"Check the running {label} server on 127.0.0.1:{target_port}.")
+            raise ValueError(
+                status_error or f"Check the running {label} server on 127.0.0.1:{valid_port}."
+            )
         data = json.loads(raw)
         if not isinstance(data, dict) or data.get("error"):
             raise ValueError(f"Unexpected {label} response.")
         return data
-    except (OSError, http.client.HTTPException) as exc:
+    except InvocationCancelled:
+        raise
+    except (OSError, http.client.HTTPException, TimeoutError) as exc:
+        if cancel_event is not None and cancel_event.is_set():
+            raise InvocationCancelled(f"{label} request was cancelled.") from None
         raise ValueError(
-            f"Start {label} on this machine at 127.0.0.1:{target_port} and retry."
+            connect_error or f"Start {label} on this machine at 127.0.0.1:{valid_port} and retry."
         ) from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON response from {label} on 127.0.0.1:{valid_port}.") from exc
     finally:
+        done.set()
+        if watcher is not None:
+            watcher.join(timeout=0.2)
         connection.close()
+
+
+def _api(
+    method: str,
+    body: dict[str, Any] | None = None,
+    timeout: int = 5,
+    *,
+    cancel_event: Any = None,
+) -> dict[str, Any]:
+    port = engine_port("ollama")
+    return _loopback_json_request(
+        port,
+        "/api/" + method,
+        body=body,
+        timeout=timeout,
+        label="Ollama",
+        connect_error=f"Start Ollama on this machine at 127.0.0.1:{port} and retry.",
+        status_error="Check the running Ollama server and installed model.",
+        cancel_event=cancel_event,
+    )
+
+
+def _openai_api(
+    engine: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    timeout: int = 5,
+    port: int | None = None,
+    *,
+    cancel_event: Any = None,
+) -> dict[str, Any]:
+    eng = normalize_engine(engine)
+    target_port = engine_port(eng) if port is None else _validate_port(port, eng)
+    label = engine_label(eng)
+    return _loopback_json_request(
+        target_port,
+        path,
+        body=body,
+        timeout=timeout,
+        label=label,
+        connect_error=f"Start {label} on this machine at 127.0.0.1:{target_port} and retry.",
+        status_error=f"Check the running {label} server on 127.0.0.1:{target_port}.",
+        cancel_event=cancel_event,
+    )
 
 
 def _is_chat_model_id(name: str) -> bool:
@@ -252,14 +485,63 @@ def _is_chat_model_id(name: str) -> bool:
     )
 
 
-def _installed(model: str, engine: str = "ollama") -> str:
+def _model_identity_matches(requested: str, returned: Any, *, engine: str) -> bool:
+    if returned is None:
+        return True
+    ret = str(returned).strip()
+    if not ret:
+        return True
+    req = str(requested).strip()
+    if ret == req or ret.lower() == req.lower():
+        return True
+    if engine == "ollama":
+        req_norm = req if ":" in req else f"{req}:latest"
+        ret_norm = ret if ":" in ret else f"{ret}:latest"
+        if req_norm.lower() == ret_norm.lower():
+            return True
+    if ("/" in ret or "/" in req) and Path(ret).name.lower() == Path(req).name.lower():
+        return True
+    return False
+
+
+def _call_api(
+    method: str, body: dict[str, Any] | None = None, timeout: int = 5, *, cancel_event: Any = None
+) -> dict[str, Any]:
+    if cancel_event is not None:
+        return _api(method, body, timeout, cancel_event=cancel_event)
+    if body is None and timeout == 5:
+        return _api(method)
+    if timeout == 5:
+        return _api(method, body)
+    return _api(method, body, timeout)
+
+
+def _call_openai_api(
+    engine: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    timeout: int = 5,
+    port: int | None = None,
+    *,
+    cancel_event: Any = None,
+) -> dict[str, Any]:
+    if cancel_event is not None:
+        return _openai_api(
+            engine, path, body, timeout=timeout, port=port, cancel_event=cancel_event
+        )
+    if body is None:
+        return _openai_api(engine, path, timeout=timeout, port=port)
+    return _openai_api(engine, path, body, timeout=timeout, port=port)
+
+
+def _installed(model: str, engine: str = "ollama", *, cancel_event: Any = None) -> str:
     eng = normalize_engine(engine)
     if eng == "ollama":
-        rows = _api("tags").get("models", [])
+        rows = _call_api("tags", cancel_event=cancel_event).get("models", [])
         row = next((r for r in rows if r.get("name") == model), None)
         if not row or not re.fullmatch("[0-9a-f]{64}", row.get("digest", "")):
             raise ValueError("Select an installed Ollama model by its exact name and tag.")
-        show = _api("show", {"model": model})
+        show = _call_api("show", {"model": model}, cancel_event=cancel_event)
         if (
             any(r.get("remote_model") or r.get("remote_host") for r in (show, row))
             or "cloud" in model.lower()
@@ -269,7 +551,7 @@ def _installed(model: str, engine: str = "ollama") -> str:
         return row["digest"]
 
     port = engine_port(eng)
-    data = _openai_api(eng, "/v1/models", timeout=5, port=port)
+    data = _call_openai_api(eng, "/v1/models", timeout=5, port=port, cancel_event=cancel_event)
     rows = data.get("data", []) if isinstance(data.get("data"), list) else []
     ids = [str(r.get("id") or "").strip() for r in rows if isinstance(r, dict)]
     if model not in ids:
@@ -280,17 +562,32 @@ def _installed(model: str, engine: str = "ollama") -> str:
 
 
 def _clean_reply(text: str) -> str:
+    if not isinstance(text, str):
+        raise ValueError("Local model returned a non-text response.")
     cleaned = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.IGNORECASE).strip()
+    if re.search(r"</?think\b", cleaned, flags=re.IGNORECASE):
+        raise ValueError(
+            "Incomplete thinking response: unterminated <think> section cannot be accepted."
+        )
     fence = re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned, flags=re.IGNORECASE)
     if fence:
         cleaned = fence.group(1).strip()
+    if not cleaned:
+        raise ValueError("Local model returned an empty final response.")
     return cleaned
 
 
-def _ask(model: str, prompt: str, timeout: int, *, engine: str = "ollama") -> str:
+def _ask(
+    model: str,
+    prompt: str,
+    timeout: int,
+    *,
+    engine: str = "ollama",
+    cancel_event: Any = None,
+) -> str:
     eng = normalize_engine(engine)
     if eng == "ollama":
-        answer = _api(
+        answer = _call_api(
             "generate",
             {
                 "model": model,
@@ -298,16 +595,27 @@ def _ask(model: str, prompt: str, timeout: int, *, engine: str = "ollama") -> st
                 "format": "json",
                 "stream": False,
                 "think": False,
-                "options": {"temperature": 0, "num_ctx": 16384, "num_predict": 2048},
+                "options": {"temperature": 0, "num_ctx": 16384, "num_predict": 4096},
             },
             timeout=timeout,
+            cancel_event=cancel_event,
         )
-        if not answer.get("done") or answer.get("done_reason") == "length":
-            raise ValueError("Incomplete review. Use a model with more context.")
-        return str(answer.get("response", ""))
+        if not answer.get("done"):
+            raise ValueError("Incomplete Ollama review. Use a model with more context.")
+        done_reason = str(answer.get("done_reason") or "stop").strip().lower()
+        if done_reason not in {"stop", "end_turn"}:
+            raise ValueError(f"Incomplete Ollama review (done_reason={done_reason}).")
+        if not _model_identity_matches(model, answer.get("model"), engine=eng):
+            raise ValueError(
+                f"Ollama responded with unexpected model {answer.get('model')!r} instead of {model!r}."
+            )
+        raw_resp = answer.get("response")
+        if not isinstance(raw_resp, str) or not raw_resp.strip():
+            raise ValueError("Ollama returned an empty response.")
+        return _clean_reply(raw_resp)
 
     port = engine_port(eng)
-    answer = _openai_api(
+    answer = _call_openai_api(
         eng,
         "/v1/chat/completions",
         {
@@ -325,28 +633,62 @@ def _ask(model: str, prompt: str, timeout: int, *, engine: str = "ollama") -> st
         },
         timeout=timeout,
         port=port,
+        cancel_event=cancel_event,
     )
+    if not _model_identity_matches(model, answer.get("model"), engine=eng):
+        raise ValueError(
+            f"{engine_label(eng)} responded with unexpected model {answer.get('model')!r} "
+            f"instead of {model!r}."
+        )
     choices = answer.get("choices")
     if not isinstance(choices, list) or not choices:
         raise ValueError(f"{engine_label(eng)} returned an empty response.")
     first = choices[0]
-    if first.get("finish_reason") == "length":
+    if not isinstance(first, dict):
+        raise ValueError(f"{engine_label(eng)} returned a malformed choice entry.")
+    finish_reason = str(first.get("finish_reason") or "").strip().lower()
+    if finish_reason == "length":
         raise ValueError("Incomplete review. Increase context length or choose a larger window.")
-    message = first.get("message") if isinstance(first, dict) else {}
-    content = message.get("content", "") if isinstance(message, dict) else ""
-    return _clean_reply(str(content))
+    if finish_reason not in {"stop", "end_turn"}:
+        raise ValueError(
+            f"Incomplete {engine_label(eng)} review (finish_reason={finish_reason or 'missing'})."
+        )
+    message = first.get("message")
+    if not isinstance(message, dict):
+        raise ValueError(f"{engine_label(eng)} returned a malformed message payload.")
+    if message.get("tool_calls"):
+        raise ValueError(
+            f"{engine_label(eng)} returned tool calls instead of a final JSON response."
+        )
+    content = message.get("content")
+    if not isinstance(content, str) or not content.strip():
+        if message.get("reasoning_content") or message.get("reasoning"):
+            raise ValueError(
+                f"{engine_label(eng)} returned only private reasoning without a final JSON answer. "
+                "Increase token/context limit or choose another model."
+            )
+        raise ValueError(f"{engine_label(eng)} returned an empty assistant response.")
+    return _clean_reply(content)
 
 
 def qualify(model: str, engine: str = "ollama") -> dict[str, Any]:
     eng = normalize_engine(engine)
     started = time.monotonic()
-    # A failed re-test for this model must remove its previous entry.
-    existing = [
-        r
-        for r in qualified_all()
-        if not (r.get("model") == model and r.get("engine", "ollama") == eng)
-    ]
-    _save_registry(existing)
+    reg_path = _registry_path()
+    legacy = _path()
+
+    # Remove any prior seat for this exact (engine, model) and capture the current
+    # generation counter inside the exclusive lock before starting slow inference.
+    with registry_lock(reg_path):
+        records, meta = read_registry_state(reg_path, legacy, _valid_record)
+        start_clear_all = int(meta.get("clear_all_generation") or 0)
+        start_gen = int(meta.get("generation") or 0)
+        remaining = [
+            r for r in records if not (r.get("model") == model and r.get("engine", "ollama") == eng)
+        ]
+        if len(remaining) != len(records):
+            write_registry_state(reg_path, legacy, remaining, meta)
+
     digest = _installed(model, engine=eng)
     member = "local-" + digest[:16]
     prompt = (
@@ -376,24 +718,41 @@ def qualify(model: str, engine: str = "ollama") -> dict[str, Any]:
             .get("model_info", {})
             .get("general.architecture", model.split(":")[0])
         )
+    port = engine_port(eng)
     record = dict(
         engine=eng,
         requested_context=16384,
         model=model,
-        port=engine_port(eng),
+        port=port,
         family=str(family),
         id=member,
         digest=digest,
         checked=time.time(),
         elapsed_ms=round(1000 * (time.monotonic() - started)),
     )
-    existing = [r for r in existing if r["id"] != member]
-    existing.append(record)
-    _save_registry(existing)
+    record["canonical_identity"] = canonical_identity(record)
+
+    # Re-read the latest registry under lock so concurrent qualifications and
+    # removals are preserved and cleared seats are never resurrected.
+    with registry_lock(reg_path):
+        latest, latest_meta = read_registry_state(reg_path, legacy, _valid_record)
+        if int(latest_meta.get("clear_all_generation") or 0) > start_clear_all:
+            raise ValueError("Local seat registry was cleared while qualification was running.")
+        cleared_gen = int((latest_meta.get("cleared_ids") or {}).get(member, 0))
+        if cleared_gen > start_gen:
+            raise ValueError("This local seat was removed while qualification was running.")
+        updated = [
+            r
+            for r in latest
+            if r["id"] != member
+            and not (r.get("model") == model and r.get("engine", "ollama") == eng)
+        ]
+        updated.append(record)
+        write_registry_state(reg_path, legacy, updated, latest_meta)
     return record
 
 
-def check_model(member: str) -> dict[str, Any]:
+def check_model(member: str, *, cancel_event: Any = None) -> dict[str, Any]:
     """Verify the pinned local weights without a generation or a download."""
     record = qualified_for(member)
     eng = normalize_engine(record.get("engine", "ollama")) if record else "ollama"
@@ -401,48 +760,55 @@ def check_model(member: str) -> dict[str, Any]:
         not record
         or record.get("port", engine_port(eng)) != engine_port(eng)
         or record["id"] != member
-        or _installed(record["model"], engine=eng) != record["digest"]
+        or _installed(record["model"], engine=eng, cancel_event=cancel_event) != record["digest"]
     ):
         raise ValueError("Local reviewer is missing, expired or changed. Qualify it again.")
     return record
 
 
-def invoke(member: str, prompt: str, timeout: int) -> str:
+def invoke(member: str, prompt: str, timeout: int, *, cancel_event: Any = None) -> str:
     if member.startswith("local-write-"):
         from .local_writer import check
 
         record = check(member)
     else:
-        record = check_model(member)
+        record = check_model(member, cancel_event=cancel_event)
     eng = normalize_engine(record.get("engine", "ollama"))
-    result = _ask(record["model"], prompt, timeout, engine=eng)
-    if _installed(record["model"], engine=eng) != record["digest"]:
+    result = _ask(record["model"], prompt, timeout, engine=eng, cancel_event=cancel_event)
+    if _installed(record["model"], engine=eng, cancel_event=cancel_event) != record["digest"]:
         raise ValueError("Local reviewer changed during review.")
     return result
 
 
+def _engine_installed_locally(engine: str) -> bool:
+    if engine == "ollama":
+        return bool(shutil.which("ollama") or Path("/Applications/Ollama.app").exists())
+    if engine == "lmstudio":
+        return bool(
+            shutil.which("lms")
+            or Path("/Applications/LM Studio.app").exists()
+            or (Path.home() / ".lmstudio").is_dir()
+        )
+    if engine == "mlx":
+        return bool(shutil.which("mlx_lm.server") or _managed_server_port("mlx") is not None)
+    if engine == "llama.cpp":
+        return bool(
+            shutil.which("llama-server")
+            or shutil.which("llama-cli")
+            or _managed_server_port("llama.cpp") is not None
+        )
+    return False
+
+
 def discover_local_engines() -> dict[str, Any]:
-    """Inspect Ollama, LM Studio, MLX, and llama.cpp loopback servers and loaded models."""
-    from superqode.local.engines import (
-        detect_llama_cpp,
-        detect_lmstudio,
-        detect_mlx_lm,
-        detect_ollama,
-    )
+    """Inspect Ollama, LM Studio, MLX, and llama.cpp strictly over 127.0.0.1 loopback."""
     from .local_writer import qualified as qualified_writer, qualified_all as qualified_writers
 
-    detectors = {
-        "ollama": detect_ollama,
-        "lmstudio": detect_lmstudio,
-        "mlx": detect_mlx_lm,
-        "llama.cpp": detect_llama_cpp,
-    }
     engines_out: list[dict[str, Any]] = []
     for eng in SUPPORTED_ENGINES:
         port = engine_port(eng)
-        status = detectors[eng]()
-        running = bool(status.running)
-        installed = bool(status.installed)
+        installed = _engine_installed_locally(eng)
+        running = False
         models: list[str] = []
         if eng == "ollama":
             try:
@@ -481,7 +847,7 @@ def discover_local_engines() -> dict[str, Any]:
                 "port": port,
                 "installed": installed,
                 "running": running,
-                "version": status.version,
+                "version": None,
                 "models": models,
                 "start_hint": ENGINE_START_HINTS[eng],
             }

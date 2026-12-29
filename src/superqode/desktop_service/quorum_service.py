@@ -148,7 +148,15 @@ class QuorumDesktopService:
         }
 
     def routes(self, params: dict[str, Any]) -> dict[str, Any]:
-        from superqode.quorum.adapters import MODEL_FAMILY, WRITABLE_CLI_COMMANDS
+        from superqode.quorum.adapters import (
+            BUILDER_ONLY_CLI_MEMBERS,
+            MODEL_FAMILY,
+            WRITABLE_CLI_COMMANDS,
+        )
+        from superqode.quorum.readiness import clear as clear_readiness, status
+
+        if params.get("refresh_readiness"):
+            clear_readiness()
 
         requested = params.get("seats") or PRIMARY_QUORUM_SEATS
         if params.get("all_agents"):
@@ -157,16 +165,19 @@ class QuorumDesktopService:
             requested = list(
                 dict.fromkeys([*PRIMARY_QUORUM_SEATS, *(c.member_id for c in detect_native_clis())])
             )
-        from superqode.quorum.readiness import status
 
         seats = []
         for seat in requested:
             rv = verify_subscription_route(str(seat))
+            builder_only = rv.member_id in BUILDER_ONLY_CLI_MEMBERS
             seats.append(
                 {
                     "id": rv.member_id,
                     "family": MODEL_FAMILY.get(rv.member_id, "unknown"),
                     "builder": rv.member_id in WRITABLE_CLI_COMMANDS,
+                    "builder_only": builder_only,
+                    "reviewer_allowed": not builder_only,
+                    "installed": bool(rv.binary_path),
                     "available": rv.available,
                     "verified": rv.verified,
                     "status": rv.status,
@@ -179,6 +190,7 @@ class QuorumDesktopService:
             )
         if params.get("include_local"):
             from superqode.quorum.local_reviewer import (
+                canonical_identity as local_canonical_identity,
                 engine_label,
                 qualified_all as local_reviewers,
             )
@@ -194,6 +206,8 @@ class QuorumDesktopService:
                         "review_only": True,
                         "engine": eng,
                         "model": record["model"],
+                        "port": record.get("port"),
+                        "canonical_identity": local_canonical_identity(record),
                         "family": f"{label} · Local",
                         "builder": False,
                         "name": f"{label} · {record['model']}",
@@ -208,6 +222,8 @@ class QuorumDesktopService:
                         name=f"{label} · {w['model']}",
                         engine=eng,
                         model=w["model"],
+                        port=w.get("port"),
+                        canonical_identity=local_canonical_identity(w),
                         family=f"{label} · Local",
                         builder=True,
                         available=True,
@@ -622,7 +638,10 @@ class QuorumDesktopService:
             "project": project_id,
             "repo_id": _repo_storage_key(root),
             **workflow_preflight(
-                root, cfg, state_root=self.state_root if hasattr(self.service, "root") else None
+                root,
+                cfg,
+                state_root=self.state_root if hasattr(self.service, "root") else None,
+                preview_only=True,
             ),
             "config": cfg.to_dict(),
             "stages": [stage.to_dict() for stage in cfg.stages],
@@ -672,7 +691,7 @@ class QuorumDesktopService:
             state["state_path"] = str(
                 self.state_root / _repo_storage_key(root) / run_id / "state.json"
             )
-            return state
+            return self._compact_workflow_rpc(state)
         finally:
             with self._attempt_lock:
                 self._active_cancels.pop(run_id, None)
@@ -711,7 +730,7 @@ class QuorumDesktopService:
             state["state_path"] = str(
                 self.state_root / _repo_storage_key(root) / run_id / "state.json"
             )
-            return state
+            return self._compact_workflow_rpc(state)
         finally:
             with self._attempt_lock:
                 self._active_cancels.pop(run_id, None)
@@ -809,7 +828,39 @@ class QuorumDesktopService:
         from .session_supertrace import quorum_snapshot
 
         data["supertrace"] = quorum_snapshot(data, data.get("progress", {}))
-        return data
+        return self._compact_workflow_rpc(data)
+
+    @staticmethod
+    def _compact_workflow_rpc(payload: dict[str, Any]) -> dict[str, Any]:
+        """Keep desktop RPC frames comfortably below Swift's 16 MiB frame limit.
+
+        Full artifacts and traces remain intact on disk for Export JSON and Finder inspection.
+        """
+        max_field = 65_536
+        max_total_bytes = 8 * 1024 * 1024
+        encoded = json.dumps(payload, default=str).encode("utf-8")
+        if len(encoded) <= max_total_bytes:
+            return payload
+
+        def clip(value: Any, limit: int = max_field) -> Any:
+            if isinstance(value, str):
+                if len(value) <= limit:
+                    return value
+                return value[:limit] + f"\n... [truncated {len(value) - limit} chars for RPC]"
+            if isinstance(value, list):
+                return [clip(item, limit) for item in value]
+            if isinstance(value, dict):
+                return {k: clip(v, limit) for k, v in value.items()}
+            return value
+
+        compact = clip(payload, max_field)
+        compact["rpc_truncated"] = True
+        if len(json.dumps(compact, default=str).encode("utf-8")) > max_total_bytes:
+            # Drop duplicated legacy `events` mirror and tighten field cap if still huge.
+            compact.pop("events", None)
+            compact = clip(compact, 12_000)
+            compact["rpc_truncated"] = True
+        return compact
 
     def workflow_delete(self, params: dict[str, Any]) -> dict[str, Any]:
         """Delete a stored workflow run, cleaning up any leftover build worktrees."""
@@ -876,9 +927,30 @@ class QuorumDesktopService:
     def workflow_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
         from superqode.quorum.workflow import request_workflow_stop
 
-        return request_workflow_stop(
-            self.service.project(params["project"]), params["run_id"], state_root=self.state_root
-        )
+        project_path = self.service.project(params["project"])
+        run_id = str(params.get("run_id") or "").strip()
+        signalled = False
+        with self._attempt_lock:
+            ev = self._active_cancels.get(run_id)
+            if ev is not None:
+                ev.set()
+                signalled = True
+        try:
+            res = request_workflow_stop(project_path, run_id, state_root=self.state_root)
+            if signalled and not res.get("cancelled"):
+                return {"cancelled": True, "run_id": run_id, "early": True}
+            return res
+        except ValueError:
+            if signalled:
+                root = Path(project_path).resolve()
+                run_dir = self.state_root / _repo_storage_key(root) / run_id
+                try:
+                    run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    (run_dir / ".stop-0").touch(mode=0o600, exist_ok=True)
+                except OSError:
+                    pass
+                return {"cancelled": True, "run_id": run_id, "early": True}
+            raise
 
     def handle(self, action: str, params: dict[str, Any]) -> Any:
         from superqode.quorum.privacy import policy, public_summary, resolve_id, require_execution

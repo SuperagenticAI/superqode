@@ -266,6 +266,17 @@ def normalize_workflow_config(config: WorkflowConfig) -> WorkflowConfig:
         if mode not in VALID_STAGE_MODES:
             raise ValueError(f"Stage {stage_id!r} has unsupported mode {mode!r}")
 
+        raw_reviewers_list = (
+            [part.strip() for part in raw_stage.reviewers.split(",") if part.strip()]
+            if isinstance(raw_stage.reviewers, str)
+            else list(raw_stage.reviewers or ())
+        )
+        canonical_raw_reviewers = [
+            canonical_member_id(str(m)) for m in raw_reviewers_list if str(m).strip()
+        ]
+        if len(canonical_raw_reviewers) != len(set(canonical_raw_reviewers)):
+            raise ValueError(f"Stage {stage_id!r} cannot list the same reviewer more than once.")
+
         producers = _member_list(raw_stage.producers)
         reviewers = _member_list(raw_stage.reviewers)
         participants = _member_list(raw_stage.participants)
@@ -289,6 +300,18 @@ def normalize_workflow_config(config: WorkflowConfig) -> WorkflowConfig:
             for m in [*participants, *reviewers, *producers]
         ):
             raise ValueError("Use simple agent identifiers")
+        from .adapters import BUILDER_ONLY_CLI_MEMBERS
+
+        builder_only_reviewers = [m for m in reviewers if m in BUILDER_ONLY_CLI_MEMBERS]
+        if builder_only_reviewers:
+            raise ValueError(
+                f"{', '.join(builder_only_reviewers)} can only run as Builder until "
+                "CLI-enforced read-only mode is available."
+            )
+        if chair in BUILDER_ONLY_CLI_MEMBERS:
+            raise ValueError(
+                f"{chair} cannot be used as Chair until CLI-enforced read-only mode is available."
+            )
         if any(m.startswith("local-write-") for m in reviewers):
             raise ValueError("A local writer cannot vote as its own reviewer.")
         if any(
@@ -1361,6 +1384,47 @@ def _decision_from_ballots(
             reason="Release stage requires at least two independent reviewers.",
             execution_failed=True,
         )
+    elif decision.consensus_reached:
+        blocker_criteria = [
+            f"{b.member_id}:{k}"
+            for b in ballots
+            if b.is_valid and b.criteria
+            for k, v in b.criteria.items()
+            if str(v).strip().upper() == "BLOCKER"
+        ]
+        pending_criteria = [
+            f"{b.member_id}:{k}"
+            for b in ballots
+            if b.is_valid and b.criteria
+            for k, v in b.criteria.items()
+            if str(v).strip().upper() == "PENDING"
+        ]
+        if blocker_criteria:
+            decision = QuorumDecision(
+                consensus_reached=False,
+                verdict="HOLD",
+                policy=decision.policy,
+                approval_ratio=decision.approval_ratio,
+                blocking_count=max(decision.blocking_count, len(blocker_criteria)),
+                reason=(
+                    "Contradictory ballot: APPROVE cannot include BLOCKER criteria "
+                    f"({', '.join(blocker_criteria[:5])})."
+                ),
+                advisory_notes=decision.advisory_notes,
+            )
+        elif pending_criteria:
+            decision = QuorumDecision(
+                consensus_reached=False,
+                verdict="HOLD",
+                policy=decision.policy,
+                approval_ratio=decision.approval_ratio,
+                blocking_count=decision.blocking_count,
+                reason=(
+                    "Incomplete ballot: APPROVE cannot include PENDING criteria "
+                    f"({', '.join(pending_criteria[:5])})."
+                ),
+                advisory_notes=decision.advisory_notes,
+            )
     return decision, scoring
 
 
@@ -1816,11 +1880,23 @@ def _stage_calls(config, s):
     return 1 + len(s.reviewers) + int(_mutual_plan(config, s)) + proposals
 
 
-def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -> dict:
-    from .adapters import verify_subscription_route, MODEL_FAMILY, WRITABLE_CLI_COMMANDS
+def workflow_preflight(
+    root: Path,
+    config: WorkflowConfig,
+    *,
+    state_root=None,
+    preview_only: bool = False,
+) -> dict:
+    from .adapters import (
+        BUILDER_ONLY_CLI_MEMBERS,
+        MODEL_FAMILY,
+        WRITABLE_CLI_COMMANDS,
+        verify_subscription_route,
+    )
 
     privacy = policy(root, state_root)
     writers = {m for stage in config.stages if stage.kind == "build" for m in stage.producers}
+    reviewers_all = {m for stage in config.stages for m in stage.reviewers}
 
     members = sorted(
         {m for stage in config.stages for m in [*stage.participants, *stage.reviewers]}
@@ -1830,8 +1906,13 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
     metadata, guest_blockers = {}, []
     if config.execution_target == "superagentos":
         metadata, routes, guest_blockers = guest_routes(
-            config.superagentos, members, writers, privacy["execution_allowed"]
+            config.superagentos,
+            members,
+            writers,
+            privacy["execution_allowed"],
+            allow_start=not preview_only,
         )
+    local_identities: dict[str, tuple[str, str]] = {}
     for route in map(
         verify_subscription_route, members if config.execution_target == "local" else []
     ):
@@ -1843,11 +1924,21 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
             and not route.member_id.startswith("local-write-")
         ):
             ready, reason = False, "Choose an installed writer. This agent can only review."
+        if route.member_id in reviewers_all and route.member_id in BUILDER_ONLY_CLI_MEMBERS:
+            ready, reason = (
+                False,
+                f"{route.member_id} runs with automatic permissions in prompt mode and is Builder-only.",
+            )
         family = MODEL_FAMILY.get(route.member_id, "local" if local else "unknown")
         local_engine = "ollama"
         local_model = ""
         if local:
-            from .local_reviewer import check_model, engine_label, qualified_for as reviewer_for
+            from .local_reviewer import (
+                canonical_identity as local_canonical_identity,
+                check_model,
+                engine_label,
+                qualified_for as reviewer_for,
+            )
             from .local_writer import check as check_writer, qualified_for as writer_for
 
             cached = (
@@ -1858,6 +1949,10 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
             if cached and cached.get("id") == route.member_id:
                 local_engine = cached.get("engine", "ollama")
                 local_model = str(cached.get("model") or "")
+                local_identities[route.member_id] = (
+                    local_canonical_identity(cached),
+                    f"{engine_label(local_engine)} · {local_model}",
+                )
             if ready and privacy["execution_allowed"]:
                 try:
                     info = (
@@ -1868,6 +1963,10 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
                     family = info.get("family", family)
                     local_engine = info.get("engine", local_engine)
                     local_model = str(info.get("model") or local_model)
+                    local_identities[route.member_id] = (
+                        local_canonical_identity(info),
+                        f"{engine_label(local_engine)} · {local_model}",
+                    )
                 except ValueError as exc:
                     ready, reason = False, str(exc)
         route_entry = {
@@ -1891,11 +1990,38 @@ def workflow_preflight(root: Path, config: WorkflowConfig, *, state_root=None) -
                 engine_label=engine_label(local_engine),
                 model=local_model,
                 display_name=local_model,
+                canonical_identity=local_identities.get(route.member_id, ("", ""))[0],
             )
         routes.append(route_entry)
     calls = sum(_stage_calls(config, stage) for stage in config.stages)
     checks = any(s.phase == "qa" for s in config.stages) and (root / config.verify_config).is_file()
-    blockers = guest_blockers if privacy["execution_allowed"] else [privacy["notice"]]
+    blockers = list(guest_blockers) if privacy["execution_allowed"] else [privacy["notice"]]
+    # Reject identical local endpoint/model identities across Builder and Reviewer seats,
+    # even when registered through different OpenAI-compatible engine names (e.g. MLX vs llama.cpp).
+    for stage in config.stages:
+        producer_canon = {
+            local_identities[m][0]: local_identities[m][1]
+            for m in stage.producers
+            if m in local_identities and local_identities[m][0]
+        }
+        seen_reviewer_canon: dict[str, str] = {}
+        for rev in stage.reviewers:
+            if rev not in local_identities:
+                continue
+            canon, label = local_identities[rev]
+            if not canon:
+                continue
+            if canon in producer_canon:
+                blockers.append(
+                    f"Builder and reviewer point to the same local model endpoint ({label}). "
+                    "Choose two independent models or endpoints."
+                )
+            elif canon in seen_reviewer_canon:
+                blockers.append(
+                    f"Duplicate local model endpoint in reviewers ({label}). "
+                    "Choose distinct local models."
+                )
+            seen_reviewer_canon[canon] = label
     if config.checks_only and (not checks or not any(s.kind == "build" for s in config.stages)):
         blockers.append(
             "Test needs Build and configured SuperGauge checks. Choose Verify for a team assessment."
@@ -1964,8 +2090,61 @@ def require_runnable(info):
         raise ValueError("Unavailable reviewers or builder. " + " ".join(missing))
 
 
+def _capture_dest_file_states(
+    root: Path, rel_paths: Sequence[str]
+) -> dict[str, dict[str, Any] | None]:
+    """Capture expected original content hashes and modes for destination checkout files."""
+    states: dict[str, dict[str, Any] | None] = {}
+    for rel in sorted(set(rel_paths)):
+        dest = root / rel
+        if dest.resolve() != dest or not dest.is_relative_to(root) or ".." in Path(rel).parts:
+            raise ValueError(f"Unsafe destination path: {rel}")
+        if not dest.exists():
+            states[rel] = None
+            continue
+        if not dest.is_file():
+            raise ValueError(f"Destination path is not a regular file: {rel}")
+        raw = dest.read_bytes()
+        states[rel] = {
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "mode": dest.stat().st_mode & 0o777,
+        }
+    return states
+
+
+def _expected_originals_from_base(
+    root: Path, base: str, operations: Sequence[tuple[str, str]]
+) -> dict[str, dict[str, Any] | None]:
+    """Fallback expected originals derived from the committed base ref for legacy runs."""
+    expected: dict[str, dict[str, Any] | None] = {}
+    for op, rel in operations:
+        if op == "A":
+            expected[rel] = None
+            continue
+        show = subprocess.run(
+            ["git", "show", f"{base}:{rel}"],
+            cwd=str(root),
+            capture_output=True,
+            check=False,
+        )
+        if show.returncode != 0:
+            raise ValueError(f"Could not read committed base content for {rel}.")
+        dest = root / rel
+        mode = dest.stat().st_mode & 0o777 if dest.is_file() else 0o644
+        expected[rel] = {
+            "sha256": hashlib.sha256(show.stdout).hexdigest(),
+            "mode": mode,
+        }
+    return expected
+
+
 def _sync_worktree_changes(
-    root: Path, worktree: Path, base_ref: str, *, expected_digest: str = ""
+    root: Path,
+    worktree: Path,
+    base_ref: str,
+    *,
+    expected_digest: str = "",
+    expected_originals: dict[str, dict[str, Any] | None] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Copy the reviewed candidate's file changes into the live workspace (no Git writes).
 
@@ -1986,8 +2165,18 @@ def _sync_worktree_changes(
         finally:
             Path(temp).unlink(missing_ok=True)
 
+    def matches_expected(before: bytes | None, mode: int, expected: dict[str, Any] | None) -> bool:
+        if expected is None:
+            return before is None
+        if before is None or not isinstance(expected, dict):
+            return False
+        return hashlib.sha256(before).hexdigest() == expected.get("sha256") and (
+            mode & 0o777
+        ) == int(expected.get("mode", mode))
+
     changes = []
-    for op, rel in _worktree_change_operations(worktree, base_ref):
+    operations = _worktree_change_operations(worktree, base_ref)
+    for op, rel in operations:
         src, dest = worktree / rel, root / rel
         if (
             rel.startswith(".superqode/")
@@ -2002,9 +2191,17 @@ def _sync_worktree_changes(
             raise ValueError(f"Cannot safely apply {rel}. Inspect the isolated worktree.")
         before = dest.read_bytes() if dest.exists() else None
         mode = dest.stat().st_mode & 0o777 if before is not None else 0o644
+        if expected_originals is not None:
+            if rel not in expected_originals or not matches_expected(
+                before, mode, expected_originals[rel]
+            ):
+                raise ValueError(
+                    f"Live checkout changed before apply ({rel}). "
+                    "Refusing to overwrite concurrent edits."
+                )
         after = None if op == "D" else src.read_bytes()
         new_mode = mode if after is None else (mode & ~0o111) | (src.stat().st_mode & 0o111)
-        changes.append((dest, before, mode, after, new_mode))
+        changes.append((rel, dest, before, mode, after, new_mode))
     if not changes:
         raise ValueError("No changes to apply")
     if expected_digest and _candidate_digest(worktree, base_ref) != expected_digest:
@@ -2021,9 +2218,15 @@ def _sync_worktree_changes(
 
     written = []
     try:
-        for dest, before, mode, after, new_mode in changes:
+        for rel, dest, before, mode, after, new_mode in changes:
             if not unchanged(dest, before, mode):
-                raise ValueError("Live checkout changed during apply.")
+                raise ValueError(f"Live checkout changed during apply ({rel}).")
+            if expected_originals is not None and not matches_expected(
+                dest.read_bytes() if dest.exists() else None,
+                dest.stat().st_mode & 0o777 if dest.exists() else 0o644,
+                expected_originals[rel],
+            ):
+                raise ValueError(f"Live checkout changed during apply ({rel}).")
             replace_file(dest, after, new_mode)
             written.append((dest, before, mode, after, new_mode))
     except (ValueError, OSError):
@@ -2062,6 +2265,7 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
         run_dir = state / _repo_storage_key(root) / run_id
         tree = run_dir / "worktrees" / build["id"]
         base = build["base_commit"]
+        ops = _worktree_change_operations(tree, base) if tree.is_dir() else []
         if (
             not digest
             or digest != build["candidate_digest"]
@@ -2073,11 +2277,15 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
             != build["base_commit"]
             or _verification_inputs(root, data["config"]["verify_config"])
             != data["verification_inputs"]
-            or _live_path_conflicts_with_candidate(
-                root, base, _worktree_change_operations(tree, base)
-            )
+            or _live_path_conflicts_with_candidate(root, base, ops)
         ):
             raise ValueError("Candidate, checks or source changed. Start a new review.")
+        saved_source_files = build.get("source_files")
+        op_paths = {rel for _, rel in ops}
+        if isinstance(saved_source_files, dict) and set(saved_source_files.keys()) == op_paths:
+            expected_originals = saved_source_files
+        else:
+            expected_originals = _expected_originals_from_base(root, base, ops)
         # Record intent before the first live write. After a process loss we
         # must not offer to repeat an Apply with an unknown outcome.
         data.update(
@@ -2103,7 +2311,13 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
 
         audit("apply_requested", [])
         try:
-            applied, _ = _sync_worktree_changes(root, tree, base, expected_digest=digest)
+            applied, _ = _sync_worktree_changes(
+                root,
+                tree,
+                base,
+                expected_digest=digest,
+                expected_originals=expected_originals,
+            )
         except (ValueError, OSError):
             if _tree_fingerprint(root, exclude_roots=[state]) == build["source_digest"]:
                 data.update(
@@ -2139,12 +2353,21 @@ def _finalize_build_candidate(
     *,
     manifest_digest: str,
     writer_summary: str,
+    expected_digest: str = "",
 ) -> dict[str, Any]:
     """Retain for explicit acceptance: never overwrite concurrent live-workspace edits.
 
-    If the live workspace changed since the build started, the approved candidate is
-    preserved in the isolated worktree and the stage pauses for a human decision.
+    If the live workspace changed since the build started, or if the candidate
+    changed after review completed, the stage pauses fail-closed and never
+    blesses an unreviewed digest.
     """
+    if expected_digest and _candidate_digest(worktree, ctx.config.base_ref) != expected_digest:
+        paused = dict(result)
+        paused["status"] = "paused"
+        paused["resolution"] = ""
+        paused["reason"] = "Candidate changed after review completed. Review again."
+        paused["worktree"] = str(worktree)
+        return paused
     if _tree_fingerprint(ctx.root, exclude_roots=_state_exclusions(ctx)) != baseline_fingerprint:
         paused = dict(result)
         paused["status"] = "paused"
@@ -2184,8 +2407,35 @@ def _finalize_build_candidate(
         return paused
     if ctx.cancel_event is not None and ctx.cancel_event.is_set():
         raise WorkflowCancelled("Cancelled before retaining the reviewed candidate")
-    ctx.candidate = worktree
+    try:
+        source_files = _capture_dest_file_states(ctx.root, [path for _, path in operations])
+    except (ValueError, OSError) as exc:
+        paused = dict(result)
+        paused["status"] = "paused"
+        paused["resolution"] = ""
+        paused["reason"] = f"Could not snapshot destination files for safe Apply: {exc}"
+        paused["worktree"] = str(worktree)
+        return paused
+    if _tree_fingerprint(ctx.root, exclude_roots=_state_exclusions(ctx)) != baseline_fingerprint:
+        paused = dict(result)
+        paused["status"] = "paused"
+        paused["resolution"] = ""
+        paused["reason"] = (
+            "Live workspace changed while finalizing the approved candidate. "
+            "Refusing to overwrite concurrent edits."
+        )
+        paused["worktree"] = str(worktree)
+        return paused
     diff_text = capture_git_diff(worktree, ctx.config.base_ref)
+    final_digest = _candidate_digest(worktree, ctx.config.base_ref)
+    if expected_digest and final_digest != expected_digest:
+        paused = dict(result)
+        paused["status"] = "paused"
+        paused["resolution"] = ""
+        paused["reason"] = "Candidate changed during finalization after review. Review again."
+        paused["worktree"] = str(worktree)
+        return paused
+    ctx.candidate = worktree
     stage_dir = _stage_dir(ctx.run_dir, stage.id)
     diff_path = stage_dir / (f"build_diff-{ctx.repair}.patch" if ctx.repair else "build_diff.patch")
     diff_path.write_text(diff_text, encoding="utf-8")
@@ -2208,8 +2458,9 @@ def _finalize_build_candidate(
         applied_paths=[],
         worktree=str(worktree),
         build_diff_path=str(diff_path),
-        candidate_digest=_candidate_digest(worktree, ctx.config.base_ref),
+        candidate_digest=expected_digest or final_digest,
         source_digest=baseline_fingerprint,
+        source_files=source_files,
         source_path=str(ctx.root),
         base_commit=_git_cmd(worktree, "rev-parse", "HEAD").stdout.strip(),
     )
@@ -3125,6 +3376,7 @@ def _run_build_stage_rounds(
                 result,
                 manifest_digest=manifest_digest,
                 writer_summary=summary,
+                expected_digest=before_review,
             )
 
         signature = (
@@ -3335,6 +3587,10 @@ def run_workflow(
         raise ValueError("Invalid workflow run ID")
     run_dir = base_state / repo_id / effective_run_id
 
+    # Early stop check: honour cancellation even before preflight or lease acquisition.
+    if (cancel_event is not None and cancel_event.is_set()) or (run_dir / ".stop-0").exists():
+        raise WorkflowCancelled("Workflow was cancelled before starting.")
+
     # Bind cancellation into the default native-CLI invokers so in-flight provider
     # subprocesses are terminated promptly instead of running to their timeout.
     if (
@@ -3342,7 +3598,11 @@ def run_workflow(
         and invoker is invoke_native_cli
         and writer_invoker is invoke_native_cli_write
     ):
-        require_runnable(workflow_preflight(root_path, cfg, state_root=base_state))
+        require_runnable(
+            workflow_preflight(root_path, cfg, state_root=base_state, preview_only=False)
+        )
+    if (cancel_event is not None and cancel_event.is_set()) or (run_dir / ".stop-0").exists():
+        raise WorkflowCancelled("Workflow was cancelled during preflight.")
     from superqode.desktop_service.ownership import Lease, project_lease_path
 
     lease_base = (
@@ -3516,7 +3776,16 @@ def _run_workflow_locked(
     if prior_state and prior_state.get("verification_inputs", checks) != checks:
         raise ValueError("Verification inputs changed. Start a new workflow.")
     payload["verification_inputs"] = checks
-    payload["preflight"] = workflow_preflight(root_path, cfg, state_root=base_state)
+    payload["preflight"] = workflow_preflight(
+        root_path, cfg, state_root=base_state, preview_only=False
+    )
+    local_dup_blockers = [
+        b
+        for b in (payload["preflight"].get("blockers") or [])
+        if "same local model endpoint" in b or "Duplicate local model endpoint" in b
+    ]
+    if cfg.execution_target == "local" and local_dup_blockers:
+        raise ValueError(" ".join(local_dup_blockers))
     if cfg.execution_target == "superagentos":
         require_runnable(payload["preflight"])
         metadata = payload.setdefault("superagentos", dict(payload["preflight"]["superagentos"]))
@@ -3879,11 +4148,24 @@ def list_workflow_runs(
             continue
         _refresh_proof_status(path.parent, data)
         stages = data.get("stages") or []
+        raw_agents = data.get("agents") if isinstance(data.get("agents"), dict) else {}
+        agents_summary = [
+            {
+                "id": aid,
+                "role": str(seat.get("role") or ""),
+                "model": str(seat.get("model") or ""),
+                "engine_label": str(seat.get("engine_label") or ""),
+                "display_name": str(seat.get("display_name") or ""),
+            }
+            for aid, seat in raw_agents.items()
+            if isinstance(seat, dict)
+        ]
         items.append(
             {
                 "run_id": data.get("run_id") or path.parent.name,
                 "locator": locator(root_path, path.parent.name),
                 "execution_target": data.get("execution_target", "local"),
+                "agents_summary": agents_summary,
                 "stage": data.get("stage", ""),
                 "round": data.get("round", 0),
                 "usage": usage(data),

@@ -9,6 +9,8 @@ struct QuorumLocalModelsPanel: View {
 
   @Binding var builder: String
   @Binding var selectedReviewers: [String]
+  var isLocalTargetActive: () -> Bool = { true }
+  var targetGeneration: () -> Int = { 0 }
   let onSeatsChanged: () async -> Void
 
   @State private var selectedEngine = "ollama"
@@ -36,14 +38,41 @@ struct QuorumLocalModelsPanel: View {
     }.map { string($0, "id") }
   }
 
-  private func isSameModelSelectedAsBuilder(engine: String, model: String) -> Bool {
-    guard let wid = qualifiedWriterID(engine: engine, model: model) else { return false }
-    return builder == wid
+  private func canonicalIdentity(engine: String, port: Int, model: String, record: [String: Any]? = nil) -> String {
+    if let record {
+      let existing = string(record, "canonical_identity")
+      if !existing.isEmpty { return existing }
+    }
+    if engine == "ollama", let record {
+      let digest = string(record, "digest")
+      if !digest.isEmpty { return "ollama:\(digest.lowercased())" }
+    }
+    return "loopback:127.0.0.1:\(port):\(model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
   }
 
-  private func isSameModelSelectedAsReviewer(engine: String, model: String) -> Bool {
-    guard let rid = qualifiedReviewerID(engine: engine, model: model) else { return false }
-    return selectedReviewers.contains(rid)
+  private func reviewerIDsMatching(identity: String) -> Set<String> {
+    guard !identity.isEmpty else { return [] }
+    return Set(qualifiedReviewers.compactMap { row in
+      let rowIdentity = canonicalIdentity(
+        engine: string(row, "engine", "ollama"),
+        port: row["port"] as? Int ?? 0,
+        model: string(row, "model"),
+        record: row
+      )
+      return rowIdentity == identity ? string(row, "id") : nil
+    })
+  }
+
+  private func builderMatches(identity: String) -> Bool {
+    guard !identity.isEmpty,
+          let current = qualifiedWriters.first(where: { string($0, "id") == builder }) else { return false }
+    let currentIdentity = canonicalIdentity(
+      engine: string(current, "engine", "ollama"),
+      port: current["port"] as? Int ?? 0,
+      model: string(current, "model"),
+      record: current
+    )
+    return currentIdentity == identity
   }
 
   var body: some View {
@@ -154,7 +183,11 @@ struct QuorumLocalModelsPanel: View {
               Text(running ? "\(label) is running on 127.0.0.1:\(port) with no loaded models" : "\(label) is not running on 127.0.0.1:\(port)")
                 .font(.system(size: 14, weight: .semibold))
             }
-            Text(running ? "Load a model in \(label), then click Refresh." : startHint)
+            Text(running
+              ? (engine == "lmstudio"
+                ? "Load a downloaded model in LM Studio (or enable just-in-time loading), then click Refresh."
+                : "Load or pull a model in \(label), then click Refresh.")
+              : startHint)
               .font(.system(size: 12.5))
               .foregroundStyle(.secondary)
               .textSelection(.enabled)
@@ -188,7 +221,8 @@ struct QuorumLocalModelsPanel: View {
   private func localModelRow(engine: String, label: String, port: Int, model: String) -> some View {
     let writerID = qualifiedWriterID(engine: engine, model: model)
     let reviewerID = qualifiedReviewerID(engine: engine, model: model)
-    let isBuilder = writerID != nil && builder == writerID
+    let rowIdentity = canonicalIdentity(engine: engine, port: port, model: model)
+    let isBuilder = (writerID != nil && builder == writerID) || builderMatches(identity: rowIdentity)
     let isReviewer = reviewerID != nil && selectedReviewers.contains(reviewerID!)
     let testingBuilder = qualifyingKey == "\(engine):\(model):builder"
     let testingReviewer = qualifyingKey == "\(engine):\(model):reviewer"
@@ -216,7 +250,7 @@ struct QuorumLocalModelsPanel: View {
       Spacer(minLength: 8)
 
       Button {
-        Task { await pickRole(engine: engine, label: label, model: model, role: "builder") }
+        Task { await pickRole(engine: engine, label: label, port: port, model: model, role: "builder") }
       } label: {
         HStack(spacing: 5) {
           if testingBuilder { ProgressView().controlSize(.mini) }
@@ -238,7 +272,7 @@ struct QuorumLocalModelsPanel: View {
       .disabled(busyAny)
 
       Button {
-        Task { await pickRole(engine: engine, label: label, model: model, role: "reviewer") }
+        Task { await pickRole(engine: engine, label: label, port: port, model: model, role: "reviewer") }
       } label: {
         HStack(spacing: 5) {
           if testingReviewer { ProgressView().controlSize(.mini) }
@@ -290,24 +324,33 @@ struct QuorumLocalModelsPanel: View {
     }
   }
 
-  private func pickRole(engine: String, label: String, model: String, role: String) async {
+  private func pickRole(engine: String, label: String, port: Int, model: String, role: String) async {
+    guard qualifyingKey.isEmpty else { return }
+    let startGen = targetGeneration()
     error = ""
     statusNote = ""
 
+    let targetIdentity = canonicalIdentity(engine: engine, port: port, model: model)
+
     if role == "builder" {
       if let existingID = qualifiedWriterID(engine: engine, model: model) {
-        if let sameReviewerID = qualifiedReviewerID(engine: engine, model: model) {
-          selectedReviewers.removeAll { $0 == sameReviewerID }
-        }
+        let matchingReviewers = reviewerIDsMatching(identity: targetIdentity)
+        selectedReviewers.removeAll { matchingReviewers.contains($0) }
         builder = existingID
         await onSeatsChanged()
         return
       }
     } else {
+      if builderMatches(identity: targetIdentity) {
+        error = "This local model endpoint is already selected as Builder. Choose a different model for Reviewer."
+        return
+      }
       if let existingID = qualifiedReviewerID(engine: engine, model: model) {
         if selectedReviewers.contains(existingID) {
           selectedReviewers.removeAll { $0 == existingID }
         } else {
+          let matchingReviewers = reviewerIDsMatching(identity: targetIdentity)
+          selectedReviewers.removeAll { matchingReviewers.contains($0) }
           selectedReviewers.append(existingID)
         }
         await onSeatsChanged()
@@ -323,20 +366,25 @@ struct QuorumLocalModelsPanel: View {
         ["project": app.projectID, "engine": engine, "model": model, "role": role],
         timeout: .seconds(210)
       ) as? [String: Any] ?? [:]
+      guard isLocalTargetActive(), targetGeneration() == startGen else { return }
       let seatID = string(record, "id")
       let elapsed = record["elapsed_ms"] as? Int ?? 0
+      let recIdentity = canonicalIdentity(engine: engine, port: port, model: model, record: record)
       await refresh()
-      await onSeatsChanged()
+      guard isLocalTargetActive(), targetGeneration() == startGen else { return }
       if role == "builder" {
-        if let sameReviewerID = qualifiedReviewerID(engine: engine, model: model) {
-          selectedReviewers.removeAll { $0 == sameReviewerID }
-        }
+        let matchingReviewers = reviewerIDsMatching(identity: recIdentity)
+        selectedReviewers.removeAll { matchingReviewers.contains($0) }
         if !seatID.isEmpty { builder = seatID }
-      } else if !seatID.isEmpty && !selectedReviewers.contains(seatID) {
+      } else if !seatID.isEmpty && !builderMatches(identity: recIdentity) {
+        let matchingReviewers = reviewerIDsMatching(identity: recIdentity)
+        selectedReviewers.removeAll { matchingReviewers.contains($0) }
         selectedReviewers.append(seatID)
       }
+      await onSeatsChanged()
       statusNote = "\(label) · \(model) passed verification in \(String(format: "%.1fs", Double(elapsed) / 1000.0)) and joined as \(role.capitalized)."
     } catch {
+      guard isLocalTargetActive(), targetGeneration() == startGen else { return }
       self.error = error.localizedDescription
     }
   }

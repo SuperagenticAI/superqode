@@ -51,6 +51,26 @@ def reason(member):
     }.get(status(member), "")
 
 
+def clear(member=None):
+    """Remove cached readiness failures so users can recheck right after signing in."""
+    if member:
+        try:
+            _path(member).unlink(missing_ok=True)
+        except OSError:
+            pass
+        return
+    try:
+        from .engine import default_quorum_state_root
+
+        directory = default_quorum_state_root() / "readiness"
+        if directory.is_dir():
+            for entry in directory.iterdir():
+                if entry.is_file():
+                    entry.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def probe(member):
     from .adapters import subscription_only_env
 

@@ -124,25 +124,56 @@ MODEL_FAMILY: dict[str, str] = {
     "zcode": "zhipu",
 }
 
+# Official CLIs whose headless prompt mode executes with automatic permissions
+# and cannot enforce read-only review. Restricted to Builder on This Mac until
+# an enforceable read-only mode or sandbox is available.
+BUILDER_ONLY_CLI_MEMBERS: frozenset[str] = frozenset({"kimi"})
+
+# Hard cap on captured CLI output per call to keep desktop RPC frames and
+# traces bounded well below Swift's 16 MiB protocol limit.
+MAX_CLI_OUTPUT_BYTES = 1_048_576
+
 # Union of all vendor diverting API/provider keys from subscription_env.py plus
-# additional known API keys and private Superagent/SpecMem runtime env vars.
+# additional known API keys, auth/endpoint overrides, and private memory vars.
 _EXTRA_BLOCKED_VARS: frozenset[str] = frozenset(
     {
         "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "CLAUDE_MODEL",
         "OPENAI_API_KEY",
         "CODEX_API_KEY",
         "OPENAI_BASE_URL",
+        "OPENAI_ORG_ID",
+        "OPENAI_PROJECT",
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
         "GOOGLE_GENAI_USE_VERTEXAI",
+        "GOOGLE_GEMINI_BASE_URL",
+        "GEMINI_BASE_URL",
         "XAI_API_KEY",
         "GROK_CODE_XAI_API_KEY",
+        "GROK_BASE_URL",
+        "XAI_BASE_URL",
         "DEEPSEEK_API_KEY",
         "MINIMAX_API_KEY",
         "MOONSHOT_API_KEY",
+        "MOONSHOT_BASE_URL",
         "KIMI_API_KEY",
+        "KIMI_MODEL_API_KEY",
+        "KIMI_MODEL_NAME",
+        "KIMI_MODEL_BASE_URL",
+        "KIMI_CODE_BASE_URL",
         "DASHSCOPE_API_KEY",
+        "DASHSCOPE_BASE_URL",
         "QWEN_API_KEY",
+        "QWEN_BASE_URL",
+        "QWENCLOUD_API_KEY",
+        "BAILIAN_TOKEN_PLAN_API_KEY",
         "ZAI_API_KEY",
         "ZHIPUAI_API_KEY",
         "OPENROUTER_API_KEY",
@@ -314,24 +345,40 @@ def classify_cli_failure(member_id: str, returncode: int, detail: str) -> Native
 
 
 def _terminate_process_group(proc: subprocess.Popen) -> None:
-    """Terminate the CLI's whole process group (vendor CLIs spawn child workers)."""
+    """Terminate the CLI's whole process group promptly without hanging on descendants."""
     try:
         os.killpg(proc.pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
+    except (ProcessLookupError, PermissionError, OSError):
         pass
     try:
-        proc.wait(timeout=2)
-        return
+        proc.wait(timeout=0.4)
     except subprocess.TimeoutExpired:
         pass
+    # Always follow up with SIGKILL on the process group so orphaned child workers
+    # spawned before the leader exited cannot survive or keep pipes open.
     try:
         os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
+    except (ProcessLookupError, PermissionError, OSError):
         pass
     try:
-        proc.wait(timeout=5)
+        proc.wait(timeout=0.6)
     except subprocess.TimeoutExpired:
         pass
+
+
+def _drain_after_terminate(proc: subprocess.Popen) -> tuple[str, str]:
+    """Bounded drain after process-group termination; close pipes if descendants linger."""
+    try:
+        stdout, stderr = proc.communicate(timeout=0.25)
+        return stdout or "", stderr or ""
+    except subprocess.TimeoutExpired:
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except OSError:
+                pass
+        return "", ""
 
 
 def _run_cli_process(
@@ -364,15 +411,23 @@ def _run_cli_process(
     while True:
         try:
             stdout, stderr = proc.communicate(timeout=0.2)
+            if len((stdout or "").encode("utf-8", errors="replace")) > MAX_CLI_OUTPUT_BYTES:
+                raise NativeCLIError(
+                    f"{label} output exceeded the {MAX_CLI_OUTPUT_BYTES // 1024} KiB safety limit.",
+                    kind="cli_error",
+                    member_id=canonical_member_id(label),
+                    returncode=proc.returncode,
+                    detail="oversized_stdout",
+                )
             return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
         except subprocess.TimeoutExpired:
             if cancel_event is not None and cancel_event.is_set():
                 _terminate_process_group(proc)
-                proc.communicate()
+                _drain_after_terminate(proc)
                 raise InvocationCancelled(f"{label} invocation was cancelled") from None
             if time.monotonic() >= deadline:
                 _terminate_process_group(proc)
-                _, stderr = proc.communicate()
+                _, stderr = _drain_after_terminate(proc)
                 if stderr:
                     failure = classify_cli_failure(label, proc.returncode, stderr)
                     if failure.kind in {"quota_exhausted", "auth_required", "rate_limited"}:
@@ -553,76 +608,154 @@ def has_model_diversity(members: list[str]) -> bool:
 
 
 def snapshot_directory_digest(root: Path) -> dict[str, str]:
-    """Compute a deterministic relative-path -> sha256 map for workspace delta detection."""
+    """Compute a deterministic tree digest including directories, permissions, and file contents."""
     digests: dict[str, str] = {}
     if not root.is_dir():
         return digests
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames.sort()
-        for fname in sorted(filenames):
-            fpath = Path(dirpath) / fname
-            if fpath.is_symlink():
-                digests[fpath.relative_to(root).as_posix()] = f"symlink:{os.readlink(fpath)}"
+        cur_dir = Path(dirpath)
+        for dname in dirnames:
+            dpath = cur_dir / dname
+            rel = dpath.relative_to(root).as_posix()
+            if dpath.is_symlink():
+                digests[f"dir:{rel}"] = f"symlink:{os.readlink(dpath)}"
                 continue
             try:
-                digests[fpath.relative_to(root).as_posix()] = hashlib.sha256(
-                    fpath.read_bytes()
-                ).hexdigest()
+                mode = dpath.stat().st_mode & 0o7777
+                digests[f"dir:{rel}"] = f"dir:{mode:04o}"
+            except OSError:
+                continue
+        for fname in sorted(filenames):
+            fpath = cur_dir / fname
+            rel = fpath.relative_to(root).as_posix()
+            if fpath.is_symlink():
+                digests[rel] = f"symlink:{os.readlink(fpath)}"
+                continue
+            try:
+                mode = fpath.stat().st_mode & 0o7777
+                digest = hashlib.sha256(fpath.read_bytes()).hexdigest()
+                digests[rel] = f"file:{mode:04o}:{digest}"
             except OSError:
                 continue
     return digests
 
 
-def _extract_kimi_stream_json(raw: str) -> str:
-    """Extract the final assistant message from Kimi Code CLI stream-json NDJSON output.
+_KIMI_ENVELOPE_ROLES = frozenset({"meta", "assistant", "tool", "user", "system", "error"})
 
-    Falls back to stripped plain text if the output is not NDJSON (for example older
-    kimi-cli builds or test stubs).
+
+def _extract_kimi_stream_json(raw: str) -> str:
+    """Strictly extract the final completed assistant message from Kimi stream-json output.
+
+    - Rejects oversized output, error events, and malformed JSON lines inside a stream.
+    - Never reuses an earlier approval if a later tool call, empty turn, or error occurs.
+    - Preserves multipart text boundaries without injecting newlines.
+    - Distinguishes legacy plain-text or bare single-object JSON ballots from stream envelopes.
     """
     import json
 
-    text = str(raw or "").strip()
+    raw_text = str(raw or "")
+    if len(raw_text.encode("utf-8", errors="replace")) > MAX_CLI_OUTPUT_BYTES:
+        raise NativeCLIError(
+            f"Kimi Code output exceeded the {MAX_CLI_OUTPUT_BYTES // 1024} KiB safety limit.",
+            kind="cli_error",
+            member_id="kimi",
+            detail="oversized_stdout",
+        )
+    text = raw_text.strip()
     if not text:
-        return ""
+        raise RuntimeError("Kimi Code returned an empty response.")
 
-    parsed_any = False
-    all_parts: list[str] = []
-    after_last_tool: list[str] = []
-    for line in text.splitlines():
-        s = line.strip()
-        if not s or not s.startswith("{"):
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    # Legacy bare single-object JSON ballot (not a Kimi stream-json envelope).
+    if len(lines) == 1 and lines[0].startswith("{"):
+        try:
+            single = json.loads(lines[0])
+        except ValueError:
+            single = None
+        if isinstance(single, dict) and "role" not in single and "verdict" in single:
+            return text
+
+    # Detect whether this output uses Kimi stream-json envelopes.
+    is_stream = False
+    for line in lines:
+        if not line.startswith("{"):
             continue
         try:
-            obj = json.loads(s)
+            probe = json.loads(line)
         except ValueError:
             continue
+        if isinstance(probe, dict) and (
+            probe.get("role") in _KIMI_ENVELOPE_ROLES
+            or str(probe.get("type") or "").startswith(("system.", "session.", "error"))
+            or "error" in probe
+        ):
+            is_stream = True
+            break
+
+    if not is_stream:
+        return text
+
+    final_assistant_text: str | None = None
+    saw_tool_after_answer = False
+    for idx, line in enumerate(lines, start=1):
+        try:
+            obj = json.loads(line)
+        except ValueError as exc:
+            raise RuntimeError(
+                f"Malformed Kimi Code stream-json event on line {idx}: {exc}"
+            ) from exc
         if not isinstance(obj, dict):
-            continue
-        parsed_any = True
-        role = obj.get("role")
+            raise RuntimeError(f"Unexpected Kimi Code stream-json payload on line {idx}.")
+
+        role = str(obj.get("role") or "").strip().lower()
+        event_type = str(obj.get("type") or "").strip().lower()
+        if (
+            role == "error"
+            or event_type == "error"
+            or event_type.endswith(".error")
+            or obj.get("error")
+        ):
+            detail = str(
+                obj.get("error") or obj.get("message") or obj.get("content") or "stream error"
+            )
+            raise RuntimeError(f"Kimi Code stream reported an error: {detail[:300]}")
+
         if role == "tool" or (role == "assistant" and obj.get("tool_calls")):
-            after_last_tool = []
+            final_assistant_text = None
+            saw_tool_after_answer = True
+            continue
+
         if role != "assistant":
             continue
+
         content = obj.get("content")
         extracted = ""
         if isinstance(content, str):
-            extracted = content.strip()
+            extracted = content
         elif isinstance(content, list):
-            chunks = [
-                str(part.get("text") or "").strip()
-                for part in content
-                if isinstance(part, dict) and part.get("type") in (None, "text", "output_text")
-            ]
-            extracted = "\n".join(c for c in chunks if c)
-        if extracted:
-            all_parts.append(extracted)
-            after_last_tool.append(extracted)
+            parts: list[str] = []
+            for part in content:
+                if isinstance(part, str):
+                    parts.append(part)
+                elif isinstance(part, dict) and part.get("type") in (None, "text", "output_text"):
+                    piece = part.get("text")
+                    if isinstance(piece, str):
+                        parts.append(piece)
+            extracted = "".join(parts)
+        elif content is not None:
+            raise RuntimeError("Unexpected non-text Kimi Code assistant content payload.")
 
-    if parsed_any:
-        chosen = after_last_tool or all_parts
-        return "\n".join(chosen).strip()
-    return text
+        # Always overwrite with the latest non-tool assistant turn so an empty final
+        # turn never falls back to an earlier approval.
+        final_assistant_text = extracted.strip()
+        saw_tool_after_answer = False
+
+    if saw_tool_after_answer:
+        raise RuntimeError("Kimi Code stream ended after a tool call without a final response.")
+    if not final_assistant_text:
+        raise RuntimeError("Kimi Code stream ended without a non-empty final assistant response.")
+    return final_assistant_text
 
 
 Invoker = Callable[[str, str, Path, int], str]
@@ -649,7 +782,7 @@ def invoke_native_cli(
 
         if cancel_event is not None and cancel_event.is_set():
             raise InvocationCancelled("Review cancelled")
-        return invoke(cid, prompt, timeout_s)
+        return invoke(cid, prompt, timeout_s, cancel_event=cancel_event)
     template = NATIVE_CLI_COMMANDS.get(cid)
     if template is None:
         raise ValueError(

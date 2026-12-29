@@ -212,4 +212,65 @@ extension QuorumSetupTests {
       try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
   }
+
+  @MainActor func testExactModelNamingAndKimiDiscoveryPath() {
+    let agents: [String: [String: Any]] = [
+      "local-write-abc123": [
+        "role": "lead",
+        "engine": "ollama",
+        "engine_label": "Ollama",
+        "model": "qwen4:35b-a3b",
+        "display_name": "qwen4:35b-a3b",
+      ],
+      "local-def456": [
+        "role": "reviewer",
+        "engine": "lmstudio",
+        "engine_label": "LM Studio",
+        "model": "qwen3.8-27b-mlx",
+        "display_name": "qwen3.8-27b-mlx",
+      ],
+    ]
+    XCTAssertEqual(agentFloorLabel("local-write-abc123", agents: agents), "Ollama · qwen4:35b-a3b")
+    XCTAssertEqual(agentFloorLabel("local-def456", agents: agents), "LM Studio · qwen3.8-27b-mlx")
+    XCTAssertEqual(agentDisplayName("qwen"), "Qwen Code")
+    XCTAssertEqual(agentDisplayName("kimi"), "Kimi Code")
+
+    let path = Engine.executablePath(runtime: URL(fileURLWithPath: "/tmp/runtime"), inherited: "/usr/bin:/bin")
+    XCTAssertTrue(path.contains(".kimi-code/bin"))
+    XCTAssertTrue(path.contains(".local/bin"))
+  }
+
+  @MainActor func testLocalModelNamingInDeliverablesAndSuperTrace() {
+    let agents: [String: [String: Any]] = [
+      "local-write-abc123": [
+        "role": "lead",
+        "engine_label": "Ollama",
+        "model": "qwen4:35b-a3b",
+      ],
+      "local-def456": [
+        "role": "reviewer",
+        "engine_label": "LM Studio",
+        "model": "qwen3.8-27b-mlx",
+      ],
+    ]
+    let stage: [String: Any] = [
+      "id": "build",
+      "kind": "build",
+      "status": "completed",
+      "rounds": [[
+        "round": 1,
+        "verdict": "APPROVE",
+        "reason": "Approved",
+        "ballots": [[
+          "member_id": "local-def456",
+          "verdict": "APPROVE",
+          "summary": "Clean patch",
+        ]],
+      ]],
+    ]
+    let view = NSHostingView(rootView: WorkflowRoundDetails(stage: stage, agents: agents).frame(width: 540))
+    view.setFrameSize(view.fittingSize)
+    view.layoutSubtreeIfNeeded()
+    XCTAssertGreaterThan(view.bounds.height, 20)
+  }
 }

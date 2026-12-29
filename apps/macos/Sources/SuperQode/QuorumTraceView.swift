@@ -144,6 +144,7 @@ struct QuorumRunTeam: View {
   let run: [String: Any]
   var body: some View {
     let team = run["team"] as? [String: Any] ?? [:]
+    let agents = run["agents"] as? [String: [String: Any]] ?? [:]
     let config = run["config"] as? [String: Any] ?? [:]
     let stages = config["stages"] as? [[String: Any]] ?? []
     let lead = (stages.first { string($0, "kind") == "build" } ?? stages.first)?["producers"] as? [String] ?? []
@@ -156,9 +157,9 @@ struct QuorumRunTeam: View {
       ForEach(roster, id: \.self) { id in
         let builder = lead.contains(id) || id == string(team, "builder")
         HStack(spacing: 10) {
-          HarnessIcon(identity: HarnessIdentity(["id": id]), size: 30)
+          HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id]), size: 30)
           VStack(alignment: .leading, spacing: 2) {
-            Text(id.capitalized).bold()
+            Text(agentFloorLabel(id, agents: agents)).bold().lineLimit(1)
             Text((planner == id ? "Planner · " : "") + (builder ? "Lead" : "Reviewer"))
               .foregroundStyle(.secondary).font(.caption)
           }
@@ -199,11 +200,16 @@ struct QuorumTraceDetail: View {
     }
   }
 
+  private var agentsMap: [String: [String: Any]] {
+    run["agents"] as? [String: [String: Any]] ?? [:]
+  }
+
   private var activity: some View {
     let stages = Set(events.map { string($0, "stage") }.filter { !$0.isEmpty }).sorted()
     let members = Set(events.map { string($0, "member") }.filter { !$0.isEmpty }).sorted()
     let rounds = Set(events.compactMap { $0["round"] as? Int }.filter { $0 > 0 }).sorted()
     let indices = matching
+    let agents = agentsMap
     return VStack(alignment: .leading, spacing: 10) {
       HStack {
         Text("Activity").font(.headline)
@@ -219,7 +225,7 @@ struct QuorumTraceDetail: View {
       HStack {
         Picker("Agent", selection: $member) {
           Text("All").tag("")
-          ForEach(members, id: \.self) { Text($0.capitalized).tag($0) }
+          ForEach(members, id: \.self) { Text(agentFloorLabel($0, agents: agents)).tag($0) }
         }
         Picker("Stage", selection: $selectedStage) {
           Text("All").tag("")
@@ -233,7 +239,7 @@ struct QuorumTraceDetail: View {
       }
       if indices.isEmpty { Text("No matching activity").foregroundStyle(.secondary) }
       LazyVStack(alignment: .leading, spacing: 8) {
-        ForEach(indices, id: \.self) { i in QuorumEventRow(event: events[i]) }
+        ForEach(indices, id: \.self) { i in QuorumEventRow(event: events[i], agents: agents) }
       }
     }
   }
@@ -268,7 +274,11 @@ struct QuorumTraceDetail: View {
             Spacer()
             Text(string(stage, "status").capitalized).foregroundStyle(.secondary)
           }
-          WorkflowRoundDetails(stage: stage, evidenceStale: run["evidence_stale"] as? Bool == true)
+          WorkflowRoundDetails(
+            stage: stage,
+            evidenceStale: run["evidence_stale"] as? Bool == true,
+            agents: agentsMap
+          )
           if !string(stage, "artifact").isEmpty {
             let artifact = string(stage, "artifact")
             let isBuild = string(stage, "kind") == "build"
@@ -288,7 +298,7 @@ struct QuorumTraceDetail: View {
         DisclosureGroup("Before repair \(index + 1)") {
           ForEach(Array(attempt.enumerated()), id: \.offset) { _, stage in
             Text(string(stage,"reason"))
-            WorkflowRoundDetails(stage: stage, evidenceStale: true)
+            WorkflowRoundDetails(stage: stage, evidenceStale: true, agents: agentsMap)
           }
         }
       }
@@ -304,6 +314,7 @@ struct QuorumTraceDetail: View {
 struct QuorumEventRow: View {
   let event: [String: Any]
   var compact = false
+  var agents: [String: [String: Any]] = [:]
 
   var body: some View {
     let member = string(event, "member")
@@ -317,11 +328,11 @@ struct QuorumEventRow: View {
         Text(String(string(event, "time").dropFirst(11).prefix(8)) + " UTC")
           .font(.caption.monospaced()).foregroundStyle(.secondary)
         if !member.isEmpty {
-          HarnessIcon(identity: HarnessIdentity(["id": member]), size: 18)
-          Text(member.capitalized).bold()
+          HarnessIcon(identity: HarnessIdentity(["id": member.hasPrefix("local-") ? "ollama" : member]), size: 18)
+          Text(agentFloorLabel(member, agents: agents)).bold()
         }
         Text(string(event, "stage").capitalized + " · " + action.replacingOccurrences(of: "_", with: " "))
-        if !draft.isEmpty { Text("on " + draft.capitalized + "’s draft") }
+        if !draft.isEmpty { Text("on " + agentFloorLabel(draft, agents: agents) + "’s draft") }
         Spacer()
         if let number = event["round"] as? Int, number > 0 {
           Text("R\(number)").font(.caption.monospaced()).foregroundStyle(.secondary)

@@ -908,7 +908,7 @@ private struct QuorumAgentOutputDrawer: View {
             } label: {
               HStack(spacing: 5) {
                 HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id]), size: 16)
-                Text(agentTitle(id, agents: agents)).font(.system(size: 13, weight: selected ? .bold : .medium)).lineLimit(1)
+                Text(agentFloorLabel(id, agents: agents)).font(.system(size: 13, weight: selected ? .bold : .medium)).lineLimit(1)
               }
               .padding(.horizontal, 10).padding(.vertical, 5)
               .background(Color.qPanel, in: Capsule())

@@ -29,6 +29,8 @@ struct QuorumWorkspaceView: View {
   @State private var maxWallSeconds = 1800
   @State private var showAdvanced = false
   @State private var rosterTab = "frontier"
+  @State private var hasInitializedTeam = false
+  @State private var targetGeneration = 0
   @State private var previewDemoTask: Task<Void, Never>?
   @State private var isDemoPreview = false
   @State private var privacy: [String: Any] = [:]
@@ -150,6 +152,38 @@ struct QuorumWorkspaceView: View {
     return allSeats.filter { string($0, "id").hasPrefix("local-") }.count
   }
 
+  private func seatCanonicalIdentity(_ id: String) -> String? {
+    guard let seat = allSeats.first(where: { string($0, "id") == id }) else { return nil }
+    let canon = string(seat, "canonical_identity")
+    return canon.isEmpty ? nil : canon
+  }
+
+  private func isReviewerAllowed(_ id: String) -> Bool {
+    if id.hasPrefix("local-write-") || id == "kimi" { return false }
+    if let seat = allSeats.first(where: { string($0, "id") == id }),
+       let allowed = seat["reviewer_allowed"] as? Bool {
+      return allowed
+    }
+    return true
+  }
+
+  private var chairCandidates: [String] {
+    availableSeatIDs.filter { !$0.hasPrefix("local-") && isReviewerAllowed($0) }
+  }
+
+  private var selectedTeamDataDestination: (label: String, isLocalOnly: Bool) {
+    if target.guest {
+      let name = target.selected?.name ?? "SuperagentOS VM"
+      return ("SuperagentOS · \(name) (isolated guest VM)", false)
+    }
+    let active = [builder] + selectedReviewers
+    let hasExternal = active.contains { !$0.isEmpty && !$0.hasPrefix("local-") }
+    if !active.isEmpty && !hasExternal {
+      return ("100% local on This Mac (prompts stay on 127.0.0.1)", true)
+    }
+    return ("This Mac · external vendor CLI(s) receive scoped code", false)
+  }
+
   private func seatTitle(_ id: String) -> String {
     if let seat = allSeats.first(where: { string($0, "id") == id }) {
       let custom = string(seat, "name")
@@ -168,9 +202,8 @@ struct QuorumWorkspaceView: View {
   private var blockers: [String] { preview["blockers"] as? [String] ?? [] }
   private var isViewingRun: Bool { running || !result.isEmpty || isDemoPreview }
 
-  private var effectiveCallLimit: Int {
-    let minCalls = preview["minimum_calls"] as? Int ?? 0
-    return max(1, max(maxProviderCalls, minCalls))
+  private var minimumRequiredCalls: Int {
+    preview["minimum_calls"] as? Int ?? 0
   }
 
   private var configParams: [String: Any] {
@@ -187,7 +220,7 @@ struct QuorumWorkspaceView: View {
       "serial_reviewers": serialReviewers,
       "on_exhaustion": onExhaustion,
       "max_rounds": maxRounds,
-      "max_provider_calls": effectiveCallLimit,
+      "max_provider_calls": maxProviderCalls,
       "max_wall_seconds": maxWallSeconds,
       "timeout_s": 300,
     ]
@@ -212,12 +245,31 @@ struct QuorumWorkspaceView: View {
     if !builders.contains(builder) { return "Select an available Builder agent." }
     if selectedReviewers.isEmpty { return "Select at least one Reviewer agent." }
     if selectedReviewers.contains(builder) { return "Builder and Reviewer must be different agents." }
+    if let badReviewer = selectedReviewers.first(where: { !isReviewerAllowed($0) }) {
+      return "\(seatTitle(badReviewer)) is Builder-only and cannot serve as Reviewer."
+    }
     if let unavailable = selectedReviewers.first(where: { !availableSeatIDs.contains($0) }) {
-      return "\(agentDisplayName(unavailable)) is not detected on this target."
+      return "\(seatTitle(unavailable)) is not ready on this target."
+    }
+    if let builderCanon = seatCanonicalIdentity(builder),
+       let dupRev = selectedReviewers.first(where: { seatCanonicalIdentity($0) == builderCanon }) {
+      return "\(seatTitle(builder)) and \(seatTitle(dupRev)) share the same local model endpoint. Choose two distinct models."
     }
     if orderedPhases.isEmpty { return "Pick a workflow template." }
     if selectedPhases.contains("release") && selectedReviewers.count < 2 {
       return "Release gate requires at least two independent reviewers."
+    }
+    if selectedPhases.contains("release") && onExhaustion == "accept_with_dissent" {
+      return "Release gate requires Pause or Chair resolution instead of Accept with dissent."
+    }
+    if onExhaustion == "chair_resolve" && (chair.isEmpty || !chairCandidates.contains(chair)) {
+      return "Choose a Chair agent in Options & privacy, or switch 'If rounds exhaust' to Pause."
+    }
+    if loadingPreview || previewKey != configKey {
+      return "Checking team and repository readiness..."
+    }
+    if minimumRequiredCalls > 0 && maxProviderCalls < minimumRequiredCalls {
+      return "This workflow needs at least \(minimumRequiredCalls) calls (current call limit is \(maxProviderCalls))."
     }
     if let firstBlocker = blockers.first { return firstBlocker }
     if let missing = missingRoutes.first {
@@ -231,7 +283,7 @@ struct QuorumWorkspaceView: View {
   }
 
   private var canRun: Bool {
-    startBlockerMessage == nil && !running && !applying
+    configValid && previewKey == configKey && startBlockerMessage == nil && !running && !applying
   }
 
   private var resumableStatus: Bool {
@@ -585,17 +637,21 @@ struct QuorumWorkspaceView: View {
     )
     .onChange(of: target.guest) { _, isGuest in
       error = ""
+      targetGeneration += 1
       if isGuest {
         rosterTab = "frontier"
         serialReviewers = false
         target.regenerateSpace(projectPath: string(app.project, "path"))
-        if !guestSeatCatalog.contains(where: { string($0, "id") == builder }) {
+        let validGuestIDs = Set(guestSeatCatalog.map { string($0, "id") })
+        if !validGuestIDs.contains(builder) {
           builder = "codex"
         }
-        let validGuestIDs = Set(guestSeatCatalog.map { string($0, "id") })
         selectedReviewers = selectedReviewers.filter { validGuestIDs.contains($0) && $0 != builder }
         if selectedReviewers.isEmpty {
           selectedReviewers = ["grok", "antigravity"].filter { $0 != builder }
+        }
+        if !chair.isEmpty && !validGuestIDs.contains(chair) {
+          chair = ""
         }
       } else {
         target.connected = false
@@ -611,6 +667,8 @@ struct QuorumWorkspaceView: View {
       return "Check Anthropic terms before automated use."
     case "antigravity":
       return "Check Google terms; use with Antigravity harness only."
+    case "kimi":
+      return "Builder only: Kimi CLI runs with automatic permissions in prompt mode."
     default:
       return nil
     }
@@ -624,15 +682,39 @@ struct QuorumWorkspaceView: View {
         Spacer()
         if !target.guest {
           Button {
-            Task { await loadLocalSeats(); await refreshPreview() }
+            Task { await loadLocalSeats(refreshReadiness: true); await refreshPreview() }
           } label: {
             Image(systemName: "arrow.clockwise")
           }
           .buttonStyle(.bordered)
           .controlSize(.regular)
-          .help("Refresh detected coding agents")
+          .help("Refresh detected coding agents and clear cached sign-in status")
         }
       }
+
+      // Persistent selected team and data-destination banner visible from every tab
+      VStack(alignment: .leading, spacing: 5) {
+        let dest = selectedTeamDataDestination
+        HStack(spacing: 8) {
+          Image(systemName: dest.isLocalOnly ? "lock.shield.fill" : (target.guest ? "desktopcomputer" : "network"))
+            .font(.system(size: 12.5))
+            .foregroundStyle(dest.isLocalOnly ? Color.green : Color.secondary)
+          Text(dest.label)
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(dest.isLocalOnly ? .primary : .secondary)
+          Spacer()
+        }
+        Text(
+          "Builder: \(builder.isEmpty ? "None" : seatTitle(builder))  ·  Reviewers: \(selectedReviewers.isEmpty ? "None selected" : selectedReviewers.map(seatTitle).joined(separator: ", "))"
+        )
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .lineLimit(2)
+      }
+      .padding(.horizontal, 12).padding(.vertical, 9)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
 
       // Prominent inline 3-tab switcher on This Mac: US Labs, China Labs, and Local AI Models
       if !target.guest {
@@ -730,9 +812,9 @@ struct QuorumWorkspaceView: View {
         }
       } else if rosterTab == "china" {
         HStack(spacing: 8) {
-          teamPresetButton("Qwen + Kimi", lead: "qwen", reviewers: ["kimi"])
           teamPresetButton("Kimi + Qwen", lead: "kimi", reviewers: ["qwen"])
-          teamPresetButton("Codex + Qwen + Kimi", lead: "codex", reviewers: ["qwen", "kimi"])
+          teamPresetButton("Qwen + Codex", lead: "qwen", reviewers: ["codex"])
+          teamPresetButton("Kimi + Qwen + Codex", lead: "kimi", reviewers: ["qwen", "codex"])
         }
 
         Text("Verified official CLIs from Alibaba (Qwen Code) and Moonshot (Kimi Code). Sign in via each CLI (`qwen` /auth, `kimi` /login); mix freely with US Labs or Local AI.")
@@ -760,7 +842,9 @@ struct QuorumWorkspaceView: View {
         // Inline Local AI Models panel right inside the same window
         QuorumLocalModelsPanel(
           builder: $builder,
-          selectedReviewers: $selectedReviewers
+          selectedReviewers: $selectedReviewers,
+          isLocalTargetActive: { !target.guest },
+          targetGeneration: { targetGeneration }
         ) {
           await loadLocalSeats()
           await refreshPreview()
@@ -813,11 +897,33 @@ struct QuorumWorkspaceView: View {
     let isReviewer = selectedReviewers.contains(id)
     let available = availableSeatIDs.contains(id)
     let canBuild = builders.contains(id)
+    let reviewerAllowed = isReviewerAllowed(id)
     let family = string(seat, "family", isLocal ? "Local Model" : "CLI")
     let displayName = string(seat, "name").isEmpty ? agentDisplayName(id) : string(seat, "name")
     let route = previewRoutes.first { string($0, "id") == id }
     let routeReady = route?["available"] as? Bool
+    let status = string(seat, "status")
+    let account = string(seat, "account")
+    let installed = seat["installed"] as? Bool ?? available
+    let seatReason = string(seat, "reason")
     let terms = agentTermsNote(for: id)
+
+    let statusBadge: (text: String, color: Color)? = {
+      if routeReady == true { return nil }
+      if account == "auth_required" || status == "auth_required" || status == "sign_in_required" {
+        return ("Sign in required", .orange)
+      }
+      if account == "quota_exhausted" || status == "quota_exhausted" {
+        return ("Usage exhausted", .orange)
+      }
+      if account == "rate_limited" || status == "rate_limited" {
+        return ("Rate limited", .orange)
+      }
+      if !available {
+        return (installed ? "Unavailable" : "Not installed", .secondary)
+      }
+      return nil
+    }()
 
     return HStack(spacing: 12) {
       HarnessIcon(
@@ -836,16 +942,22 @@ struct QuorumWorkspaceView: View {
             Circle()
               .fill(routeReady ? Color.green : Color.orange)
               .frame(width: 7, height: 7)
-          } else if !available {
-            Text("Not detected")
-              .font(.system(size: 11.5, weight: .medium))
-              .foregroundStyle(.secondary)
+          }
+          if let badge = statusBadge {
+            Text(badge.text)
+              .font(.system(size: 11.5, weight: .semibold))
+              .foregroundStyle(badge.color)
           }
         }
         Text(isLocal ? family : (family + (target.guest ? " · SuperagentOS" : " · Local CLI")))
           .font(.system(size: 12.5))
           .foregroundStyle(.secondary)
-        if let terms {
+        if !available && installed && !seatReason.isEmpty {
+          Text(seatReason)
+            .font(.system(size: 11.5))
+            .foregroundStyle(.orange)
+            .lineLimit(2)
+        } else if let terms {
           Text(terms)
             .font(.system(size: 11.5))
             .foregroundStyle(.secondary.opacity(0.85))
@@ -892,8 +1004,9 @@ struct QuorumWorkspaceView: View {
           )
       }
       .buttonStyle(.plain)
-      .disabled(!available || isBuilder || id.hasPrefix("local-write-"))
-      .opacity((!available || isBuilder || id.hasPrefix("local-write-")) ? 0.4 : 1)
+      .disabled(!available || isBuilder || !reviewerAllowed)
+      .opacity((!available || isBuilder || !reviewerAllowed) ? 0.4 : 1)
+      .help(reviewerAllowed ? "Assign as independent Reviewer" : "Builder only until CLI-enforced read-only mode is available.")
     }
     .padding(.horizontal, 14).padding(.vertical, 11)
     .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -905,7 +1018,7 @@ struct QuorumWorkspaceView: View {
 
   private func teamPresetButton(_ title: String, lead: String, reviewers: [String]) -> some View {
     let available = Set(availableSeatIDs)
-    let supported = builders.contains(lead) && reviewers.allSatisfy(available.contains)
+    let supported = builders.contains(lead) && reviewers.allSatisfy { available.contains($0) && isReviewerAllowed($0) }
     let active = builder == lead && Set(selectedReviewers) == Set(reviewers)
     return Button {
       builder = lead
@@ -931,8 +1044,13 @@ struct QuorumWorkspaceView: View {
   private func selectBuilder(_ id: String) {
     let previous = builder
     builder = id
+    if let canon = seatCanonicalIdentity(id) {
+      selectedReviewers.removeAll { seatCanonicalIdentity($0) == canon }
+    }
     if let i = selectedReviewers.firstIndex(of: id) {
-      if previous.hasPrefix("local-write-") {
+      if previous.hasPrefix("local-write-") || !isReviewerAllowed(previous) {
+        selectedReviewers.remove(at: i)
+      } else if let prevCanon = seatCanonicalIdentity(previous), prevCanon == seatCanonicalIdentity(id) {
         selectedReviewers.remove(at: i)
       } else {
         selectedReviewers[i] = previous
@@ -942,10 +1060,14 @@ struct QuorumWorkspaceView: View {
   }
 
   private func toggleReviewer(_ id: String) {
-    guard id != builder else { return }
+    guard id != builder, isReviewerAllowed(id) else { return }
+    if let bCanon = seatCanonicalIdentity(builder), bCanon == seatCanonicalIdentity(id) { return }
     if selectedReviewers.contains(id) {
       selectedReviewers.removeAll { $0 == id }
     } else {
+      if let canon = seatCanonicalIdentity(id) {
+        selectedReviewers.removeAll { seatCanonicalIdentity($0) == canon }
+      }
       selectedReviewers.append(id)
     }
   }
@@ -966,7 +1088,7 @@ struct QuorumWorkspaceView: View {
               ? "SuperagentOS · \(target.selected?.name ?? "Select machine")"
               : "This Mac")
             if let minimum = preview["minimum_calls"] as? Int {
-              Text("· \(minimum) to \(effectiveCallLimit) calls · up to \(maxWallSeconds / 60) min")
+              Text("· \(minimum) min / \(maxProviderCalls) limit · up to \(maxWallSeconds / 60) min")
             }
           }
           .font(.system(size: 14))
@@ -1012,8 +1134,15 @@ struct QuorumWorkspaceView: View {
             .foregroundStyle(task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondary : Color.orange)
             .textSelection(.enabled)
           Spacer()
+          if minimumRequiredCalls > 0 && maxProviderCalls < minimumRequiredCalls {
+            Button("Raise limit to \(minimumRequiredCalls)") {
+              maxProviderCalls = minimumRequiredCalls
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+          }
           if !blockers.isEmpty || !missingRoutes.isEmpty {
-            Button("Check again") { Task { await refreshPreview() } }
+            Button("Check again") { Task { await loadLocalSeats(refreshReadiness: true); await refreshPreview() } }
               .buttonStyle(.bordered)
               .controlSize(.small)
               .disabled(loadingPreview)
@@ -1056,7 +1185,7 @@ struct QuorumWorkspaceView: View {
         if onExhaustion == "chair_resolve" {
           Picker("Chair", selection: $chair) {
             Text("Choose chair").tag("")
-            ForEach(builders, id: \.self) { id in Text(agentDisplayName(id)).tag(id) }
+            ForEach(chairCandidates, id: \.self) { id in Text(seatTitle(id)).tag(id) }
           }.controlSize(.large)
         }
       }
@@ -1201,6 +1330,21 @@ struct QuorumWorkspaceView: View {
         if !running && !result.isEmpty {
           Divider()
           QuorumOutcome(run: result)
+          if result["can_apply"] as? Bool == true {
+            applyEvidenceStrip
+          }
+        }
+        if isDemoPreview {
+          HStack(spacing: 8) {
+            Image(systemName: "sparkles")
+              .foregroundStyle(Brand.gradient)
+            Text("Simulated UI preview using a predetermined SuperagentOS example (zero live model calls).")
+              .font(.system(size: 12.5, weight: .medium))
+              .foregroundStyle(.secondary)
+          }
+          .padding(.horizontal, 12).padding(.vertical, 8)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
         }
       }
       .padding(20)
@@ -1250,7 +1394,11 @@ struct QuorumWorkspaceView: View {
                   .controlSize(.regular)
                 }
               }
-              WorkflowRoundDetails(stage: stage, evidenceStale: result["evidence_stale"] as? Bool == true)
+              WorkflowRoundDetails(
+                stage: stage,
+                evidenceStale: result["evidence_stale"] as? Bool == true,
+                agents: result["agents"] as? [String: [String: Any]] ?? [:]
+              )
               if !string(stage, "artifact").isEmpty {
                 let artifact = string(stage, "artifact")
                 let isBuild = string(stage, "kind") == "build"
@@ -1280,6 +1428,43 @@ struct QuorumWorkspaceView: View {
         }
       }
     }
+  }
+
+  private var applyEvidenceStrip: some View {
+    let stages = result["stages"] as? [[String: Any]] ?? []
+    let buildStage = stages.first { string($0, "kind") == "build" } ?? [:]
+    let digest = string(result, "candidate_digest", string(buildStage, "candidate_digest"))
+    let shortDigest = digest.isEmpty ? "" : String(digest.prefix(19))
+    let agentsMap = result["agents"] as? [String: [String: Any]] ?? [:]
+    let reviewers = agentsMap.keys.filter { string(agentsMap[$0] ?? [:], "role") != "lead" }
+      .sorted().map { agentFloorLabel($0, agents: agentsMap) }
+    let verified = result["verified"] as? Bool == true && result["evidence_stale"] as? Bool != true
+    return HStack(spacing: 12) {
+      Image(systemName: verified ? "checkmark.seal.fill" : "doc.text.magnifyingglass")
+        .foregroundStyle(verified ? Color.green : Color.orange)
+      VStack(alignment: .leading, spacing: 2) {
+        Text("Reviewed candidate ready for explicit Apply")
+          .font(.system(size: 13, weight: .bold))
+        HStack(spacing: 8) {
+          if !shortDigest.isEmpty {
+            Text("Digest \(shortDigest)")
+              .font(.system(size: 11.5, design: .monospaced))
+          }
+          if !reviewers.isEmpty {
+            Text("· Reviewed by \(reviewers.joined(separator: ", "))")
+              .font(.system(size: 11.5))
+          }
+          Text(verified ? "· SuperGauge checks passed" : "· Unverified (inspect diff before Apply)")
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(verified ? Color.green : Color.orange)
+        }
+        .foregroundStyle(.secondary)
+      }
+      Spacer()
+    }
+    .padding(.horizontal, 12).padding(.vertical, 9)
+    .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 9))
+    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
   }
 
   private var progressSummary: String {
@@ -1341,6 +1526,18 @@ struct QuorumWorkspaceView: View {
                 Label(isGuest ? "SuperagentOS" : "This Mac", systemImage: isGuest ? "lock.shield" : "laptopcomputer")
                   .font(.system(size: 12, weight: .medium))
                   .foregroundStyle(.secondary)
+                if let summary = run["agents_summary"] as? [[String: Any]], !summary.isEmpty {
+                  let labels = summary.map { item -> String in
+                    let mdl = string(item, "model", string(item, "display_name"))
+                    let eng = string(item, "engine_label")
+                    if !mdl.isEmpty { return eng.isEmpty ? mdl : "\(eng) · \(mdl)" }
+                    return agentShortName(string(item, "id"))
+                  }
+                  Text("· " + labels.joined(separator: " + "))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
                 Text("· \(run["provider_calls"] as? Int ?? 0)/\(run["max_provider_calls"] as? Int ?? 0) calls")
                   .font(.system(size: 12))
                   .foregroundStyle(.secondary)
@@ -1392,23 +1589,46 @@ struct QuorumWorkspaceView: View {
     await refreshPreview()
   }
 
-  private func loadLocalSeats() async {
+  private func loadLocalSeats(refreshReadiness: Bool = false) async {
     guard app.connected, !app.projectID.isEmpty else { return }
     do {
-      let routeRes = try await app.engine.call("quorum.routes", ["include_local": true, "all_agents": true]) as? [String: Any] ?? [:]
+      var params: [String: Any] = ["include_local": true, "all_agents": true]
+      if refreshReadiness { params["refresh_readiness"] = true }
+      let routeRes = try await app.engine.call("quorum.routes", params) as? [String: Any] ?? [:]
       localSeats = (routeRes["seats"] as? [[String: Any]] ?? []).filter {
         !Self.retiredAgents.contains(string($0, "id").lowercased())
       }
       if !target.guest {
         let tierAvailable = Self.tierOneOrder.filter { availableSeatIDs.contains($0) }
-        if !builders.contains(builder) {
-          builder = tierAvailable.first(where: builders.contains) ?? builders.first ?? "codex"
-        }
-        selectedReviewers = selectedReviewers.filter { availableSeatIDs.contains($0) && $0 != builder }
-        if selectedReviewers.isEmpty {
-          let preferred = tierAvailable.filter { $0 != builder }
-          let fallback = availableSeatIDs.filter { $0 != builder && !$0.hasPrefix("local-write-") }
-          selectedReviewers = Array((preferred.isEmpty ? fallback : preferred).prefix(2))
+        if !hasInitializedTeam {
+          hasInitializedTeam = true
+          if !builders.contains(builder) {
+            builder = tierAvailable.first(where: builders.contains) ?? builders.first ?? ""
+          }
+          selectedReviewers = selectedReviewers.filter {
+            availableSeatIDs.contains($0) && $0 != builder && isReviewerAllowed($0)
+          }
+          if selectedReviewers.isEmpty {
+            let preferred = tierAvailable.filter { $0 != builder && isReviewerAllowed($0) }
+            let fallback = availableSeatIDs.filter { $0 != builder && isReviewerAllowed($0) }
+            selectedReviewers = Array((preferred.isEmpty ? fallback : preferred).prefix(2))
+          }
+        } else {
+          // After initial onboarding, never auto-insert cloud agents on refresh;
+          // only drop vanished/invalid seats and preserve intentional local-only edits.
+          if !builder.isEmpty && !builders.contains(builder) {
+            builder = ""
+          }
+          let builderCanon = seatCanonicalIdentity(builder)
+          selectedReviewers = selectedReviewers.filter { rev in
+            availableSeatIDs.contains(rev)
+              && rev != builder
+              && isReviewerAllowed(rev)
+              && (builderCanon == nil || seatCanonicalIdentity(rev) != builderCanon)
+          }
+          if !chair.isEmpty && !chairCandidates.contains(chair) {
+            chair = ""
+          }
         }
       }
     } catch {
@@ -1464,12 +1684,18 @@ struct QuorumWorkspaceView: View {
   private var configValid: Bool {
     guard target.valid else { return false }
     guard !app.projectID.isEmpty, builders.contains(builder), !selectedReviewers.isEmpty,
-      selectedReviewers.allSatisfy(availableSeatIDs.contains),
+      selectedReviewers.allSatisfy({ availableSeatIDs.contains($0) && isReviewerAllowed($0) }),
       !orderedPhases.isEmpty, !selectedReviewers.contains(builder)
     else { return false }
+    if let bCanon = seatCanonicalIdentity(builder),
+       selectedReviewers.contains(where: { seatCanonicalIdentity($0) == bCanon }) {
+      return false
+    }
     if selectedPhases.contains("release") && selectedReviewers.count < 2 { return false }
     if selectedPhases.contains("release") && onExhaustion == "accept_with_dissent" { return false }
-    if onExhaustion == "chair_resolve" && chair.isEmpty { return false }
+    if onExhaustion == "chair_resolve" && (chair.isEmpty || !chairCandidates.contains(chair)) {
+      return false
+    }
     return true
   }
 

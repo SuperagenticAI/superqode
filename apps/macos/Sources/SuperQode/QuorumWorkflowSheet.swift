@@ -1277,6 +1277,7 @@ private struct PlanBallotRow: View {
 struct WorkflowRoundDetails: View {
   let stage: [String: Any]
   var evidenceStale = false
+  var agents: [String: [String: Any]] = [:]
   var body: some View {
     let rounds = stage["rounds"] as? [[String: Any]] ?? []
     let proposals = stage["proposals"] as? [[String: Any]] ?? []
@@ -1296,10 +1297,10 @@ struct WorkflowRoundDetails: View {
       DisclosureGroup("Independent proposals · \(proposals.count)") {
         ForEach(Array(proposals.enumerated()), id: \.offset) { _, item in
           VStack(alignment: .leading, spacing: 5) {
-            Text(string(item, "member").capitalized).bold()
+            Text(agentFloorLabel(string(item, "member"), agents: agents)).bold()
             Text(string(item, "text"))
             if item["peer_grade"] == nil && !string(item, "challenge").isEmpty {
-              Text("Challenge from " + string(item, "critic").capitalized).bold()
+              Text("Challenge from " + agentFloorLabel(string(item, "critic"), agents: agents)).bold()
               Text(string(item, "challenge")).foregroundStyle(.secondary)
             }
           }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
@@ -1333,8 +1334,8 @@ struct WorkflowRoundDetails: View {
       ForEach(Array((last["ballots"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, ballot in
         let id = string(ballot, "member_id")
         HStack {
-          HarnessIcon(identity: HarnessIdentity(["id": id]), size: 21)
-          Text(id.capitalized).bold()
+          HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id]), size: 21)
+          Text(agentFloorLabel(id, agents: agents)).bold()
           Text(string(ballot, "verdict").replacingOccurrences(of: "_", with: " ").capitalized)
         }
       }
@@ -1369,12 +1370,14 @@ struct WorkflowRoundDetails: View {
             Text("Round \(index + 1) · \(string(round, "verdict"))").bold()
             Text(string(round, "reason"))
             ForEach(Array((round["ballots"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, ballot in
-              Text("\(string(ballot, "member_id")) · \(string(ballot, "verdict")) · \(string(ballot, "summary"))")
+              let memberLabel = agentFloorLabel(string(ballot, "member_id"), agents: agents)
+              Text("\(memberLabel) · \(string(ballot, "verdict")) · \(string(ballot, "summary"))")
                 .foregroundStyle(.secondary)
             }
             if !string(round, "writer_summary").isEmpty { Text(string(round, "writer_summary")) }
             ForEach(Array((round["findings"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, finding in
-              Text([string(finding, "finding_id"), string(finding, "member_id"), string(finding, "location"), string(finding, "rationale")]
+              let memberLabel = agentFloorLabel(string(finding, "member_id"), agents: agents)
+              Text([string(finding, "finding_id"), memberLabel, string(finding, "location"), string(finding, "rationale")]
                 .filter { !$0.isEmpty }.joined(separator: " · "))
             }
           }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)

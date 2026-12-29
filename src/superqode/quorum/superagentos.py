@@ -197,10 +197,16 @@ def check_machine(
 
 
 def guest_routes(
-    config: SuperagentOSConfig, members: list[str], writers: set[str], allowed: bool
+    config: SuperagentOSConfig,
+    members: list[str],
+    writers: set[str],
+    allowed: bool,
+    *,
+    allow_start: bool = True,
 ) -> tuple[dict, list[dict], list[str]]:
     blockers = []
     metadata = config.to_dict()
+    stopped_pending_autostart = False
     try:
         if not allowed:
             raise ValueError("Quorum execution is disabled for this project.")
@@ -209,7 +215,28 @@ def guest_routes(
         if backend.transport != "saos-vm":
             version = backend.ping()
             metadata.update({k: version[k] for k in ("app_version", "os_version") if k in version})
-        row = check_machine(backend, config.machine, config, start=config.auto_start)
+        if allow_start:
+            row = check_machine(backend, config.machine, config, start=config.auto_start)
+        else:
+            if not config.machine:
+                raise ValueError("Select a SuperagentOS machine with --saos-machine.")
+            row = backend.status(config.machine)
+            if row.get("network") != config.network_mode:
+                raise ValueError(
+                    f"Choose a machine in {config.network_mode} mode. Network changes require explicit consent."
+                )
+            if row.get("power") == "stopped":
+                if config.auto_start:
+                    stopped_pending_autostart = True
+                    metadata["will_auto_start"] = True
+                else:
+                    raise ValueError(
+                        f"Start SuperagentOS machine {config.machine} or enable auto_start."
+                    )
+            elif row.get("power") != "running":
+                raise ValueError(
+                    f"Start SuperagentOS machine {config.machine} or enable auto_start."
+                )
         metadata["name"] = row.get("name") or config.machine
         metadata["power"] = row["power"]
     except (ValueError, OSError, SuperagentOSError) as exc:
@@ -220,7 +247,7 @@ def guest_routes(
         problem = blockers[0] if blockers else ""
         if not client:
             problem = f"{member} is unavailable in SuperagentOS. Choose {', '.join(CLIENTS)}."
-        elif not problem:
+        elif not problem and not stopped_pending_autostart:
             setup = f"Inside the guest run saos setup and saos agent run {client} -- login, then check saos ready --agent {client} --json."
             try:
                 reply = backend.exec(
@@ -237,12 +264,17 @@ def guest_routes(
                     problem = setup
             except (ValueError, OSError, SuperagentOSError) as exc:
                 problem = f"{exc}. {setup}"
+        reason = (
+            "Machine is stopped and will start automatically when Quorum launches."
+            if (stopped_pending_autostart and not problem)
+            else problem
+        )
         routes.append(
             dict(
                 id=member,
                 client=client,
                 available=not problem,
-                reason=problem,
+                reason=reason,
                 host=config.machine,
                 family=MODEL_FAMILY.get(member, member),
                 permission="isolated writer" if member in writers else "read-only",
@@ -484,7 +516,7 @@ class GuestWorkflow:
         return branch
 
     def cleanup_forks(self, machine: str | None = None) -> None:
-        """Best-effort unmount and delete read-only overlay forks when idle."""
+        """Best-effort unmount and delete read-only overlay forks using a fresh bounded backend."""
         target = machine or self.config.machine
         if not target:
             return
@@ -492,19 +524,19 @@ class GuestWorkflow:
             pending = sorted(self._forks.get(target, ()))
         if not pending:
             return
-        if self.ctx.cancel_event is not None and self.ctx.cancel_event.is_set():
-            return
+        # Always use a fresh backend without cancel_event so cancelled runs still clean up forks.
+        cleanup_backend = SuperagentOSBackend(timeout=10)
         for branch in pending:
             try:
-                unmount = self.backend.exec(
-                    target, ["saos", "space", "unmount", branch], timeout_sec=15
+                unmount = cleanup_backend.exec(
+                    target, ["saos", "space", "unmount", branch], timeout_sec=10
                 )
                 if unmount["exit_code"] and "active work" in (
                     unmount.get("stdout", "") + unmount.get("stderr", "")
                 ):
                     continue
-                deleted = self.backend.exec(
-                    target, ["saos", "space", "delete", branch, "--confirm"], timeout_sec=15
+                deleted = cleanup_backend.exec(
+                    target, ["saos", "space", "delete", branch, "--confirm"], timeout_sec=10
                 )
                 if deleted["exit_code"] == 0:
                     with self.ctx.reservation_lock:

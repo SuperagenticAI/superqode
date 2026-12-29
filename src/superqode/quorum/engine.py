@@ -1012,6 +1012,47 @@ def run_quorum_review(
                             reason=panel_score.reason,
                             advisory_notes=decision.advisory_notes,
                         )
+                elif decision.consensus_reached:
+                    blocker_criteria = [
+                        f"{b.member_id}:{k}"
+                        for b in round_ballots
+                        if b.is_valid and b.criteria
+                        for k, v in b.criteria.items()
+                        if str(v).strip().upper() == "BLOCKER"
+                    ]
+                    pending_criteria = [
+                        f"{b.member_id}:{k}"
+                        for b in round_ballots
+                        if b.is_valid and b.criteria
+                        for k, v in b.criteria.items()
+                        if str(v).strip().upper() == "PENDING"
+                    ]
+                    if blocker_criteria:
+                        decision = QuorumDecision(
+                            consensus_reached=False,
+                            verdict="HOLD",
+                            policy=decision.policy,
+                            approval_ratio=decision.approval_ratio,
+                            blocking_count=max(decision.blocking_count, len(blocker_criteria)),
+                            reason=(
+                                "Contradictory ballot: APPROVE cannot include BLOCKER criteria "
+                                f"({', '.join(blocker_criteria[:5])})."
+                            ),
+                            advisory_notes=decision.advisory_notes,
+                        )
+                    elif pending_criteria:
+                        decision = QuorumDecision(
+                            consensus_reached=False,
+                            verdict="HOLD",
+                            policy=decision.policy,
+                            approval_ratio=decision.approval_ratio,
+                            blocking_count=decision.blocking_count,
+                            reason=(
+                                "Incomplete ballot: APPROVE cannot include PENDING criteria "
+                                f"({', '.join(pending_criteria[:5])})."
+                            ),
+                            advisory_notes=decision.advisory_notes,
+                        )
                 _emit_progress(
                     progress,
                     {
