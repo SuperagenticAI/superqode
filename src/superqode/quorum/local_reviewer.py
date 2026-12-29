@@ -247,15 +247,16 @@ def _openai_identity(engine: str, model: str, port: int) -> str:
     return hashlib.sha256(f"{engine}:{port}:{model}".encode("utf-8")).hexdigest()
 
 
-def canonical_identity(record: dict[str, Any] | None) -> str:
-    """Return a role- and engine-label-independent local endpoint/model identity.
+def canonical_identities(record: dict[str, Any] | None) -> set[str]:
+    """Return all canonical endpoint/model/weight keys for a local seat.
 
-    Two OpenAI-compatible engine wrappers (for example MLX and llama.cpp) pointing
-    to the same 127.0.0.1:<port> and model string map to the same identity so one
-    model cannot serve as both Builder and Reviewer.
+    Always includes `loopback:127.0.0.1:<port>:<model>` (including `:latest` alias)
+    for EVERY engine (native Ollama and OpenAI-compatible servers alike), plus
+    `ollama:<sha256>` when native Ollama supplies a weight digest. Two seats conflict
+    whenever their identity sets intersect.
     """
     if not isinstance(record, dict):
-        return ""
+        return set()
     eng = normalize_engine(record.get("engine", "ollama"))
     model = str(record.get("model") or "").strip().lower()
     digest = str(record.get("digest") or "").strip().lower()
@@ -265,9 +266,35 @@ def canonical_identity(record: dict[str, Any] | None) -> str:
             port = engine_port(eng)
         except ValueError:
             port = ENGINE_DEFAULT_PORTS.get(eng, 0)
+    keys: set[str] = set()
+    if model:
+        keys.add(f"loopback:127.0.0.1:{int(port)}:{model}")
+        if ":" not in model:
+            keys.add(f"loopback:127.0.0.1:{int(port)}:{model}:latest")
+        elif model.endswith(":latest"):
+            keys.add(f"loopback:127.0.0.1:{int(port)}:{model[:-7]}")
     if eng == "ollama" and re.fullmatch(r"[0-9a-f]{64}", digest):
-        return f"ollama:{digest}"
-    return f"loopback:127.0.0.1:{int(port)}:{model}"
+        keys.add(f"ollama:{digest}")
+    return keys
+
+
+def canonical_identity(record: dict[str, Any] | None) -> str:
+    """Return primary loopback endpoint/model identity string for UI & serialization."""
+    if not isinstance(record, dict):
+        return ""
+    eng = normalize_engine(record.get("engine", "ollama"))
+    model = str(record.get("model") or "").strip().lower()
+    port = record.get("port")
+    if port is None:
+        try:
+            port = engine_port(eng)
+        except ValueError:
+            port = ENGINE_DEFAULT_PORTS.get(eng, 0)
+    if model:
+        norm = model[:-7] if model.endswith(":latest") else model
+        return f"loopback:127.0.0.1:{int(port)}:{norm}"
+    digest = str(record.get("digest") or "").strip().lower()
+    return f"ollama:{digest}" if digest else ""
 
 
 def _valid_record(record: Any) -> dict[str, Any] | None:
@@ -285,6 +312,7 @@ def _valid_record(record: Any) -> dict[str, Any] | None:
             copy = dict(record)
             copy["engine"] = eng
             copy["canonical_identity"] = canonical_identity(copy)
+            copy["canonical_identities"] = sorted(canonical_identities(copy))
             return copy
     except (ValueError, TypeError, KeyError):
         pass
@@ -342,46 +370,64 @@ def _loopback_json_request(
     path: str,
     *,
     body: dict[str, Any] | None = None,
-    timeout: int = 5,
+    timeout: int | float = 5,
     label: str = "Local server",
     connect_error: str = "",
     status_error: str = "",
     cancel_event: Any = None,
 ) -> dict[str, Any]:
     """Strict 127.0.0.1 loopback JSON request with no proxies, no redirects,
-    bounded size, absolute deadline, and prompt cancellation interruption.
+    bounded size, enforced wall-clock deadline across all body reads, and prompt
+    cancellation interruption.
     """
     valid_port = _validate_port(port, label)
     if cancel_event is not None and cancel_event.is_set():
         raise InvocationCancelled(f"{label} request was cancelled.")
 
-    deadline = time.monotonic() + max(0.5, float(timeout))
-    connection = http.client.HTTPConnection(
-        "127.0.0.1", valid_port, timeout=max(0.5, float(timeout))
-    )
+    budget_s = max(0.05, float(timeout))
+    deadline = time.monotonic() + budget_s
+    connection = http.client.HTTPConnection("127.0.0.1", valid_port, timeout=budget_s)
     done = threading.Event()
-    watcher: threading.Thread | None = None
-    if cancel_event is not None:
+    aborted_reason: list[str] = []
+    tracked_socks: list[socket.socket] = []
 
-        def _watch_cancel() -> None:
-            while not done.wait(0.05):
-                if cancel_event.is_set():
-                    try:
-                        sock = getattr(connection, "sock", None)
-                        if sock is not None:
-                            sock.shutdown(socket.SHUT_RDWR)
-                    except OSError:
-                        pass
-                    try:
-                        connection.close()
-                    except OSError:
-                        pass
-                    return
+    def _track_sock(sock: Any) -> None:
+        if sock is not None and sock not in tracked_socks:
+            tracked_socks.append(sock)
 
-        watcher = threading.Thread(target=_watch_cancel, daemon=True)
-        watcher.start()
+    def _abort_socket() -> None:
+        _track_sock(getattr(connection, "sock", None))
+        for sock in list(tracked_socks):
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+        try:
+            connection.close()
+        except OSError:
+            pass
+
+    def _watchdog() -> None:
+        while not done.wait(0.025):
+            if cancel_event is not None and cancel_event.is_set():
+                aborted_reason.append("cancelled")
+                _abort_socket()
+                return
+            if time.monotonic() >= deadline:
+                aborted_reason.append("timeout")
+                _abort_socket()
+                return
+
+    watcher = threading.Thread(target=_watchdog, daemon=True)
+    watcher.start()
 
     try:
+        connection.connect()
+        _track_sock(getattr(connection, "sock", None))
         headers = {"Content-Type": "application/json"} if body is not None else {}
         connection.request(
             "POST" if body is not None else "GET",
@@ -389,26 +435,55 @@ def _loopback_json_request(
             json.dumps(body) if body is not None else None,
             headers,
         )
+        _track_sock(getattr(connection, "sock", None))
+        if cancel_event is not None and cancel_event.is_set():
+            raise InvocationCancelled(f"{label} request was cancelled.")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError(f"{label} timed out.")
         if connection.sock is not None:
-            connection.sock.settimeout(max(0.1, remaining))
+            connection.sock.settimeout(max(0.05, remaining))
         response = connection.getresponse()
+        resp_sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+        _track_sock(resp_sock)
+        if cancel_event is not None and cancel_event.is_set():
+            raise InvocationCancelled(f"{label} request was cancelled.")
         if 300 <= response.status < 400:
             raise ValueError(
                 f"{label} returned an HTTP redirect ({response.status}); redirects are rejected."
             )
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError(f"{label} timed out before reading response.")
-        if connection.sock is not None:
-            connection.sock.settimeout(max(0.1, remaining))
-        raw = response.read(MAX_LOCAL_RESPONSE_BYTES + 1)
-        if len(raw) > MAX_LOCAL_RESPONSE_BYTES:
-            raise ValueError(
-                f"{label} response exceeded the {MAX_LOCAL_RESPONSE_BYTES // 1_000_000} MB safety limit."
-            )
+
+        chunks: list[bytes] = []
+        total_read = 0
+        active_sock = resp_sock or getattr(connection, "sock", None)
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise InvocationCancelled(f"{label} request was cancelled.")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"{label} timed out while reading response body.")
+            if active_sock is not None:
+                active_sock.settimeout(max(0.03, min(0.1, remaining)))
+            to_read = min(65_536, (MAX_LOCAL_RESPONSE_BYTES + 1) - total_read)
+            try:
+                chunk = response.read1(to_read)
+            except socket.timeout:
+                continue
+            if not chunk:
+                break
+            total_read += len(chunk)
+            if total_read > MAX_LOCAL_RESPONSE_BYTES:
+                raise ValueError(
+                    f"{label} response exceeded the {MAX_LOCAL_RESPONSE_BYTES // 1_000_000} MB safety limit."
+                )
+            chunks.append(chunk)
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise InvocationCancelled(f"{label} request was cancelled.")
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"{label} exceeded deadline.")
+
+        raw = b"".join(chunks)
         if response.status != 200:
             raise ValueError(
                 status_error or f"Check the running {label} server on 127.0.0.1:{valid_port}."
@@ -416,21 +491,36 @@ def _loopback_json_request(
         data = json.loads(raw)
         if not isinstance(data, dict) or data.get("error"):
             raise ValueError(f"Unexpected {label} response.")
+        if cancel_event is not None and cancel_event.is_set():
+            raise InvocationCancelled(f"{label} request was cancelled.")
         return data
     except InvocationCancelled:
         raise
     except (OSError, http.client.HTTPException, TimeoutError) as exc:
-        if cancel_event is not None and cancel_event.is_set():
+        if (cancel_event is not None and cancel_event.is_set()) or "cancelled" in aborted_reason:
             raise InvocationCancelled(f"{label} request was cancelled.") from None
+        if (
+            "timeout" in aborted_reason
+            or isinstance(exc, TimeoutError)
+            or time.monotonic() >= deadline
+        ):
+            raise ValueError(
+                f"{label} timed out on 127.0.0.1:{valid_port} after {budget_s:.1f}s."
+            ) from exc
         raise ValueError(
             connect_error or f"Start {label} on this machine at 127.0.0.1:{valid_port} and retry."
         ) from exc
     except json.JSONDecodeError as exc:
+        if (cancel_event is not None and cancel_event.is_set()) or "cancelled" in aborted_reason:
+            raise InvocationCancelled(f"{label} request was cancelled.") from None
+        if "timeout" in aborted_reason or time.monotonic() >= deadline:
+            raise ValueError(
+                f"{label} timed out on 127.0.0.1:{valid_port} after {budget_s:.1f}s."
+            ) from exc
         raise ValueError(f"Invalid JSON response from {label} on 127.0.0.1:{valid_port}.") from exc
     finally:
         done.set()
-        if watcher is not None:
-            watcher.join(timeout=0.2)
+        watcher.join(timeout=0.2)
         connection.close()
 
 
@@ -499,7 +589,14 @@ def _model_identity_matches(requested: str, returned: Any, *, engine: str) -> bo
         ret_norm = ret if ":" in ret else f"{ret}:latest"
         if req_norm.lower() == ret_norm.lower():
             return True
-    if ("/" in ret or "/" in req) and Path(ret).name.lower() == Path(req).name.lower():
+    # Only allow local weight-file basename matching (e.g. llama-server returning
+    # /models/foo.gguf for requested foo.gguf), never namespace-qualified org/model IDs.
+    weight_exts = (".gguf", ".bin", ".safetensors")
+    req_is_bare_file = "/" not in req and req.lower().endswith(weight_exts)
+    ret_is_bare_file = "/" not in ret and ret.lower().endswith(weight_exts)
+    if req_is_bare_file and "/" in ret and Path(ret).name.lower() == req.lower():
+        return True
+    if ret_is_bare_file and "/" in req and Path(req).name.lower() == ret.lower():
         return True
     return False
 

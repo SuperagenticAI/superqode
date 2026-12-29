@@ -832,17 +832,19 @@ class QuorumDesktopService:
 
     @staticmethod
     def _compact_workflow_rpc(payload: dict[str, Any]) -> dict[str, Any]:
-        """Keep desktop RPC frames comfortably below Swift's 16 MiB frame limit.
+        """Guarantee desktop RPC frames stay well below Swift's 16 MiB frame limit.
 
-        Full artifacts and traces remain intact on disk for Export JSON and Finder inspection.
+        Full artifacts and traces remain intact on disk at `state_path` for Export JSON.
         """
-        max_field = 65_536
         max_total_bytes = 8 * 1024 * 1024
-        encoded = json.dumps(payload, default=str).encode("utf-8")
-        if len(encoded) <= max_total_bytes:
+
+        def encoded_size(obj: Any) -> int:
+            return len(json.dumps(obj, default=str).encode("utf-8"))
+
+        if encoded_size(payload) <= max_total_bytes:
             return payload
 
-        def clip(value: Any, limit: int = max_field) -> Any:
+        def clip(value: Any, limit: int) -> Any:
             if isinstance(value, str):
                 if len(value) <= limit:
                     return value
@@ -853,14 +855,64 @@ class QuorumDesktopService:
                 return {k: clip(v, limit) for k, v in value.items()}
             return value
 
-        compact = clip(payload, max_field)
+        compact = clip(payload, 32_768)
+        compact.pop("events", None)
         compact["rpc_truncated"] = True
-        if len(json.dumps(compact, default=str).encode("utf-8")) > max_total_bytes:
-            # Drop duplicated legacy `events` mirror and tighten field cap if still huge.
-            compact.pop("events", None)
-            compact = clip(compact, 12_000)
-            compact["rpc_truncated"] = True
-        return compact
+        if encoded_size(compact) <= max_total_bytes:
+            return compact
+
+        # Pass 3: tighten string cap and strip bulky per-event text bodies & repair archives.
+        compact = clip(compact, 4_096)
+        bulky_keys = {"prompt", "response", "stdout", "stderr", "diff", "trace", "receipt"}
+        for bucket_key in ("collaboration_events",):
+            rows = compact.get(bucket_key)
+            if isinstance(rows, list):
+                compact[bucket_key] = [
+                    {k: v for k, v in item.items() if k not in bulky_keys}
+                    if isinstance(item, dict)
+                    else item
+                    for item in rows
+                ]
+        if isinstance(compact.get("supertrace"), dict):
+            compact["supertrace"] = {
+                k: v
+                for k, v in compact["supertrace"].items()
+                if k not in {"collaboration_events", "events"}
+            }
+        compact["rpc_truncated"] = True
+        if encoded_size(compact) <= max_total_bytes:
+            return compact
+
+        # Pass 4: guaranteed final ceiling even with thousands of events or giant stages.
+        stages_summary = [
+            {k: v for k, v in st.items() if k not in {"artifact", "proposals"}}
+            for st in (compact.get("stages") or [])
+            if isinstance(st, dict)
+        ]
+        minimal = {
+            "run_id": compact.get("run_id", ""),
+            "status": compact.get("status", ""),
+            "reason": str(compact.get("reason") or "")[:4096],
+            "task": str(compact.get("task") or "")[:4096],
+            "execution_target": compact.get("execution_target", "local"),
+            "stage": compact.get("stage", ""),
+            "round": compact.get("round", 0),
+            "applied": bool(compact.get("applied")),
+            "applied_paths": compact.get("applied_paths") or [],
+            "apply_pending": bool(compact.get("apply_pending")),
+            "can_apply": bool(compact.get("can_apply")),
+            "verified": bool(compact.get("verified")),
+            "reviewed": bool(compact.get("reviewed")),
+            "release_ready": bool(compact.get("release_ready")),
+            "evidence_stale": bool(compact.get("evidence_stale")),
+            "candidate_digest": compact.get("candidate_digest", ""),
+            "agents": compact.get("agents") or {},
+            "stages": clip(stages_summary, 2_048),
+            "collaboration_events": (compact.get("collaboration_events") or [])[-200:],
+            "state_path": compact.get("state_path", ""),
+            "rpc_truncated": True,
+        }
+        return minimal
 
     def workflow_delete(self, params: dict[str, Any]) -> dict[str, Any]:
         """Delete a stored workflow run, cleaning up any leftover build worktrees."""
@@ -943,10 +995,12 @@ class QuorumDesktopService:
         except ValueError:
             if signalled:
                 root = Path(project_path).resolve()
+                prior = load_workflow_run(root, run_id, state_root=self.state_root)
+                attempt = (int(prior.get("resume_count") or 0) + 1) if prior else 0
                 run_dir = self.state_root / _repo_storage_key(root) / run_id
                 try:
                     run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-                    (run_dir / ".stop-0").touch(mode=0o600, exist_ok=True)
+                    (run_dir / f".stop-{attempt}").touch(mode=0o600, exist_ok=True)
                 except OSError:
                     pass
                 return {"cancelled": True, "run_id": run_id, "early": True}
@@ -1024,13 +1078,14 @@ class QuorumDesktopService:
 
             return qualify(model, engine=engine)
         if action == "workflow.apply":
-            return apply_workflow(
+            applied = apply_workflow(
                 self.service.project(params["project"]),
                 params["run_id"],
                 params["candidate_digest"],
                 state_root=self.state_root,
                 lease_root=self.service.root,
             )
+            return self._compact_workflow_rpc(applied)
         if action == "workflow.form":
             from superqode.quorum.formation import form_team
 

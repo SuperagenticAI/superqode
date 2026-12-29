@@ -72,6 +72,11 @@ def validate_panel(
         cid = canonical_member_id(raw)
         if not cid:
             raise ValueError("Quorum member ID cannot be empty")
+        if cid == "kimi":
+            raise ValueError(
+                "Kimi Code runs with automatic permissions in prompt mode and is restricted "
+                "to Builder until CLI-enforced read-only mode is available."
+            )
         if cid in seen:
             raise ValueError(f"Duplicate Quorum reviewer identity: {cid!r}")
         if builder_canon and cid == builder_canon:

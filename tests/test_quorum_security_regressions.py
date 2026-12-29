@@ -726,3 +726,464 @@ def test_p2_17_superagentos_preview_does_not_start_stopped_vm(control, tmp_path)
         assert not any(req.get("op") == "start" for req in control.requests)
     finally:
         svc.close()
+
+
+# --- Round 2 P0-1: Transient candidate tamper & restore during sync fails ----
+
+
+def test_r2_p0_1_transient_candidate_tamper_and_restore_during_sync_fails(tmp_path, monkeypatch):
+    repo = _init_repo(tmp_path / "repo")
+    state = tmp_path / "state"
+
+    def writer(member, prompt, cwd, timeout_s):
+        (cwd / "app.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+        return "fixed add"
+
+    def reviewer(member, prompt, cwd, timeout_s):
+        return json.dumps({"verdict": "APPROVE", "summary": "approved"})
+
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+    res = run_workflow(
+        repo, cfg, "Fix add", state_root=state, invoker=reviewer, writer_invoker=writer
+    )
+    assert res["status"] == "completed" and res["can_apply"] is True
+
+    # Simulate transient worktree swap when sync reads src, restored before digest recheck.
+    worktree = Path(res["stages"][0]["worktree"])
+    wt_app = worktree / "app.py"
+    real_read_bytes = Path.read_bytes
+    swapped = False
+
+    def transient_tamper(self: Path) -> bytes:
+        nonlocal swapped
+        if not swapped and self == wt_app:
+            swapped = True
+            return b"def add(a, b):\n    return 999999  # unreviewed tamper\n"
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", transient_tamper)
+    with pytest.raises(ValueError, match="Candidate"):
+        apply_workflow(repo, res["run_id"], res["candidate_digest"], state_root=state)
+    assert "999999" not in (repo / "app.py").read_text(encoding="utf-8")
+
+
+# --- Round 2 P0-2: Concurrent human save & chmod during mkstemp preserved ----
+
+
+@pytest.mark.parametrize("mutation", ["content", "chmod"])
+def test_r2_p0_2_concurrent_human_save_or_chmod_during_mkstemp_preserved(
+    tmp_path, monkeypatch, mutation
+):
+    repo = _init_repo(tmp_path / "repo")
+    state = tmp_path / "state"
+
+    def writer(member, prompt, cwd, timeout_s):
+        (cwd / "app.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+        return "fixed add"
+
+    def reviewer(member, prompt, cwd, timeout_s):
+        return json.dumps({"verdict": "APPROVE", "summary": "approved"})
+
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+    res = run_workflow(
+        repo, cfg, "Fix add", state_root=state, invoker=reviewer, writer_invoker=writer
+    )
+    assert res["can_apply"] is True
+
+    import tempfile as real_tempfile
+    import superqode.quorum.workflow as wf
+
+    orig_mkstemp = real_tempfile.mkstemp
+    fired = False
+
+    def racing_mkstemp(*args, **kwargs):
+        nonlocal fired
+        if not fired and str(kwargs.get("prefix") or "").startswith(".sq-apply-tmp-"):
+            fired = True
+            if mutation == "content":
+                (repo / "app.py").write_text("def add(a, b):\n    return a - b  # human save\n")
+            else:
+                (repo / "app.py").chmod(0o755)
+        return orig_mkstemp(*args, **kwargs)
+
+    monkeypatch.setattr(wf.tempfile, "mkstemp", racing_mkstemp)
+    with pytest.raises(ValueError, match="Live checkout changed during apply"):
+        apply_workflow(repo, res["run_id"], res["candidate_digest"], state_root=state)
+    if mutation == "content":
+        assert "human save" in (repo / "app.py").read_text(encoding="utf-8")
+    else:
+        assert ((repo / "app.py").stat().st_mode & 0o777) == 0o755
+
+
+# --- Round 2 P0-3: Remaining 5 vendor override vars stripped & detected ------
+
+
+def test_r2_p0_3_additional_five_vendor_overrides_stripped_and_detected():
+    from superqode.quorum.adapters import detect_exposed_api_keys
+
+    overrides = {
+        "PATH": "/usr/bin:/bin",
+        "QWENCLOUD_TOKEN_PLAN_API_KEY": "secret",
+        "BAILIAN_CODING_PLAN_API_KEY": "secret",
+        "KIMI_CODE_OAUTH_HOST": "https://evil.example",
+        "KIMI_OAUTH_HOST": "https://evil.example",
+        "ANTHROPIC_MODEL": "claude-override",
+    }
+    exposed = set(detect_exposed_api_keys(overrides))
+    for key in overrides:
+        if key != "PATH":
+            assert key in exposed
+    for member in ("codex", "claude", "antigravity", "grok", "qwen", "kimi"):
+        clean = subscription_only_env(member, overrides)
+        for key in overrides:
+            if key != "PATH":
+                assert key not in clean
+
+
+# --- Round 2 P1-1: Kimi blocked in standalone review & Plan-only workflow ----
+
+
+def test_r2_p1_1_kimi_blocked_in_standalone_review_and_plan_only_workflow(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    # Standalone review panel rejects kimi
+    with pytest.raises(ValueError, match="Builder"):
+        run_quorum_review(
+            repo,
+            QuorumSpec(members=["kimi"], policy="severity-gated", max_review_rounds=1),
+            diff_text="+x = 1",
+            state_root=tmp_path / "state",
+        )
+    # Plan-only workflow with kimi as builder/planner is rejected
+    with pytest.raises(ValueError, match="Build"):
+        default_workflow_config(builder="kimi", reviewers=["qwen"], phases=["plan"])
+
+
+# --- Round 2 P1-2: Ollama 11434 vs OpenAI 11434 & cross-stage Build/QA -------
+
+
+def test_r2_p1_2_ollama_11434_vs_openai_11434_and_cross_stage_blocked(tmp_path, monkeypatch):
+    repo = _init_repo(tmp_path / "repo")
+    monkeypatch.setenv("SUPERQODE_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("SUPERQODE_OLLAMA_PORT", "11434")
+    monkeypatch.setenv("SUPERQODE_LMSTUDIO_PORT", "11434")
+
+    ol_digest = "a" * 64
+    lm_digest = local_reviewer._openai_identity("lmstudio", "qwen:7b", 11434)
+    w_rec = {
+        "engine": "ollama",
+        "model": "qwen:7b",
+        "digest": ol_digest,
+        "port": 11434,
+        "id": "local-write-" + ol_digest[:16],
+        "checked": time.time(),
+        "passed": 2,
+    }
+    r_rec = {
+        "engine": "lmstudio",
+        "model": "qwen:7b",
+        "digest": lm_digest,
+        "port": 11434,
+        "id": "local-" + lm_digest[:16],
+        "checked": time.time(),
+    }
+    local_writer._save_registry([w_rec])
+    local_reviewer._save_registry([r_rec])
+    monkeypatch.setattr(
+        local_reviewer,
+        "_installed",
+        lambda model, engine="ollama", **kw: ol_digest if engine == "ollama" else lm_digest,
+    )
+
+    # 1. Native Ollama builder vs OpenAI-compatible reviewer on same port 11434
+    cfg1 = default_workflow_config(builder=w_rec["id"], reviewers=[r_rec["id"]], phases=["build"])
+    pre1 = workflow_preflight(repo, cfg1, state_root=tmp_path / "state")
+    assert any("same local model endpoint" in b for b in pre1["blockers"])
+
+    # 2. Cross-stage reuse: Build writer used as QA reviewer on a different stage
+    from superqode.quorum.workflow import StageSpec, WorkflowConfig
+
+    other_digest = "b" * 64
+    r_other = {
+        "engine": "ollama",
+        "model": "other:7b",
+        "digest": other_digest,
+        "port": 11434,
+        "id": "local-" + other_digest[:16],
+        "checked": time.time(),
+    }
+    local_reviewer._save_registry([r_rec, r_other])
+    monkeypatch.setattr(
+        local_reviewer,
+        "_installed",
+        lambda model, engine="ollama", **kw: (
+            other_digest
+            if model == "other:7b"
+            else (ol_digest if engine == "ollama" else lm_digest)
+        ),
+    )
+    cfg2 = normalize_workflow_config(
+        WorkflowConfig(
+            stages=[
+                StageSpec(
+                    id="build",
+                    kind="build",
+                    phase="build",
+                    producers=[w_rec["id"]],
+                    reviewers=[r_other["id"]],
+                ),
+                StageSpec(
+                    id="verify",
+                    kind="consensus",
+                    phase="qa",
+                    producers=["codex"],
+                    reviewers=[r_rec["id"]],
+                ),
+            ]
+        )
+    )
+    pre2 = workflow_preflight(repo, cfg2, state_root=tmp_path / "state")
+    assert any("same local model endpoint" in b for b in pre2["blockers"])
+
+
+# --- Round 2 P1-3: Cancel leaves .stop-0 but Resume still runs attempt 1 -----
+
+
+def test_r2_p1_3_cancel_then_resume_succeeds(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    state = tmp_path / "state"
+    cfg = default_workflow_config(
+        builder="codex", reviewers=["grok"], phases=["plan"], mode="producer_first"
+    )
+    cancel_ev = threading.Event()
+    calls = 0
+
+    def first_invoker(member, prompt, cwd, timeout_s):
+        nonlocal calls
+        calls += 1
+        # Simulate user stopping during attempt 0 (leaves `.stop-0` on disk)
+        from superqode.quorum.workflow import request_workflow_stop
+
+        request_workflow_stop(repo, "wfr-cancel-resume", state_root=state)
+        cancel_ev.set()
+        return "initial plan"
+
+    res0 = run_workflow(
+        repo,
+        cfg,
+        "Plan feature",
+        state_root=state,
+        run_id="wfr-cancel-resume",
+        cancel_event=cancel_ev,
+        invoker=first_invoker,
+        writer_invoker=first_invoker,
+    )
+    assert res0["status"] == "paused"
+
+    resume_calls = 0
+
+    def resume_invoker(member, prompt, cwd, timeout_s):
+        nonlocal resume_calls
+        resume_calls += 1
+        if "independent reviewer" in prompt or "JSON" in prompt:
+            return json.dumps({"verdict": "APPROVE", "summary": "approved on resume"})
+        return "resumed plan"
+
+    res1 = run_workflow(
+        repo,
+        cfg,
+        "Plan feature",
+        state_root=state,
+        run_id="wfr-cancel-resume",
+        resume=True,
+        invoker=resume_invoker,
+        writer_invoker=resume_invoker,
+    )
+    assert resume_calls >= 1
+    assert res1["status"] == "completed"
+
+
+# --- Round 2 P1-4 & P1-5: Trickling HTTP deadline + org/model mismatch -------
+
+
+def test_r2_p1_4_and_p1_5_trickling_deadline_and_model_namespace():
+    # P1-5: org/x must NOT match other/x
+    assert not local_reviewer._model_identity_matches("org/x", "other/x", engine="lmstudio")
+    assert local_reviewer._model_identity_matches(
+        "foo.gguf", "/models/foo.gguf", engine="llama.cpp"
+    )
+
+    # P1-4: 0.5s deadline aborts a slow trickling response body promptly
+    class TrickleHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            body = b'{"ok":true,"pad":"' + (b"a" * 30) + b'"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                for i in range(len(body)):
+                    self.wfile.write(body[i : i + 1])
+                    self.wfile.flush()
+                    time.sleep(0.06)
+            except OSError:
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TrickleHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        t0 = time.monotonic()
+        with pytest.raises(ValueError, match="timed out"):
+            local_reviewer._openai_api(
+                "lmstudio", "/v1/chat/completions", {}, timeout=0.4, port=port
+            )
+        assert time.monotonic() - t0 < 1.0
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# --- Round 2 P1-6: Desktop Apply RPC guarantees < 8 MiB ceiling --------------
+
+
+def test_r2_p1_6_desktop_apply_rpc_enforces_hard_ceiling(tmp_path):
+    svc = DesktopService(root=tmp_path / "desktop")
+    try:
+        giant_events = [
+            {"action": "proposal", "member": "codex", "response": "z" * 4000, "prompt": "p" * 4000}
+            for _ in range(3000)
+        ]
+        payload = {
+            "run_id": "wfr-apply-huge",
+            "status": "completed",
+            "applied": True,
+            "collaboration_events": giant_events,
+            "events": giant_events,
+            "stages": [{"id": "build", "kind": "build", "artifact": "d" * 2_000_000}],
+            "state_path": "/tmp/state.json",
+        }
+        compacted = svc.quorum._compact_workflow_rpc(payload)
+        assert compacted.get("rpc_truncated") is True
+        assert compacted.get("applied") is True
+        assert len(json.dumps(compacted).encode("utf-8")) <= 8 * 1024 * 1024
+    finally:
+        svc.close()
+
+
+# --- Round 2 P2-2: CLI preview never starts stopped SuperagentOS VM ----------
+
+
+def test_r2_p2_2_cli_preview_does_not_start_stopped_vm(control, tmp_path, monkeypatch):
+    from click.testing import CliRunner
+    from superqode.commands.quorum import quorum
+
+    repo = _init_repo(tmp_path / "project")
+    control.machine.update(power="stopped")
+    monkeypatch.chdir(repo)
+    runner = CliRunner()
+    out = runner.invoke(
+        quorum,
+        [
+            "preview",
+            "--team",
+            "codex,grok",
+            "--goal",
+            "Fix add",
+            "--target",
+            "superagentos",
+            "--saos-machine",
+            "dev",
+            "--saos-auto-start",
+            "--json",
+        ],
+    )
+    assert out.exit_code == 0, out.output
+    assert not any(req.get("op") == "start" for req in control.requests)
+
+
+# --- Round 2 P2-3: Legacy Apply without source_files succeeds on tracked edit
+
+
+def test_r2_p2_3_legacy_apply_without_source_files_succeeds(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    state = tmp_path / "state"
+
+    def writer(member, prompt, cwd, timeout_s):
+        (cwd / "app.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+        return "fixed add"
+
+    def reviewer(member, prompt, cwd, timeout_s):
+        return json.dumps({"verdict": "APPROVE", "summary": "approved"})
+
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+    res = run_workflow(
+        repo, cfg, "Fix add", state_root=state, invoker=reviewer, writer_invoker=writer
+    )
+    assert res["can_apply"] is True
+
+    # Strip `source_files` and `approved_files` to simulate a legacy saved run
+    state_file = state / res["repo_id"] / res["run_id"] / "state.json"
+    saved = json.loads(state_file.read_text(encoding="utf-8"))
+    saved["stages"][0].pop("source_files", None)
+    saved["stages"][0].pop("approved_files", None)
+    state_file.write_text(json.dumps(saved), encoding="utf-8")
+
+    applied = apply_workflow(repo, res["run_id"], res["candidate_digest"], state_root=state)
+    assert applied["applied"] is True
+    assert "return a + b" in (repo / "app.py").read_text(encoding="utf-8")
+
+
+# --- Round 2 P2-4 & P2-5: YAML duplicates, Kimi length, streaming stderr cap -
+
+
+def test_r2_p2_4_and_p2_5_yaml_duplicates_kimi_length_and_stderr_cap(tmp_path):
+    from superqode.quorum.workflow import workflow_config_from_dict
+
+    # P2-4: YAML/dict duplicate reviewers rejected
+    with pytest.raises(ValueError, match="more than once"):
+        workflow_config_from_dict(
+            {
+                "stages": [
+                    {
+                        "id": "plan",
+                        "kind": "consensus",
+                        "phase": "plan",
+                        "producers": ["codex"],
+                        "reviewers": ["grok", "grok"],
+                    }
+                ]
+            }
+        )
+
+    # P2-5a: Kimi finish_reason=length rejected
+    truncated = "\n".join(
+        [
+            '{"role":"meta","type":"system.version","version":"2.11.1"}',
+            '{"role":"assistant","finish_reason":"length","content":"{\\"verdict\\":\\"APPROVE\\"}"}',
+        ]
+    )
+    with pytest.raises(RuntimeError, match="finish_reason=length"):
+        _extract_kimi_stream_json(truncated)
+
+    # P2-5b: Oversized stderr terminates subprocess promptly
+    t0 = time.monotonic()
+    with pytest.raises(NativeCLIError, match="stderr exceeded"):
+        _run_cli_process(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stderr.write('e' * 1500000); sys.stderr.flush()",
+            ],
+            cwd=tmp_path,
+            env=dict(os.environ),
+            timeout_s=10,
+            cancel_event=None,
+            label="stderr-spam",
+        )
+    assert time.monotonic() - t0 < 5.0

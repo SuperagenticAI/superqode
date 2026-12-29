@@ -38,6 +38,7 @@ struct QuorumWorkspaceView: View {
   // Preview & execution state
   @State private var preview: [String: Any] = [:]
   @State private var previewKey = ""
+  @State private var previewError = ""
   @State private var loadingPreview = false
   @State private var previewTask: Task<Void, Never>?
 
@@ -176,12 +177,19 @@ struct QuorumWorkspaceView: View {
       let name = target.selected?.name ?? "SuperagentOS VM"
       return ("SuperagentOS · \(name) (isolated guest VM)", false)
     }
-    let active = [builder] + selectedReviewers
-    let hasExternal = active.contains { !$0.isEmpty && !$0.hasPrefix("local-") }
-    if !active.isEmpty && !hasExternal {
+    var active = [builder] + selectedReviewers
+    if onExhaustion == "chair_resolve" && !chair.isEmpty {
+      active.append(chair)
+    }
+    let nonEmpty = active.filter { !$0.isEmpty }
+    let hasExternal = nonEmpty.contains { !$0.hasPrefix("local-") }
+    if !nonEmpty.isEmpty && !hasExternal {
       return ("100% local on This Mac (prompts stay on 127.0.0.1)", true)
     }
-    return ("This Mac · external vendor CLI(s) receive scoped code", false)
+    let chairNote = (onExhaustion == "chair_resolve" && !chair.isEmpty && !chair.hasPrefix("local-"))
+      ? " (including Chair)"
+      : ""
+    return ("This Mac · external vendor CLI(s) receive scoped code\(chairNote)", false)
   }
 
   private func seatTitle(_ id: String) -> String {
@@ -256,6 +264,9 @@ struct QuorumWorkspaceView: View {
       return "\(seatTitle(builder)) and \(seatTitle(dupRev)) share the same local model endpoint. Choose two distinct models."
     }
     if orderedPhases.isEmpty { return "Pick a workflow template." }
+    if builder == "kimi" && orderedPhases.contains(where: { $0 != "build" }) {
+      return "Kimi Code can only run in Build-only workflows until CLI-enforced read-only mode is available."
+    }
     if selectedPhases.contains("release") && selectedReviewers.count < 2 {
       return "Release gate requires at least two independent reviewers."
     }
@@ -264,6 +275,9 @@ struct QuorumWorkspaceView: View {
     }
     if onExhaustion == "chair_resolve" && (chair.isEmpty || !chairCandidates.contains(chair)) {
       return "Choose a Chair agent in Options & privacy, or switch 'If rounds exhaust' to Pause."
+    }
+    if !previewError.isEmpty {
+      return "Readiness check failed: \(previewError)"
     }
     if loadingPreview || previewKey != configKey {
       return "Checking team and repository readiness..."
@@ -704,8 +718,11 @@ struct QuorumWorkspaceView: View {
             .foregroundStyle(dest.isLocalOnly ? .primary : .secondary)
           Spacer()
         }
+        let chairSummary = (onExhaustion == "chair_resolve" && !chair.isEmpty)
+          ? "  ·  Chair: \(seatTitle(chair))"
+          : ""
         Text(
-          "Builder: \(builder.isEmpty ? "None" : seatTitle(builder))  ·  Reviewers: \(selectedReviewers.isEmpty ? "None selected" : selectedReviewers.map(seatTitle).joined(separator: ", "))"
+          "Builder: \(builder.isEmpty ? "None" : seatTitle(builder))  ·  Reviewers: \(selectedReviewers.isEmpty ? "None selected" : selectedReviewers.map(seatTitle).joined(separator: ", "))\(chairSummary)"
         )
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
@@ -812,9 +829,9 @@ struct QuorumWorkspaceView: View {
         }
       } else if rosterTab == "china" {
         HStack(spacing: 8) {
-          teamPresetButton("Kimi + Qwen", lead: "kimi", reviewers: ["qwen"])
+          teamPresetButton("Kimi + Qwen (Build)", lead: "kimi", reviewers: ["qwen"], phasesOverride: ["build"])
           teamPresetButton("Qwen + Codex", lead: "qwen", reviewers: ["codex"])
-          teamPresetButton("Kimi + Qwen + Codex", lead: "kimi", reviewers: ["qwen", "codex"])
+          teamPresetButton("Kimi + Qwen + Codex (Build)", lead: "kimi", reviewers: ["qwen", "codex"], phasesOverride: ["build"])
         }
 
         Text("Verified official CLIs from Alibaba (Qwen Code) and Moonshot (Kimi Code). Sign in via each CLI (`qwen` /auth, `kimi` /login); mix freely with US Labs or Local AI.")
@@ -1016,13 +1033,17 @@ struct QuorumWorkspaceView: View {
     )
   }
 
-  private func teamPresetButton(_ title: String, lead: String, reviewers: [String]) -> some View {
+  private func teamPresetButton(_ title: String, lead: String, reviewers: [String], phasesOverride: Set<String>? = nil) -> some View {
     let available = Set(availableSeatIDs)
     let supported = builders.contains(lead) && reviewers.allSatisfy { available.contains($0) && isReviewerAllowed($0) }
-    let active = builder == lead && Set(selectedReviewers) == Set(reviewers)
+    let active = builder == lead && Set(selectedReviewers) == Set(reviewers) && (phasesOverride == nil || selectedPhases == phasesOverride)
     return Button {
       builder = lead
       selectedReviewers = reviewers
+      if let phasesOverride {
+        selectedPhases = phasesOverride
+        checksOnly = false
+      }
     } label: {
       Text(title)
         .font(.system(size: 12.5, weight: active ? .bold : .medium))
@@ -1134,6 +1155,14 @@ struct QuorumWorkspaceView: View {
             .foregroundStyle(task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondary : Color.orange)
             .textSelection(.enabled)
           Spacer()
+          if builder == "kimi" && orderedPhases.contains(where: { $0 != "build" }) {
+            Button("Switch to Build only") {
+              selectedPhases = ["build"]
+              checksOnly = false
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+          }
           if minimumRequiredCalls > 0 && maxProviderCalls < minimumRequiredCalls {
             Button("Raise limit to \(minimumRequiredCalls)") {
               maxProviderCalls = minimumRequiredCalls
@@ -1141,8 +1170,10 @@ struct QuorumWorkspaceView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
           }
-          if !blockers.isEmpty || !missingRoutes.isEmpty {
-            Button("Check again") { Task { await loadLocalSeats(refreshReadiness: true); await refreshPreview() } }
+          if !previewError.isEmpty || !blockers.isEmpty || !missingRoutes.isEmpty {
+            Button(previewError.isEmpty ? "Check again" : "Retry check") {
+              Task { await loadLocalSeats(refreshReadiness: true); await refreshPreview() }
+            }
               .buttonStyle(.bordered)
               .controlSize(.small)
               .disabled(loadingPreview)
@@ -1691,6 +1722,9 @@ struct QuorumWorkspaceView: View {
        selectedReviewers.contains(where: { seatCanonicalIdentity($0) == bCanon }) {
       return false
     }
+    if builder == "kimi" && orderedPhases.contains(where: { $0 != "build" }) {
+      return false
+    }
     if selectedPhases.contains("release") && selectedReviewers.count < 2 { return false }
     if selectedPhases.contains("release") && onExhaustion == "accept_with_dissent" { return false }
     if onExhaustion == "chair_resolve" && (chair.isEmpty || !chairCandidates.contains(chair)) {
@@ -1702,6 +1736,7 @@ struct QuorumWorkspaceView: View {
   private func refreshPreview() async {
     let key = configKey
     previewKey = ""
+    previewError = ""
     preview = [:]
     loadingPreview = false
     guard !isViewingRun, app.connected, configValid else { return }
@@ -1717,9 +1752,13 @@ struct QuorumWorkspaceView: View {
         target.machines[index].power = power
       }
       previewKey = key
+      previewError = ""
       error = ""
     } catch {
-      if !Task.isCancelled, key == configKey { self.error = error.localizedDescription }
+      if !Task.isCancelled, key == configKey {
+        previewError = error.localizedDescription
+        self.error = error.localizedDescription
+      }
     }
   }
 

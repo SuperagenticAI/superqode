@@ -205,5 +205,10 @@ def test_kimi_stream_json_extraction_and_reviewer_invocation(tmp_path, monkeypat
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake_bin}:{os.environ.get('PATH', '')}")
     monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
-    out = invoke_native_cli("kimi", "review diff", tmp_path)
+    # Kimi is Builder-only at the invocation boundary until CLI-enforced read-only mode exists.
+    from superqode.quorum.adapters import UnverifiedRouteError
+
+    with pytest.raises(UnverifiedRouteError, match="Builder"):
+        invoke_native_cli("kimi", "review diff", tmp_path)
+    out = invoke_native_cli_write("kimi", "implement change", tmp_path)
     assert out == '{"verdict":"APPROVE","summary":"clean"}'

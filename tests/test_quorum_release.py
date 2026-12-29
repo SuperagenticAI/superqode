@@ -347,7 +347,7 @@ def test_apply_rolls_back_a_partial_failure(tmp_path, monkeypatch, concurrent_ed
         invoker=approve,
         writer_invoker=writer,
     )
-    original = workflow.os.replace
+    original = workflow.os.link
 
     def fail_second(src, dest):
         if dest == root / "second.py":
@@ -356,7 +356,7 @@ def test_apply_rolls_back_a_partial_failure(tmp_path, monkeypatch, concurrent_ed
             raise OSError("simulated IO failure")
         return original(src, dest)
 
-    monkeypatch.setattr(workflow.os, "replace", fail_second)
+    monkeypatch.setattr(workflow.os, "link", fail_second)
     with pytest.raises(OSError, match="simulated"):
         apply_workflow(root, result["run_id"], result["candidate_digest"], state_root=state)
     if concurrent_edit:

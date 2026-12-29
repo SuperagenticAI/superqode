@@ -454,7 +454,7 @@ def workflow_preview_cmd(config, as_json, **options):
     """Check routes, budget and verification without invoking a model."""
     try:
         cfg = _target_config(load_workflow_config(config), options)
-        info = workflow_preflight(Path.cwd(), cfg)
+        info = workflow_preflight(Path.cwd(), cfg, preview_only=True)
     except (ValueError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
     info["stages"] = [s.to_dict() for s in cfg.stages]
@@ -1066,7 +1066,7 @@ def _task(
                 max_provider_calls=(max_calls or 24) - selection["planner_calls"],
             )
         cfg = _target_config(cfg, options)
-        info = workflow_preflight(root, cfg)
+        info = workflow_preflight(root, cfg, preview_only=not execute)
         info["total_call_limit"] = cfg.max_provider_calls + selection["planner_calls"]
         info["minimum_total_calls"] = info["minimum_calls"] + selection["planner_calls"]
         blocks = list(info["blockers"]) + [

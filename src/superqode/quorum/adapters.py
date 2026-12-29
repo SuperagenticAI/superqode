@@ -141,6 +141,11 @@ _EXTRA_BLOCKED_VARS: frozenset[str] = frozenset(
         "ANTHROPIC_AUTH_TOKEN",
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_CUSTOM_HEADERS",
+        "ANTHROPIC_MODEL",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_SMALL_FAST_MODEL",
         "CLAUDE_CODE_USE_BEDROCK",
         "CLAUDE_CODE_USE_VERTEX",
         "CLAUDE_CODE_USE_FOUNDRY",
@@ -148,32 +153,51 @@ _EXTRA_BLOCKED_VARS: frozenset[str] = frozenset(
         "OPENAI_API_KEY",
         "CODEX_API_KEY",
         "OPENAI_BASE_URL",
+        "CODEX_BASE_URL",
         "OPENAI_ORG_ID",
         "OPENAI_PROJECT",
+        "OPENAI_MODEL",
+        "CODEX_MODEL",
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
         "GOOGLE_GENAI_USE_VERTEXAI",
         "GOOGLE_GEMINI_BASE_URL",
         "GEMINI_BASE_URL",
+        "GEMINI_MODEL",
+        "GOOGLE_CLOUD_PROJECT",
+        "GOOGLE_CLOUD_LOCATION",
         "XAI_API_KEY",
         "GROK_CODE_XAI_API_KEY",
         "GROK_BASE_URL",
         "XAI_BASE_URL",
+        "GROK_MODEL",
+        "XAI_MODEL",
         "DEEPSEEK_API_KEY",
         "MINIMAX_API_KEY",
         "MOONSHOT_API_KEY",
         "MOONSHOT_BASE_URL",
+        "MOONSHOT_MODEL",
         "KIMI_API_KEY",
         "KIMI_MODEL_API_KEY",
         "KIMI_MODEL_NAME",
         "KIMI_MODEL_BASE_URL",
         "KIMI_CODE_BASE_URL",
+        "KIMI_CODE_OAUTH_HOST",
+        "KIMI_OAUTH_HOST",
+        "KIMI_CODE_MODEL",
         "DASHSCOPE_API_KEY",
         "DASHSCOPE_BASE_URL",
+        "DASHSCOPE_MODEL",
         "QWEN_API_KEY",
         "QWEN_BASE_URL",
+        "QWEN_MODEL",
+        "QWEN_OAUTH_HOST",
         "QWENCLOUD_API_KEY",
+        "QWENCLOUD_TOKEN_PLAN_API_KEY",
+        "QWENCLOUD_CODING_PLAN_API_KEY",
+        "BAILIAN_API_KEY",
         "BAILIAN_TOKEN_PLAN_API_KEY",
+        "BAILIAN_CODING_PLAN_API_KEY",
         "ZAI_API_KEY",
         "ZHIPUAI_API_KEY",
         "OPENROUTER_API_KEY",
@@ -390,11 +414,13 @@ def _run_cli_process(
     cancel_event: Any,
     label: str,
 ) -> subprocess.CompletedProcess:
-    """Run a CLI subprocess that honours cancellation and wall-clock timeouts mid-flight.
+    """Run a CLI subprocess with streaming output caps, cancellation, and group cleanup.
 
-    The child runs in its own session so cancellation/timeout can reap the entire
-    process group instead of leaking vendor child workers.
+    Both stdout and stderr are drained incrementally with a hard byte ceiling so a
+    runaway CLI cannot exhaust memory before termination.
     """
+    import threading
+
     proc = subprocess.Popen(
         argv,
         cwd=str(cwd),
@@ -404,36 +430,97 @@ def _run_cli_process(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
         start_new_session=True,
     )
+    overflow = threading.Event()
+    overflow_stream: list[str] = []
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+
+    def _drain(stream, bucket: list[bytes], name: str) -> None:
+        total = 0
+        try:
+            while stream is not None:
+                chunk = stream.read(32_768)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_CLI_OUTPUT_BYTES:
+                    overflow_stream.append(name)
+                    overflow.set()
+                    break
+                bucket.append(chunk)
+        except (OSError, ValueError):
+            pass
+
+    t_out = threading.Thread(target=_drain, args=(proc.stdout, out_chunks, "stdout"), daemon=True)
+    t_err = threading.Thread(target=_drain, args=(proc.stderr, err_chunks, "stderr"), daemon=True)
+    t_out.start()
+    t_err.start()
+
+    def _close_pipes() -> None:
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except OSError:
+                pass
+
     deadline = time.monotonic() + max(1, int(timeout_s))
     while True:
-        try:
-            stdout, stderr = proc.communicate(timeout=0.2)
-            if len((stdout or "").encode("utf-8", errors="replace")) > MAX_CLI_OUTPUT_BYTES:
+        if overflow.is_set():
+            _terminate_process_group(proc)
+            _close_pipes()
+            t_out.join(timeout=0.3)
+            t_err.join(timeout=0.3)
+            which = overflow_stream[0] if overflow_stream else "output"
+            raise NativeCLIError(
+                f"{label} {which} exceeded the {MAX_CLI_OUTPUT_BYTES // 1024} KiB safety limit.",
+                kind="cli_error",
+                member_id=canonical_member_id(label),
+                returncode=proc.returncode or 1,
+                detail=f"oversized_{which}",
+            )
+        if cancel_event is not None and cancel_event.is_set():
+            _terminate_process_group(proc)
+            _close_pipes()
+            t_out.join(timeout=0.3)
+            t_err.join(timeout=0.3)
+            raise InvocationCancelled(f"{label} invocation was cancelled") from None
+        rc = proc.poll()
+        if rc is not None:
+            t_out.join(timeout=0.5)
+            t_err.join(timeout=0.5)
+            if overflow.is_set():
+                which = overflow_stream[0] if overflow_stream else "output"
                 raise NativeCLIError(
-                    f"{label} output exceeded the {MAX_CLI_OUTPUT_BYTES // 1024} KiB safety limit.",
+                    f"{label} {which} exceeded the {MAX_CLI_OUTPUT_BYTES // 1024} KiB safety limit.",
                     kind="cli_error",
                     member_id=canonical_member_id(label),
-                    returncode=proc.returncode,
-                    detail="oversized_stdout",
+                    returncode=rc,
+                    detail=f"oversized_{which}",
                 )
-            return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
-        except subprocess.TimeoutExpired:
-            if cancel_event is not None and cancel_event.is_set():
+            if t_out.is_alive() or t_err.is_alive():
+                # Leader exited while a descendant kept a pipe open; reap the group.
                 _terminate_process_group(proc)
-                _drain_after_terminate(proc)
-                raise InvocationCancelled(f"{label} invocation was cancelled") from None
-            if time.monotonic() >= deadline:
-                _terminate_process_group(proc)
-                _, stderr = _drain_after_terminate(proc)
-                if stderr:
-                    failure = classify_cli_failure(label, proc.returncode, stderr)
-                    if failure.kind in {"quota_exhausted", "auth_required", "rate_limited"}:
-                        raise failure from None
-                # argv includes the full prompt and may contain source code.
-                raise subprocess.TimeoutExpired(label, timeout_s) from None
+                _close_pipes()
+                t_out.join(timeout=0.3)
+                t_err.join(timeout=0.3)
+            stdout = b"".join(out_chunks).decode("utf-8", errors="replace")
+            stderr = b"".join(err_chunks).decode("utf-8", errors="replace")
+            return subprocess.CompletedProcess(argv, rc, stdout, stderr)
+        if time.monotonic() >= deadline:
+            _terminate_process_group(proc)
+            _close_pipes()
+            t_out.join(timeout=0.3)
+            t_err.join(timeout=0.3)
+            stderr = b"".join(err_chunks).decode("utf-8", errors="replace")
+            if stderr:
+                failure = classify_cli_failure(label, proc.returncode or 1, stderr)
+                if failure.kind in {"quota_exhausted", "auth_required", "rate_limited"}:
+                    raise failure from None
+            raise subprocess.TimeoutExpired(label, timeout_s) from None
+        time.sleep(0.05)
 
 
 @dataclass
@@ -729,6 +816,14 @@ def _extract_kimi_stream_json(raw: str) -> str:
         if role != "assistant":
             continue
 
+        finish_reason = (
+            str(obj.get("finish_reason") or obj.get("stop_reason") or "").strip().lower()
+        )
+        if finish_reason and finish_reason not in {"stop", "end_turn", "completed"}:
+            raise RuntimeError(
+                f"Incomplete Kimi Code assistant response (finish_reason={finish_reason})."
+            )
+
         content = obj.get("content")
         extracted = ""
         if isinstance(content, str):
@@ -777,6 +872,12 @@ def invoke_native_cli(
     - Detects any file writes inside ``cwd`` and raises ``IsolationViolationError``.
     """
     cid = canonical_member_id(member_id)
+    if cid in BUILDER_ONLY_CLI_MEMBERS:
+        vendor = _VENDOR_NAMES.get(cid, cid.capitalize())
+        raise UnverifiedRouteError(
+            f"{vendor} runs with automatic permissions in prompt mode and is restricted to "
+            "Builder (build stage) until CLI-enforced read-only mode is available."
+        )
     if cid.startswith("local-"):
         from .local_reviewer import invoke
 

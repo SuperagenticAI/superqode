@@ -308,6 +308,15 @@ def normalize_workflow_config(config: WorkflowConfig) -> WorkflowConfig:
                 f"{', '.join(builder_only_reviewers)} can only run as Builder until "
                 "CLI-enforced read-only mode is available."
             )
+        if kind != "build":
+            builder_only_nonbuild = [
+                m for m in [*producers, *participants] if m in BUILDER_ONLY_CLI_MEMBERS
+            ]
+            if builder_only_nonbuild:
+                raise ValueError(
+                    f"{', '.join(dict.fromkeys(builder_only_nonbuild))} can only run in Build "
+                    "stages until CLI-enforced read-only mode is available."
+                )
         if chair in BUILDER_ONLY_CLI_MEMBERS:
             raise ValueError(
                 f"{chair} cannot be used as Chair until CLI-enforced read-only mode is available."
@@ -418,6 +427,17 @@ def workflow_config_from_dict(data: dict[str, Any]) -> WorkflowConfig:
     for raw in raw_stages:
         if not isinstance(raw, dict):
             raise ValueError("Each workflow stage must be a mapping")
+        raw_rev = raw.get("reviewers") or raw.get("reviewer") or []
+        if isinstance(raw_rev, str):
+            raw_rev_list = [part.strip() for part in raw_rev.split(",") if part.strip()]
+        elif isinstance(raw_rev, (list, tuple)):
+            raw_rev_list = [str(item).strip() for item in raw_rev if str(item).strip()]
+        else:
+            raw_rev_list = []
+        canon_rev = [canonical_member_id(m) for m in raw_rev_list]
+        if len(canon_rev) != len(set(canon_rev)):
+            stage_label = str(raw.get("id") or "").strip() or "stage"
+            raise ValueError(f"Stage {stage_label!r} cannot list the same reviewer more than once.")
         stages.append(
             StageSpec(
                 id=str(raw.get("id") or "").strip(),
@@ -429,7 +449,7 @@ def workflow_config_from_dict(data: dict[str, Any]) -> WorkflowConfig:
                 mode=str(raw.get("mode") or "producer_first"),
                 participants=_member_list(raw.get("participants") or raw.get("agents") or []),
                 producers=_member_list(raw.get("producers") or raw.get("producer") or []),
-                reviewers=_member_list(raw.get("reviewers") or raw.get("reviewer") or []),
+                reviewers=_member_list(raw_rev),
                 policy=str(raw.get("policy") or ""),
                 max_rounds=int(raw.get("max_rounds") or 0),
                 timeout_s=int(raw.get("timeout_s") or 0),
@@ -1832,10 +1852,14 @@ def _live_path_conflicts_with_candidate(
     return sorted(set(conflicts))
 
 
-def _candidate_digest(worktree: Path, base_ref: str) -> str:
+def _candidate_snapshot(
+    worktree: Path, base_ref: str
+) -> tuple[str, dict[str, dict[str, Any] | None]]:
+    """Compute both candidate digest and per-file approved sha256/exec manifest from one read."""
     if not (worktree / ".git").is_file():
         raise ValueError("Candidate worktree is missing. Start a fresh review.")
     files = []
+    approved_files: dict[str, dict[str, Any] | None] = {}
     for op, name in sorted(_worktree_change_operations(worktree, base_ref)):
         src = worktree / name
         if (
@@ -1849,14 +1873,16 @@ def _candidate_digest(worktree: Path, base_ref: str) -> str:
             )
         if op == "D":
             files.append((op, name))
+            approved_files[name] = None
         else:
             content = src.read_bytes()
             if b"\x00" in content:
                 raise ValueError("Binary changes require manual review.")
-            files.append(
-                (op, name, src.stat().st_mode & 0o111, hashlib.sha256(content).hexdigest())
-            )
-    return _digest(
+            exec_bits = src.stat().st_mode & 0o111
+            digest_hex = hashlib.sha256(content).hexdigest()
+            files.append((op, name, exec_bits, digest_hex))
+            approved_files[name] = {"sha256": digest_hex, "exec": exec_bits}
+    digest = _digest(
         json.dumps(
             [
                 files,
@@ -1866,6 +1892,12 @@ def _candidate_digest(worktree: Path, base_ref: str) -> str:
             ]
         )
     )
+    return digest, approved_files
+
+
+def _candidate_digest(worktree: Path, base_ref: str) -> str:
+    digest, _ = _candidate_snapshot(worktree, base_ref)
+    return digest
 
 
 def _stage_calls(config, s):
@@ -1912,7 +1944,7 @@ def workflow_preflight(
             privacy["execution_allowed"],
             allow_start=not preview_only,
         )
-    local_identities: dict[str, tuple[str, str]] = {}
+    local_identities: dict[str, tuple[set[str], str]] = {}
     for route in map(
         verify_subscription_route, members if config.execution_target == "local" else []
     ):
@@ -1934,6 +1966,7 @@ def workflow_preflight(
         local_model = ""
         if local:
             from .local_reviewer import (
+                canonical_identities as local_canonical_identities,
                 canonical_identity as local_canonical_identity,
                 check_model,
                 engine_label,
@@ -1950,7 +1983,7 @@ def workflow_preflight(
                 local_engine = cached.get("engine", "ollama")
                 local_model = str(cached.get("model") or "")
                 local_identities[route.member_id] = (
-                    local_canonical_identity(cached),
+                    local_canonical_identities(cached),
                     f"{engine_label(local_engine)} · {local_model}",
                 )
             if ready and privacy["execution_allowed"]:
@@ -1964,7 +1997,7 @@ def workflow_preflight(
                     local_engine = info.get("engine", local_engine)
                     local_model = str(info.get("model") or local_model)
                     local_identities[route.member_id] = (
-                        local_canonical_identity(info),
+                        local_canonical_identities(info),
                         f"{engine_label(local_engine)} · {local_model}",
                     )
                 except ValueError as exc:
@@ -1985,43 +2018,56 @@ def workflow_preflight(
             "read_only_enforced": route.read_only_enforced,
         }
         if local and local_model:
+            primary_canon = (
+                local_canonical_identity({"engine": local_engine, "model": local_model})
+                if not cached
+                else local_canonical_identity(cached)
+            )
             route_entry.update(
                 engine=local_engine,
                 engine_label=engine_label(local_engine),
                 model=local_model,
                 display_name=local_model,
-                canonical_identity=local_identities.get(route.member_id, ("", ""))[0],
+                canonical_identity=primary_canon,
             )
         routes.append(route_entry)
     calls = sum(_stage_calls(config, stage) for stage in config.stages)
     checks = any(s.phase == "qa" for s in config.stages) and (root / config.verify_config).is_file()
     blockers = list(guest_blockers) if privacy["execution_allowed"] else [privacy["notice"]]
-    # Reject identical local endpoint/model identities across Builder and Reviewer seats,
-    # even when registered through different OpenAI-compatible engine names (e.g. MLX vs llama.cpp).
+    # Reject identical local endpoint/model/weight identities across Builder and Reviewer seats
+    # both per-stage and across stages (e.g. Build writer reused as QA/Release reviewer, or
+    # native Ollama on 11434 paired with an OpenAI-compatible engine on 11434).
+    all_build_writer_keys: set[str] = set()
+    for w_id in writers:
+        if w_id in local_identities:
+            all_build_writer_keys |= local_identities[w_id][0]
     for stage in config.stages:
-        producer_canon = {
-            local_identities[m][0]: local_identities[m][1]
-            for m in stage.producers
-            if m in local_identities and local_identities[m][0]
-        }
-        seen_reviewer_canon: dict[str, str] = {}
+        producer_keys: set[str] = set(all_build_writer_keys)
+        for m in stage.producers:
+            if m in local_identities:
+                producer_keys |= local_identities[m][0]
+        seen_reviewer_keys: set[str] = set()
         for rev in stage.reviewers:
             if rev not in local_identities:
                 continue
-            canon, label = local_identities[rev]
-            if not canon:
+            rev_keys, label = local_identities[rev]
+            if not rev_keys:
                 continue
-            if canon in producer_canon:
-                blockers.append(
+            if rev_keys & producer_keys:
+                msg = (
                     f"Builder and reviewer point to the same local model endpoint ({label}). "
                     "Choose two independent models or endpoints."
                 )
-            elif canon in seen_reviewer_canon:
-                blockers.append(
+                if msg not in blockers:
+                    blockers.append(msg)
+            elif rev_keys & seen_reviewer_keys:
+                msg = (
                     f"Duplicate local model endpoint in reviewers ({label}). "
                     "Choose distinct local models."
                 )
-            seen_reviewer_canon[canon] = label
+                if msg not in blockers:
+                    blockers.append(msg)
+            seen_reviewer_keys |= rev_keys
     if config.checks_only and (not checks or not any(s.kind == "build" for s in config.stages)):
         blockers.append(
             "Test needs Build and configured SuperGauge checks. Choose Verify for a team assessment."
@@ -2117,8 +2163,16 @@ def _expected_originals_from_base(
 ) -> dict[str, dict[str, Any] | None]:
     """Fallback expected originals derived from the committed base ref for legacy runs."""
     expected: dict[str, dict[str, Any] | None] = {}
-    for op, rel in operations:
-        if op == "A":
+    for _op, rel in operations:
+        # _worktree_change_operations maps both Added and Modified to "A", so query Git
+        # directly to distinguish newly added files from modified tracked files.
+        exists_in_base = subprocess.run(
+            ["git", "cat-file", "-e", f"{base}:{rel}"],
+            cwd=str(root),
+            capture_output=True,
+            check=False,
+        )
+        if exists_in_base.returncode != 0:
             expected[rel] = None
             continue
         show = subprocess.run(
@@ -2145,25 +2199,28 @@ def _sync_worktree_changes(
     *,
     expected_digest: str = "",
     expected_originals: dict[str, dict[str, Any] | None] | None = None,
+    expected_targets: dict[str, dict[str, Any] | None] | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Copy the reviewed candidate's file changes into the live workspace (no Git writes).
+    """Copy the reviewed candidate's exact immutable bytes into the live workspace.
 
-    Returns (applied_paths, skipped_paths). Secrets and internal state are never copied.
+    - Validates the exact in-memory bytes and executable bits against the reviewed digest
+      and approved target manifest before touching any destination file.
+    - Uses POSIX displace-and-validate (`os.rename` to private backup -> inspect backup ->
+      atomic `os.link`) so concurrent human saves or chmod changes are preserved, never
+      overwritten.
     """
 
-    def replace_file(path, content, mode):
-        if content is None:
-            path.unlink(missing_ok=True)
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temp = tempfile.mkstemp(dir=path.parent)
+    def write_temp_file(parent: Path, content: bytes, mode: int) -> Path:
+        parent.mkdir(parents=True, exist_ok=True)
+        fd, temp = tempfile.mkstemp(dir=parent, prefix=".sq-apply-tmp-")
         try:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(content)
             os.chmod(temp, mode)
-            os.replace(temp, path)
-        finally:
+            return Path(temp)
+        except Exception:
             Path(temp).unlink(missing_ok=True)
+            raise
 
     def matches_expected(before: bytes | None, mode: int, expected: dict[str, Any] | None) -> bool:
         if expected is None:
@@ -2174,8 +2231,32 @@ def _sync_worktree_changes(
             mode & 0o777
         ) == int(expected.get("mode", mode))
 
-    changes = []
-    operations = _worktree_change_operations(worktree, base_ref)
+    def matches_target(after: bytes | None, exec_bits: int, target: dict[str, Any] | None) -> bool:
+        if target is None:
+            return after is None
+        if after is None or not isinstance(target, dict):
+            return False
+        return hashlib.sha256(after).hexdigest() == target.get("sha256") and (
+            exec_bits & 0o111
+        ) == (int(target.get("exec", 0)) & 0o111)
+
+    def file_matches_bytes_and_mode(path: Path, content: bytes | None, mode: int) -> bool:
+        if path.is_symlink() or path.resolve() != path:
+            return False
+        if content is None:
+            return not path.exists()
+        try:
+            return (
+                path.is_file()
+                and (path.stat().st_mode & 0o777) == (mode & 0o777)
+                and path.read_bytes() == content
+            )
+        except OSError:
+            return False
+
+    changes: list[tuple[str, Path, bytes | None, int, bytes | None, int, int]] = []
+    operations = sorted(_worktree_change_operations(worktree, base_ref))
+    files_for_digest: list[tuple[Any, ...]] = []
     for op, rel in operations:
         src, dest = worktree / rel, root / rel
         if (
@@ -2199,46 +2280,190 @@ def _sync_worktree_changes(
                     f"Live checkout changed before apply ({rel}). "
                     "Refusing to overwrite concurrent edits."
                 )
-        after = None if op == "D" else src.read_bytes()
-        new_mode = mode if after is None else (mode & ~0o111) | (src.stat().st_mode & 0o111)
-        changes.append((rel, dest, before, mode, after, new_mode))
+        if op == "D":
+            after = None
+            src_exec = 0
+            new_mode = mode
+            files_for_digest.append((op, rel))
+        else:
+            after = src.read_bytes()
+            if b"\x00" in after:
+                raise ValueError("Binary changes require manual review.")
+            src_exec = src.stat().st_mode & 0o111
+            new_mode = (mode & ~0o111) | src_exec
+            files_for_digest.append((op, rel, src_exec, hashlib.sha256(after).hexdigest()))
+        if expected_targets is not None:
+            if rel not in expected_targets or not matches_target(
+                after, src_exec, expected_targets[rel]
+            ):
+                raise ValueError(f"Candidate content changed before apply ({rel}). Review again.")
+        changes.append((rel, dest, before, mode, after, new_mode, src_exec))
     if not changes:
         raise ValueError("No changes to apply")
-    if expected_digest and _candidate_digest(worktree, base_ref) != expected_digest:
-        raise ValueError("Candidate changed before apply.")
+    if expected_targets is not None and set(expected_targets.keys()) != {c[0] for c in changes}:
+        raise ValueError("Candidate file set changed before apply. Review again.")
 
-    def unchanged(path, content, mode):
-        if path.resolve() != path:
-            return False
-        if content is None:
-            return not path.exists()
-        return (
-            path.is_file() and path.stat().st_mode & 0o777 == mode and path.read_bytes() == content
+    # Always validate the EXACT in-memory bytes loaded above against expected_digest
+    # (prevents transient worktree mutation+restore attacks during sync).
+    if expected_digest:
+        in_memory_digest = _digest(
+            json.dumps(
+                [
+                    files_for_digest,
+                    _tree_fingerprint(worktree),
+                    capture_git_diff(worktree, base_ref),
+                    _git_cmd(worktree, "rev-parse", "HEAD").stdout.strip(),
+                ]
+            )
         )
+        if in_memory_digest != expected_digest:
+            raise ValueError("Candidate changed before apply.")
+        # Also verify the worktree still holds the exact same bytes we loaded.
+        live_digest, live_targets = _candidate_snapshot(worktree, base_ref)
+        if live_digest != expected_digest:
+            raise ValueError("Candidate changed before apply.")
+        for rel, _dest, _before, _mode, after, _new_mode, src_exec in changes:
+            if rel not in live_targets or not matches_target(after, src_exec, live_targets[rel]):
+                raise ValueError(f"Candidate changed during apply read ({rel}).")
 
-    written = []
+    # Apply using POSIX displace-and-validate so concurrent human saves or chmods
+    # during temp creation / replacement are never destroyed.
+    written: list[tuple[Path, Path | None, bytes | None, int, bytes | None, int]] = []
     try:
-        for rel, dest, before, mode, after, new_mode in changes:
-            if not unchanged(dest, before, mode):
-                raise ValueError(f"Live checkout changed during apply ({rel}).")
-            if expected_originals is not None and not matches_expected(
-                dest.read_bytes() if dest.exists() else None,
-                dest.stat().st_mode & 0o777 if dest.exists() else 0o644,
-                expected_originals[rel],
-            ):
-                raise ValueError(f"Live checkout changed during apply ({rel}).")
-            replace_file(dest, after, new_mode)
-            written.append((dest, before, mode, after, new_mode))
-    except (ValueError, OSError):
-        # Another editor may have saved after our write. Preserve that edit
-        # and leave Apply unconfirmed for inspection.
-        for dest, original, mode, after, new_mode in reversed(written):
+        for rel, dest, before, mode, after, new_mode, _src_exec in changes:
+            expected_orig = (
+                expected_originals[rel]
+                if expected_originals is not None
+                else (
+                    None
+                    if before is None
+                    else {"sha256": hashlib.sha256(before).hexdigest(), "mode": mode}
+                )
+            )
+            temp_path: Path | None = None
+            backup_path: Path | None = None
             try:
-                if unchanged(dest, after, new_mode):
-                    replace_file(dest, original, mode)
+                if after is not None:
+                    temp_path = write_temp_file(dest.parent, after, new_mode)
+
+                if expected_orig is None:
+                    # Brand-new file: atomic exclusive link fails with FileExistsError
+                    # if a human created this file concurrently.
+                    if temp_path is None:
+                        raise ValueError(f"Cannot delete absent file {rel}.")
+                    try:
+                        os.link(temp_path, dest)
+                    except FileExistsError as exc:
+                        raise ValueError(
+                            f"Live checkout changed during apply ({rel}). "
+                            "Refusing to overwrite concurrent file."
+                        ) from exc
+                    written.append((dest, None, None, mode, after, new_mode))
+                else:
+                    # Existing file (modify or delete): displace atomically to private backup
+                    # FIRST so any concurrent save or chmod is captured in backup, not lost.
+                    backup_path = dest.parent / f".sq-apply-bak-{secrets.token_hex(8)}"
+                    try:
+                        os.rename(dest, backup_path)
+                    except FileNotFoundError as exc:
+                        raise ValueError(f"Live checkout changed during apply ({rel}).") from exc
+
+                    # Validate displaced original content AND permissions.
+                    displaced_ok = False
+                    try:
+                        if not backup_path.is_symlink() and backup_path.is_file():
+                            bak_bytes = backup_path.read_bytes()
+                            bak_mode = backup_path.stat().st_mode & 0o777
+                            displaced_ok = (
+                                matches_expected(bak_bytes, bak_mode, expected_orig)
+                                and bak_bytes == before
+                                and bak_mode == mode
+                            )
+                    except OSError:
+                        displaced_ok = False
+
+                    if not displaced_ok:
+                        # Restore displaced human edit/permissions without clobbering any newer file.
+                        try:
+                            os.link(backup_path, dest)
+                            backup_path.unlink(missing_ok=True)
+                        except FileExistsError:
+                            backup_path.unlink(missing_ok=True)
+                        backup_path = None
+                        raise ValueError(
+                            f"Live checkout changed during apply ({rel}). "
+                            "Preserved concurrent edit."
+                        )
+
+                    if after is None:
+                        # Deletion: keep backup_path alive until the entire batch commits.
+                        written.append((dest, backup_path, before, mode, None, new_mode))
+                        backup_path = None
+                    else:
+                        try:
+                            os.link(temp_path, dest)
+                        except FileExistsError as exc:
+                            # A human created a fresh file at dest right after rename; preserve it.
+                            backup_path.unlink(missing_ok=True)
+                            backup_path = None
+                            raise ValueError(
+                                f"Live checkout changed during apply ({rel}). "
+                                "Preserved concurrent edit."
+                            ) from exc
+                        written.append((dest, backup_path, before, mode, after, new_mode))
+                        backup_path = None
+            finally:
+                if temp_path is not None:
+                    temp_path.unlink(missing_ok=True)
+                if backup_path is not None:
+                    backup_path.unlink(missing_ok=True)
+    except (ValueError, OSError):
+        # Roll back earlier files without destroying any concurrent human edits or modes.
+        for dest, backup, _original, _orig_mode, after, new_mode in reversed(written):
+            try:
+                if after is None:
+                    if backup is not None and backup.exists():
+                        try:
+                            os.link(backup, dest)
+                        except FileExistsError:
+                            pass
+                        finally:
+                            backup.unlink(missing_ok=True)
+                else:
+                    rb_check = dest.parent / f".sq-apply-rb-{secrets.token_hex(8)}"
+                    try:
+                        os.rename(dest, rb_check)
+                    except FileNotFoundError:
+                        if backup is not None:
+                            backup.unlink(missing_ok=True)
+                        continue
+                    try:
+                        if file_matches_bytes_and_mode(rb_check, after, new_mode):
+                            if backup is not None and backup.exists():
+                                try:
+                                    os.link(backup, dest)
+                                except FileExistsError:
+                                    pass
+                        else:
+                            # A human edited or chmodded dest after our write; restore their file.
+                            try:
+                                os.link(rb_check, dest)
+                            except FileExistsError:
+                                pass
+                    finally:
+                        rb_check.unlink(missing_ok=True)
+                        if backup is not None:
+                            backup.unlink(missing_ok=True)
             except OSError:
-                continue  # Still attempt recovery of the remaining files.
+                if backup is not None:
+                    backup.unlink(missing_ok=True)
+                continue
         raise
+
+    # Commit succeeded for every file: remove temporary backups.
+    for _dest, backup, *_ in written:
+        if backup is not None:
+            backup.unlink(missing_ok=True)
     return [dest.relative_to(root).as_posix() for dest, *_ in written], []
 
 
@@ -2286,6 +2511,13 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
             expected_originals = saved_source_files
         else:
             expected_originals = _expected_originals_from_base(root, base, ops)
+        saved_approved_files = build.get("approved_files")
+        expected_targets = (
+            saved_approved_files
+            if isinstance(saved_approved_files, dict)
+            and set(saved_approved_files.keys()) == op_paths
+            else None
+        )
         # Record intent before the first live write. After a process loss we
         # must not offer to repeat an Apply with an unknown outcome.
         data.update(
@@ -2317,6 +2549,7 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
                 base,
                 expected_digest=digest,
                 expected_originals=expected_originals,
+                expected_targets=expected_targets,
             )
         except (ValueError, OSError):
             if _tree_fingerprint(root, exclude_roots=[state]) == build["source_digest"]:
@@ -2427,7 +2660,7 @@ def _finalize_build_candidate(
         paused["worktree"] = str(worktree)
         return paused
     diff_text = capture_git_diff(worktree, ctx.config.base_ref)
-    final_digest = _candidate_digest(worktree, ctx.config.base_ref)
+    final_digest, approved_files = _candidate_snapshot(worktree, ctx.config.base_ref)
     if expected_digest and final_digest != expected_digest:
         paused = dict(result)
         paused["status"] = "paused"
@@ -2461,6 +2694,7 @@ def _finalize_build_candidate(
         candidate_digest=expected_digest or final_digest,
         source_digest=baseline_fingerprint,
         source_files=source_files,
+        approved_files=approved_files,
         source_path=str(ctx.root),
         base_commit=_git_cmd(worktree, "rev-parse", "HEAD").stdout.strip(),
     )
@@ -3587,8 +3821,11 @@ def run_workflow(
         raise ValueError("Invalid workflow run ID")
     run_dir = base_state / repo_id / effective_run_id
 
-    # Early stop check: honour cancellation even before preflight or lease acquisition.
-    if (cancel_event is not None and cancel_event.is_set()) or (run_dir / ".stop-0").exists():
+    # Early stop check scoped strictly to the current attempt (never trip Resume on
+    # a prior attempt's `.stop-0` marker).
+    if cancel_event is not None and cancel_event.is_set():
+        raise WorkflowCancelled("Workflow was cancelled before starting.")
+    if not resume and (run_dir / ".stop-0").exists():
         raise WorkflowCancelled("Workflow was cancelled before starting.")
 
     # Bind cancellation into the default native-CLI invokers so in-flight provider
@@ -3601,7 +3838,9 @@ def run_workflow(
         require_runnable(
             workflow_preflight(root_path, cfg, state_root=base_state, preview_only=False)
         )
-    if (cancel_event is not None and cancel_event.is_set()) or (run_dir / ".stop-0").exists():
+    if cancel_event is not None and cancel_event.is_set():
+        raise WorkflowCancelled("Workflow was cancelled during preflight.")
+    if not resume and (run_dir / ".stop-0").exists():
         raise WorkflowCancelled("Workflow was cancelled during preflight.")
     from superqode.desktop_service.ownership import Lease, project_lease_path
 

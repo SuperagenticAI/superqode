@@ -70,6 +70,15 @@ struct QuorumWorkflowSheet: View {
     return ids
   }
 
+  private func isReviewerAllowed(_ id: String) -> Bool {
+    if id.hasPrefix("local-write-") || id == "kimi" { return false }
+    if let seat = seats.first(where: { string($0, "id") == id }),
+       let allowed = seat["reviewer_allowed"] as? Bool {
+      return allowed
+    }
+    return true
+  }
+
   private var builders: [String] {
     availableSeatIDs.filter { id in
       (!id.hasPrefix("local-") || id.hasPrefix("local-write-")) && seats.first(where: { string($0, "id") == id })?["builder"] as? Bool != false
@@ -196,12 +205,13 @@ struct QuorumWorkflowSheet: View {
     guard target.valid else { return false }
     guard !automatic || (!planning && proposedFor == proposalKey && !recommendation.isEmpty) else { return false }
     guard !app.projectID.isEmpty, builders.contains(builder), !selectedReviewers.isEmpty,
-      selectedReviewers.allSatisfy(availableSeatIDs.contains),
+      selectedReviewers.allSatisfy({ availableSeatIDs.contains($0) && isReviewerAllowed($0) }),
       !orderedPhases.isEmpty, !selectedReviewers.contains(builder)
     else { return false }
+    if builder == "kimi" && orderedPhases.contains(where: { $0 != "build" }) { return false }
     if selectedPhases.contains("release") && selectedReviewers.count < 2 { return false }
     if selectedPhases.contains("release") && onExhaustion == "accept_with_dissent" { return false }
-    if onExhaustion == "chair_resolve" && chair.isEmpty { return false }
+    if onExhaustion == "chair_resolve" && (chair.isEmpty || !isReviewerAllowed(chair)) { return false }
     return true
   }
 
@@ -803,7 +813,7 @@ struct QuorumWorkflowSheet: View {
                 Button("Remove unavailable reviewer · " + seatName(id)) { toggleReviewer(id) }
               }
               Text("Reviewers").font(.subheadline.bold())
-              ForEach(availableSeatIDs.filter { $0 != builder && !$0.hasPrefix("local-write-") }, id: \.self) { id in
+              ForEach(availableSeatIDs.filter { $0 != builder && isReviewerAllowed($0) }, id: \.self) { id in
                 Toggle(isOn: Binding(get: { selectedReviewers.contains(id) }, set: { _ in toggleReviewer(id) })) {
                   HStack {
                     HarnessIcon(identity: HarnessIdentity(["id": id]), size: 20)

@@ -103,6 +103,14 @@ struct QuorumTraceView: View {
     panel.message = "Private trace with code, reviews, prompts and test output"
     guard panel.runModal() == .OK, let url = panel.url else { return }
     do {
+      let statePath = string(run, "state_path")
+      if !statePath.isEmpty,
+         FileManager.default.isReadableFile(atPath: statePath),
+         let diskData = try? Data(contentsOf: URL(fileURLWithPath: statePath)),
+         !diskData.isEmpty {
+        try diskData.write(to: url, options: .atomic)
+        return
+      }
       let data = try JSONSerialization.data(withJSONObject: run, options: [.prettyPrinted, .sortedKeys])
       try data.write(to: url, options: .atomic)
     } catch { self.error = error.localizedDescription }
