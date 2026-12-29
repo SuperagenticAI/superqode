@@ -39,20 +39,6 @@
   <a href="https://github.com/SuperagenticAI/superqode/stargazers"><img src="https://img.shields.io/github/stars/SuperagenticAI/superqode?style=flat-square&color=f59e0b" alt="Stars"></a>
 </p>
 
-## SuperQode Quorum: Automated Multi-Agent Consensus
-
-One coding model regularly misses defects that another model catches immediately. SuperQode Quorum replaces manual copy-pasting between coding agents with a governed closed-circuit debate loop at every stage (**Plan**, **Build**, **Verify**, and **Release**).
-
-```text
-  Blind Propose / Build -> 5-Criterion Cross-Review -> Blocking Repair -> Agreement Vote -> Sealed Check -> Digest-Bound Apply
-```
-
-- **Mix any team:** combine US CLIs (`Codex`, `Claude Code`, `Antigravity`, `Grok`), China CLIs (`Qwen Code`, `Kimi Code` as Builder), and Local AI (`Ollama`, `LM Studio`, `llama.cpp`, `MLX`) with canonical self-review prevention and subscription environment filtering.
-- **Run on Mac or SuperagentOS:** isolate builds in a Git worktree on your Mac or inside an offline **SuperagentOS** VM over private VSOCK with overlay forks and disposable verifier VMs.
-- **Connect Software Factories & Companion:** import `.superqode/factory.yaml` into Quorum with human gates preserved, export back to Factory YAML, inspect every vote in **SuperTrace**, and approve gates or diffs from Mac, CLI (`sq quorum`), or iPhone/iPad.
-
-[Read the Quorum Guide](docs/quorum.md) · [Explore SuperQode Quorum](https://superqode.dev/quorum) · [CLI Reference](docs/cli-reference/quorum-commands.md)
-
 ## Watch the demo (Mac, iPhone &amp; Apple Watch)
 
 See private, zero-cloud **Coding Harnesses and Software Factories** running on real Mac, iPhone, and Apple Watch hardware over your own Tailscale network:
@@ -84,14 +70,14 @@ The **public beta** supports Apple Silicon Macs running macOS 14 or later. See t
 
 ## Code, measure and improve in one workspace
 
-- **Multi-agent Quorum:** run independent Builder and Reviewer teams across US labs (Codex, Claude Code, Antigravity, Grok), China frontier CLIs (Qwen Code, Kimi Code), local AI engines (Ollama, LM Studio, llama.cpp, MLX), and SuperagentOS VMs with digest-bound Apply and atomic recovery.
-- **Persistent SuperagentOS VM threads:** bind a coding thread to its own `/work/thread-*` Agent Space with 3-way Mac/VM sync and explicit Review & Apply back to your Mac.
-- **Factory <-> Quorum bridge:** import `.superqode/factory.yaml` into Quorum with preserved human approval gates, launch Quorum loops from Factory Studio, and save or export portable Factory YAML.
-- **iPhone, iPad & Apple Watch Companion:** continue threads, inspect SuperagentOS VM diffs, monitor and launch Quorum runs, approve Factory gates, and explicitly apply reviewed changes over your own Tailscale network.
 - **Code and review:** stream agent responses, approve tools, edit source, inspect Git changes, and use the integrated terminal.
 - **Bring your connection:** discover installed coding CLIs, configure Web Search inline, connect subscription-backed routes, provider keys, or local models.
 - **Continue across agents:** keep your local conversation when changing agents, with bounded context handoffs and compatible session resume where supported.
 - **Factory Studio:** build a software factory, configure its harness and model, compare an improvement, and export it.
+- **Multi-agent Quorum:** run independent Builder and Reviewer teams across US labs (Codex, Claude Code, Antigravity, Grok), China CLIs (Qwen Code, Kimi Code), local AI engines (Ollama, LM Studio, llama.cpp, MLX), and SuperagentOS VMs with digest-bound Apply and atomic recovery.
+- **Persistent SuperagentOS VM threads:** bind a coding thread to its own `/work/thread-*` Agent Space with 3-way Mac/VM sync and explicit Review & Apply back to your Mac.
+- **Factory <-> Quorum bridge:** import `.superqode/factory.yaml` into Quorum with preserved human approval gates, launch Quorum loops from Factory Studio, and save or export portable Factory YAML.
+- **iPhone, iPad & Apple Watch Companion:** continue threads, inspect SuperagentOS VM diffs, monitor and launch Quorum runs, approve Factory gates, and explicitly apply reviewed changes over your own Tailscale network.
 - **[Local workflows](docs/local-workflows.md)** · Inspect harnesses, assign a repository engineer, or have Quorum review and verify a change before you apply it.
 - **Harness Hub, Evaluate & Optimize:** explore shared harness definitions, compare baseline and candidate outcomes, and adopt validated revisions.
 - **Keep control:** inspect recorded work in SuperTrace, manage queued tasks, and use guarded checkpoints for recovery.
@@ -173,6 +159,21 @@ Watch SuperQode Coding Harnesses and Software Factories running across Mac, iPho
 - [Watch on YouTube](https://www.youtube.com/watch?v=O5_9dajPmRI)
 - [Download for iPhone, iPad & Apple Watch on the App Store](https://apps.apple.com/us/app/superqode/id6832075087)
 - [Read the launch post](https://super-agentic.ai/resources/super-posts/superqode-harnesses-and-factories-on-ios-and-watchos)
+
+## SuperQode Quorum: Automated Multi-Agent Consensus
+
+One coding model regularly misses defects that another model catches immediately. SuperQode Quorum replaces manual copy-pasting between coding agents with a governed closed-circuit debate loop at every stage (**Plan**, **Build**, **Verify**, and **Release**).
+
+```text
+  Blind Propose / Build -> 5-Criterion Cross-Review -> Blocking Repair -> Agreement Vote -> Sealed Check -> Digest-Bound Apply
+```
+
+- **Mix any team:** combine US CLIs (`Codex`, `Claude Code`, `Antigravity`, `Grok`), China CLIs (`Qwen Code`, `Kimi Code` as Builder), and Local AI (`Ollama`, `LM Studio`, `llama.cpp`, `MLX`) with canonical self-review prevention and subscription environment filtering.
+- **Local Quorum on Mac:** run two distinct local models across Ollama, LM Studio, llama.cpp, or MLX, or attach a qualified Local Reviewer to audit a frontier CLI builder.
+- **Run on Mac or SuperagentOS:** isolate builds in a Git worktree on your Mac or inside an offline **SuperagentOS** VM over private VSOCK with overlay forks and disposable verifier VMs.
+- **Connect Software Factories & Companion:** import `.superqode/factory.yaml` into Quorum with human gates preserved, export back to Factory YAML, inspect every vote in **SuperTrace**, and approve gates or diffs from Mac, CLI (`sq quorum`), or iPhone/iPad.
+
+[Read the Quorum Guide](docs/quorum.md) · [Explore SuperQode Quorum](https://superqode.dev/quorum) · [CLI Reference](docs/cli-reference/quorum-commands.md)
 
 ## CodeGem for Gemini and Gemma
 
