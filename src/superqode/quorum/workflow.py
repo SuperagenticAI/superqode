@@ -2270,31 +2270,39 @@ class _VnodeMutationWatcher:
     On macOS/BSD, registers every displaced original inode and installed destination
     inode on a single `kqueue` (`KQ_FILTER_VNODE`) so all watched files share one
     atomic non-blocking `kq.control()` cutoff syscall rather than sequential per-file
-    checks. Degrades gracefully to a no-op watcher on platforms without `kqueue`.
+    checks. Fails closed on registration or polling errors whenever `kqueue` is
+    supported by the OS so protection can never be silently disabled.
     """
 
     def __init__(self) -> None:
         self._kq: Any = None
-        self._fd_to_rel: dict[int, str] = {}
+        self._fd_to_meta: dict[int, tuple[str, str]] = {}
         self._open_fds: list[int] = []
-        if hasattr(select, "kqueue") and hasattr(select, "KQ_FILTER_VNODE"):
+        self._required = hasattr(select, "kqueue") and hasattr(select, "KQ_FILTER_VNODE")
+        if self._required:
             try:
                 self._kq = select.kqueue()
-            except OSError:
-                self._kq = None
+            except OSError as exc:
+                raise OSError(
+                    f"Apply aborted: could not initialize kernel vnode watcher: {exc}"
+                ) from exc
 
     @property
     def active(self) -> bool:
         return self._kq is not None
 
-    def _watch(self, path: Path, rel: str, fflags: int) -> None:
-        if self._kq is None:
+    def _watch(self, path: Path, rel: str, kind: str, fflags: int) -> None:
+        if not self._required:
             return
+        if self._kq is None:
+            raise OSError(f"Apply aborted: kernel vnode watcher is closed while registering {rel}.")
         open_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
         try:
             fd = os.open(str(path), open_flags)
-        except OSError:
-            return
+        except OSError as exc:
+            raise OSError(
+                f"Apply aborted: could not open {rel} for kernel mutation monitoring: {exc}"
+            ) from exc
         try:
             ev = select.kevent(
                 fd,
@@ -2304,16 +2312,19 @@ class _VnodeMutationWatcher:
             )
             self._kq.control([ev], 0, 0)
             self._open_fds.append(fd)
-            self._fd_to_rel[fd] = rel
-        except OSError:
+            self._fd_to_meta[fd] = (rel, kind)
+        except OSError as exc:
             try:
                 os.close(fd)
             except OSError:
                 pass
+            raise OSError(
+                f"Apply aborted: could not register kernel mutation watch for {rel}: {exc}"
+            ) from exc
 
     def watch_backup(self, path: Path, rel: str) -> None:
         """Watch a displaced original inode for writes, extends, attrib changes, or unlink."""
-        if self._kq is None:
+        if not self._required:
             return
         fflags = (
             select.KQ_NOTE_WRITE
@@ -2321,11 +2332,11 @@ class _VnodeMutationWatcher:
             | select.KQ_NOTE_ATTRIB
             | select.KQ_NOTE_DELETE
         )
-        self._watch(path, rel, fflags)
+        self._watch(path, rel, "backup", fflags)
 
     def watch_dest(self, path: Path, rel: str) -> None:
         """Watch an installed destination inode for any mutation, replacement, or rename."""
-        if self._kq is None:
+        if not self._required:
             return
         fflags = (
             select.KQ_NOTE_WRITE
@@ -2334,20 +2345,27 @@ class _VnodeMutationWatcher:
             | select.KQ_NOTE_DELETE
             | select.KQ_NOTE_RENAME
         )
-        self._watch(path, rel, fflags)
+        self._watch(path, rel, "dest", fflags)
 
-    def poll_mutated(self) -> list[str]:
+    def poll_mutated(self, *, backups_only: bool = False) -> list[str]:
         """Execute a single atomic non-blocking kernel cutoff poll across all watched vnodes."""
-        if self._kq is None or not self._fd_to_rel:
+        if not self._required or not self._fd_to_meta:
             return []
-        max_events = max(16, len(self._fd_to_rel) * 2)
+        if self._kq is None:
+            raise OSError("Apply aborted: kernel vnode watcher is closed before cutoff poll.")
+        max_events = max(16, len(self._fd_to_meta) * 2)
         try:
             events = self._kq.control(None, max_events, 0)
-        except OSError:
-            return []
+        except OSError as exc:
+            raise OSError(f"Apply aborted: kernel vnode cutoff poll failed: {exc}") from exc
         mutated: list[str] = []
         for ev in events:
-            rel = self._fd_to_rel.get(int(ev.ident))
+            meta = self._fd_to_meta.get(int(ev.ident))
+            if not meta:
+                continue
+            rel, kind = meta
+            if backups_only and kind != "backup":
+                continue
             if rel and rel not in mutated:
                 mutated.append(rel)
         return mutated
@@ -2359,7 +2377,7 @@ class _VnodeMutationWatcher:
             except OSError:
                 pass
         self._open_fds.clear()
-        self._fd_to_rel.clear()
+        self._fd_to_meta.clear()
         if self._kq is not None:
             try:
                 self._kq.close()
@@ -2370,51 +2388,109 @@ class _VnodeMutationWatcher:
 
 def _detect_concurrent_archived_edits(
     archive_records: Sequence[dict[str, Any]],
+    *,
+    watcher: _VnodeMutationWatcher | None = None,
 ) -> list[dict[str, Any]]:
-    """Detect displaced pre-apply originals modified via an open FD after Apply cutoff."""
-    edited: list[dict[str, Any]] = []
-    for rec in archive_records:
-        if not isinstance(rec, dict):
-            continue
+    """Detect displaced pre-apply originals modified via an open FD after Apply cutoff.
+
+    When `watcher` is supplied, polls the kernel vnode watcher atomically AFTER scanning
+    all archive records so a concurrent write to file 1 during file 2's scan is still
+    captured deterministically.
+    """
+    edited_by_path: dict[str, dict[str, Any]] = {}
+    records_by_path: dict[str, dict[str, Any]] = {}
+
+    def _inspect_record(rec: dict[str, Any], *, force_kernel_flagged: bool = False) -> None:
         rel = str(rec.get("path") or "")
         bpath_str = str(rec.get("backup_path") or "")
         expected_sha = str(rec.get("sha256") or "")
         expected_mode = rec.get("mode")
         if not bpath_str or not expected_sha:
-            continue
+            return
         bpath = Path(bpath_str)
+        actual_sha = ""
+        mode_changed = False
         try:
             if not bpath.is_file() or bpath.is_symlink():
-                continue
-            raw = bpath.read_bytes()
-            actual_sha = hashlib.sha256(raw).hexdigest()
-            actual_mode = bpath.stat().st_mode & 0o777
-            mode_changed = expected_mode is not None and actual_mode != (int(expected_mode) & 0o777)
-            if actual_sha != expected_sha or mode_changed:
-                edited.append(
-                    {
-                        "path": rel,
-                        "backup_path": bpath_str,
-                        "expected_sha256": expected_sha,
-                        "actual_sha256": actual_sha,
-                        "mode_changed": mode_changed,
-                        "detail": (
-                            f"Original file {rel} was modified through an open file "
-                            f"descriptor after Apply displacement; preserved at {bpath_str}."
-                        ),
-                    }
+                if not force_kernel_flagged:
+                    return
+            else:
+                raw = bpath.read_bytes()
+                actual_sha = hashlib.sha256(raw).hexdigest()
+                actual_mode = bpath.stat().st_mode & 0o777
+                mode_changed = expected_mode is not None and actual_mode != (
+                    int(expected_mode) & 0o777
                 )
         except OSError:
+            if not force_kernel_flagged:
+                return
+        if force_kernel_flagged or actual_sha != expected_sha or mode_changed:
+            edited_by_path[rel or bpath_str] = {
+                "path": rel,
+                "backup_path": bpath_str,
+                "expected_sha256": expected_sha,
+                "actual_sha256": actual_sha,
+                "mode_changed": mode_changed,
+                "detail": (
+                    f"Original file {rel} was modified through an open file "
+                    f"descriptor after Apply displacement; preserved at {bpath_str}."
+                ),
+            }
+
+    for rec in archive_records:
+        if not isinstance(rec, dict):
             continue
-    return edited
+        rel = str(rec.get("path") or "")
+        if rel:
+            records_by_path[rel] = rec
+        _inspect_record(rec)
+
+    if watcher is not None:
+        try:
+            kernel_flagged = watcher.poll_mutated(backups_only=True)
+        except OSError as exc:
+            # Post-cutoff watcher failure must surface explicitly rather than stay silent.
+            for rel, rec in records_by_path.items():
+                if rel not in edited_by_path:
+                    edited_by_path[rel] = {
+                        "path": rel,
+                        "backup_path": str(rec.get("backup_path") or ""),
+                        "expected_sha256": str(rec.get("sha256") or ""),
+                        "actual_sha256": "",
+                        "mode_changed": False,
+                        "detail": (
+                            f"Post-cutoff mutation monitor failed ({exc}); inspect preserved "
+                            f"pre-apply archive at {rec.get('backup_path') or ''}."
+                        ),
+                    }
+            return list(edited_by_path.values())
+        for rel in kernel_flagged:
+            rec = records_by_path.get(rel)
+            if rec is not None:
+                _inspect_record(rec, force_kernel_flagged=True)
+            elif rel not in edited_by_path:
+                edited_by_path[rel] = {
+                    "path": rel,
+                    "backup_path": "",
+                    "expected_sha256": "",
+                    "actual_sha256": "",
+                    "mode_changed": False,
+                    "detail": f"Original file {rel} changed via an open descriptor after Apply cutoff.",
+                }
+
+    return list(edited_by_path.values())
 
 
-def _surface_concurrent_archived_edits(data: dict[str, Any]) -> list[dict[str, Any]]:
+def _surface_concurrent_archived_edits(
+    data: dict[str, Any],
+    *,
+    watcher: _VnodeMutationWatcher | None = None,
+) -> list[dict[str, Any]]:
     """Populate `concurrent_archived_edits` and `apply_warning` if archived originals changed."""
     records = data.get("pre_apply_archive_records")
     if not data.get("applied") or not isinstance(records, list) or not records:
         return []
-    edited = _detect_concurrent_archived_edits(records)
+    edited = _detect_concurrent_archived_edits(records, watcher=watcher)
     if not edited:
         return []
     paths_str = ", ".join(dict.fromkeys(str(item.get("path") or "") for item in edited[:5]))
@@ -2440,6 +2516,7 @@ def _sync_worktree_changes(
     expected_originals: dict[str, dict[str, Any] | None] | None = None,
     expected_targets: dict[str, dict[str, Any] | None] | None = None,
     backup_archive_dir: Path | None = None,
+    watcher: _VnodeMutationWatcher | None = None,
 ) -> tuple[list[str], list[str], list[dict[str, Any]]]:
     """Copy the reviewed candidate's exact immutable bytes into the live workspace.
 
@@ -2694,7 +2771,9 @@ def _sync_worktree_changes(
                     preserved_backups.append(str(backup))
                 continue
 
-    watcher = _VnodeMutationWatcher()
+    owns_watcher = watcher is None
+    active_watcher = _VnodeMutationWatcher() if owns_watcher else watcher
+    assert active_watcher is not None
     try:
         for rel, dest, before, mode, after, new_mode, _src_exec in changes:
             expected_orig = (
@@ -2724,8 +2803,8 @@ def _sync_worktree_changes(
                         ) from exc
                     temp_path.unlink(missing_ok=True)
                     temp_path = None
-                    watcher.watch_dest(dest, rel)
                     written.append((dest, None, None, mode, after, new_mode))
+                    active_watcher.watch_dest(dest, rel)
                 else:
                     backup_path = dest.parent / f".sq-apply-bak-{secrets.token_hex(8)}"
                     try:
@@ -2737,7 +2816,7 @@ def _sync_worktree_changes(
                     # Register kernel vnode watch BEFORE reading initial displaced bytes so
                     # writes before registration fail content validation and writes at or
                     # after registration are caught at the single atomic kernel cutoff.
-                    watcher.watch_backup(backup_path, rel)
+                    active_watcher.watch_backup(backup_path, rel)
 
                     displaced_ok = False
                     try:
@@ -2788,9 +2867,9 @@ def _sync_worktree_changes(
                         # extra hard-link count does not trigger KQ_NOTE_ATTRIB.
                         temp_path.unlink(missing_ok=True)
                         temp_path = None
-                        watcher.watch_dest(dest, rel)
                         written.append((dest, backup_path, before, mode, after, new_mode))
                         backup_path = None
+                        active_watcher.watch_dest(dest, rel)
             finally:
                 if temp_path is not None:
                     temp_path.unlink(missing_ok=True)
@@ -2867,7 +2946,7 @@ def _sync_worktree_changes(
                 )
 
         # Single atomic kernel cutoff across all N backups and N destinations simultaneously.
-        kernel_mutated = watcher.poll_mutated()
+        kernel_mutated = active_watcher.poll_mutated()
         if kernel_mutated:
             names = ", ".join(dict.fromkeys(kernel_mutated[:5]))
             raise ValueError(
@@ -2875,14 +2954,15 @@ def _sync_worktree_changes(
                 "Rolling back and preserving the modified original."
             )
     except (ValueError, OSError) as exc:
-        watcher.close()
+        active_watcher.close()
         rollback_written()
         if preserved_backups:
             recovery = ", ".join(dict.fromkeys(preserved_backups))
             raise type(exc)(f"{exc} Preserved recovery backup(s) on disk: {recovery}") from exc
         raise
     finally:
-        watcher.close()
+        if owns_watcher:
+            active_watcher.close()
 
     return (
         [dest.relative_to(root).as_posix() for dest, *_ in written],
@@ -2966,63 +3046,72 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
             _persist_workflow_state(run_dir, data)
 
         audit("apply_requested", [])
-        pre_apply_archive = run_dir / "applied_originals"
+        # Store recovery archives independently of the deletable `run_dir` so deleting a
+        # workflow run never destroys displaced original inodes or human open-FD edits.
+        pre_apply_archive = state / _repo_storage_key(root) / "applied_originals" / run_id
+        apply_watcher: _VnodeMutationWatcher | None = None
         try:
-            applied, retained_backups, archive_records = _sync_worktree_changes(
-                root,
-                tree,
-                base,
-                expected_digest=digest,
-                expected_originals=expected_originals,
-                expected_targets=expected_targets,
-                backup_archive_dir=pre_apply_archive,
+            try:
+                apply_watcher = _VnodeMutationWatcher()
+                applied, retained_backups, archive_records = _sync_worktree_changes(
+                    root,
+                    tree,
+                    base,
+                    expected_digest=digest,
+                    expected_originals=expected_originals,
+                    expected_targets=expected_targets,
+                    backup_archive_dir=pre_apply_archive,
+                    watcher=apply_watcher,
+                )
+            except (ValueError, OSError) as exc:
+                if _tree_fingerprint(root, exclude_roots=[state]) == build["source_digest"]:
+                    data.update(
+                        apply_pending=False,
+                        can_apply=True,
+                        reason="Apply stopped. The original checkout was preserved.",
+                    )
+                elif "Preserved recovery backup(s)" in str(exc):
+                    data.update(
+                        apply_pending=True,
+                        can_apply=False,
+                        reason=str(exc),
+                    )
+                else:
+                    data.update(
+                        apply_pending=False,
+                        can_apply=False,
+                        reason=str(exc),
+                    )
+                audit("apply_failed", [])
+                raise
+            build.update(applied_paths=applied)
+            build.pop("worktree", None)
+            data.update(
+                applied=True,
+                applied_digest=_tree_fingerprint(root, exclude_roots=[state]),
+                apply_pending=False,
+                can_apply=False,
+                applied_paths=applied,
+                pre_apply_backups=retained_backups,
+                pre_apply_archive_records=archive_records,
+                concurrent_archived_edits=[],
+                apply_warning="",
+                reason="Applied to this checkout. No commit or release created.",
             )
-        except (ValueError, OSError) as exc:
-            if _tree_fingerprint(root, exclude_roots=[state]) == build["source_digest"]:
-                data.update(
-                    apply_pending=False,
-                    can_apply=True,
-                    reason="Apply stopped. The original checkout was preserved.",
+            audit("applied", applied)
+            _remove_build_worktree(root, tree)
+            # Maintain kernel mutation monitoring through warning collection so a save to
+            # file 1 occurring during file 2's archive scan is still captured and surfaced.
+            post_cutoff_edits = _surface_concurrent_archived_edits(data, watcher=apply_watcher)
+            if post_cutoff_edits:
+                audit(
+                    "apply_concurrent_archived_edit",
+                    [str(item.get("path") or "") for item in post_cutoff_edits],
                 )
-            elif "Preserved recovery backup(s)" in str(exc):
-                data.update(
-                    apply_pending=True,
-                    can_apply=False,
-                    reason=str(exc),
-                )
-            else:
-                data.update(
-                    apply_pending=False,
-                    can_apply=False,
-                    reason=str(exc),
-                )
-            audit("apply_failed", [])
-            raise
-        build.update(applied_paths=applied)
-        build.pop("worktree", None)
-        data.update(
-            applied=True,
-            applied_digest=_tree_fingerprint(root, exclude_roots=[state]),
-            apply_pending=False,
-            can_apply=False,
-            applied_paths=applied,
-            pre_apply_backups=retained_backups,
-            pre_apply_archive_records=archive_records,
-            concurrent_archived_edits=[],
-            apply_warning="",
-            reason="Applied to this checkout. No commit or release created.",
-        )
-        audit("applied", applied)
-        _remove_build_worktree(root, tree)
-        # Explicitly surface any concurrent open-FD edit that landed after the
-        # atomic kernel cutoff (never return silent warning-free success).
-        post_cutoff_edits = _surface_concurrent_archived_edits(data)
-        if post_cutoff_edits:
-            audit(
-                "apply_concurrent_archived_edit",
-                [str(item.get("path") or "") for item in post_cutoff_edits],
-            )
-        return data
+            return data
+        finally:
+            if apply_watcher is not None:
+                apply_watcher.close()
     finally:
         lease.close()
 

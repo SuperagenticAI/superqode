@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import shutil
 import threading
@@ -1042,8 +1043,24 @@ class QuorumDesktopService:
                     _remove_build_worktree(root, worktree)
                 except Exception:
                     shutil.rmtree(worktree, ignore_errors=True)
+        # Preserve any legacy pre-apply backup archive stored inside `run_dir` BEFORE
+        # deleting `run_dir` so deleting a workflow run never destroys displaced original
+        # inodes or human open-FD edits.
+        legacy_archive = run_dir / "applied_originals"
+        preserved_archive_path = ""
+        if legacy_archive.exists() and not legacy_archive.is_symlink():
+            external_archives_root = self.state_root / repo_id / "applied_originals"
+            external_archives_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            target_archive = external_archives_root / safe_id
+            if target_archive.exists():
+                target_archive = external_archives_root / f"{safe_id}-{secrets.token_hex(4)}"
+            os.rename(legacy_archive, target_archive)
+            preserved_archive_path = str(target_archive)
         shutil.rmtree(run_dir)
-        return {"deleted": True, "run_id": safe_id}
+        result: dict[str, Any] = {"deleted": True, "run_id": safe_id}
+        if preserved_archive_path:
+            result["preserved_archive"] = preserved_archive_path
+        return result
 
     def workflow_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
         from superqode.quorum.workflow import request_workflow_stop

@@ -2221,7 +2221,7 @@ def test_r6_p1_kqueue_cutoff_catches_separate_process_saves_across_every_validat
             if (
                 timing == "dest_check"
                 and self == repo / "second.py"
-                and list((state / res["repo_id"] / res["run_id"]).glob("applied_originals/*"))
+                and list((state / res["repo_id"] / "applied_originals" / res["run_id"]).glob("*"))
             ):
                 second_dest_reads += 1
                 if second_dest_reads == 1:
@@ -2356,3 +2356,235 @@ def test_r6_p1_post_cutoff_separate_process_save_explicitly_surfaced(tmp_path, m
     listed = wf.list_workflow_runs(repo_b, state_root=state_b)
     assert listed and listed[0]["apply_warning"]
     assert len(listed[0]["concurrent_archived_edits"]) == 1
+
+
+# --- Round 7 P0: Deleting a workflow run preserves pre-apply recovery archives
+
+
+def test_r7_p0_deleting_run_preserves_pre_apply_recovery_archives(tmp_path):
+    from superqode.desktop_service.quorum_service import QuorumDesktopService
+
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+
+    class _FakeService:
+        def __init__(self, root_dir: Path, project_path: Path):
+            self.root = root_dir
+            self._project = project_path
+
+        def project(self, _pid: str) -> str:
+            return str(self._project)
+
+    # Case A: New run stores recovery archives outside `run_dir` so delete never touches them.
+    repo_a = _init_repo(tmp_path / "repo_a")
+    state_root_a = tmp_path / "svc_a"
+    quorum_state_a = state_root_a / "quorum"
+    res_a = run_workflow(
+        repo_a,
+        cfg,
+        "Fix add",
+        state_root=quorum_state_a,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            "fixed",
+        )[1],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+    orig_ino_a = (repo_a / "app.py").stat().st_ino
+    editor_a = _spawn_open_fd_editor(
+        repo_a / "app.py",
+        "def add(a, b):\n    return 601  # sole surviving human edit\n",
+    )
+    try:
+        applied_a = apply_workflow(
+            repo_a, res_a["run_id"], res_a["candidate_digest"], state_root=quorum_state_a
+        )
+        _trigger_editor_save(editor_a)
+    finally:
+        if editor_a.poll() is None:
+            editor_a.kill()
+            editor_a.wait(timeout=5)
+
+    backup_a = Path(applied_a["pre_apply_backups"][0])
+    run_dir_a = quorum_state_a / res_a["repo_id"] / res_a["run_id"]
+    assert not backup_a.resolve().is_relative_to(run_dir_a.resolve())
+
+    handler_a = QuorumDesktopService(_FakeService(state_root_a, repo_a))
+    deleted_a = handler_a.workflow_delete({"project": "p1", "run_id": res_a["run_id"]})
+    assert deleted_a["deleted"] is True
+    assert not run_dir_a.exists()
+    assert backup_a.is_file()
+    assert backup_a.stat().st_ino == orig_ino_a
+    assert "sole surviving human edit" in backup_a.read_text(encoding="utf-8")
+
+    # Case B: Legacy run with `applied_originals/` inside `run_dir` relocates archive before rmtree.
+    repo_b = _init_repo(tmp_path / "repo_b")
+    state_root_b = tmp_path / "svc_b"
+    quorum_state_b = state_root_b / "quorum"
+    res_b = run_workflow(
+        repo_b,
+        cfg,
+        "Fix add",
+        state_root=quorum_state_b,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            "fixed",
+        )[1],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+    run_dir_b = quorum_state_b / res_b["repo_id"] / res_b["run_id"]
+    legacy_dir = run_dir_b / "applied_originals"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    legacy_file = legacy_dir / "0000-abcd-legacy-app.py"
+    legacy_file.write_text("legacy human edit\n", encoding="utf-8")
+    legacy_ino = legacy_file.stat().st_ino
+
+    handler_b = QuorumDesktopService(_FakeService(state_root_b, repo_b))
+    deleted_b = handler_b.workflow_delete({"project": "p1", "run_id": res_b["run_id"]})
+    assert deleted_b["deleted"] is True
+    assert not run_dir_b.exists()
+    preserved_dir = Path(deleted_b["preserved_archive"])
+    relocated = preserved_dir / "0000-abcd-legacy-app.py"
+    assert relocated.is_file()
+    assert relocated.stat().st_ino == legacy_ino
+    assert "legacy human edit" in relocated.read_text(encoding="utf-8")
+
+
+# --- Round 7 P1-1: Save during final archive scan still emits warning + audit
+
+
+def test_r7_p1_1_save_during_final_archive_scan_emits_warning_and_audit(tmp_path, monkeypatch):
+    import superqode.quorum.workflow as wf
+
+    repo = _init_repo(tmp_path / "repo")
+    (repo / "second.py").write_text("def sub(a, b):\n    return a + b\n", encoding="utf-8")
+    _git(repo, "add", "second.py")
+    _git(repo, "commit", "-m", "add second")
+
+    state = tmp_path / "state"
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+    res = run_workflow(
+        repo,
+        cfg,
+        "Fix both",
+        state_root=state,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            (c / "second.py").write_text("def sub(a, b):\n    return a - b\n"),
+            "fixed both",
+        )[2],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+
+    editor = _spawn_open_fd_editor(
+        repo / "app.py",
+        "def add(a, b):\n    return 602  # saved during final archive scan\n",
+    )
+    in_archive_scan = False
+    fired = False
+    real_detect = wf._detect_concurrent_archived_edits
+    real_read_bytes = Path.read_bytes
+
+    def wrapped_detect(records, *, watcher=None):
+        nonlocal in_archive_scan
+        in_archive_scan = True
+        try:
+            return real_detect(records, watcher=watcher)
+        finally:
+            in_archive_scan = False
+
+    def hooked_read_bytes(self):
+        nonlocal fired
+        if in_archive_scan and not fired and self.name.endswith("-second.py"):
+            fired = True
+            _trigger_editor_save(editor)
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(wf, "_detect_concurrent_archived_edits", wrapped_detect)
+    monkeypatch.setattr(Path, "read_bytes", hooked_read_bytes)
+    try:
+        applied = apply_workflow(repo, res["run_id"], res["candidate_digest"], state_root=state)
+    finally:
+        monkeypatch.setattr(wf, "_detect_concurrent_archived_edits", real_detect)
+        monkeypatch.setattr(Path, "read_bytes", real_read_bytes)
+        if editor.poll() is None:
+            editor.kill()
+            editor.wait(timeout=5)
+
+    assert fired is True
+    assert applied["applied"] is True
+    assert applied["apply_warning"]
+    assert len(applied["concurrent_archived_edits"]) == 1
+    assert applied["concurrent_archived_edits"][0]["path"] == "app.py"
+    actions = [ev.get("action") for ev in applied.get("events") or []]
+    assert "apply_concurrent_archived_edit" in actions
+    backup = Path(applied["concurrent_archived_edits"][0]["backup_path"])
+    assert "saved during final archive scan" in backup.read_text(encoding="utf-8")
+
+
+# --- Round 7 P1-2: Kernel watcher init/registration/poll failures fail closed
+
+
+@pytest.mark.parametrize("failure_mode", ["init", "watch_backup", "watch_dest", "poll"])
+def test_r7_p1_2_kqueue_watcher_failures_abort_and_roll_back_cleanly(
+    tmp_path, monkeypatch, failure_mode
+):
+    import errno
+    import superqode.quorum.workflow as wf
+
+    repo = _init_repo(tmp_path / f"repo_{failure_mode}")
+    (repo / "second.py").write_text("def sub(a, b):\n    return a + b\n", encoding="utf-8")
+    _git(repo, "add", "second.py")
+    _git(repo, "commit", "-m", "add second")
+
+    state = tmp_path / f"state_{failure_mode}"
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+    res = run_workflow(
+        repo,
+        cfg,
+        "Fix both",
+        state_root=state,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            (c / "second.py").write_text("def sub(a, b):\n    return a - b\n"),
+            "fixed both",
+        )[2],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+
+    if failure_mode == "init":
+        monkeypatch.setattr(
+            wf.select,
+            "kqueue",
+            lambda: (_ for _ in ()).throw(OSError(errno.EMFILE, "Too many open files")),
+        )
+    elif failure_mode == "watch_backup":
+        monkeypatch.setattr(
+            wf._VnodeMutationWatcher,
+            "watch_backup",
+            lambda self, path, rel: (_ for _ in ()).throw(
+                OSError(errno.EMFILE, "Too many open files")
+            ),
+        )
+    elif failure_mode == "watch_dest":
+        monkeypatch.setattr(
+            wf._VnodeMutationWatcher,
+            "watch_dest",
+            lambda self, path, rel: (_ for _ in ()).throw(
+                OSError(errno.EMFILE, "Too many open files")
+            ),
+        )
+    elif failure_mode == "poll":
+        monkeypatch.setattr(
+            wf._VnodeMutationWatcher,
+            "poll_mutated",
+            lambda self, *, backups_only=False: (_ for _ in ()).throw(
+                OSError(errno.EIO, "Input/output error")
+            ),
+        )
+
+    with pytest.raises(OSError):
+        apply_workflow(repo, res["run_id"], res["candidate_digest"], state_root=state)
+
+    assert "return a - b" in (repo / "app.py").read_text(encoding="utf-8")
+    assert "return a + b" in (repo / "second.py").read_text(encoding="utf-8")
+    assert not list(repo.glob(".sq-apply-bak-*"))
