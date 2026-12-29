@@ -1224,7 +1224,7 @@ def test_r3_p0_1_apply_filesystem_errors_preserve_files_and_recovery_paths(tmp_p
     assert (repo_a / "app.py").is_file()
     assert "return a - b" in (repo_a / "app.py").read_text(encoding="utf-8")
 
-    # Case B: Both os.link AND restore os.rename fail -> backup stays intact on disk & persisted
+    # Case B: Both os.link AND atomic no-replace rename fail -> backup stays intact & persisted
     repo_b = _init_repo(tmp_path / "repo_b")
     state_b = tmp_path / "state_b"
     monkeypatch.setattr(wf.os, "link", real_link)
@@ -1239,16 +1239,8 @@ def test_r3_p0_1_apply_filesystem_errors_preserve_files_and_recovery_paths(tmp_p
         )[1],
         invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
     )
-    real_rename = os.rename
-
-    def fail_restore_rename(src, dst):
-        # Allow initial displacement (dest -> .sq-apply-bak-*), fail restoring back to app.py.
-        if Path(dst) == repo_b / "app.py":
-            raise OSError(errno.ENOSPC, "No space left on device")
-        return real_rename(src, dst)
-
     monkeypatch.setattr(wf.os, "link", fail_link_eopnotsupp)
-    monkeypatch.setattr(wf.os, "rename", fail_restore_rename)
+    monkeypatch.setattr(wf, "_atomic_noreplace_rename", lambda src, dst: False)
     with pytest.raises(OSError, match="Preserved recovery backup"):
         apply_workflow(repo_b, res_b["run_id"], res_b["candidate_digest"], state_root=state_b)
     backups = list(repo_b.glob(".sq-apply-bak-*"))
@@ -1552,3 +1544,240 @@ def test_r3_p1_4_private_local_writer_trace_isolated_from_downstream_vendor_prom
     assert len(exchanges) == 1
     assert marker in exchanges[0]["model_prompt"]
     assert "return a + b" in exchanges[0]["edit_json"]
+
+
+# --- Round 4 P0-1: Recovery never overwrites concurrent save when link fails -
+
+
+def test_r4_p0_1_recovery_never_overwrites_concurrent_human_save(tmp_path, monkeypatch):
+    import errno
+    import superqode.quorum.workflow as wf
+
+    repo = _init_repo(tmp_path / "repo")
+    state = tmp_path / "state"
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+    res = run_workflow(
+        repo,
+        cfg,
+        "Fix add",
+        state_root=state,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            "fixed",
+        )[1],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+
+    # Simulate os.link failing with EOPNOTSUPP while a human saves a brand-new app.py
+    # right before recovery runs: atomic no-replace rename must NOT overwrite the human save.
+    def link_fails_and_human_saves(src, dst):
+        if Path(dst) == repo / "app.py":
+            (repo / "app.py").write_text("def add(a, b):\n    return 777  # concurrent save\n")
+            raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+        return os.link(src, dst)
+
+    monkeypatch.setattr(wf.os, "link", link_fails_and_human_saves)
+    with pytest.raises(OSError, match="Preserved recovery backup"):
+        apply_workflow(repo, res["run_id"], res["candidate_digest"], state_root=state)
+
+    assert "concurrent save" in (repo / "app.py").read_text(encoding="utf-8")
+    backups = list(repo.glob(".sq-apply-bak-*"))
+    assert len(backups) == 1
+    assert "return a - b" in backups[0].read_text(encoding="utf-8")
+
+
+# --- Round 4 P0-2: Multi-file Apply retains open-FD edits beyond validation --
+
+
+def test_r4_p0_2_multi_file_apply_retains_open_fd_originals(tmp_path, monkeypatch):
+    import superqode.quorum.workflow as wf
+
+    # Case A: During a two-file Apply, an editor saves file 1 through an open FD
+    # while file 2's backup is being installed/validated. Apply MUST catch it, abort,
+    # and roll back with file 1's open-FD edit restored at app.py.
+    repo_a = _init_repo(tmp_path / "repo_a")
+    (repo_a / "second.py").write_text("def sub(a, b):\n    return a + b\n", encoding="utf-8")
+    _git(repo_a, "add", "second.py")
+    _git(repo_a, "commit", "-m", "add second")
+
+    state_a = tmp_path / "state_a"
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+    res_a = run_workflow(
+        repo_a,
+        cfg,
+        "Fix both",
+        state_root=state_a,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            (c / "second.py").write_text("def sub(a, b):\n    return a - b\n"),
+            "fixed both",
+        )[2],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+
+    real_link = wf.os.link
+    with (repo_a / "app.py").open("r+", encoding="utf-8") as open_fd_a:
+        fired = False
+
+        def mutate_file1_during_file2(src, dst):
+            nonlocal fired
+            if not fired and Path(dst) == repo_a / "second.py":
+                fired = True
+                open_fd_a.seek(0)
+                open_fd_a.write("def add(a, b):\n    return 444  # mid-apply open fd edit\n")
+                open_fd_a.truncate()
+                open_fd_a.flush()
+            return real_link(src, dst)
+
+        monkeypatch.setattr(wf.os, "link", mutate_file1_during_file2)
+        with pytest.raises(ValueError, match="open file handle"):
+            apply_workflow(repo_a, res_a["run_id"], res_a["candidate_digest"], state_root=state_a)
+        monkeypatch.setattr(wf.os, "link", real_link)
+
+    assert "mid-apply open fd edit" in (repo_a / "app.py").read_text(encoding="utf-8")
+    assert "return a + b" in (repo_a / "second.py").read_text(encoding="utf-8")
+
+    # Case B: Even if an open FD writes AFTER final revalidation / after Apply returns,
+    # displaced inodes are archived under `pre_apply_backups` (never unlinked), so the
+    # edit lands intact on disk while the live Git checkout stays clean.
+    repo = _init_repo(tmp_path / "repo_b")
+    (repo / "second.py").write_text("def sub(a, b):\n    return a + b\n", encoding="utf-8")
+    _git(repo, "add", "second.py")
+    _git(repo, "commit", "-m", "add second")
+
+    state = tmp_path / "state_b"
+    res = run_workflow(
+        repo,
+        cfg,
+        "Fix both",
+        state_root=state,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            (c / "second.py").write_text("def sub(a, b):\n    return a - b\n"),
+            "fixed both",
+        )[2],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+
+    with (repo / "app.py").open("r+", encoding="utf-8") as open_fd:
+        applied = apply_workflow(repo, res["run_id"], res["candidate_digest"], state_root=state)
+        assert applied["applied"] is True
+        assert not list(repo.glob(".sq-apply-bak-*"))
+        backups = applied.get("pre_apply_backups") or []
+        assert len(backups) == 2
+
+        open_fd.seek(0)
+        open_fd.write("def add(a, b):\n    return 555  # late open fd save\n")
+        open_fd.truncate()
+        open_fd.flush()
+
+    app_backup = next(Path(p) for p in backups if p.endswith("app.py"))
+    assert app_backup.is_file()
+    assert "late open fd save" in app_backup.read_text(encoding="utf-8")
+
+
+# --- Round 4 P1: Standalone self-review blocked after writer expires/cleared -
+
+
+def test_r4_p1_standalone_self_review_blocked_after_writer_cleared(tmp_path, monkeypatch):
+    repo = _init_repo(tmp_path / "repo")
+    monkeypatch.setenv("SUPERQODE_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("SUPERQODE_OLLAMA_PORT", "11434")
+    monkeypatch.setenv("SUPERQODE_LMSTUDIO_PORT", "11434")
+
+    ol_digest = "e" * 64
+    lm_digest = local_reviewer._openai_identity("lmstudio", "qwen:7b", 11434)
+    w_rec = {
+        "engine": "ollama",
+        "model": "qwen:7b",
+        "digest": ol_digest,
+        "port": 11434,
+        "id": "local-write-" + ol_digest[:16],
+        "checked": time.time(),
+        "passed": 2,
+    }
+    r_cross = {
+        "engine": "lmstudio",
+        "model": "qwen:7b",
+        "digest": lm_digest,
+        "port": 11434,
+        "id": "local-" + lm_digest[:16],
+        "checked": time.time(),
+    }
+    local_writer._save_registry([w_rec])
+    local_reviewer._save_registry([r_cross])
+
+    # Clear the temporary writer qualification completely (simulating expiry/clear).
+    local_writer.clear_qualified()
+    assert local_writer.qualified_for(w_rec["id"]) is None
+
+    # Standalone review MUST still block the same endpoint/model via durable identity ledger.
+    with pytest.raises(ValueError, match="Self-review is not allowed"):
+        run_quorum_review(
+            repo,
+            QuorumSpec(members=[r_cross["id"]], policy="severity-gated", max_review_rounds=1),
+            builder=w_rec["id"],
+            diff_text="+x = 1",
+            state_root=tmp_path / "qstate",
+        )
+
+    # Also verify an already-expired record on disk (without a pre-existing ledger file)
+    # is still caught by standalone review.
+    state2 = tmp_path / "state2"
+    monkeypatch.setenv("SUPERQODE_STATE_DIR", str(state2))
+    expired_writer = dict(w_rec, checked=0.0)
+    (state2 / "quorum").mkdir(parents=True, exist_ok=True)
+    (state2 / "quorum" / "local-writers.json").write_text(
+        json.dumps({"records": [expired_writer]}), encoding="utf-8"
+    )
+    local_reviewer._save_registry([r_cross])
+    assert local_writer.qualified_for(w_rec["id"]) is None
+    with pytest.raises(ValueError, match="Self-review is not allowed"):
+        run_quorum_review(
+            repo,
+            QuorumSpec(members=[r_cross["id"]], policy="severity-gated", max_review_rounds=1),
+            builder=w_rec["id"],
+            diff_text="+x = 1",
+            state_root=tmp_path / "qstate2",
+        )
+
+
+# --- Round 4 P2: 15x repeated trickling HTTP deadlines have 0 AttributeError -
+
+
+def test_r4_p2_repeated_trickling_deadlines_never_raise_attribute_error():
+    class TrickleHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            body = b'{"ok":true,"pad":"' + (b"z" * 40) + b'"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                for i in range(len(body)):
+                    self.wfile.write(body[i : i + 1])
+                    self.wfile.flush()
+                    time.sleep(0.04)
+            except OSError:
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TrickleHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        for _ in range(15):
+            t0 = time.monotonic()
+            with pytest.raises(ValueError, match="timed out"):
+                local_reviewer._openai_api(
+                    "lmstudio", "/v1/chat/completions", {}, timeout=0.18, port=port
+                )
+            assert time.monotonic() - t0 < 0.8
+    finally:
+        srv.shutdown()
+        srv.server_close()

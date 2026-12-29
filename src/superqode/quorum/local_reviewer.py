@@ -136,6 +136,105 @@ def _registry_path() -> Path:
     return _path().with_name("local-reviewers.json")
 
 
+def _identity_ledger_path() -> Path:
+    return _path().with_name("local-seat-identities.json")
+
+
+def record_seat_identities(records: list[dict[str, Any]]) -> None:
+    """Persist seat_id -> canonical endpoint/model/weight keys durably across expiry/clears.
+
+    Never drops historical entries on clear or TTL expiry so standalone reviews can
+    still reject self-review after a local writer's temporary qualification expires.
+    """
+    if not records:
+        return
+    ledger_path = _identity_ledger_path()
+    with registry_lock(ledger_path):
+        ledger: dict[str, list[str]] = {}
+        try:
+            raw = json.loads(ledger_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if isinstance(v, list):
+                        ledger[str(k)] = [str(item) for item in v if item]
+        except (OSError, ValueError, TypeError):
+            pass
+        changed = False
+        for rec in records:
+            if not isinstance(rec, dict) or not rec.get("id"):
+                continue
+            sid = str(rec["id"])
+            keys = sorted(set(ledger.get(sid, ())) | canonical_identities(rec))
+            if keys and ledger.get(sid) != keys:
+                ledger[sid] = keys
+                changed = True
+        if not changed:
+            return
+        ledger_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, tmp_name = tempfile.mkstemp(dir=ledger_path.parent, prefix=".idledger-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(ledger, handle)
+            os.chmod(tmp_name, 0o600)
+            os.replace(tmp_name, ledger_path)
+        finally:
+            if os.path.exists(tmp_name):
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+
+
+def _raw_registry_records(path: Path) -> list[dict[str, Any]]:
+    """Read raw seat records from a registry or legacy JSON file without TTL filtering."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return []
+    if isinstance(raw, dict) and isinstance(raw.get("records"), list):
+        items = raw["records"]
+    elif isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, dict):
+        items = [raw]
+    else:
+        return []
+    return [item for item in items if isinstance(item, dict) and item.get("id")]
+
+
+def known_identities_for(member_id: str) -> set[str]:
+    """Return durable canonical endpoint/model/weight keys ever recorded for `member_id`.
+
+    Consults both the append-only identity ledger and raw (even expired) registry files
+    so expired or cleared local writers still cannot self-review through another engine.
+    """
+    sid = str(member_id or "").strip().lower()
+    if not sid:
+        return set()
+    keys: set[str] = set()
+    ledger_path = _identity_ledger_path()
+    with registry_lock(ledger_path):
+        try:
+            raw = json.loads(ledger_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                items = raw.get(sid)
+                if isinstance(items, list):
+                    keys.update(str(x) for x in items if x)
+        except (OSError, ValueError, TypeError):
+            pass
+    base = _path()
+    for candidate in (
+        _registry_path(),
+        base,
+        base.with_name("local-writers.json"),
+        base.with_name("ollama-writer.json"),
+    ):
+        for rec in _raw_registry_records(candidate):
+            if str(rec.get("id") or "").strip().lower() == sid:
+                keys |= canonical_identities(rec)
+    return keys
+
+
 def _lock_path(reg_path: Path) -> Path:
     return reg_path.with_suffix(".lock")
 
@@ -227,6 +326,7 @@ def write_registry_state(
                 pass
 
     if records:
+        record_seat_identities(records)
         fd2, tmp_legacy = tempfile.mkstemp(dir=legacy_path.parent, prefix=".leg-")
         try:
             with os.fdopen(fd2, "w", encoding="utf-8") as handle:
@@ -389,27 +489,27 @@ def _loopback_json_request(
     connection = http.client.HTTPConnection("127.0.0.1", valid_port, timeout=budget_s)
     done = threading.Event()
     aborted_reason: list[str] = []
+    sock_lock = threading.Lock()
     tracked_socks: list[socket.socket] = []
 
     def _track_sock(sock: Any) -> None:
-        if sock is not None and sock not in tracked_socks:
-            tracked_socks.append(sock)
+        if sock is None:
+            return
+        with sock_lock:
+            if sock not in tracked_socks:
+                tracked_socks.append(sock)
 
     def _abort_socket() -> None:
-        _track_sock(getattr(connection, "sock", None))
-        for sock in list(tracked_socks):
+        # Single-owner cleanup: background watchdog ONLY calls thread-safe SHUT_RDWR
+        # to wake blocked syscalls; the main thread owns connection.close() in `finally:`.
+        with sock_lock:
+            socks = list(tracked_socks)
+        for sock in socks:
             try:
-                sock.shutdown(socket.SHUT_RDWR)
+                if sock.fileno() != -1:
+                    sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-            try:
-                sock.close()
-            except OSError:
-                pass
-        try:
-            connection.close()
-        except OSError:
-            pass
 
     def _watchdog() -> None:
         while not done.wait(0.025):
@@ -485,9 +585,9 @@ def _loopback_json_request(
             if not response.chunked and response.length == 0:
                 break
 
-        if cancel_event is not None and cancel_event.is_set():
+        if (cancel_event is not None and cancel_event.is_set()) or "cancelled" in aborted_reason:
             raise InvocationCancelled(f"{label} request was cancelled.")
-        if time.monotonic() > deadline:
+        if "timeout" in aborted_reason or time.monotonic() >= deadline:
             raise TimeoutError(f"{label} exceeded deadline.")
 
         raw = b"".join(chunks)
@@ -527,8 +627,11 @@ def _loopback_json_request(
         raise ValueError(f"Invalid JSON response from {label} on 127.0.0.1:{valid_port}.") from exc
     finally:
         done.set()
-        watcher.join(timeout=0.2)
-        connection.close()
+        watcher.join(timeout=1.0)
+        try:
+            connection.close()
+        except OSError:
+            pass
 
 
 def _api(

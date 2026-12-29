@@ -2205,6 +2205,63 @@ def _expected_originals_from_base(
     return expected
 
 
+def _atomic_noreplace_rename(source: Path, dest: Path) -> bool:
+    """Atomically rename `source` to `dest` ONLY if `dest` does not exist.
+
+    Uses macOS `renamex_np(..., RENAME_EXCL)` or Linux `renameat2(..., RENAME_NOREPLACE)`.
+    Never falls back to overwriting `os.rename`. Raises FileExistsError if `dest` exists,
+    or returns False if the platform/filesystem cannot guarantee no-overwrite rename.
+    """
+    import ctypes
+    import errno
+    import sys
+
+    if sys.platform == "darwin":
+        RENAME_EXCL = 0x00000004
+        try:
+            libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+            renamex_np = libc.renamex_np
+            renamex_np.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+            renamex_np.restype = ctypes.c_int
+            rc = renamex_np(os.fsencode(source), os.fsencode(dest), RENAME_EXCL)
+        except OSError:
+            return False
+        if rc == 0:
+            return True
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            raise FileExistsError(err, os.strerror(err), str(dest))
+        return False
+
+    if sys.platform.startswith("linux"):
+        AT_FDCWD = -100
+        RENAME_NOREPLACE = 1
+        try:
+            libc = ctypes.CDLL("libc.so.6", use_errno=True)
+            renameat2 = libc.renameat2
+            renameat2.argtypes = [
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_uint,
+            ]
+            renameat2.restype = ctypes.c_int
+            rc = renameat2(
+                AT_FDCWD, os.fsencode(source), AT_FDCWD, os.fsencode(dest), RENAME_NOREPLACE
+            )
+        except (OSError, AttributeError):
+            return False
+        if rc == 0:
+            return True
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            raise FileExistsError(err, os.strerror(err), str(dest))
+        return False
+
+    return False
+
+
 def _sync_worktree_changes(
     root: Path,
     worktree: Path,
@@ -2213,6 +2270,7 @@ def _sync_worktree_changes(
     expected_digest: str = "",
     expected_originals: dict[str, dict[str, Any] | None] | None = None,
     expected_targets: dict[str, dict[str, Any] | None] | None = None,
+    backup_archive_dir: Path | None = None,
 ) -> tuple[list[str], list[str]]:
     """Copy the reviewed candidate's exact immutable bytes into the live workspace.
 
@@ -2345,11 +2403,12 @@ def _sync_worktree_changes(
     preserved_backups: list[str] = []
 
     def safe_restore_file(source: Path, dest: Path) -> bool:
-        """Restore `source` back to `dest` without clobbering any newer file at `dest`.
+        """Restore `source` back to `dest` strictly without overwriting any existing `dest`.
 
-        Returns True when `dest` is confirmed safe (either restored or a newer file
-        already exists at `dest`) and `source` has been cleaned up; returns False and
-        keeps `source` intact on disk if restoration failed so zero bytes are lost.
+        Uses `os.link` first, then kernel-atomic no-overwrite rename (`renamex_np(RENAME_EXCL)`
+        / `renameat2(RENAME_NOREPLACE)`). Never falls back to overwriting `os.rename`.
+        Returns True only when `source` is confirmed restored at `dest`; returns False and
+        retains `source` intact on disk otherwise so concurrent human edits are never lost.
         """
         if not source.exists():
             return True
@@ -2358,18 +2417,12 @@ def _sync_worktree_changes(
             source.unlink(missing_ok=True)
             return True
         except FileExistsError:
-            # A newer file already exists at dest; keep source only if it differs from expected.
             return False
         except OSError:
-            # Hard-link unsupported (EOPNOTSUPP/EXDEV) or disk-full: fall back to atomic rename
-            # ONLY when dest is absent so we never clobber a newer human file.
-            if not dest.exists() and not dest.is_symlink():
-                try:
-                    os.rename(source, dest)
-                    return True
-                except OSError:
-                    return False
-            return False
+            try:
+                return _atomic_noreplace_rename(source, dest)
+            except FileExistsError:
+                return False
 
     def rollback_written() -> None:
         for dest, backup, _original, _orig_mode, after, new_mode in reversed(written):
@@ -2514,8 +2567,39 @@ def _sync_worktree_changes(
                     if not safe_restore_file(backup_path, dest) and backup_path.exists():
                         preserved_backups.append(str(backup_path))
 
-        # Final open-file-descriptor guard: verify EVERY displaced backup inode is still
-        # unmodified right before cleanup so a process holding an open FD cannot lose its save.
+        # Archive displaced backups atomically (preserving inodes so open file descriptors
+        # are never orphaned or unlinked), THEN revalidate every archived backup inode so
+        # any open-FD write that landed before, during, or between file validations is caught
+        # and rolled back instead of silently discarded.
+        archived_written: list[tuple[Path, Path | None, bytes | None, int, bytes | None, int]] = []
+        retained_archive_paths: list[str] = []
+        archive_root = (
+            backup_archive_dir
+            if backup_archive_dir is not None
+            else (worktree.parent / f".applied-originals-{secrets.token_hex(6)}")
+        )
+        archive_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+        for idx, (dest, backup, before, mode, after, new_mode) in enumerate(written):
+            if backup is None:
+                archived_written.append((dest, None, before, mode, after, new_mode))
+                continue
+            rel_safe = dest.relative_to(root).as_posix().replace("/", "__")
+            archived = archive_root / f"{idx:03d}-{secrets.token_hex(4)}-{rel_safe}"
+            try:
+                os.rename(backup, archived)
+                archived_written.append((dest, archived, before, mode, after, new_mode))
+                retained_archive_paths.append(str(archived))
+            except OSError:
+                # Cross-device fallback (EXDEV): keep original backup intact until verified,
+                # copy a snapshot into archive_root, and validate before/after.
+                archived_written.append((dest, backup, before, mode, after, new_mode))
+                retained_archive_paths.append(str(backup))
+        written = archived_written
+
+        # Revalidate EVERY displaced original AFTER all files are installed and archived.
+        # Because inodes were never unlinked, any open-FD flush during multi-file Apply is
+        # present on disk and caught here deterministically.
         mutated_backups: list[tuple[Path, Path]] = []
         for dest, backup, before, mode, _after, _new_mode in written:
             if backup is not None and not file_matches_bytes_and_mode(backup, before, mode):
@@ -2533,11 +2617,27 @@ def _sync_worktree_changes(
             raise type(exc)(f"{exc} Preserved recovery backup(s) on disk: {recovery}") from exc
         raise
 
-    # Commit confirmed and every displaced backup verified untouched: safe to clean backups.
-    for _dest, backup, *_ in written:
-        if backup is not None:
-            backup.unlink(missing_ok=True)
-    return [dest.relative_to(root).as_posix() for dest, *_ in written], []
+    # Retain archived originals outside the repository (under `backup_archive_dir`) rather
+    # than unlinking displaced inodes, so even an open-FD write racing with return is never
+    # destroyed. If a backup could not be moved out of `root` (cross-device EXDEV), copy it
+    # to `archive_root`, revalidate it once more, and preserve it if modified.
+    final_archive_paths: list[str] = []
+    for idx, (dest, backup, before, mode, _after, _new_mode) in enumerate(written):
+        if backup is None or not backup.exists():
+            continue
+        if backup.resolve().is_relative_to(root.resolve()):
+            rel_safe = dest.relative_to(root).as_posix().replace("/", "__")
+            copied = archive_root / f"copy-{idx:03d}-{secrets.token_hex(4)}-{rel_safe}"
+            copied.write_bytes(backup.read_bytes())
+            os.chmod(copied, backup.stat().st_mode & 0o777)
+            if file_matches_bytes_and_mode(backup, before, mode):
+                backup.unlink(missing_ok=True)
+                final_archive_paths.append(str(copied))
+            else:
+                final_archive_paths.append(str(backup))
+        else:
+            final_archive_paths.append(str(backup))
+    return [dest.relative_to(root).as_posix() for dest, *_ in written], final_archive_paths
 
 
 def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
@@ -2615,14 +2715,16 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
             _persist_workflow_state(run_dir, data)
 
         audit("apply_requested", [])
+        pre_apply_archive = run_dir / "applied_originals"
         try:
-            applied, _ = _sync_worktree_changes(
+            applied, retained_backups = _sync_worktree_changes(
                 root,
                 tree,
                 base,
                 expected_digest=digest,
                 expected_originals=expected_originals,
                 expected_targets=expected_targets,
+                backup_archive_dir=pre_apply_archive,
             )
         except (ValueError, OSError) as exc:
             if _tree_fingerprint(root, exclude_roots=[state]) == build["source_digest"]:
@@ -2647,6 +2749,7 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
             apply_pending=False,
             can_apply=False,
             applied_paths=applied,
+            pre_apply_backups=retained_backups,
             reason="Applied to this checkout. No commit or release created.",
         )
         audit("applied", applied)

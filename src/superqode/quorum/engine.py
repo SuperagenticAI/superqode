@@ -756,14 +756,18 @@ def run_quorum_review(
     # Enforce canonical local endpoint/model independence in standalone reviews too
     # (catches same-engine local-write-<x> vs local-<x> AND cross-engine same-port self-review).
     if any(m.startswith("local-") for m in [*canonical_members, str(builder or "")]):
-        from .local_reviewer import canonical_identities, qualified_for as reviewer_for
+        from .local_reviewer import (
+            canonical_identities,
+            known_identities_for,
+            qualified_for as reviewer_for,
+        )
         from .local_writer import qualified_for as writer_for
 
         def _local_keys(seat_id: str) -> set[str]:
             cid = canonical_member_id(seat_id)
             if not cid.startswith("local-"):
                 return set()
-            keys: set[str] = set()
+            keys: set[str] = known_identities_for(cid)
             if cid.startswith("local-write-"):
                 keys.add("digest:" + cid[len("local-write-") :])
                 rec = writer_for(cid)
