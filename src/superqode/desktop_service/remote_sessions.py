@@ -64,6 +64,28 @@ def projects_for(access, device):
     return allowed
 
 
+def require_mac_reply(service, project, parent):
+    """The Companion cannot select a guest target. Never default a VM thread to the host."""
+    from .thread_spaces import binding
+
+    with service.lock:
+        # binding indexes historical runs too. Older and interrupted VM turns
+        # can have a recorded target without a persistent workspace row.
+        if binding(service, project, parent) or service._all(
+            """SELECT 1 FROM thread_runs parent
+               JOIN thread_runs turn ON turn.project=parent.project
+                 AND turn.conversation=parent.conversation
+               JOIN jobs j ON j.id=turn.job AND j.project=turn.project
+               WHERE parent.project=? AND parent.job=? AND (
+                 json_extract(j.request, '$.execution_target')='superagentos' OR
+                 json_extract(j.result, '$.execution_target')='superagentos' OR
+                 json_extract(j.request, '$.harness') LIKE 'superagentos:%'
+               ) LIMIT 1""",
+            (project, parent),
+        ):
+            raise ValueError("This thread runs in SuperagentOS. Continue it on your Mac.")
+
+
 def reply_profile(access, device, request, projects, profiles):
     """Resolve on the Mac. A phone can never supply its own route, command or endpoint."""
     parent = text(request.get("parent_id"), "a parent session")
@@ -73,6 +95,7 @@ def reply_profile(access, device, request, projects, profiles):
     if not rows or rows[0]["project"] not in projects:
         raise PermissionError("This session is no longer shared")
     project = rows[0]["project"]
+    require_mac_reply(access.service, project, parent)
     original = json.loads(rows[0]["request"])
     grant = next((p for p in profiles if p["project"] == project), None)
     choice = request.pop("reply_connection", None)

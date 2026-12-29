@@ -1042,6 +1042,74 @@ def test_phone_cannot_reply_to_superseded_turn(companion):
     assert len(service.job_summaries()) == 2
 
 
+@pytest.mark.parametrize("scope", ["profile", "session"])
+@pytest.mark.parametrize("source", ["binding", "target", "watch", "older_turn"])
+def test_companion_rejects_vm_thread_before_scheduling(companion, monkeypatch, scope, source):
+    service, project, _, profile, access = companion
+    request = {"parent_id": "tip", "prompt": "continue"}
+    if scope == "profile":
+        _, device = pair(access, profile)
+        request["profile"] = profile["id"]
+    else:
+        invite = access.handle(
+            "remote.pairing.create", {"profiles": [], "choose_on_approval": True}
+        )
+        pending = access.request_pairing(invite["code"], "My phone", PRINCIPAL)
+        access.handle("remote.pairing.approve", {"id": pending["id"], "all_sessions": True})
+        claimed = access.claim_pairing(pending["id"], pending["claim"], PRINCIPAL)
+        device = access.authenticate(claimed["token"], PRINCIPAL)
+        assert not access.profiles(device)
+    add_run(service, project, "root")
+    add_run(service, project, "tip", "root", updated=2)
+    route = {k: profile[k] for k in ("harness", "provider", "model")}
+    if source == "binding":
+        service._write(
+            """INSERT INTO thread_spaces(project,conversation,machine,name,space,head,original,common)
+               VALUES(?, 'root', 'vm', 'Test VM', 'test-space', 'tip', 'base', '{}')""",
+            (project["id"],),
+        )
+    elif source == "older_turn":
+        service._write(
+            "UPDATE jobs SET result=? WHERE id='root'",
+            (json.dumps({"execution_target": "superagentos"}),),
+        )
+    else:
+        route.update(execution_target="superagentos", harness="superagentos:codex")
+        if source == "watch":
+            request["watch_reply"] = True
+    service._write(
+        "UPDATE jobs SET request=? WHERE id='tip'", (json.dumps(dict(route, parent_id="root")),)
+    )
+    message = r"This thread runs in SuperagentOS\. Continue it on your Mac\."
+    with pytest.raises(ValueError, match=message):
+        service.start(
+            project["id"],
+            "task",
+            {"parent_id": "tip", "prompt": "reply", "remote_origin": {"device": device["id"]}},
+        )
+    monkeypatch.setattr(service, "start", lambda *_: pytest.fail("Companion dispatched a VM reply"))
+    with pytest.raises(ValueError, match=message):
+        access.rpc(device, "tasks.start", request, "vm-reply")
+    assert not service._all("SELECT 1 FROM companion_commands WHERE key='vm-reply'")
+    assert len(service._all("SELECT id FROM jobs")) == 2
+
+
+def test_mac_thread_profile_reply_still_runs(companion, monkeypatch):
+    service, project, _, profile, access = companion
+    _, device = pair(access, profile)
+    add_run(service, project, "mac-turn")
+    started = []
+
+    def start(pid, kind, params):
+        started.append((pid, kind, params["parent_id"], params["remote_origin"]["device"]))
+        return {"id": "mac-follow-up"}
+
+    monkeypatch.setattr(service, "start", start)
+    request = {"profile": profile["id"], "parent_id": "mac-turn", "prompt": "continue"}
+    assert access.rpc(device, "tasks.start", request, "mac-reply")["id"] == "mac-follow-up"
+    assert started == [(project["id"], "task", "mac-turn", device["id"])]
+
+
 def test_watch_reply_requires_same_completed_code_route_and_is_idempotent(companion, monkeypatch):
     service, project, _, profile, access = companion
     _, device = pair(access, profile)

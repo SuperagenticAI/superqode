@@ -136,7 +136,14 @@ def list_threads(service, params):
     workspace = next((row for row in forks if row["project"] == project), None)
     for row in page:
         row["fork"] = workspace
-    return {"items": page, "next_cursor": next_cursor, "workspaces": forks}
+    result = {"items": page, "next_cursor": next_cursor, "workspaces": forks}
+    pending = service._all(
+        "SELECT space AS id, name, issue FROM thread_spaces WHERE project=? AND cleanup IN ('delete','retained')",
+        (project,),
+    )
+    if pending:
+        result["pending_spaces"] = pending
+    return result
 
 
 def update_thread(service, params):
@@ -229,7 +236,21 @@ def delete_thread(service, params):
             raise ValueError("Stop this thread before deleting it")
         ids.extend(row["id"] for row in extras if row["id"] not in set(ids))
         _reject_queued_followups(service, project, ids)
-        _delete_job_records(service, project, ids, identity)
+        from .thread_spaces import queue_deletion, retry_cleanup
+        from .ownership import Lease, project_lease_path
+
+        lease = None
+        if service._all(
+            "SELECT 1 FROM thread_spaces WHERE project=? AND conversation=?", (project, identity)
+        ):
+            lease = Lease(project_lease_path(service.root, service.project(project)))
+        try:
+            with service.db:
+                queue_deletion(service, project, identity, params)
+                _delete_job_records(service, project, ids, identity)
+        finally:
+            if lease:
+                lease.close()
         removed = set(ids)
         stale = [
             key
@@ -240,6 +261,8 @@ def delete_thread(service, params):
             service._conversation_roots.pop(key, None)
     for removed_id in ids:
         _remove_run_directory(service, removed_id)
+    if lease:
+        retry_cleanup(service)
     return {"conversation_id": identity or job_id, "removed": len(ids)}
 
 

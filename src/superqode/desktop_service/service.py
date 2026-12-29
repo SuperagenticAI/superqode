@@ -171,6 +171,9 @@ class DesktopService:
         from .run_stats import ensure_timing_table
 
         ensure_timing_table(self.db)
+        from .thread_spaces import ensure_table, retry_cleanup
+
+        ensure_table(self.db)
         from .superagents import SuperagentService, ensure_tables as ensure_superagent_tables
 
         ensure_superagent_tables(self.db)
@@ -219,6 +222,7 @@ class DesktopService:
         self.superagents = SuperagentService(self)
         self.quorum = QuorumDesktopService(self)
         self.companion = RemoteAccess(self)
+        retry_cleanup(self)
         if self.companion.config.get("enabled"):
             self._background(self.companion.resume)
 
@@ -688,6 +692,15 @@ class DesktopService:
             )
             if prior:
                 return {"id": prior[0]["id"]}
+            if (
+                kind == "task"
+                and params.get("parent_id")
+                and (params.get("remote_origin") is not None or key.startswith("companion:"))
+            ):
+                # Recheck under the writer lock in case the thread changed since RPC admission.
+                from .remote_sessions import require_mac_reply
+
+                require_mac_reply(self, project_id, params["parent_id"])
             # A stopped process may still be reaping; keep its project writer lease.
             active = next(
                 (
@@ -741,6 +754,7 @@ class DesktopService:
             params.pop("_handoff_context", None)
             params.pop("_superagent_memory", None)
             params.pop("_continuity", None)
+            params.pop("_space_project", None)
             if prepared_superagent is not None:
                 prepared = prepared_superagent["agent"]
                 current = self.superagents._get_row(str(prepared["id"]))
@@ -824,7 +838,33 @@ class DesktopService:
                     )
             if kind == "task":
                 reference = str(params.get("harness") or "core")
-                if reference.startswith("local-harness:"):
+                if (
+                    reference.startswith("superagentos:")
+                    and params.get("execution_target") != "superagentos"
+                ):
+                    raise ValueError("Choose a SuperagentOS machine before sending this turn.")
+                if params.get("execution_target") == "superagentos":
+                    from .superagentos_worker import resolve_guest_member
+                    from superqode.sandbox.superagentos import identifier
+
+                    guest = params.get("superagentos")
+                    if not isinstance(guest, dict) or guest.get("network_mode") not in {
+                        "nat",
+                        "offline",
+                    }:
+                        raise ValueError("Select a SuperagentOS machine and its network mode.")
+                    machine = identifier(guest.get("machine"))
+                    params["_space_project"] = project_id
+                    member = resolve_guest_member(params)
+                    params["harness"] = "superagentos:" + member
+                    params["_desktop_connection"] = {
+                        "id": params["harness"],
+                        "name": member + " · SuperagentOS",
+                        "kind": "superagentos",
+                        "runtime": "superagentos",
+                        "digest": f"{machine}:{member}",
+                    }
+                elif reference.startswith("local-harness:"):
                     from .local_harnesses import apply_route
 
                     apply_route(self, project_id, params)
@@ -904,6 +944,22 @@ class DesktopService:
                             "Session advanced. Review the latest turn before replying."
                         )
                 prepare_continuation(self, params, project_id, root)
+                if params.get("execution_target") == "superagentos":
+                    from .thread_spaces import binding
+                    from .threads import get_thread
+
+                    bound = binding(self, project_id, params["parent_id"])
+                    if bound and bound["machine"] != params["superagentos"]["machine"]:
+                        raise ValueError(
+                            "This thread uses "
+                            + bound["name"]
+                            + ". Start a new thread to switch VMs."
+                        )
+                    if (
+                        get_thread(self, {"project": project_id, "id": params["parent_id"]})["id"]
+                        != params["parent_id"]
+                    ):
+                        raise ValueError("Continue the latest turn or fork a new thread.")
                 if self._all(
                     "SELECT conversation FROM thread_metadata WHERE project=? AND conversation=? AND archived=1",
                     (project_id, params["_continuity"]["conversation_id"]),
@@ -2416,6 +2472,10 @@ class DesktopService:
             from .threads import update_thread
 
             return update_thread(self, params)
+        if method == "threads.superagentos.deletion":
+            from .thread_spaces import deletion_info
+
+            return deletion_info(self, params)
         if method == "threads.delete":
             from .threads import delete_thread
 
@@ -2456,6 +2516,14 @@ class DesktopService:
             row["fork_origin"] = summary.get("fork_origin")
             row["request"] = json.loads(row["request"])
             row["result"] = json.loads(row["result"]) if row["result"] else None
+            if (
+                isinstance(row["result"], dict)
+                and row["result"].get("execution_target") == "superagentos"
+            ):
+                receipt = row["result"].get("superagentos")
+                if isinstance(receipt, dict) and receipt.get("has_changes"):
+                    marker = self.root / "runs" / row["id"] / "superagentos-applied.json"
+                    receipt["applied"] = marker.is_file() and not marker.is_symlink()
             from .run_stats import timing
 
             row.update(timing(self, row))
@@ -2684,6 +2752,57 @@ class DesktopService:
 
             plan = tool_arguments(str(params["action"]), params.get("values") or {})
             return {"argv": redact(plan["argv"], plan["secrets"]), "title": plan["title"]}
+        if method in {"threads.superagentos.apply", "threads.superagentos.preview"}:
+            from .ownership import Lease, project_lease_path
+            from .superagentos_worker import apply_superagentos_thread_patch, review_guest_patch
+
+            project_id = str(params.get("project") or "").strip()
+            job_id = str(params.get("job_id") or "").strip()
+            if not project_id or not job_id:
+                raise ValueError("project and job_id are required")
+            root = self.project(project_id)
+            row = self._all(
+                "SELECT id, project, status, result FROM jobs WHERE id=? AND kind='task' LIMIT 1",
+                (job_id,),
+            )
+            if not row or str(row[0]["project"]) != project_id:
+                raise ValueError("Thread run not found in this project")
+            if str(row[0]["status"]) != "completed":
+                raise ValueError(
+                    "Wait for the SuperagentOS thread turn to complete before applying"
+                )
+            outcome = json.loads(row[0]["result"] or "{}")
+            if outcome.get("execution_target") != "superagentos" or not outcome.get("superagentos"):
+                raise ValueError("This is not a SuperagentOS turn.")
+            receipt = outcome["superagentos"]
+            job_dir = self.root / "runs" / job_id
+            if job_dir.resolve() != job_dir or job_dir.parent != self.root / "runs":
+                raise ValueError("Unexpected thread path.")
+            if method == "threads.superagentos.preview":
+                return review_guest_patch(job_dir, receipt)
+            lease = Lease(project_lease_path(self.root, root))
+            try:
+                from .thread_spaces import binding
+                from .thread_space_sync import record_apply
+
+                bound = binding(self, project_id, job_id)
+                if bound and bound["head"] != job_id:
+                    raise ValueError("This workspace has advanced. Review its latest changes.")
+                if receipt.get("persistent") and (
+                    not bound or bound["space"] != receipt.get("space")
+                ):
+                    raise ValueError("Thread workspace is no longer attached.")
+                result = apply_superagentos_thread_patch(
+                    root,
+                    job_dir,
+                    expected_sha256=str(params.get("patch_sha256") or ""),
+                    receipt=receipt,
+                )
+                if bound:
+                    record_apply(self, bound, job_dir)
+                return result
+            finally:
+                lease.close()
         if method in {
             "tasks.start",
             "evaluations.start",
@@ -3646,6 +3765,8 @@ class DesktopService:
             if self._closed:
                 return
             self._closing = True
+            if timer := getattr(self, "_cleanup_timer", None):
+                timer.cancel()
         self.companion.stop()
         with self.lock:
             self.task_queues.enabled.clear()

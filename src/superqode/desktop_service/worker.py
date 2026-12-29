@@ -91,6 +91,11 @@ def snapshot_spec(request: dict, output: Path):
 async def task(request, directory):
     from .conversations import with_handoff
 
+    if request.get("execution_target") == "superagentos":
+        from .superagentos_worker import run_superagentos_thread
+
+        return await run_superagentos_thread(request, directory, emit, SECRETS)
+
     connection = request.get("_desktop_connection")
     if (
         request.get("interaction_mode") != "chat"
@@ -396,11 +401,14 @@ def main():
         directory = Path(request["state_root"]) / "runs" / request["job_id"]
         directory.mkdir(parents=True, mode=0o700)
         os.chdir(request["cwd"])
+        guest = request.get("execution_target") == "superagentos"
         remote = request.get("_desktop_connection", {}).get("kind") in {"a2a", "uhp"}
         emit(
             "stage",
             {
-                "message": "Sending task directly to the selected remote server"
+                "message": "Preparing SuperagentOS workspace"
+                if guest
+                else "Sending task directly to the selected remote server"
                 if remote
                 else "Starting execution on this Mac"
             },
@@ -412,7 +420,7 @@ def main():
         try:
             if request["kind"] == "task":
                 capture = None
-                if not remote and request.get("interaction_mode") != "chat":
+                if not guest and not remote and request.get("interaction_mode") != "chat":
                     try:
                         from .checkpoints import begin_task
 

@@ -521,6 +521,16 @@ def dispatch(access, device, method, params, key):
         if method.endswith(".start"):
             if not profile:
                 raise ValueError("Choose a connection shared by the Mac")
+            # Session-only replies were checked while resolving reply_profile.
+            # For a shared project, check the parent before any route or watch checks.
+            if method == "tasks.start" and "profile" in params and request.get("parent_id"):
+                parent = text(request["parent_id"], "a parent session")
+                if not service._all(
+                    "SELECT 1 FROM jobs WHERE id=? AND project=? AND kind='task'",
+                    (parent, profile["project"]),
+                ):
+                    raise PermissionError("Continue a conversation in the same shared project")
+                remote_sessions.require_mac_reply(service, profile["project"], parent)
             # Revalidate the route and local endpoint at execution time, not just pairing.
             profile = access.validate_profile(profile)
             request.update({k: profile[k] for k in ("harness", "provider", "model")})
@@ -562,12 +572,6 @@ def dispatch(access, device, method, params, key):
                     ):
                         raise ValueError("Review the session and connection on your iPhone first")
                     request["remote_origin"]["source"] = "watch"
-                if request.get("parent_id"):
-                    parent = service._all(
-                        "SELECT project FROM jobs WHERE id=?", (request["parent_id"],)
-                    )
-                    if not parent or parent[0]["project"] != profile["project"]:
-                        raise PermissionError("Continue a conversation in the same shared project")
             elif method == "optimizations.start":
                 if profile["local_only"]:
                     raise ValueError(

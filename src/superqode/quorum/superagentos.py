@@ -48,7 +48,7 @@ def probe_guest_agents(
     *,
     timeout: float = 12,
 ) -> dict[str, Any]:
-    """Probe each requested Tier-1 agent inside a SuperagentOS VM for the in-app setup wizard."""
+    """Check guest installations locally. Vendor sign-in is deliberately not probed."""
     machine_id = identifier(machine)
     requested = list(members or ("codex", "claude", "antigravity", "grok"))
     backend = SuperagentOSBackend(timeout=timeout)
@@ -82,6 +82,32 @@ def probe_guest_agents(
                 timeout_sec=timeout,
             )
             payload = json.loads(reply.get("stdout") or "{}") if reply.get("stdout") else {}
+            checks = payload.get("checks") if isinstance(payload, dict) else None
+            if isinstance(checks, list):
+                # saos reports host prerequisites first. Inspect the requested
+                # executable by name, never an optional tool or another client.
+                statuses = {
+                    item["name"]: item.get("status")
+                    for item in checks
+                    if isinstance(item, dict) and isinstance(item.get("name"), str)
+                }
+                if statuses.get(client) == "ok":
+                    entry["installed"] = True
+                if not reply.get("timed_out") and statuses.get(client) == "missing":
+                    entry.update(
+                        installed=False,
+                        status="not_installed",
+                        reason=f"Install {client} in the VM with saos setup.",
+                    )
+                    agents.append(entry)
+                    continue
+                if statuses.get(client + ".credentials") == "unavailable":
+                    entry.update(
+                        status="needs_login",
+                        reason=f"Check the credentials for {client} in the VM.",
+                    )
+                    agents.append(entry)
+                    continue
             if (
                 reply.get("exit_code") == 0
                 and not reply.get("timed_out")
@@ -89,6 +115,7 @@ def probe_guest_agents(
                 and payload.get("ready") is True
             ):
                 entry["ready"] = True
+                entry["installed"] = True
                 entry["status"] = "ready"
             else:
                 detail = ""

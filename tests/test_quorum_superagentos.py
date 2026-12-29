@@ -8,7 +8,7 @@ from click.testing import CliRunner
 from superqode.commands.quorum import quorum
 from superqode.desktop_service.service import DesktopService
 from superqode.gauge.runners import seal_tests
-from superqode.quorum.superagentos import _install_patch
+from superqode.quorum.superagentos import _install_patch, probe_guest_agents
 from superqode.quorum.workflow import (
     apply_workflow,
     default_workflow_config,
@@ -33,6 +33,35 @@ def config(**options):
         reviewers=["grok", "antigravity"],
         serial_reviewers=False,
     )
+
+
+def test_guest_inventory_checks_the_requested_cli_without_vendor_auth(monkeypatch):
+    monkeypatch.setattr(
+        SuperagentOSBackend, "status", lambda *_: {"power": "running", "network": "nat"}
+    )
+
+    def check(_self, machine, args, **_):
+        assert machine == "dev"
+        name = args[3]
+        assert args == ["saos", "ready", "--agent", name, "--json"]
+        checks = [
+            {"name": "bash", "status": "ok"},
+            {"name": "git", "status": "ok"},
+            {"name": "gh", "status": "missing", "required": False},
+            {"name": name, "status": "missing" if name == "claude" else "ok"},
+            {"name": name + ".auth", "status": "unchecked", "required": False},
+        ]
+        if name == "grok":
+            checks.append({"name": "grok.credentials", "status": "unavailable"})
+        ready = name in {"agy", "codex"}
+        return {"exit_code": int(not ready), "stdout": json.dumps(dict(ready=ready, checks=checks))}
+
+    monkeypatch.setattr(SuperagentOSBackend, "exec", check)
+    rows = {row["id"]: row for row in probe_guest_agents("dev")["agents"]}
+    assert rows["antigravity"]["installed"] and rows["codex"]["ready"]
+    assert rows["claude"]["status"] == "not_installed" and not rows["claude"]["installed"]
+    assert rows["grok"]["installed"] and rows["grok"]["status"] == "needs_login"
+    assert not rows["grok"]["ready"]
 
 
 def test_streaming_and_matching(control):
