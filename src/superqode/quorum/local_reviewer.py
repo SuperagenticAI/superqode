@@ -163,7 +163,7 @@ def record_seat_identities(records: list[dict[str, Any]]) -> None:
         for rec in records:
             if not isinstance(rec, dict) or not rec.get("id"):
                 continue
-            sid = str(rec["id"])
+            sid = str(rec["id"]).strip().lower()
             keys = sorted(set(ledger.get(sid, ())) | canonical_identities(rec))
             if keys and ledger.get(sid) != keys:
                 ledger[sid] = keys
@@ -295,6 +295,11 @@ def read_registry_state(
             pass
 
     ordered = sorted(records.values(), key=lambda r: float(r.get("checked", 0)))
+    # Opportunistically backfill any pre-existing legacy or expired records into the
+    # append-only identity ledger before a subsequent prune or clear can remove them.
+    raw_seen = _raw_registry_records(reg_path) + _raw_registry_records(legacy_path)
+    if raw_seen:
+        record_seat_identities(raw_seen)
     return ordered, meta
 
 
@@ -305,6 +310,12 @@ def write_registry_state(
     meta: dict[str, Any],
 ) -> None:
     """Atomically write the registry envelope and keep the legacy pointer in sync."""
+    # Always harvest pre-existing raw records (including legacy single-file or expired
+    # entries) into the durable identity ledger BEFORE overwriting or unlinking them.
+    harvested = _raw_registry_records(reg_path) + _raw_registry_records(legacy_path) + list(records)
+    if harvested:
+        record_seat_identities(harvested)
+
     reg_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     envelope = {
         "generation": int(meta.get("generation") or 0),
@@ -326,7 +337,6 @@ def write_registry_state(
                 pass
 
     if records:
-        record_seat_identities(records)
         fd2, tmp_legacy = tempfile.mkstemp(dir=legacy_path.parent, prefix=".leg-")
         try:
             with os.fdopen(fd2, "w", encoding="utf-8") as handle:

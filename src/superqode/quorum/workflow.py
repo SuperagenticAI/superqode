@@ -18,6 +18,7 @@ state root. No stage commits, pushes or deploys.
 from __future__ import annotations
 
 from contextlib import nullcontext
+import errno
 import functools
 import hashlib
 import json
@@ -2402,6 +2403,61 @@ def _sync_worktree_changes(
     written: list[tuple[Path, Path | None, bytes | None, int, bytes | None, int]] = []
     preserved_backups: list[str] = []
 
+    def _archive_filename(idx: int, rel_posix: str, leaf_name: str) -> str:
+        rel_hash = hashlib.sha256(rel_posix.encode("utf-8")).hexdigest()[:16]
+        safe_leaf = re.sub(r"[^A-Za-z0-9._-]", "_", leaf_name)[:48] or "file"
+        return f"{idx:04d}-{secrets.token_hex(4)}-{rel_hash}-{safe_leaf}"
+
+    archive_root = (
+        backup_archive_dir
+        if backup_archive_dir is not None
+        else (worktree.parent / f".applied-originals-{secrets.token_hex(6)}")
+    )
+    git_dir = root / ".git"
+    same_fs_fallback_dir: Path | None = None
+
+    def _move_backup_to_archive(backup: Path, rel_posix: str, leaf_name: str, idx: int) -> Path:
+        """Atomically move displaced `backup` into an archive directory on the SAME filesystem.
+
+        Never copies and unlinks the original inode, so open file descriptors keep
+        st_nlink >= 1. Falls back to `root/.git/superqode-apply-originals/` on EXDEV
+        when `.git` is a directory on the same device; raises OSError otherwise.
+        """
+        nonlocal same_fs_fallback_dir
+        archive_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fname = _archive_filename(idx, rel_posix, leaf_name)
+        archived = archive_root / fname
+        try:
+            os.rename(backup, archived)
+            return archived
+        except OSError as exc:
+            if exc.errno == errno.EXDEV and git_dir.is_dir():
+                if git_dir.stat().st_dev == backup.stat().st_dev:
+                    if same_fs_fallback_dir is None:
+                        same_fs_fallback_dir = (
+                            git_dir / "superqode-apply-originals" / f"run-{secrets.token_hex(6)}"
+                        )
+                        same_fs_fallback_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    fallback_target = same_fs_fallback_dir / fname
+                    os.rename(backup, fallback_target)
+                    return fallback_target
+            raise
+
+    def _preserve_unrestored_backup(backup: Path, dest: Path) -> None:
+        """Archive a displaced original inode instead of unlinking it when `dest` cannot receive it."""
+        if not backup.exists():
+            return
+        try:
+            rel_posix = dest.relative_to(root).as_posix()
+        except ValueError:
+            rel_posix = dest.name
+        try:
+            archived = _move_backup_to_archive(backup, rel_posix, dest.name, 9999)
+            preserved_backups.append(str(archived))
+        except OSError:
+            if backup.exists():
+                preserved_backups.append(str(backup))
+
     def safe_restore_file(source: Path, dest: Path) -> bool:
         """Restore `source` back to `dest` strictly without overwriting any existing `dest`.
 
@@ -2464,10 +2520,7 @@ def _sync_worktree_changes(
                         if not safe_restore_file(rb_check, dest) and rb_check.exists():
                             preserved_backups.append(str(rb_check))
                         if backup is not None and backup.exists():
-                            if file_matches_bytes_and_mode(backup, _original, _orig_mode):
-                                backup.unlink(missing_ok=True)
-                            else:
-                                preserved_backups.append(str(backup))
+                            _preserve_unrestored_backup(backup, dest)
             except OSError:
                 if backup is not None and backup.exists():
                     preserved_backups.append(str(backup))
@@ -2539,12 +2592,9 @@ def _sync_worktree_changes(
                         try:
                             os.link(temp_path, dest)
                         except FileExistsError as exc:
-                            # Human created a new dest right after rename. Keep backup only if
-                            # an open FD also mutated it; otherwise clean backup safely.
-                            if file_matches_bytes_and_mode(backup_path, before, mode):
-                                backup_path.unlink(missing_ok=True)
-                            elif backup_path.exists():
-                                preserved_backups.append(str(backup_path))
+                            # Human created a new dest right after rename. Never unlink the
+                            # displaced inode in case another process holds an open FD on it.
+                            _preserve_unrestored_backup(backup_path, dest)
                             backup_path = None
                             raise ValueError(
                                 f"Live checkout changed during apply ({rel}). "
@@ -2567,49 +2617,93 @@ def _sync_worktree_changes(
                     if not safe_restore_file(backup_path, dest) and backup_path.exists():
                         preserved_backups.append(str(backup_path))
 
-        # Archive displaced backups atomically (preserving inodes so open file descriptors
-        # are never orphaned or unlinked), THEN revalidate every archived backup inode so
-        # any open-FD write that landed before, during, or between file validations is caught
-        # and rolled back instead of silently discarded.
+        # Archive every displaced backup atomically on its original filesystem (bounded
+        # filename <= 79 bytes, preserving the exact inode with st_nlink >= 1). Never
+        # copy-and-unlink displaced originals. If any file cannot be archived without
+        # unlinking its inode, abort inside this try block so `rollback_written()`
+        # restores every displaced file cleanly.
         archived_written: list[tuple[Path, Path | None, bytes | None, int, bytes | None, int]] = []
         retained_archive_paths: list[str] = []
-        archive_root = (
-            backup_archive_dir
-            if backup_archive_dir is not None
-            else (worktree.parent / f".applied-originals-{secrets.token_hex(6)}")
-        )
-        archive_root.mkdir(parents=True, exist_ok=True, mode=0o700)
 
         for idx, (dest, backup, before, mode, after, new_mode) in enumerate(written):
             if backup is None:
                 archived_written.append((dest, None, before, mode, after, new_mode))
                 continue
-            rel_safe = dest.relative_to(root).as_posix().replace("/", "__")
-            archived = archive_root / f"{idx:03d}-{secrets.token_hex(4)}-{rel_safe}"
+            rel_posix = dest.relative_to(root).as_posix()
             try:
-                os.rename(backup, archived)
-                archived_written.append((dest, archived, before, mode, after, new_mode))
-                retained_archive_paths.append(str(archived))
-            except OSError:
-                # Cross-device fallback (EXDEV): keep original backup intact until verified,
-                # copy a snapshot into archive_root, and validate before/after.
-                archived_written.append((dest, backup, before, mode, after, new_mode))
-                retained_archive_paths.append(str(backup))
+                moved_path = _move_backup_to_archive(backup, rel_posix, dest.name, idx)
+            except OSError as exc:
+                # Recombine already-archived entries with still-unarchived entries so
+                # `rollback_written()` sees the exact live path of every backup.
+                written = archived_written + written[idx:]
+                raise OSError(
+                    f"Apply could not safely archive displaced original for {rel_posix} "
+                    f"without unlinking its inode: {exc}"
+                ) from exc
+            archived_written.append((dest, moved_path, before, mode, after, new_mode))
+            retained_archive_paths.append(str(moved_path))
         written = archived_written
 
-        # Revalidate EVERY displaced original AFTER all files are installed and archived.
-        # Because inodes were never unlinked, any open-FD flush during multi-file Apply is
-        # present on disk and caught here deterministically.
-        mutated_backups: list[tuple[Path, Path]] = []
-        for dest, backup, before, mode, _after, _new_mode in written:
-            if backup is not None and not file_matches_bytes_and_mode(backup, before, mode):
-                mutated_backups.append((dest, backup))
-        if mutated_backups:
-            names = ", ".join(dest.relative_to(root).as_posix() for dest, _ in mutated_backups[:5])
-            raise ValueError(
-                f"Live checkout changed via an open file handle during apply ({names}). "
-                "Rolling back and preserving the modified original."
-            )
+        # Revalidate EVERY displaced original AND installed destination in two full
+        # alternating passes (forward 0..N-1, then reverse N-1..0), followed by a final
+        # stat convergence check across all backups. Checking in both directions catches
+        # concurrent open-FD saves to file 1 occurring during file 2's validation (and
+        # vice versa) and rolls back cleanly rather than reporting Apply success.
+        def _stat_sig(path: Path) -> tuple[int, int, int, int, int]:
+            st = path.stat()
+            return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_mode)
+
+        def _validate_pass(
+            order: Sequence[tuple[Path, Path | None, bytes | None, int, bytes | None, int]],
+            baseline: dict[Path, tuple[int, int, int, int, int]] | None = None,
+        ) -> dict[Path, tuple[int, int, int, int, int]]:
+            observed: dict[Path, tuple[int, int, int, int, int]] = {}
+            mutated: list[Path] = []
+            for dest, backup, before, mode, after, new_mode in order:
+                if backup is not None:
+                    if not file_matches_bytes_and_mode(backup, before, mode):
+                        mutated.append(dest)
+                    else:
+                        sig = _stat_sig(backup)
+                        if baseline is not None and baseline.get(backup) != sig:
+                            mutated.append(dest)
+                        observed[backup] = sig
+                if not file_matches_bytes_and_mode(dest, after, new_mode):
+                    mutated.append(dest)
+            if mutated:
+                names = ", ".join(
+                    dict.fromkeys(d.relative_to(root).as_posix() for d in mutated[:5])
+                )
+                raise ValueError(
+                    f"Live checkout changed via an open file handle during apply ({names}). "
+                    "Rolling back and preserving the modified original."
+                )
+            return observed
+
+        pass1_stats = _validate_pass(written)
+        if len(written) > 1:
+            _validate_pass(list(reversed(written)), pass1_stats)
+            for dest, backup, before, mode, after, new_mode in written:
+                if backup is not None and _stat_sig(backup) != pass1_stats.get(backup):
+                    raise ValueError(
+                        f"Live checkout changed via an open file handle during apply "
+                        f"({dest.relative_to(root).as_posix()}). "
+                        "Rolling back and preserving the modified original."
+                    )
+                if not file_matches_bytes_and_mode(dest, after, new_mode):
+                    raise ValueError(
+                        f"Live checkout changed during apply "
+                        f"({dest.relative_to(root).as_posix()}). "
+                        "Rolling back and preserving the modified original."
+                    )
+        else:
+            for dest, backup, _before, _mode, _after, _new_mode in written:
+                if backup is not None and _stat_sig(backup) != pass1_stats.get(backup):
+                    raise ValueError(
+                        f"Live checkout changed via an open file handle during apply "
+                        f"({dest.relative_to(root).as_posix()}). "
+                        "Rolling back and preserving the modified original."
+                    )
     except (ValueError, OSError) as exc:
         rollback_written()
         if preserved_backups:
@@ -2617,27 +2711,7 @@ def _sync_worktree_changes(
             raise type(exc)(f"{exc} Preserved recovery backup(s) on disk: {recovery}") from exc
         raise
 
-    # Retain archived originals outside the repository (under `backup_archive_dir`) rather
-    # than unlinking displaced inodes, so even an open-FD write racing with return is never
-    # destroyed. If a backup could not be moved out of `root` (cross-device EXDEV), copy it
-    # to `archive_root`, revalidate it once more, and preserve it if modified.
-    final_archive_paths: list[str] = []
-    for idx, (dest, backup, before, mode, _after, _new_mode) in enumerate(written):
-        if backup is None or not backup.exists():
-            continue
-        if backup.resolve().is_relative_to(root.resolve()):
-            rel_safe = dest.relative_to(root).as_posix().replace("/", "__")
-            copied = archive_root / f"copy-{idx:03d}-{secrets.token_hex(4)}-{rel_safe}"
-            copied.write_bytes(backup.read_bytes())
-            os.chmod(copied, backup.stat().st_mode & 0o777)
-            if file_matches_bytes_and_mode(backup, before, mode):
-                backup.unlink(missing_ok=True)
-                final_archive_paths.append(str(copied))
-            else:
-                final_archive_paths.append(str(backup))
-        else:
-            final_archive_paths.append(str(backup))
-    return [dest.relative_to(root).as_posix() for dest, *_ in written], final_archive_paths
+    return [dest.relative_to(root).as_posix() for dest, *_ in written], retained_archive_paths
 
 
 def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
@@ -2736,6 +2810,12 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
             elif "Preserved recovery backup(s)" in str(exc):
                 data.update(
                     apply_pending=True,
+                    can_apply=False,
+                    reason=str(exc),
+                )
+            else:
+                data.update(
+                    apply_pending=False,
                     can_apply=False,
                     reason=str(exc),
                 )

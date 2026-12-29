@@ -1781,3 +1781,356 @@ def test_r4_p2_repeated_trickling_deadlines_never_raise_attribute_error():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# --- Round 5 P0: In-repo state & cross-volume archival preserve open-FD inodes
+
+
+def test_r5_p0_in_repo_state_and_cross_volume_preserve_open_fd_inode(tmp_path, monkeypatch):
+    import errno
+    import superqode.quorum.workflow as wf
+
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+
+    # Case A: Quorum state lives INSIDE the repo checkout (no fault injection).
+    # Displaced inode MUST keep st_nlink >= 1 so an editor saving + fsyncing after Apply
+    # preserves its changes in the archived original inode.
+    repo_a = _init_repo(tmp_path / "repo_a")
+    state_a = repo_a / ".superqode" / "quorum"
+    res_a = run_workflow(
+        repo_a,
+        cfg,
+        "Fix add",
+        state_root=state_a,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            "fixed",
+        )[1],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+    orig_ino_a = (repo_a / "app.py").stat().st_ino
+    with (repo_a / "app.py").open("r+", encoding="utf-8") as open_fd:
+        applied = apply_workflow(
+            repo_a, res_a["run_id"], res_a["candidate_digest"], state_root=state_a
+        )
+        assert applied["applied"] is True
+        assert os.fstat(open_fd.fileno()).st_nlink >= 1
+        open_fd.seek(0)
+        open_fd.write("def add(a, b):\n    return 888  # editor saved after apply\n")
+        open_fd.truncate()
+        open_fd.flush()
+        os.fsync(open_fd.fileno())
+    backups_a = [Path(p) for p in applied.get("pre_apply_backups") or []]
+    assert len(backups_a) == 1
+    assert backups_a[0].stat().st_ino == orig_ino_a
+    assert "editor saved after apply" in backups_a[0].read_text(encoding="utf-8")
+
+    # Case B: Cross-volume archival (EXDEV moving into state_root) falls back to .git on the
+    # same filesystem without unlinking the original inode.
+    repo_b = _init_repo(tmp_path / "repo_b")
+    state_b = tmp_path / "state_b"
+    res_b = run_workflow(
+        repo_b,
+        cfg,
+        "Fix add",
+        state_root=state_b,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            "fixed",
+        )[1],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+    real_rename = os.rename
+
+    def exdev_on_state_root(src, dst):
+        if Path(dst).resolve().is_relative_to(state_b.resolve()):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return real_rename(src, dst)
+
+    orig_ino_b = (repo_b / "app.py").stat().st_ino
+    monkeypatch.setattr(wf.os, "rename", exdev_on_state_root)
+    with (repo_b / "app.py").open("r+", encoding="utf-8") as open_fd:
+        applied_b = apply_workflow(
+            repo_b, res_b["run_id"], res_b["candidate_digest"], state_root=state_b
+        )
+        assert applied_b["applied"] is True
+        assert os.fstat(open_fd.fileno()).st_nlink >= 1
+        open_fd.seek(0)
+        open_fd.write("def add(a, b):\n    return 999  # cross-volume open fd edit\n")
+        open_fd.truncate()
+        open_fd.flush()
+        os.fsync(open_fd.fileno())
+    monkeypatch.setattr(wf.os, "rename", real_rename)
+    backups_b = [Path(p) for p in applied_b.get("pre_apply_backups") or []]
+    assert len(backups_b) == 1
+    assert backups_b[0].stat().st_ino == orig_ino_b
+    assert "cross-volume open fd edit" in backups_b[0].read_text(encoding="utf-8")
+    assert not list(repo_b.glob(".sq-apply-bak-*"))
+
+    # Case C: If archiving cannot preserve the inode on any same-FS location, Apply aborts
+    # and restores the original inode cleanly back at root/app.py.
+    repo_c = _init_repo(tmp_path / "repo_c")
+    state_c = tmp_path / "state_c"
+    res_c = run_workflow(
+        repo_c,
+        cfg,
+        "Fix add",
+        state_root=state_c,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            "fixed",
+        )[1],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+
+    def exdev_on_all_archives(src, dst):
+        dst_str = str(dst)
+        if "applied_originals" in dst_str or "superqode-apply-originals" in dst_str:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return real_rename(src, dst)
+
+    orig_ino_c = (repo_c / "app.py").stat().st_ino
+    monkeypatch.setattr(wf.os, "rename", exdev_on_all_archives)
+    with (repo_c / "app.py").open("r+", encoding="utf-8") as open_fd:
+        with pytest.raises(OSError, match="without unlinking its inode"):
+            apply_workflow(repo_c, res_c["run_id"], res_c["candidate_digest"], state_root=state_c)
+        assert os.fstat(open_fd.fileno()).st_nlink >= 1
+    monkeypatch.setattr(wf.os, "rename", real_rename)
+    assert (repo_c / "app.py").stat().st_ino == orig_ino_c
+    assert "return a - b" in (repo_c / "app.py").read_text(encoding="utf-8")
+    assert not list(repo_c.glob(".sq-apply-bak-*"))
+
+
+# --- Round 5 P1-1: Saving file 1 during file 2's final validation rolls back -
+
+
+def test_r5_p1_1_save_file1_during_file2_final_validation_aborts_and_restores(
+    tmp_path, monkeypatch
+):
+    repo = _init_repo(tmp_path / "repo")
+    (repo / "second.py").write_text("def sub(a, b):\n    return a + b\n", encoding="utf-8")
+    _git(repo, "add", "second.py")
+    _git(repo, "commit", "-m", "add second")
+
+    state = tmp_path / "state"
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+    res = run_workflow(
+        repo,
+        cfg,
+        "Fix both",
+        state_root=state,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            (c / "second.py").write_text("def sub(a, b):\n    return a - b\n"),
+            "fixed both",
+        )[2],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+
+    real_read_bytes = Path.read_bytes
+    with (repo / "app.py").open("r+", encoding="utf-8") as open_fd1:
+        fired = False
+
+        def mutate_file1_on_file2_final_validation(self):
+            nonlocal fired
+            if not fired and "applied_originals" in self.parts and self.name.endswith("-second.py"):
+                fired = True
+                open_fd1.seek(0)
+                open_fd1.write("def add(a, b):\n    return 321  # saved during file2 validation\n")
+                open_fd1.truncate()
+                open_fd1.flush()
+                os.fsync(open_fd1.fileno())
+            return real_read_bytes(self)
+
+        monkeypatch.setattr(Path, "read_bytes", mutate_file1_on_file2_final_validation)
+        with pytest.raises(ValueError, match="open file handle"):
+            apply_workflow(repo, res["run_id"], res["candidate_digest"], state_root=state)
+        monkeypatch.setattr(Path, "read_bytes", real_read_bytes)
+
+    assert fired is True
+    assert "saved during file2 validation" in (repo / "app.py").read_text(encoding="utf-8")
+    assert "return a + b" in (repo / "second.py").read_text(encoding="utf-8")
+
+
+# --- Round 5 P1-2: Legacy/expired writer clear & pruning still block self-review
+
+
+def test_r5_p1_2_legacy_writer_clear_and_expiry_pruning_block_self_review(tmp_path, monkeypatch):
+    repo = _init_repo(tmp_path / "repo")
+    monkeypatch.setenv("SUPERQODE_OLLAMA_PORT", "11434")
+    monkeypatch.setenv("SUPERQODE_LMSTUDIO_PORT", "11434")
+
+    ol_digest = "f" * 64
+    lm_digest = local_reviewer._openai_identity("lmstudio", "qwen:7b", 11434)
+    w_id = "local-write-" + ol_digest[:16]
+    r_cross = {
+        "engine": "lmstudio",
+        "model": "qwen:7b",
+        "digest": lm_digest,
+        "port": 11434,
+        "id": "local-" + lm_digest[:16],
+        "checked": time.time(),
+    }
+
+    # Case A: origin/main legacy `ollama-writer.json` (no engine field, no ledger yet),
+    # then cleared via `local_writer.clear_qualified()`.
+    state_a = tmp_path / "state_a"
+    monkeypatch.setenv("SUPERQODE_STATE_DIR", str(state_a))
+    qdir_a = state_a / "quorum"
+    qdir_a.mkdir(parents=True, exist_ok=True)
+    (qdir_a / "ollama-writer.json").write_text(
+        json.dumps(
+            {
+                "model": "qwen:7b",
+                "digest": ol_digest,
+                "port": 11434,
+                "id": w_id,
+                "checked": time.time(),
+                "passed": 2,
+            }
+        ),
+        encoding="utf-8",
+    )
+    local_reviewer._save_registry([r_cross])
+    local_writer.clear_qualified()
+    assert not (qdir_a / "ollama-writer.json").exists()
+    with pytest.raises(ValueError, match="Self-review is not allowed"):
+        run_quorum_review(
+            repo,
+            QuorumSpec(members=[r_cross["id"]], policy="severity-gated", max_review_rounds=1),
+            builder=w_id,
+            diff_text="+x = 1",
+            state_root=tmp_path / "qstate_a",
+        )
+
+    # Case B: 8ae8c8c7a-style `local-writers.json` with expired record, pruned when a
+    # different writer is saved (no pre-existing ledger).
+    state_b = tmp_path / "state_b"
+    monkeypatch.setenv("SUPERQODE_STATE_DIR", str(state_b))
+    qdir_b = state_b / "quorum"
+    qdir_b.mkdir(parents=True, exist_ok=True)
+    (qdir_b / "local-writers.json").write_text(
+        json.dumps(
+            {
+                "generation": 1,
+                "records": [
+                    {
+                        "engine": "ollama",
+                        "model": "qwen:7b",
+                        "digest": ol_digest,
+                        "port": 11434,
+                        "id": w_id,
+                        "checked": 0.0,
+                        "passed": 2,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    other_digest = "a" * 64
+    local_writer._save_registry(
+        [
+            {
+                "engine": "ollama",
+                "model": "llama3:8b",
+                "digest": other_digest,
+                "port": 11434,
+                "id": "local-write-" + other_digest[:16],
+                "checked": time.time(),
+                "passed": 2,
+            }
+        ]
+    )
+    local_reviewer._save_registry([r_cross])
+    with pytest.raises(ValueError, match="Self-review is not allowed"):
+        run_quorum_review(
+            repo,
+            QuorumSpec(members=[r_cross["id"]], policy="severity-gated", max_review_rounds=1),
+            builder=w_id,
+            diff_text="+x = 1",
+            state_root=tmp_path / "qstate_b",
+        )
+
+
+# --- Round 5 P1-3: Deeply nested long paths archive & roll back cleanly ------
+
+
+def test_r5_p1_3_long_nested_paths_archive_and_rollback_cleanly(tmp_path, monkeypatch):
+    import errno
+    import superqode.quorum.workflow as wf
+
+    deep_rel = (
+        "/".join(["segment_" + str(i).zfill(2) + "_" + ("x" * 28) for i in range(8)]) + "/target.py"
+    )
+    assert len(deep_rel) > 280  # exceeds 255-byte NAME_MAX if flattened naively
+
+    # Case A: Normal Apply succeeds with bounded archive filename (no ENAMETOOLONG)
+    repo_a = _init_repo(tmp_path / "repo_a")
+    deep_file_a = repo_a / deep_rel
+    deep_file_a.parent.mkdir(parents=True, exist_ok=True)
+    deep_file_a.write_text("VALUE = 1\n", encoding="utf-8")
+    _git(repo_a, "add", deep_rel)
+    _git(repo_a, "commit", "-m", "add deep file")
+
+    state_a = tmp_path / "state_a"
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+    res_a = run_workflow(
+        repo_a,
+        cfg,
+        "Update both",
+        state_root=state_a,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            (c / deep_rel).write_text("VALUE = 2\n"),
+            "updated both",
+        )[2],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+    applied = apply_workflow(repo_a, res_a["run_id"], res_a["candidate_digest"], state_root=state_a)
+    assert applied["applied"] is True
+    assert "VALUE = 2" in deep_file_a.read_text(encoding="utf-8")
+    backups = applied.get("pre_apply_backups") or []
+    assert len(backups) == 2
+    assert all(len(Path(p).name) <= 80 for p in backups)
+
+    # Case B: Failure while archiving file 2 cleanly rolls back BOTH file 1 and file 2
+    repo_b = _init_repo(tmp_path / "repo_b")
+    deep_file_b = repo_b / deep_rel
+    deep_file_b.parent.mkdir(parents=True, exist_ok=True)
+    deep_file_b.write_text("VALUE = 1\n", encoding="utf-8")
+    _git(repo_b, "add", deep_rel)
+    _git(repo_b, "commit", "-m", "add deep file")
+
+    state_b = tmp_path / "state_b"
+    res_b = run_workflow(
+        repo_b,
+        cfg,
+        "Update both",
+        state_root=state_b,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            (c / deep_rel).write_text("VALUE = 2\n"),
+            "updated both",
+        )[2],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+    real_rename = os.rename
+    archive_renames = 0
+
+    def fail_second_archive(src, dst):
+        nonlocal archive_renames
+        if "applied_originals" in str(dst):
+            archive_renames += 1
+            if archive_renames == 2:
+                raise OSError(errno.ENAMETOOLONG, "File name too long")
+        return real_rename(src, dst)
+
+    monkeypatch.setattr(wf.os, "rename", fail_second_archive)
+    with pytest.raises(OSError, match="without unlinking its inode"):
+        apply_workflow(repo_b, res_b["run_id"], res_b["candidate_digest"], state_root=state_b)
+    monkeypatch.setattr(wf.os, "rename", real_rename)
+
+    assert "return a - b" in (repo_b / "app.py").read_text(encoding="utf-8")
+    assert "VALUE = 1" in deep_file_b.read_text(encoding="utf-8")
+    assert not list(repo_b.rglob(".sq-apply-bak-*"))
