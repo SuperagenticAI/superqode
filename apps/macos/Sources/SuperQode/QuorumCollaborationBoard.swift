@@ -129,6 +129,8 @@ func agentDisplayName(_ id: String) -> String {
   case "codex": return "OpenAI Codex"
   case "grok": return "Grok"
   case "claude": return "Claude Code"
+  case "qwen", "qwen-code": return "Qwen Code"
+  case "kimi", "kimi-code": return "Kimi Code"
   default: return id.capitalized
   }
 }
@@ -143,6 +145,8 @@ func agentShortName(_ id: String) -> String {
   case "codex": return "Codex"
   case "grok": return "Grok"
   case "claude": return "Claude"
+  case "qwen", "qwen-code": return "Qwen"
+  case "kimi", "kimi-code": return "Kimi"
   default: return id.capitalized
   }
 }

@@ -152,3 +152,58 @@ def test_cli_cannot_consume_desktop_input(monkeypatch, tmp_path):
         label="test",
     )
     assert proc.returncode == 0
+
+
+def test_qwen_auth_error_and_read_only_route(tmp_path, monkeypatch):
+    from superqode.quorum.adapters import (
+        NATIVE_CLI_COMMANDS,
+        WRITABLE_CLI_COMMANDS,
+        verify_subscription_route,
+    )
+
+    err = classify_cli_failure(
+        "qwen",
+        1,
+        "No auth type is selected. Please configure an auth type (e.g. via settings or `--auth-type`).",
+    )
+    assert err.kind == "auth_required"
+    assert "Qwen Code" in str(err)
+    assert "--approval-mode" in NATIVE_CLI_COMMANDS["qwen"]
+    assert "plan" in NATIVE_CLI_COMMANDS["qwen"]
+    assert "--approval-mode" in WRITABLE_CLI_COMMANDS["qwen"]
+    assert "auto-edit" in WRITABLE_CLI_COMMANDS["qwen"]
+
+    _stub_cli(tmp_path, monkeypatch, "qwen", "unused")
+    route = verify_subscription_route("qwen")
+    assert route.verified is True
+    assert route.read_only_enforced is True
+
+
+def test_kimi_stream_json_extraction_and_reviewer_invocation(tmp_path, monkeypatch):
+    from superqode.quorum.adapters import _extract_kimi_stream_json
+
+    ndjson = "\n".join(
+        [
+            '{"role":"meta","type":"system.version","version":"2.11.1"}',
+            '{"role":"assistant","content":"Checking file...","tool_calls":[{"id":"r1"}]}',
+            '{"role":"tool","tool_call_id":"r1","content":"def add(a, b): return a + b"}',
+            '{"role":"assistant","content":"{\\"verdict\\": \\"APPROVE\\", \\"summary\\": \\"ok\\"}"}',
+            '{"role":"meta","type":"session.resume_hint","content":"To resume this session: kimi -r abc"}',
+        ]
+    )
+    assert _extract_kimi_stream_json(ndjson) == '{"verdict": "APPROVE", "summary": "ok"}'
+    assert _extract_kimi_stream_json("plain fallback output") == "plain fallback output"
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir(exist_ok=True)
+    stub = fake_bin / "kimi"
+    stub.write_text(
+        "#!/bin/sh\n"
+        'printf \'%s\\n\' \'{"role":"meta","type":"system.version","version":"2.11.1"}\'\n'
+        'printf \'%s\\n\' \'{"role":"assistant","content":"{\\"verdict\\":\\"APPROVE\\",\\"summary\\":\\"clean\\"}"}\'\n'
+    )
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}:{os.environ.get('PATH', '')}")
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    out = invoke_native_cli("kimi", "review diff", tmp_path)
+    assert out == '{"verdict":"APPROVE","summary":"clean"}'

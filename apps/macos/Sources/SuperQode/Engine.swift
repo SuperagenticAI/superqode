@@ -317,6 +317,7 @@ final class EngineFrames {
     paths += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
     paths += [
       ".local/bin", ".grok/bin", ".gemini/antigravity-cli/bin", ".opencode/bin",
+      ".kimi-code/bin", ".kimi/bin",
       ".bun/bin", ".volta/bin", ".asdf/shims",
       ".local/share/mise/shims", ".local/share/fnm/aliases/default/bin",
     ].map {

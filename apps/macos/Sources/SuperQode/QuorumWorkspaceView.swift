@@ -6,8 +6,9 @@ import SwiftUI
 struct QuorumWorkspaceView: View {
   @EnvironmentObject var app: Workspace
 
-  // Tier-1 flagship agents only (Google Gemini retired; other harnesses live in "More agents...")
+  // Verified flagship CLIs grouped cleanly by US Labs and China Labs
   private static let tierOneOrder = ["codex", "claude", "antigravity", "grok"]
+  private static let chinaLabOrder = ["qwen", "kimi"]
   private static let retiredAgents: Set<String> = ["gemini"]
 
   // Goal & workflow setup
@@ -91,7 +92,7 @@ struct QuorumWorkspaceView: View {
     }
   }
 
-  /// Tier-1 frontier CLIs (shown in the Frontier CLIs tab).
+  /// Verified US Frontier CLIs (shown in the US Labs tab).
   private var frontierRosterSeats: [[String: Any]] {
     var rows: [[String: Any]] = []
     for id in Self.tierOneOrder {
@@ -111,13 +112,37 @@ struct QuorumWorkspaceView: View {
     return rows
   }
 
-  private var selectedLocalSeats: [[String: Any]] {
-    guard !target.guest else { return [] }
-    let activeIDs = Set([builder] + selectedReviewers)
-    return allSeats.filter {
-      let id = string($0, "id")
-      return id.hasPrefix("local-") && activeIDs.contains(id)
+  /// Verified China Frontier CLIs (shown in the China Labs tab on This Mac).
+  private var chinaRosterSeats: [[String: Any]] {
+    var rows: [[String: Any]] = []
+    for id in Self.chinaLabOrder {
+      if let found = allSeats.first(where: { string($0, "id") == id }) {
+        rows.append(found)
+      } else {
+        let family = id == "qwen" ? "Alibaba" : "Moonshot"
+        rows.append([
+          "id": id,
+          "family": family,
+          "available": false,
+          "builder": true,
+          "name": agentDisplayName(id),
+        ])
+      }
     }
+    return rows
+  }
+
+  /// Any active Builder or Reviewer selected from a tab other than the one currently visible.
+  private func selectedOtherTabSeats(excluding visibleIDs: Set<String>) -> [[String: Any]] {
+    guard !target.guest else { return [] }
+    let activeIDs = Set([builder] + selectedReviewers).subtracting(visibleIDs)
+    guard !activeIDs.isEmpty else { return [] }
+    return allSeats.filter { activeIDs.contains(string($0, "id")) }
+  }
+
+  private var detectedChinaCount: Int {
+    guard !target.guest else { return 0 }
+    return Self.chinaLabOrder.filter { availableSeatIDs.contains($0) }.count
   }
 
   private var qualifiedLocalCount: Int {
@@ -609,14 +634,20 @@ struct QuorumWorkspaceView: View {
         }
       }
 
-      // Prominent inline 2-tab switcher on This Mac: Frontier CLIs vs Local AI Models
+      // Prominent inline 3-tab switcher on This Mac: US Labs, China Labs, and Local AI Models
       if !target.guest {
         HStack(spacing: 10) {
           rosterTabButton(
             id: "frontier",
             icon: "terminal",
-            title: "Frontier CLIs",
-            badge: "4"
+            title: "US Labs",
+            badge: "Codex · Claude · Antigravity · Grok"
+          )
+          rosterTabButton(
+            id: "china",
+            icon: "globe.asia.australia",
+            title: "China Labs",
+            badge: detectedChinaCount > 0 ? "\(detectedChinaCount) ready · Qwen · Kimi" : "Qwen Code · Kimi Code"
           )
           rosterTabButton(
             id: "local",
@@ -635,24 +666,25 @@ struct QuorumWorkspaceView: View {
           teamPresetButton("Claude + Codex + Grok", lead: "claude", reviewers: ["codex", "grok"])
         }
 
-        Text("Pick one Builder (writes code) and at least one independent Reviewer.")
+        Text("Pick one Builder (writes code) and at least one independent Reviewer. You can mix seats across tabs.")
           .font(.system(size: 13))
           .foregroundStyle(.secondary)
 
-        // Tier-1 4-Agent Roster
+        // US Labs 4-Agent Roster
         VStack(spacing: 10) {
           ForEach(Array(frontierRosterSeats.enumerated()), id: \.offset) { _, seat in
             agentSelectionRow(seat)
           }
         }
 
-        // Selected local models also remain visible here when mixing Frontier + Local
-        if !selectedLocalSeats.isEmpty {
+        // Selected seats from China Labs or Local AI remain visible when mixing teams
+        let crossTabSeats = selectedOtherTabSeats(excluding: Set(Self.tierOneOrder))
+        if !crossTabSeats.isEmpty {
           VStack(alignment: .leading, spacing: 8) {
-            Text("Active local models in this team")
+            Text("Also active in this team")
               .font(.system(size: 12.5, weight: .semibold))
               .foregroundStyle(.secondary)
-            ForEach(Array(selectedLocalSeats.enumerated()), id: \.offset) { _, seat in
+            ForEach(Array(crossTabSeats.enumerated()), id: \.offset) { _, seat in
               agentSelectionRow(seat)
             }
           }
@@ -692,9 +724,37 @@ struct QuorumWorkspaceView: View {
           }
           .buttonStyle(.plain)
         } else {
-          Text("Local GPU models (Ollama, LM Studio, MLX, llama.cpp) are available when running on This Mac.")
+          Text("China Labs (Qwen Code, Kimi Code) and Local GPU models run on This Mac.")
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
+        }
+      } else if rosterTab == "china" {
+        HStack(spacing: 8) {
+          teamPresetButton("Qwen + Kimi", lead: "qwen", reviewers: ["kimi"])
+          teamPresetButton("Kimi + Qwen", lead: "kimi", reviewers: ["qwen"])
+          teamPresetButton("Codex + Qwen + Kimi", lead: "codex", reviewers: ["qwen", "kimi"])
+        }
+
+        Text("Verified official CLIs from Alibaba (Qwen Code) and Moonshot (Kimi Code). Sign in via each CLI (`qwen` /auth, `kimi` /login); mix freely with US Labs or Local AI.")
+          .font(.system(size: 13))
+          .foregroundStyle(.secondary)
+
+        VStack(spacing: 10) {
+          ForEach(Array(chinaRosterSeats.enumerated()), id: \.offset) { _, seat in
+            agentSelectionRow(seat)
+          }
+        }
+
+        let crossTabSeats = selectedOtherTabSeats(excluding: Set(Self.chinaLabOrder))
+        if !crossTabSeats.isEmpty {
+          VStack(alignment: .leading, spacing: 8) {
+            Text("Also active in this team")
+              .font(.system(size: 12.5, weight: .semibold))
+              .foregroundStyle(.secondary)
+            ForEach(Array(crossTabSeats.enumerated()), id: \.offset) { _, seat in
+              agentSelectionRow(seat)
+            }
+          }
         }
       } else {
         // Inline Local AI Models panel right inside the same window

@@ -68,8 +68,8 @@ NATIVE_CLI_COMMANDS: dict[str, list[str]] = {
     "droid": ["droid", "exec", "{prompt}"],
     # Chinese Frontier Labs
     "qoder": ["qodercli", "-p", "{prompt}"],
-    "qwen": ["qwen", "-p", "{prompt}", "-o", "text"],
-    "kimi": ["kimi", "-p", "{prompt}"],
+    "qwen": ["qwen", "--approval-mode", "plan", "-o", "text", "{prompt}"],
+    "kimi": ["kimi", "-p", "{prompt}", "--output-format", "stream-json"],
     "mcode": ["mcode", "exec", "{prompt}"],
     "zcode": ["zcode", "-p", "{prompt}"],
 }
@@ -98,8 +98,8 @@ WRITABLE_CLI_COMMANDS: dict[str, list[str]] = {
     "amp": ["amp", "-x", "{prompt}"],
     "droid": ["droid", "exec", "--auto", "high", "{prompt}"],
     "qoder": ["qodercli", "-p", "{prompt}"],
-    "qwen": ["qwen", "-p", "{prompt}", "-o", "text", "--yolo"],
-    "kimi": ["kimi", "-p", "{prompt}"],
+    "qwen": ["qwen", "--approval-mode", "auto-edit", "-o", "text", "{prompt}"],
+    "kimi": ["kimi", "-p", "{prompt}", "--output-format", "stream-json"],
     "mcode": ["mcode", "exec", "{prompt}"],
     "zcode": ["zcode", "-p", "{prompt}"],
 }
@@ -217,8 +217,8 @@ _VENDOR_NAMES: dict[str, str] = {
     "amp": "Amp",
     "droid": "Droid",
     "qoder": "Qoder",
-    "qwen": "Qwen",
-    "kimi": "Kimi",
+    "qwen": "Qwen Code",
+    "kimi": "Kimi Code",
     "mcode": "MCode",
     "zcode": "ZCode",
 }
@@ -259,6 +259,8 @@ _AUTH_MARKERS = (
     "authentication",
     "no credentials",
     "authenticate",
+    "no auth type",
+    "configure an auth type",
 )
 # Transient throttling (retry shortly).
 _RATE_MARKERS = (
@@ -482,7 +484,7 @@ def verify_subscription_route(
 
     source = os.environ if env is None else env
     stripped = tuple(detect_exposed_api_keys(source))
-    read_only_enforced = cid in {"codex", "antigravity", "grok"}
+    read_only_enforced = cid in {"codex", "antigravity", "grok", "qwen"}
 
     if cid == "antigravity":
         try:
@@ -571,6 +573,58 @@ def snapshot_directory_digest(root: Path) -> dict[str, str]:
     return digests
 
 
+def _extract_kimi_stream_json(raw: str) -> str:
+    """Extract the final assistant message from Kimi Code CLI stream-json NDJSON output.
+
+    Falls back to stripped plain text if the output is not NDJSON (for example older
+    kimi-cli builds or test stubs).
+    """
+    import json
+
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+
+    parsed_any = False
+    all_parts: list[str] = []
+    after_last_tool: list[str] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or not s.startswith("{"):
+            continue
+        try:
+            obj = json.loads(s)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        parsed_any = True
+        role = obj.get("role")
+        if role == "tool" or (role == "assistant" and obj.get("tool_calls")):
+            after_last_tool = []
+        if role != "assistant":
+            continue
+        content = obj.get("content")
+        extracted = ""
+        if isinstance(content, str):
+            extracted = content.strip()
+        elif isinstance(content, list):
+            chunks = [
+                str(part.get("text") or "").strip()
+                for part in content
+                if isinstance(part, dict) and part.get("type") in (None, "text", "output_text")
+            ]
+            extracted = "\n".join(c for c in chunks if c)
+        if extracted:
+            all_parts.append(extracted)
+            after_last_tool.append(extracted)
+
+    if parsed_any:
+        chosen = after_last_tool or all_parts
+        return "\n".join(chosen).strip()
+    return text
+
+
 Invoker = Callable[[str, str, Path, int], str]
 
 
@@ -620,6 +674,11 @@ def invoke_native_cli(
             "Use only the supplied evidence and return the requested response directly. "
             "Report insufficient evidence if needed.\n" + prompt
         )
+    elif cid == "kimi":
+        prompt = (
+            "Headless read-only review session. Do not modify files or execute shell commands. "
+            "Use only the supplied evidence and return the requested response directly.\n" + prompt
+        )
     before_tree = snapshot_directory_digest(cwd)
     argv = [part.replace("{prompt}", prompt) for part in template]
     proc = _run_cli_process(
@@ -652,6 +711,8 @@ def invoke_native_cli(
             "Antigravity needed a tool that was denied in headless mode. "
             "Choose another reviewer or check Antigravity permissions."
         )
+    if cid == "kimi":
+        return _extract_kimi_stream_json(proc.stdout)
     return proc.stdout.strip()
 
 
@@ -709,4 +770,6 @@ def invoke_native_cli_write(
 
             record(cid, failure.kind)
         raise failure
+    if cid == "kimi":
+        return _extract_kimi_stream_json(proc.stdout)
     return proc.stdout.strip()
