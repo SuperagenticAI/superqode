@@ -38,7 +38,16 @@ Quorum mixes any combination of supported builders and reviewers in the same wor
 
 - **US Frontier CLIs:** OpenAI Codex (`codex`), Anthropic Claude Code (`claude`), Google Antigravity (`agy`), and xAI Grok (`grok`).
 - **China Frontier CLIs:** Alibaba Qwen Code (`qwen`) and Moonshot Kimi Code (`kimi`). Kimi Code runs with automatic permissions in noninteractive prompt mode and is restricted to the Builder role until its CLI provides an enforced read-only review mode.
-- **Local AI Engines:** Ollama, LM Studio, llama.cpp, and MLX. Local models qualify separately for writer (literal edit) and reviewer (defect detection) roles with a 24-hour qualification window.
+- **Local AI Engines:** Ollama, LM Studio, llama.cpp, and MLX on your Mac.
+
+### Local Quorum on Mac (Local Writer & Local Reviewer)
+
+You can run Quorum entirely on your Mac using local models, or pair a **Local Reviewer** alongside a US or China frontier CLI Builder:
+
+- **Cross-engine local pairing:** Assign one local model as Builder and a different local model as Reviewer across **Ollama**, **LM Studio**, **llama.cpp**, or **MLX** (for example, one Ollama model building while an LM Studio model or a second Ollama tag reviews).
+- **Separate writer and reviewer qualification:** Before joining a Quorum team, local writers pass literal-edit exercises and local reviewers pass known-defect detection checks (valid for 24 hours).
+- **Strict self-review blocking:** Canonical model digest checks prevent the same model weights from reviewing themselves, even when exposed on two different local endpoints or ports.
+- **Explicit local-only disclosure:** The macOS app checks every configured participant (including any Chair) before showing a local-only banner. Local AI seats run on **This Mac**; SuperagentOS VMs run official guest CLIs over offline VSOCK.
 
 ### Self-Review Prevention & Subscription Filtering
 
