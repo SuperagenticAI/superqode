@@ -39,23 +39,21 @@
   <a href="https://github.com/SuperagenticAI/superqode/stargazers"><img src="https://img.shields.io/github/stars/SuperagenticAI/superqode?style=flat-square&color=f59e0b" alt="Stars"></a>
 </p>
 
-## Watch the demo (Mac, iPhone &amp; Apple Watch)
+## What is SuperQode?
 
-See private, zero-cloud **Coding Harnesses and Software Factories** running on real Mac, iPhone, and Apple Watch hardware over your own Tailscale network:
+Picking a capable model does not give you a dependable coding system. The
+**harness** decides what the agent sees, which tools it may use, how it
+remembers, what it is allowed to change, and how its work gets verified. That
+layer is usually owned by a vendor, hidden, and hard to measure.
 
-<p align="center">
-  <a href="https://www.youtube.com/watch?v=O5_9dajPmRI">
-    <img src="assets/superqode-ios-watch-demo.png" alt="Watch SuperQode Coding Harnesses and Software Factories on iOS and Apple Watch" width="840">
-  </a>
-</p>
+SuperQode makes the harness a repository-owned artifact you can read, version,
+test, and improve. One portable `HarnessSpec` controls the runtime, model
+policy, tools, memory, search, sandbox, approvals, workflow, and evidence.
 
-<p align="center">
-  <a href="https://www.youtube.com/watch?v=O5_9dajPmRI"><strong>▶ Watch on YouTube</strong></a>
-  &nbsp;·&nbsp;
-  <a href="https://apps.apple.com/us/app/superqode/id6832075087">Download on the App Store (iOS &amp; watchOS)</a>
-  &nbsp;·&nbsp;
-  <a href="https://super-agentic.ai/resources/super-posts/superqode-harnesses-and-factories-on-ios-and-watchos">Read the launch post</a>
-</p>
+Connect the coding agents you already pay for, run local or hosted models, run
+multi-agent consensus in Quorum, isolate work in SuperagentOS VMs, or build
+your own harness and Software Factory. Everything runs through the same
+inspectable local-first contract across macOS, CLI/TUI, and iPhone/iPad/Watch.
 
 ## Start with the Mac app
 
@@ -86,19 +84,23 @@ Projects and history remain on your Mac. Requests and selected context go to the
 
 > **Auto Mode & Safety Notice:** SuperQode runs in **Auto / Full mode by default** across the macOS app, TUI, and CLI so coding agents can read, edit, build, and run tests without constant permission prompts. Interactive sessions only pause for high-risk commands (such as `rm -rf`, `git push`, `git reset --hard`, `git clean -f`, `DROP TABLE/DATABASE`, `sudo`, `chmod 777`, `mkfs`, `dd`, or shell-piped remote scripts), and honor **Allow for this conversation** once approved. Because agents execute file changes and shell commands automatically with your user account's access, run SuperQode in a safe, backed-up, version-controlled, or sandboxed environment. Switch to **Ask** mode (`--approval-mode ask`, or **Ask** in the TUI / macOS picker) if you want manual confirmation for every tool call.
 
-## What is SuperQode?
+## Watch the demo (Mac, iPhone &amp; Apple Watch)
 
-Picking a capable model does not give you a reliable code production system. The
-**harness** decides what the agent sees, which tools it may use, how it
-remembers, what it is allowed to change, and how its work gets verified. That
-layer is usually owned by a vendor, invisible, and impossible to measure.
+See private, zero-cloud **Coding Harnesses and Software Factories** running on Mac, iPhone, and Apple Watch hardware over your own Tailscale network:
 
-SuperQode makes the harness a repository-owned artifact you can read, version,
-test, and improve. One portable `HarnessSpec` controls the runtime, model
-policy, tools, memory, search, sandbox, approvals, workflow, and evidence.
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=O5_9dajPmRI">
+    <img src="assets/superqode-ios-watch-demo.png" alt="Watch SuperQode Coding Harnesses and Software Factories on iOS and Apple Watch" width="840">
+  </a>
+</p>
 
-Connect the coding agents you already pay for, run local or hosted models, or
-build your own harness. All of them run through the same inspectable contract.
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=O5_9dajPmRI"><strong>▶ Watch on YouTube</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://apps.apple.com/us/app/superqode/id6832075087">Download on the App Store (iOS &amp; watchOS)</a>
+  &nbsp;·&nbsp;
+  <a href="https://super-agentic.ai/resources/super-posts/superqode-harnesses-and-factories-on-ios-and-watchos">Read the launch post</a>
+</p>
 
 ## Terminal and CLI (optional)
 
