@@ -1187,3 +1187,368 @@ def test_r2_p2_4_and_p2_5_yaml_duplicates_kimi_length_and_stderr_cap(tmp_path):
             label="stderr-spam",
         )
     assert time.monotonic() - t0 < 5.0
+
+
+# --- Round 3 P0-1: Apply disk-full / EOPNOTSUPP never deletes original -------
+
+
+def test_r3_p0_1_apply_filesystem_errors_preserve_files_and_recovery_paths(tmp_path, monkeypatch):
+    import errno
+    import superqode.quorum.workflow as wf
+
+    # Case A: os.link raises EOPNOTSUPP -> fallback rename restores app.py cleanly
+    repo_a = _init_repo(tmp_path / "repo_a")
+    state_a = tmp_path / "state_a"
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+    res_a = run_workflow(
+        repo_a,
+        cfg,
+        "Fix add",
+        state_root=state_a,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            "fixed",
+        )[1],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+    assert res_a["can_apply"] is True
+
+    real_link = os.link
+
+    def fail_link_eopnotsupp(src, dst):
+        raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+
+    monkeypatch.setattr(wf.os, "link", fail_link_eopnotsupp)
+    with pytest.raises(OSError, match="Apply failed installing"):
+        apply_workflow(repo_a, res_a["run_id"], res_a["candidate_digest"], state_root=state_a)
+    assert (repo_a / "app.py").is_file()
+    assert "return a - b" in (repo_a / "app.py").read_text(encoding="utf-8")
+
+    # Case B: Both os.link AND restore os.rename fail -> backup stays intact on disk & persisted
+    repo_b = _init_repo(tmp_path / "repo_b")
+    state_b = tmp_path / "state_b"
+    monkeypatch.setattr(wf.os, "link", real_link)
+    res_b = run_workflow(
+        repo_b,
+        cfg,
+        "Fix add",
+        state_root=state_b,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            "fixed",
+        )[1],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+    real_rename = os.rename
+
+    def fail_restore_rename(src, dst):
+        # Allow initial displacement (dest -> .sq-apply-bak-*), fail restoring back to app.py.
+        if Path(dst) == repo_b / "app.py":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_rename(src, dst)
+
+    monkeypatch.setattr(wf.os, "link", fail_link_eopnotsupp)
+    monkeypatch.setattr(wf.os, "rename", fail_restore_rename)
+    with pytest.raises(OSError, match="Preserved recovery backup"):
+        apply_workflow(repo_b, res_b["run_id"], res_b["candidate_digest"], state_root=state_b)
+    backups = list(repo_b.glob(".sq-apply-bak-*"))
+    assert len(backups) == 1
+    assert "return a - b" in backups[0].read_text(encoding="utf-8")
+    saved = wf.load_workflow_run(repo_b, res_b["run_id"], state_root=state_b)
+    assert "Preserved recovery backup" in saved["reason"]
+
+
+# --- Round 3 P0-2: Open-FD write to displaced backup detected & restored -----
+
+
+def test_r3_p0_2_open_fd_write_after_displacement_is_detected_and_preserved(tmp_path, monkeypatch):
+    import superqode.quorum.workflow as wf
+
+    repo = _init_repo(tmp_path / "repo")
+    state = tmp_path / "state"
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+    res = run_workflow(
+        repo,
+        cfg,
+        "Fix add",
+        state_root=state,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            "fixed",
+        )[1],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+
+    real_link = os.link
+    with (repo / "app.py").open("r+", encoding="utf-8") as open_editor_fd:
+        fired = False
+
+        def link_then_editor_flushes(src, dst):
+            nonlocal fired
+            real_link(src, dst)
+            if not fired and Path(dst) == repo / "app.py":
+                fired = True
+                # Editor holding pre-existing FD flushes into the displaced inode!
+                open_editor_fd.seek(0)
+                open_editor_fd.write("def add(a, b):\n    return a - b  # open fd edit\n")
+                open_editor_fd.truncate()
+                open_editor_fd.flush()
+
+        monkeypatch.setattr(wf.os, "link", link_then_editor_flushes)
+        with pytest.raises(ValueError, match="open file handle"):
+            apply_workflow(repo, res["run_id"], res["candidate_digest"], state_root=state)
+
+    assert "open fd edit" in (repo / "app.py").read_text(encoding="utf-8")
+
+
+# --- Round 3 P1-1: Valid HTTP/1.0 close and 210ms body delay both succeed ----
+
+
+def test_r3_p1_1_valid_http10_close_and_delayed_body_succeed():
+    class ValidLocalHandler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            if self.path == "/delayed":
+                time.sleep(0.22)
+            body = b'{"ok": true, "mode": "valid"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ValidLocalHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        # HTTP/1.0 Content-Length + Connection: close must succeed cleanly (no EBADF)
+        r1 = local_reviewer._openai_api("lmstudio", "/instant", {"a": 1}, timeout=3, port=port)
+        assert r1["ok"] is True
+        # 220ms body delay with 3s timeout must succeed (no spurious 100ms timeout)
+        r2 = local_reviewer._openai_api("lmstudio", "/delayed", {"a": 1}, timeout=3, port=port)
+        assert r2["ok"] is True
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# --- Round 3 P1-2: 4-round 3-reviewer Apply payload enforced <= 8 MiB --------
+
+
+def test_r3_p1_2_four_round_three_reviewer_apply_rpc_hard_ceiling(tmp_path):
+    svc = DesktopService(root=tmp_path / "desktop")
+    try:
+        huge_raw = "r" * 400_000
+        rounds = [
+            {
+                "round": r,
+                "verdict": "REQUEST_CHANGES" if r < 4 else "APPROVE",
+                "reason": "review",
+                "ballots": [
+                    {
+                        "member_id": f"rev{m}",
+                        "verdict": "APPROVE",
+                        "summary": "s" * 5000,
+                        "raw_output": huge_raw,
+                    }
+                    for m in range(3)
+                ],
+                "quorum": {
+                    "ballots": [
+                        [{"member_id": f"rev{m}", "raw_output": huge_raw} for m in range(3)]
+                    ]
+                },
+                "findings": [
+                    {"finding_id": f"fnd_{i}", "rationale": "x" * 2000} for i in range(50)
+                ],
+            }
+            for r in range(1, 5)
+        ]
+        payload = {
+            "run_id": "wfr-4r-3rev",
+            "status": "completed",
+            "applied": True,
+            "applied_paths": ["app.py"],
+            "stages": [
+                {
+                    "id": "build",
+                    "kind": "build",
+                    "phase": "build",
+                    "rounds": rounds,
+                    "artifact": "d" * 2_000_000,
+                }
+                for _ in range(4)
+            ],
+            "collaboration_events": [
+                {"action": "response", "member": "rev0", "response": "z" * 4000} for _ in range(500)
+            ],
+            "state_path": "/tmp/wfr-4r-3rev/state.json",
+        }
+        assert len(json.dumps(payload).encode("utf-8")) > 18 * 1024 * 1024
+        compacted = svc.quorum._compact_workflow_rpc(payload)
+        assert compacted["rpc_truncated"] is True
+        assert compacted["applied"] is True
+        assert len(json.dumps(compacted).encode("utf-8")) <= 8 * 1024 * 1024
+    finally:
+        svc.close()
+
+
+# --- Round 3 P1-3: Standalone review blocks same-engine & cross-engine local self-review
+
+
+def test_r3_p1_3_standalone_review_blocks_local_self_review(tmp_path, monkeypatch):
+    repo = _init_repo(tmp_path / "repo")
+    monkeypatch.setenv("SUPERQODE_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("SUPERQODE_OLLAMA_PORT", "11434")
+    monkeypatch.setenv("SUPERQODE_LMSTUDIO_PORT", "11434")
+
+    ol_digest = "c" * 64
+    lm_digest = local_reviewer._openai_identity("lmstudio", "qwen:7b", 11434)
+    w_rec = {
+        "engine": "ollama",
+        "model": "qwen:7b",
+        "digest": ol_digest,
+        "port": 11434,
+        "id": "local-write-" + ol_digest[:16],
+        "checked": time.time(),
+        "passed": 2,
+    }
+    r_same = {
+        "engine": "ollama",
+        "model": "qwen:7b",
+        "digest": ol_digest,
+        "port": 11434,
+        "id": "local-" + ol_digest[:16],
+        "checked": time.time(),
+    }
+    r_cross = {
+        "engine": "lmstudio",
+        "model": "qwen:7b",
+        "digest": lm_digest,
+        "port": 11434,
+        "id": "local-" + lm_digest[:16],
+        "checked": time.time(),
+    }
+    local_writer._save_registry([w_rec])
+    local_reviewer._save_registry([r_same, r_cross])
+
+    # 1. Same engine self-review blocked in standalone quorum.review
+    with pytest.raises(ValueError, match="Self-review is not allowed"):
+        run_quorum_review(
+            repo,
+            QuorumSpec(members=[r_same["id"]], policy="severity-gated", max_review_rounds=1),
+            builder=w_rec["id"],
+            diff_text="+x = 1",
+            state_root=tmp_path / "qstate1",
+        )
+    # 2. Cross-engine same-port self-review blocked in standalone quorum.review
+    with pytest.raises(ValueError, match="Self-review is not allowed"):
+        run_quorum_review(
+            repo,
+            QuorumSpec(members=[r_cross["id"]], policy="severity-gated", max_review_rounds=1),
+            builder=w_rec["id"],
+            diff_text="+x = 1",
+            state_root=tmp_path / "qstate2",
+        )
+
+
+# --- Round 3 P1-4: Private local edit trace never enters downstream prompts --
+
+
+def test_r3_p1_4_private_local_writer_trace_isolated_from_downstream_vendor_prompts(
+    tmp_path, monkeypatch
+):
+    repo = _init_repo(tmp_path / "repo")
+    marker = "PRIVATE_UNRELATED_MARKER_98765"
+    (repo / "unrelated.py").write_text(f"NOTE = '{marker}'\n", encoding="utf-8")
+    _git(repo, "add", "unrelated.py")
+    _git(repo, "commit", "-m", "add unrelated file")
+
+    state = tmp_path / "state"
+    monkeypatch.setenv("SUPERQODE_STATE_DIR", str(state))
+    monkeypatch.setenv("SUPERQODE_OLLAMA_PORT", "11434")
+
+    ol_digest = "d" * 64
+    w_rec = {
+        "engine": "ollama",
+        "model": "coder:7b",
+        "digest": ol_digest,
+        "port": 11434,
+        "id": "local-write-" + ol_digest[:16],
+        "checked": time.time(),
+        "passed": 2,
+    }
+    local_writer._save_registry([w_rec])
+    monkeypatch.setattr(
+        local_reviewer, "_installed", lambda model, engine="ollama", **kw: ol_digest
+    )
+    monkeypatch.setattr(
+        local_reviewer,
+        "_ask",
+        lambda model, prompt, timeout, *, engine="ollama", cancel_event=None: json.dumps(
+            {"path": "app.py", "find": "return a - b", "replace": "return a + b"}
+        ),
+    )
+
+    downstream_prompts: list[str] = []
+
+    def qa_vendor(member, prompt, cwd, timeout_s):
+        downstream_prompts.append(prompt)
+        if "independent reviewer" in prompt or "verdict" in prompt or "JSON" in prompt:
+            return json.dumps({"verdict": "APPROVE", "summary": "verified"})
+        return "qa assessment"
+
+    from superqode.quorum.workflow import StageSpec, WorkflowConfig
+
+    cfg = normalize_workflow_config(
+        WorkflowConfig(
+            stages=[
+                StageSpec(
+                    id="build",
+                    kind="build",
+                    phase="build",
+                    producers=[w_rec["id"]],
+                    reviewers=["qwen"],
+                ),
+                StageSpec(
+                    id="verify",
+                    kind="consensus",
+                    phase="qa",
+                    producers=["qwen"],
+                    reviewers=["grok"],
+                ),
+            ]
+        )
+    )
+    res = run_workflow(
+        repo,
+        cfg,
+        "Fix add",
+        state_root=state,
+        invoker=qa_vendor,
+        writer_invoker=local_writer.invoke,
+    )
+    assert res["status"] == "completed"
+    # Marker MUST NOT appear in any downstream vendor prompt or shared stage artifact
+    assert downstream_prompts
+    for p in downstream_prompts:
+        assert marker not in p
+    assert marker not in (res["stages"][0].get("artifact") or "")
+    # Marker MUST still be preserved in the private SuperTrace `local_edit_exchange` on disk
+    disk_state = json.loads((state / res["repo_id"] / res["run_id"] / "state.json").read_text())
+    exchanges = [
+        ev["local_edit_exchange"]
+        for ev in disk_state.get("collaboration_events", [])
+        if isinstance(ev, dict) and ev.get("local_edit_exchange")
+    ]
+    assert len(exchanges) == 1
+    assert marker in exchanges[0]["model_prompt"]
+    assert "return a + b" in exchanges[0]["edit_json"]

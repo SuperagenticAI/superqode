@@ -805,8 +805,13 @@ struct QuorumWorkflowSheet: View {
               }.onChange(of: builder) { old, new in
                 guard !automatic else { return }
                 if let i = selectedReviewers.firstIndex(of: new) {
-                  if old.hasPrefix("local-write-") { selectedReviewers.remove(at:i) } else { selectedReviewers[i] = old }
+                  if !isReviewerAllowed(old) {
+                    selectedReviewers.remove(at: i)
+                  } else {
+                    selectedReviewers[i] = old
+                  }
                 }
+                selectedReviewers.removeAll { !isReviewerAllowed($0) }
                 if chair == new { chair = "" }
               }
               ForEach(selectedReviewers.filter { !availableSeatIDs.contains($0) }, id: \.self) { id in

@@ -457,18 +457,23 @@ def _loopback_json_request(
         total_read = 0
         active_sock = resp_sock or getattr(connection, "sock", None)
         while True:
+            if response.isclosed():
+                break
+            if not response.chunked and response.length == 0:
+                break
             if cancel_event is not None and cancel_event.is_set():
                 raise InvocationCancelled(f"{label} request was cancelled.")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError(f"{label} timed out while reading response body.")
             if active_sock is not None:
-                active_sock.settimeout(max(0.03, min(0.1, remaining)))
+                try:
+                    if active_sock.fileno() != -1:
+                        active_sock.settimeout(max(0.05, remaining))
+                except OSError:
+                    pass
             to_read = min(65_536, (MAX_LOCAL_RESPONSE_BYTES + 1) - total_read)
-            try:
-                chunk = response.read1(to_read)
-            except socket.timeout:
-                continue
+            chunk = response.read1(to_read)
             if not chunk:
                 break
             total_read += len(chunk)
@@ -477,6 +482,8 @@ def _loopback_json_request(
                     f"{label} response exceeded the {MAX_LOCAL_RESPONSE_BYTES // 1_000_000} MB safety limit."
                 )
             chunks.append(chunk)
+            if not response.chunked and response.length == 0:
+                break
 
         if cancel_event is not None and cancel_event.is_set():
             raise InvocationCancelled(f"{label} request was cancelled.")

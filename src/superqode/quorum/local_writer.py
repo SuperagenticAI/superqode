@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,19 @@ from . import local_reviewer as local_models
 from .adapters import InvocationCancelled
 
 PREFIX = "local-write-"
+_LAST_TRACE = threading.local()
+
+
+def clear_last_trace() -> None:
+    """Clear any thread-local constrained edit exchange before starting a writer call."""
+    _LAST_TRACE.exchange = None
+
+
+def consume_last_trace() -> dict[str, Any] | None:
+    """Pop the private constrained edit exchange recorded by the last `invoke()` on this thread."""
+    exchange = getattr(_LAST_TRACE, "exchange", None)
+    _LAST_TRACE.exchange = None
+    return exchange
 
 
 def _identity(model: str, digest: str, engine: str = "ollama") -> dict[str, Any]:
@@ -345,7 +359,7 @@ def invoke(
                 os.unlink(tmp_name)
             except OSError:
                 pass
-    trace_note = {
+    _LAST_TRACE.exchange = {
         "engine": local_models.engine_label(eng),
         "model": record["model"],
         "eligible_files": sorted(files.keys()),
@@ -353,7 +367,4 @@ def invoke(
         "model_prompt": model_prompt,
         "edit_json": raw_delta,
     }
-    return (
-        f"Updated {name} with one literal replacement.\n"
-        f"Constrained local edit exchange:\n{json.dumps(trace_note, indent=2)}"
-    )
+    return f"Updated {name} with one literal replacement."

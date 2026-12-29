@@ -883,13 +883,36 @@ class QuorumDesktopService:
         if encoded_size(compact) <= max_total_bytes:
             return compact
 
-        # Pass 4: guaranteed final ceiling even with thousands of events or giant stages.
+        # Pass 4: compact stages (strip duplicate quorum receipts and raw_output blobs).
+        def compact_stage(st: dict[str, Any]) -> dict[str, Any]:
+            out = {
+                k: v
+                for k, v in st.items()
+                if k not in {"artifact", "proposals", "source_files", "approved_files"}
+            }
+            rounds = out.get("rounds")
+            if isinstance(rounds, list):
+                slim_rounds = []
+                for rnd in rounds:
+                    if not isinstance(rnd, dict):
+                        continue
+                    r_copy = {k: v for k, v in rnd.items() if k not in {"quorum", "plan"}}
+                    ballots = r_copy.get("ballots")
+                    if isinstance(ballots, list):
+                        r_copy["ballots"] = [
+                            {k: v for k, v in b.items() if k != "raw_output"}
+                            if isinstance(b, dict)
+                            else b
+                            for b in ballots
+                        ]
+                    slim_rounds.append(r_copy)
+                out["rounds"] = slim_rounds
+            return out
+
         stages_summary = [
-            {k: v for k, v in st.items() if k not in {"artifact", "proposals"}}
-            for st in (compact.get("stages") or [])
-            if isinstance(st, dict)
+            compact_stage(st) for st in (compact.get("stages") or []) if isinstance(st, dict)
         ]
-        minimal = {
+        minimal: dict[str, Any] = {
             "run_id": compact.get("run_id", ""),
             "status": compact.get("status", ""),
             "reason": str(compact.get("reason") or "")[:4096],
@@ -912,7 +935,50 @@ class QuorumDesktopService:
             "state_path": compact.get("state_path", ""),
             "rpc_truncated": True,
         }
-        return minimal
+        if encoded_size(minimal) <= max_total_bytes:
+            return minimal
+
+        # Pass 5: drop bulky round payloads and trim event list further if still over ceiling.
+        minimal["stages"] = [
+            {
+                "id": st.get("id", ""),
+                "kind": st.get("kind", ""),
+                "phase": st.get("phase", ""),
+                "status": st.get("status", ""),
+                "resolution": st.get("resolution", ""),
+                "reason": str(st.get("reason") or "")[:512],
+                "candidate_digest": st.get("candidate_digest", ""),
+            }
+            for st in stages_summary
+        ]
+        minimal["collaboration_events"] = [
+            {
+                k: v
+                for k, v in ev.items()
+                if k in {"time", "stage", "round", "member", "action", "verdict", "vote"}
+            }
+            for ev in (minimal.get("collaboration_events") or [])[-50:]
+            if isinstance(ev, dict)
+        ]
+        if encoded_size(minimal) <= max_total_bytes:
+            return minimal
+
+        # Pass 6: absolute hard ceiling guaranteed well under Swift's 16 MiB frame limit.
+        bare = {
+            "run_id": str(payload.get("run_id") or "")[:140],
+            "status": str(payload.get("status") or "")[:64],
+            "reason": str(payload.get("reason") or "")[:1024],
+            "applied": bool(payload.get("applied")),
+            "applied_paths": list(payload.get("applied_paths") or [])[:500],
+            "apply_pending": bool(payload.get("apply_pending")),
+            "can_apply": bool(payload.get("can_apply")),
+            "verified": bool(payload.get("verified")),
+            "reviewed": bool(payload.get("reviewed")),
+            "candidate_digest": str(payload.get("candidate_digest") or "")[:128],
+            "state_path": str(payload.get("state_path") or "")[:1024],
+            "rpc_truncated": True,
+        }
+        return bare
 
     def workflow_delete(self, params: dict[str, Any]) -> dict[str, Any]:
         """Delete a stored workflow run, cleaning up any leftover build worktrees."""

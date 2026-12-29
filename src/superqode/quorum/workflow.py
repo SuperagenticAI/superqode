@@ -1147,12 +1147,21 @@ class _WorkflowContext:
             )
             self.record(self.stage, "request", member, summary, prompt=prompt)
         response, failure = "", ""
+        local_edit_exchange: dict[str, Any] | None = None
+        if write and member.startswith("local-write-"):
+            from .local_writer import clear_last_trace
+
+            clear_last_trace()
         try:
             if self.guest:
                 response = self.guest.agent(member, prompt, cwd, timeout, write=write)
             else:
                 call = self.writer_invoker if write else self.invoker
                 response = str(call(member, prompt, cwd, timeout) or "")
+            if write and member.startswith("local-write-"):
+                from .local_writer import consume_last_trace
+
+                local_edit_exchange = consume_last_trace()
             return response
         except Exception as exc:
             failure = str(exc) or type(exc).__name__
@@ -1166,6 +1175,9 @@ class _WorkflowContext:
                     state="failed" if failure else "idle",
                     current_action=failure or "Call complete",
                 )
+                extra: dict[str, Any] = {}
+                if local_edit_exchange is not None:
+                    extra["local_edit_exchange"] = local_edit_exchange
                 self.record(
                     self.stage,
                     "failed" if failure else "response",
@@ -1173,6 +1185,7 @@ class _WorkflowContext:
                     failure or response[:300],
                     response=response,
                     elapsed_ms=elapsed,
+                    **extra,
                 )
 
     def _stage_from_cwd(self, cwd: Path | None) -> tuple[str, str]:
@@ -2326,9 +2339,87 @@ def _sync_worktree_changes(
             if rel not in live_targets or not matches_target(after, src_exec, live_targets[rel]):
                 raise ValueError(f"Candidate changed during apply read ({rel}).")
 
-    # Apply using POSIX displace-and-validate so concurrent human saves or chmods
-    # during temp creation / replacement are never destroyed.
+    # Apply using POSIX displace-and-validate so concurrent human saves, chmods,
+    # open-file-descriptor edits, or filesystem errors (ENOSPC/EOPNOTSUPP) never destroy files.
     written: list[tuple[Path, Path | None, bytes | None, int, bytes | None, int]] = []
+    preserved_backups: list[str] = []
+
+    def safe_restore_file(source: Path, dest: Path) -> bool:
+        """Restore `source` back to `dest` without clobbering any newer file at `dest`.
+
+        Returns True when `dest` is confirmed safe (either restored or a newer file
+        already exists at `dest`) and `source` has been cleaned up; returns False and
+        keeps `source` intact on disk if restoration failed so zero bytes are lost.
+        """
+        if not source.exists():
+            return True
+        try:
+            os.link(source, dest)
+            source.unlink(missing_ok=True)
+            return True
+        except FileExistsError:
+            # A newer file already exists at dest; keep source only if it differs from expected.
+            return False
+        except OSError:
+            # Hard-link unsupported (EOPNOTSUPP/EXDEV) or disk-full: fall back to atomic rename
+            # ONLY when dest is absent so we never clobber a newer human file.
+            if not dest.exists() and not dest.is_symlink():
+                try:
+                    os.rename(source, dest)
+                    return True
+                except OSError:
+                    return False
+            return False
+
+    def rollback_written() -> None:
+        for dest, backup, _original, _orig_mode, after, new_mode in reversed(written):
+            try:
+                if after is None:
+                    if backup is not None and backup.exists():
+                        if not safe_restore_file(backup, dest):
+                            if backup.exists():
+                                preserved_backups.append(str(backup))
+                else:
+                    rb_check = dest.parent / f".sq-apply-rb-{secrets.token_hex(8)}"
+                    try:
+                        os.rename(dest, rb_check)
+                    except FileNotFoundError:
+                        if backup is not None and backup.exists():
+                            if not safe_restore_file(backup, dest) and backup.exists():
+                                preserved_backups.append(str(backup))
+                        continue
+                    except OSError:
+                        if backup is not None and backup.exists():
+                            preserved_backups.append(str(backup))
+                        continue
+
+                    if file_matches_bytes_and_mode(rb_check, after, new_mode):
+                        if backup is not None and backup.exists():
+                            if safe_restore_file(backup, dest):
+                                rb_check.unlink(missing_ok=True)
+                            else:
+                                # Could not restore backup; keep both backup and rb_check intact.
+                                if backup.exists():
+                                    preserved_backups.append(str(backup))
+                                if rb_check.exists():
+                                    preserved_backups.append(str(rb_check))
+                        else:
+                            # Brand-new file being rolled back; safe to remove our own written bytes.
+                            rb_check.unlink(missing_ok=True)
+                    else:
+                        # A human edited or chmodded dest after our write; restore their file.
+                        if not safe_restore_file(rb_check, dest) and rb_check.exists():
+                            preserved_backups.append(str(rb_check))
+                        if backup is not None and backup.exists():
+                            if file_matches_bytes_and_mode(backup, _original, _orig_mode):
+                                backup.unlink(missing_ok=True)
+                            else:
+                                preserved_backups.append(str(backup))
+            except OSError:
+                if backup is not None and backup.exists():
+                    preserved_backups.append(str(backup))
+                continue
+
     try:
         for rel, dest, before, mode, after, new_mode, _src_exec in changes:
             expected_orig = (
@@ -2347,8 +2438,6 @@ def _sync_worktree_changes(
                     temp_path = write_temp_file(dest.parent, after, new_mode)
 
                 if expected_orig is None:
-                    # Brand-new file: atomic exclusive link fails with FileExistsError
-                    # if a human created this file concurrently.
                     if temp_path is None:
                         raise ValueError(f"Cannot delete absent file {rel}.")
                     try:
@@ -2360,15 +2449,13 @@ def _sync_worktree_changes(
                         ) from exc
                     written.append((dest, None, None, mode, after, new_mode))
                 else:
-                    # Existing file (modify or delete): displace atomically to private backup
-                    # FIRST so any concurrent save or chmod is captured in backup, not lost.
                     backup_path = dest.parent / f".sq-apply-bak-{secrets.token_hex(8)}"
                     try:
                         os.rename(dest, backup_path)
                     except FileNotFoundError as exc:
+                        backup_path = None
                         raise ValueError(f"Live checkout changed during apply ({rel}).") from exc
 
-                    # Validate displaced original content AND permissions.
                     displaced_ok = False
                     try:
                         if not backup_path.is_symlink() and backup_path.is_file():
@@ -2383,12 +2470,9 @@ def _sync_worktree_changes(
                         displaced_ok = False
 
                     if not displaced_ok:
-                        # Restore displaced human edit/permissions without clobbering any newer file.
-                        try:
-                            os.link(backup_path, dest)
-                            backup_path.unlink(missing_ok=True)
-                        except FileExistsError:
-                            backup_path.unlink(missing_ok=True)
+                        if not safe_restore_file(backup_path, dest):
+                            if backup_path.exists():
+                                preserved_backups.append(str(backup_path))
                         backup_path = None
                         raise ValueError(
                             f"Live checkout changed during apply ({rel}). "
@@ -2396,71 +2480,60 @@ def _sync_worktree_changes(
                         )
 
                     if after is None:
-                        # Deletion: keep backup_path alive until the entire batch commits.
                         written.append((dest, backup_path, before, mode, None, new_mode))
                         backup_path = None
                     else:
                         try:
                             os.link(temp_path, dest)
                         except FileExistsError as exc:
-                            # A human created a fresh file at dest right after rename; preserve it.
-                            backup_path.unlink(missing_ok=True)
+                            # Human created a new dest right after rename. Keep backup only if
+                            # an open FD also mutated it; otherwise clean backup safely.
+                            if file_matches_bytes_and_mode(backup_path, before, mode):
+                                backup_path.unlink(missing_ok=True)
+                            elif backup_path.exists():
+                                preserved_backups.append(str(backup_path))
                             backup_path = None
                             raise ValueError(
                                 f"Live checkout changed during apply ({rel}). "
                                 "Preserved concurrent edit."
                             ) from exc
+                        except OSError as exc:
+                            # Disk full or hard-link unsupported: restore original back to dest!
+                            if not safe_restore_file(backup_path, dest):
+                                if backup_path.exists():
+                                    preserved_backups.append(str(backup_path))
+                            backup_path = None
+                            raise OSError(f"Apply failed installing {rel}: {exc}") from exc
                         written.append((dest, backup_path, before, mode, after, new_mode))
                         backup_path = None
             finally:
                 if temp_path is not None:
                     temp_path.unlink(missing_ok=True)
-                if backup_path is not None:
-                    backup_path.unlink(missing_ok=True)
-    except (ValueError, OSError):
-        # Roll back earlier files without destroying any concurrent human edits or modes.
-        for dest, backup, _original, _orig_mode, after, new_mode in reversed(written):
-            try:
-                if after is None:
-                    if backup is not None and backup.exists():
-                        try:
-                            os.link(backup, dest)
-                        except FileExistsError:
-                            pass
-                        finally:
-                            backup.unlink(missing_ok=True)
-                else:
-                    rb_check = dest.parent / f".sq-apply-rb-{secrets.token_hex(8)}"
-                    try:
-                        os.rename(dest, rb_check)
-                    except FileNotFoundError:
-                        if backup is not None:
-                            backup.unlink(missing_ok=True)
-                        continue
-                    try:
-                        if file_matches_bytes_and_mode(rb_check, after, new_mode):
-                            if backup is not None and backup.exists():
-                                try:
-                                    os.link(backup, dest)
-                                except FileExistsError:
-                                    pass
-                        else:
-                            # A human edited or chmodded dest after our write; restore their file.
-                            try:
-                                os.link(rb_check, dest)
-                            except FileExistsError:
-                                pass
-                    finally:
-                        rb_check.unlink(missing_ok=True)
-                        if backup is not None:
-                            backup.unlink(missing_ok=True)
-            except OSError:
-                if backup is not None:
-                    backup.unlink(missing_ok=True)
-                continue
+                # Never unlink backup_path on an unexpected exception before confirming dest exists!
+                if backup_path is not None and backup_path.exists():
+                    if not safe_restore_file(backup_path, dest) and backup_path.exists():
+                        preserved_backups.append(str(backup_path))
+
+        # Final open-file-descriptor guard: verify EVERY displaced backup inode is still
+        # unmodified right before cleanup so a process holding an open FD cannot lose its save.
+        mutated_backups: list[tuple[Path, Path]] = []
+        for dest, backup, before, mode, _after, _new_mode in written:
+            if backup is not None and not file_matches_bytes_and_mode(backup, before, mode):
+                mutated_backups.append((dest, backup))
+        if mutated_backups:
+            names = ", ".join(dest.relative_to(root).as_posix() for dest, _ in mutated_backups[:5])
+            raise ValueError(
+                f"Live checkout changed via an open file handle during apply ({names}). "
+                "Rolling back and preserving the modified original."
+            )
+    except (ValueError, OSError) as exc:
+        rollback_written()
+        if preserved_backups:
+            recovery = ", ".join(dict.fromkeys(preserved_backups))
+            raise type(exc)(f"{exc} Preserved recovery backup(s) on disk: {recovery}") from exc
         raise
 
-    # Commit succeeded for every file: remove temporary backups.
+    # Commit confirmed and every displaced backup verified untouched: safe to clean backups.
     for _dest, backup, *_ in written:
         if backup is not None:
             backup.unlink(missing_ok=True)
@@ -2551,12 +2624,18 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
                 expected_originals=expected_originals,
                 expected_targets=expected_targets,
             )
-        except (ValueError, OSError):
+        except (ValueError, OSError) as exc:
             if _tree_fingerprint(root, exclude_roots=[state]) == build["source_digest"]:
                 data.update(
                     apply_pending=False,
                     can_apply=True,
                     reason="Apply stopped. The original checkout was preserved.",
+                )
+            elif "Preserved recovery backup(s)" in str(exc):
+                data.update(
+                    apply_pending=True,
+                    can_apply=False,
+                    reason=str(exc),
                 )
             audit("apply_failed", [])
             raise

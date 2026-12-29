@@ -753,6 +753,42 @@ def run_quorum_review(
     - Fails closed on manifest mismatch, incomplete coverage, timeouts, non-zero exits, or malformed ballots.
     """
     canonical_members = validate_panel(spec.members, builder=builder, policy=spec.policy)
+    # Enforce canonical local endpoint/model independence in standalone reviews too
+    # (catches same-engine local-write-<x> vs local-<x> AND cross-engine same-port self-review).
+    if any(m.startswith("local-") for m in [*canonical_members, str(builder or "")]):
+        from .local_reviewer import canonical_identities, qualified_for as reviewer_for
+        from .local_writer import qualified_for as writer_for
+
+        def _local_keys(seat_id: str) -> set[str]:
+            cid = canonical_member_id(seat_id)
+            if not cid.startswith("local-"):
+                return set()
+            keys: set[str] = set()
+            if cid.startswith("local-write-"):
+                keys.add("digest:" + cid[len("local-write-") :])
+                rec = writer_for(cid)
+            else:
+                keys.add("digest:" + cid[len("local-") :])
+                rec = reviewer_for(cid)
+            if rec:
+                keys |= canonical_identities(rec)
+            return keys
+
+        builder_keys = _local_keys(str(builder or ""))
+        seen_reviewer_keys: set[str] = set()
+        for rev in canonical_members:
+            rev_keys = _local_keys(rev)
+            if not rev_keys:
+                continue
+            if builder_keys and (rev_keys & builder_keys):
+                raise ValueError(
+                    "Self-review is not allowed: builder and reviewer point to the same local model endpoint."
+                )
+            if rev_keys & seen_reviewer_keys:
+                raise ValueError(
+                    "Duplicate local model endpoint in Quorum panel. Choose distinct local models."
+                )
+            seen_reviewer_keys |= rev_keys
     if phase.strip().lower() == "release" and len(canonical_members) < 2:
         raise ValueError("Release requires at least two independent reviewers.")
     root_path = Path(root).resolve()

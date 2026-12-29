@@ -109,10 +109,16 @@ struct QuorumTraceView: View {
          let diskData = try? Data(contentsOf: URL(fileURLWithPath: statePath)),
          !diskData.isEmpty {
         try diskData.write(to: url, options: .atomic)
+        error = ""
+        return
+      }
+      if run["rpc_truncated"] as? Bool == true {
+        error = "Full trace file on disk is unavailable (\(statePath.isEmpty ? "no state path" : statePath)). Refusing to silently export a clipped RPC projection."
         return
       }
       let data = try JSONSerialization.data(withJSONObject: run, options: [.prettyPrinted, .sortedKeys])
       try data.write(to: url, options: .atomic)
+      error = ""
     } catch { self.error = error.localizedDescription }
   }
 
@@ -377,7 +383,7 @@ private struct QuorumEventDetails: View {
   let event: [String: Any]
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      ForEach(["prompt", "response", "stdout", "stderr", "receipt", "trace", "verification"], id: \.self) { key in
+      ForEach(["prompt", "response", "local_edit_exchange", "stdout", "stderr", "receipt", "trace", "verification"], id: \.self) { key in
         if let value = event[key], !pretty(value).isEmpty {
           Text(key.capitalized).bold()
           Text(pretty(value)).font(.callout.monospaced()).textSelection(.enabled)
