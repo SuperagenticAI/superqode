@@ -36,3 +36,10 @@ The Modal mark is from simple-icons 16.37.0.
 Source: https://github.com/simple-icons/simple-icons
 License: CC0 1.0 Universal
 https://creativecommons.org/publicdomain/zero/1.0/
+
+Web search providers
+--------------------
+The Search-* images identify DuckDuckGo, Exa and Parallel in search setup.
+These marks belong to their respective owners. Their use does not imply
+endorsement or affiliation. The original website icons and their checksums
+are listed under search_icons in provider-icons-provenance.json.

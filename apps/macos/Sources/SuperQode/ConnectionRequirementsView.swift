@@ -4,12 +4,19 @@ struct ConnectionRequirementsView: View {
   let requirements: [[String: Any]]
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Required local components").font(.headline)
+      HStack(spacing: 7) {
+        Image(systemName: "checklist").foregroundStyle(Brand.gradient)
+        Text("Required local components").font(.headline)
+      }
       ForEach(requirements, id: \.projectRowID) { row in
         let installed = row["installed"] as? Bool == true
         VStack(alignment: .leading, spacing: 6) {
-          Label(string(row, "name") + (installed ? " · Installed" : " · Missing"),
-            systemImage: installed ? "checkmark.circle" : "arrow.down.circle")
+          Label {
+            Text(string(row, "name") + (installed ? " · Installed" : " · Missing"))
+          } icon: {
+            Image(systemName: installed ? "checkmark.circle.fill" : "arrow.down.circle")
+              .foregroundStyle(installed ? Color.green : .orange)
+          }
           if row["required_for_connection"] as? Bool == false {
             Text("Needed for sign-in from this screen. An installed SDK can connect using an existing vendor login without this CLI.")
               .font(.caption).foregroundStyle(.secondary)

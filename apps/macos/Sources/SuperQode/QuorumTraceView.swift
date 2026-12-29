@@ -171,7 +171,7 @@ struct QuorumRunTeam: View {
       ForEach(roster, id: \.self) { id in
         let builder = lead.contains(id) || id == string(team, "builder")
         HStack(spacing: 10) {
-          HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id]), size: 30)
+          QuorumMemberMark(id: id, seat: agents[id], size: 30)
           VStack(alignment: .leading, spacing: 2) {
             Text(agentFloorLabel(id, agents: agents)).bold().lineLimit(1)
             Text((planner == id ? "Planner · " : "") + (builder ? "Lead" : "Reviewer"))
@@ -342,7 +342,7 @@ struct QuorumEventRow: View {
         Text(String(string(event, "time").dropFirst(11).prefix(8)) + " UTC")
           .font(.caption.monospaced()).foregroundStyle(.secondary)
         if !member.isEmpty {
-          HarnessIcon(identity: HarnessIdentity(["id": member.hasPrefix("local-") ? "ollama" : member]), size: 18)
+          QuorumMemberMark(id: member, seat: agents[member], size: 18)
           Text(agentFloorLabel(member, agents: agents)).bold()
         }
         Text(string(event, "stage").capitalized + " · " + action.replacingOccurrences(of: "_", with: " "))

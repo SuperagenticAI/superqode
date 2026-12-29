@@ -1,4 +1,24 @@
 {
+  "search_icons": [
+    {
+      "id": "duckduckgo",
+      "url": "https://duckduckgo.com/static-assets/favicons/DDG-icon_256x256.png",
+      "sha256": "932b723d3ad637570cae80a3e87430511c93836e7681e33ac6a0e41470dde839",
+      "rendering": "original"
+    },
+    {
+      "id": "exa",
+      "url": "https://exa.ai/apple-touch-icon.png",
+      "sha256": "aed201b2940104d57d4ad9ea28538a0a2ab2aa54eaa03c31167212e526064184",
+      "rendering": "original"
+    },
+    {
+      "id": "parallel",
+      "url": "https://parallel.ai/apple-icon.png",
+      "sha256": "c58ef509050d979286cdeeb392cc0fe62a1878a6176c8c30b4c8dda6b35650ed",
+      "rendering": "original"
+    }
+  ],
   "lobehub": {
     "package": "@lobehub/icons-static-svg",
     "version": "1.102.0",

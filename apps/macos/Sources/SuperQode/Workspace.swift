@@ -340,6 +340,8 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   @Published var showConnectionInspector = false
   /// Presents the fresh parallel-workspace dialog (new worktree + branch from HEAD).
   @Published var showParallelWorkspace = false
+  @Published var threadGuests: [String: ThreadGuest] = [:]
+  @Published var factoryQuorumProject = ""
   @Published var connectionStartPage = "menu:root"
   /// The Connect sheet was opened from the composer's Switch harness… button.
   @Published var connectionSwitchesHarness = false
@@ -1301,6 +1303,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     if isManaged && recordHistory { perform { await self.checkManagedConnection() } }
   }
   func chooseHarness(_ id: String, restoreRemembered: Bool = true) {
+    if threadGuest != nil { chooseThreadGuest(nil) }
     let previousACP = isManaged
     let changed = harness != id
     if changed {
@@ -1375,6 +1378,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     return false
   }
   func chooseModelRoute(_ provider: String, _ model: String, preserveHarness: Bool = false) {
+    if threadGuest != nil { chooseThreadGuest(nil) }
     // A Silicon-based coding harness, such as a project harness that inherits silicon, keeps Apple.
     let keepsAppleHarness = provider == "apple-foundation" && interactionMode != "chat"
       && harnessIsAppleCompatible(harness)
@@ -1724,6 +1728,7 @@ private func jobStamp(_ row: [String: Any]) -> Double {
   }
   /// Reset composer routing only; running jobs retain their own connections.
   func resetThreadConnection() {
+    chooseThreadGuest(nil)
     connectionGeneration += 1
     connectionTestGeneration += 1
     checkingConnection = false
@@ -1901,20 +1906,25 @@ private func jobStamp(_ row: [String: Any]) -> Double {
         } else if firstLoad && restoreSelectedConnection,
           string(result, "kind") == "task", let request = result["request"] as? [String: Any] {
           restoreSelectedConnection = false
-          chooseHarness(string(request, "harness", harness))
-          provider = string(request, "provider", provider)
-          model = string(request, "model", model)
-          interactionMode = recoverySnapshot.composers[composerKey]?.mode ?? string(request, "interaction_mode", "code")
-          let options = request["acp_options"] as? [String: Any] ?? [:]
-          agentModel = string(options, "model")
-          agentMode = string(options, "mode")
-          // The saved per-project/agent preference selects the next session.
-          // Historical requests keep their recorded protocol without changing it.
-          agentConfig = (options["config"] as? [String: Any] ?? [:]).reduce(into: [:]) { result, entry in
-            if let value = entry.value as? String { result[entry.key] = value }
-            else if let value = entry.value as? Bool { result[entry.key] = value ? "true" : "false" }
+          if let guest = ThreadGuest(request: request) {
+            chooseThreadGuest(guest)
+          } else {
+            chooseThreadGuest(nil)
+            chooseHarness(string(request, "harness", harness))
+            provider = string(request, "provider", provider)
+            model = string(request, "model", model)
+            interactionMode = recoverySnapshot.composers[composerKey]?.mode ?? string(request, "interaction_mode", "code")
+            let options = request["acp_options"] as? [String: Any] ?? [:]
+            agentModel = string(options, "model")
+            agentMode = string(options, "mode")
+            // The saved per-project/agent preference selects the next session.
+            // Historical requests keep their recorded protocol without changing it.
+            agentConfig = (options["config"] as? [String: Any] ?? [:]).reduce(into: [:]) { result, entry in
+              if let value = entry.value as? String { result[entry.key] = value }
+              else if let value = entry.value as? Bool { result[entry.key] = value ? "true" : "false" }
+            }
+            savePreferences()
           }
-          savePreferences()
         }
         let previousStatus = string(detail, "status")
         var metadata = result
@@ -2175,9 +2185,9 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     }
   }
   var canSubmitDraft: Bool {
-    connected && !loadingConversationDraft && !connectionDisconnected && !busy && !showsWorking && !acpForegroundIdle
+    connected && !loadingConversationDraft && (threadGuest != nil || !connectionDisconnected) && !busy && !showsWorking && !acpForegroundIdle
       && !finishingTurn && blockingProjectRun == nil
-      && !checkingConnection && !projectID.isEmpty && (isManaged || !model.isEmpty)
+      && !checkingConnection && !projectID.isEmpty && (threadGuest != nil || isManaged || !model.isEmpty)
       && detail["archived"] as? Bool != true
       && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
@@ -2207,8 +2217,13 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       }
       return
     }
-    guard !loadingConversationDraft, !connectionDisconnected, !busy, !showsWorking, !checkingConnection, !projectID.isEmpty,
-      (isManaged || !model.isEmpty), !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    let guest = threadGuest
+    if guest != nil && !imageAttachments.isEmpty {
+      notice = "Remove image attachments or switch to This Mac. Guest CLIs support text and project files."
+      return
+    }
+    guard !loadingConversationDraft, (guest != nil || !connectionDisconnected), !busy, !showsWorking, !checkingConnection, !projectID.isEmpty,
+      (guest != nil || isManaged || !model.isEmpty), !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     if interactionMode == "plan" && !enforcesSessionControls {
       notice = "Plan mode applies to a SuperQode harness that can enforce it. This agent uses its own tools and permissions."
       return
@@ -2247,6 +2262,17 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       "model": model, "command_id": UUID().uuidString,
     ]
     params.merge(extra) { _, value in value }
+    if let guest {
+      for key in ["permission_mode", "acp_options", "agent_config", "reasoning_effort", "max_tokens"] {
+        params.removeValue(forKey: key)
+      }
+      params["harness"] = "superagentos:" + guest.agent
+      params["provider"] = "agent"
+      params["model"] = guest.agent
+      params["execution_target"] = "superagentos"
+      params["superagentos"] = guest.settings
+      params["interaction_mode"] = "code"
+    }
     busy = true
     perform {
       var accepted = false
@@ -2266,6 +2292,10 @@ private func jobStamp(_ row: [String: Any]) -> Double {
       self.starterTourRequested = false
       // Acceptance belongs to the submitted conversation even if navigation changed.
       let destination = continueSession ? submittedConversation : id
+      if let guest, !continueSession {
+        self.threadGuests[WorkspaceRecoverySnapshot.key(project: submittedProject, conversation: id)] = guest
+        self.threadGuests.removeValue(forKey: submittedKey)
+      }
       if !continueSession {
         PermissionMemory.commitNewConversation(
           submittedPermission, project: submittedProject, conversation: destination,
@@ -3706,7 +3736,11 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     try await press("connect.row.codex")
     try await press("connect.back")
     try await press("connect.back")
-    try await press("connect.acp")
+    try await press("connect.protocols")
+    try await press("connect.row.protocol-acp")
+    try await press("connect.back")
+    try await press("connect.back")
+    try await press("connect.providers")
     try await press("connect.back")
     try await press("connect.models")
     try await press("connect.row.harness-core")
@@ -3738,7 +3772,8 @@ private func jobStamp(_ row: [String: Any]) -> Double {
     ]
     showConnection = true
     _ = try await waitForSheet()
-    try await press("connect.acp")
+    try await press("connect.protocols")
+    try await press("connect.row.protocol-acp")
     try await press("connect.row.acp:desktop-ui-check")
     try await press("connect.use")
     dismissalPhase = "ACP Use"

@@ -43,18 +43,42 @@ extension View {
 struct LocalModelMark: View {
   let model: String
   let size: CGFloat
-  private var provider: String? {
-    let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
-    return [("qwen", "qwen-intl"), ("gemma", "google"), ("mistral", "mistral"), ("devstral", "mistral"),
-      ("deepseek", "deepseek"), ("llama", "meta"), ("kimi", "moonshot"),
-      ("nemotron", "nvidia"), ("gpt-oss", "openai")].first { name.hasPrefix($0.0) }?.1
+
+  // Match the model family before the registry namespace or quantizer. The
+  // serving engine (Ollama, MLX, LM Studio, etc.) does not identify the maker.
+  static func provider(for model: String) -> String? {
+    let parts = model.lowercased().split(separator: "/").reversed()
+    for part in parts {
+      let tokens = part.split { !$0.isLetter && !$0.isNumber }
+      for (index, token) in tokens.enumerated() {
+        switch token {
+        case _ where token.hasPrefix("qwen"), "qwq", "qvq": return "qwen-intl"
+        case _ where token.hasPrefix("gemma"), "paligemma", "medgemma": return "google"
+        case _ where token.hasPrefix("llama"), "codellama": return "meta"
+        case "mistral", "mistralai", "mixtral", "ministral", "devstral", "codestral", "pixtral": return "mistral"
+        case "deepseek": return "deepseek"
+        case "kimi", "moonshotai": return "moonshot"
+        case "nemotron", "nvidia": return "nvidia"
+        case "gpt" where index + 1 < tokens.count && tokens[index + 1] == "oss": return "openai"
+        case "openai": return "openai"
+        case _ where token.hasPrefix("glm"), "chatglm", "zhipuai": return "zai"
+        case "minimax": return "minimax"
+        case "cohere", "cohereforai", "c4ai": return "cohere"
+        default: continue
+        }
+      }
+    }
+    return nil
   }
   var body: some View {
     Group {
-      if let provider {
+      if let provider = Self.provider(for: model) {
         ProviderMark(providerID: provider)
+      } else if let initial = model.split(separator: "/").last?.first(where: \.isLetter) {
+        Text(String(initial).uppercased()).font(.system(size: size * 0.43, weight: .bold, design: .rounded))
+          .foregroundStyle(Brand.gradient)
       } else {
-        Image(systemName: "cpu").resizable().scaledToFit().foregroundStyle(.teal)
+        Image(systemName: "cpu").resizable().scaledToFit().foregroundStyle(Brand.gradient)
       }
     }.padding(size * 0.18).frame(width: size, height: size)
       .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: size * 0.25))

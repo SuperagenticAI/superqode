@@ -230,7 +230,7 @@ struct QuorumLocalModelsPanel: View {
     let qualifiedAny = writerID != nil || reviewerID != nil
 
     return HStack(spacing: 12) {
-      HarnessIcon(identity: HarnessIdentity(["id": "ollama"]), size: 34)
+      LocalModelMark(model: model, size: 34)
 
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 7) {

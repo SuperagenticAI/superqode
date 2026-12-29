@@ -281,6 +281,16 @@ struct FactoryStudioView: View {
           Text(tab == "Stack" ? "Quick Setup" : library.navigation.pageTitle).font(.title2.bold())
         }
         Spacer()
+        Button {
+          app.factoryQuorumProject = app.projectID
+          app.workflowToOpen = ""
+          app.section = "Quorum"
+        } label: {
+          Label("Run with Quorum Loop", systemImage: "arrow.triangle.2.circlepath")
+        }
+        .accessibilityIdentifier("factory.quorum.open")
+        .disabled(!idle || !setup.saved || controlsHaveChanges)
+        .help(setup.saved && !controlsHaveChanges ? "Choose a team and review the saved stages in Quorum." : "Check and save the current definition first.")
         nativeButton("factory.tour.open", action: { showTour = true }, title: "Factory Tour") {
           Label("Tour", systemImage: "book.pages")
         }.fixedSize()

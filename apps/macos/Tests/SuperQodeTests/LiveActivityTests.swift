@@ -112,6 +112,29 @@ final class LiveActivityTests: XCTestCase {
       "Web search uses your Z.AI API key")
   }
 
+  func testPromptSearchFollowsEffectiveProviderAndHarnessTools() {
+    let fallback = ["selected": "exa", "effective": "duckduckgo"]
+    XCTAssertEqual(composerSearchLabel(fallback, plan: false), "Search · DuckDuckGo")
+    XCTAssertEqual(composerSearchLabel(fallback, plan: true), "Search · DuckDuckGo · Off in Plan")
+    XCTAssertEqual(composerSearchLabel(fallback, plan: false, chat: true), "Search · DuckDuckGo · Off in Chat")
+    XCTAssertEqual(composerSearchLabel(["effective": "parallel"], plan: false), "Search · Parallel")
+    XCTAssertEqual(composerSearchLabel([:], plan: false), "Web search")
+    XCTAssertEqual(webSearchInUseLine(fallback, harnessID: "workbench"), "Web search uses DuckDuckGo")
+    XCTAssertTrue(webSearchInUseLine(fallback, harnessID: "acp:claude").isEmpty)
+    XCTAssertTrue(harnessUsesWebSearch("my-runner", harnesses: [["id": "my-runner", "supports_web_search": true]]))
+    XCTAssertFalse(harnessUsesWebSearch("workbench", harnesses: [["id": "workbench", "supports_web_search": false]]))
+    for id in ["core", "codegem", "pipy", "rlm"] {
+      XCTAssertTrue(isSuperQodeHarness(id, harnesses: []))
+      XCTAssertFalse(harnessUsesWebSearch(id))
+    }
+    for id in ["connection:codex", "acp:claude", "superagentos:grok", "remote:demo", "attach:my-agent"] {
+      let rows: [[String: Any]] = [["id": id, "supports_web_search": true, "runtime": "builtin"]]
+      XCTAssertFalse(isSuperQodeHarness(id, harnesses: rows))
+      XCTAssertFalse(harnessUsesWebSearch(id, harnesses: rows))
+    }
+    XCTAssertFalse(harnessUsesWebSearch("agent", harnesses: [["id": "agent", "runtime": "ACP", "supports_web_search": true]]))
+  }
+
   func testLongCommandsArePreservedAndThinkingDoesNotHidePendingWork() {
     let command = "python -m tests " + String(repeating: "--include src/long/path ", count: 30)
     let events = [event("tool_call", ["tool_call_id": "one", "args": ["command": command]]), event("model.thinking", ["text": "Working"])]

@@ -62,7 +62,7 @@ final class FactoryNavigationTests: XCTestCase {
       XCTAssertFalse(WorkspaceNavigationGroup.usesCodingWorkspace(destination))
       XCTAssertTrue(Sections.names.contains(destination))
     }
-    XCTAssertEqual(WorkspaceNavigationRail.starterSections, ["Workspace", "Superagents", "Quorum", "Harness Hub", "Factory Studio", "SuperTrace", "SuperClaw", "Evaluations", "MCP", "Features"])
+    XCTAssertEqual(WorkspaceNavigationRail.starterSections, ["Workspace", "Superagents", "Quorum", "SuperTrace", "Harness Hub", "Factory Studio", "SuperClaw", "Evaluations", "MCP", "Features"])
     XCTAssertEqual(WorkspaceNavigationRail.families["MCP"], ["MCP", "ACP", "A2A"])
     XCTAssertEqual(WorkspaceNavigationRail.families["Evaluations"], ["Evaluations", "Optimization"])
     XCTAssertTrue(WorkspaceNavigationGroup.all.contains { $0.sections.contains("Tools") })

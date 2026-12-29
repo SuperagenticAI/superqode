@@ -5,6 +5,7 @@ import SwiftUI
   @Published var query = ""
   @Published var filter = "active"
   @Published var rows: [[String: Any]] = []
+  @Published var pendingSpaces: [[String: Any]] = []
   @Published var loading = false
   @Published var failure = ""
   @Published var cursor = ""
@@ -24,6 +25,7 @@ import SwiftUI
       ]) as? [String: Any] ?? [:]
       guard generation == token, !Task.isCancelled else { return }
       let incoming = result["items"] as? [[String: Any]] ?? []
+      pendingSpaces = result["pending_spaces"] as? [[String: Any]] ?? []
       rows = more ? merge(rows, incoming) : incoming
       cursor = string(result, "next_cursor")
     } catch is CancellationError {} catch {
@@ -98,6 +100,18 @@ struct ThreadsView: View {
                 }
               } else { Text("Needs inspection · " + string(fork, "issue")).font(.caption).foregroundStyle(.orange) }
             }.padding(10)
+          }
+        }
+      }
+      if !library.pendingSpaces.isEmpty {
+        DisclosureGroup("VM cleanup · \(library.pendingSpaces.count) pending") {
+          ForEach(library.pendingSpaces, id: \.projectRowID) { space in
+            VStack(alignment: .leading, spacing: 4) {
+              Text(string(space, "name") + " · /work/" + string(space, "id"))
+                .font(.callout.monospaced()).textSelection(.enabled)
+              Text(string(space, "issue").isEmpty ? "Checking workspace…" : string(space, "issue"))
+                .font(.caption).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
           }
         }
       }
@@ -225,21 +239,50 @@ extension Dictionary where Key == String, Value == Any {
       notice = "Stop this thread before deleting it."
       return
     }
-    guard confirm(
-      "Delete this thread?",
-      "“\(title)” is removed from this Mac. Project files stay. This cannot be undone.",
-      button: "Delete Thread")
-    else { return }
     let project = projectID
     let job = string(row, "id")
     let conversation = string(row, "conversation_id", job)
     perform {
-      _ = try await self.engine.call("threads.delete", ["project": project, "id": job])
+      var params: [String: Any] = ["project": project, "id": job]
+      let info = try await self.engine.call("threads.superagentos.deletion", params) as? [String: Any] ?? [:]
+      guard self.projectID == project else { return }
+      if !info.isEmpty {
+        let dirty = info["has_changes"] as? Bool == true
+        let removable = info["can_remove"] as? Bool == true
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Delete “\(title)”?"
+        let path = "/work/" + string(info, "space")
+        let note = !removable ? "The workspace could not be verified and will stay on the VM."
+          : dirty ? "The VM may have unapplied edits. Keep the workspace to preserve them."
+          : "If the VM is offline, cleanup will retry when it reconnects."
+        alert.informativeText = "\(string(info, "machine_name")) · \(path)\n\n\(note)\n\nYour Mac project, VM login and CLI history stay intact."
+        let remove = NSButton(checkboxWithTitle: "Also delete the VM workspace and all files inside it", target: nil, action: nil)
+        remove.state = removable && !dirty ? .on : .off
+        remove.isEnabled = removable
+        remove.sizeToFit()
+        alert.accessoryView = remove
+        alert.addButton(withTitle: "Delete Thread").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let deleting = removable && remove.state == .on
+        if deleting && dirty && !self.confirm("Discard unapplied VM edits?",
+          "All files in \(path) will be removed when the VM is available. This cannot be undone.",
+          button: "Discard VM Edits") { return }
+        params["workspace_action"] = deleting ? "delete" : "keep"
+        params["confirmation"] = string(info, "confirmation")
+        params["discard_changes"] = deleting && dirty
+      } else if !self.confirm("Delete this thread?",
+        "“\(title)” is removed from this Mac. Project files stay. This cannot be undone.", button: "Delete Thread") {
+        return
+      }
+      _ = try await self.engine.call("threads.delete", params)
+      self.threadGuests.removeValue(forKey: WorkspaceRecoverySnapshot.key(project: project, conversation: conversation))
       guard self.projectID == project else { return }
       self.unreadThreads.remove(conversation)
       await self.refreshJobs()
       self.closeThreadTab(conversation)
-      self.notice = "Deleted “\(title)”."
+      self.notice = "Deleted “\(title)”." + (params["workspace_action"] as? String == "delete" ? " VM cleanup queued." : "")
     }
   }
 

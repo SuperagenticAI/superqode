@@ -132,6 +132,65 @@ guarantee that tools stay offline. This setting is scoped to Quorum. See the
 [CLI guide](../../docs/cli-reference/quorum-commands.md) for reopening, stopping
 and sharing a summary of the same run.
 
+### Run a Software Factory through Quorum
+
+Save the definition in **Factory Studio**, then choose **Run with Quorum Loop**.
+You can also select the project's **Software Factory** card in Quorum. Enter the
+goal and review the stage list, team, machine and budget before starting. Use
+**Use the agents saved for each stage** to keep different teams across stages.
+
+Quorum follows dependency order. Each stage proposes an artifact, gathers
+independent votes and checks the acceptance criteria. Blocking findings can
+trigger repair and another vote within the stage and call limits. A paired
+implementation and revision review share one candidate. A human gate pauses
+after agreement until you choose **Approve and resume**. Applying the final
+candidate remains a separate action.
+
+Factory check names are requirements for review. Configure protected checks
+in `.superqode/verify.yaml` for automated verification. Use Studio's native
+runner for conditional branches or multiple independent writers.
+
+To save a reusable loop, choose a built-in template with reviewers and CLI
+agents, then **Save or export Factory…**. Add acceptance criteria and choose
+**Preview YAML**. **Export YAML…** writes a separate copy. **Save Factory** saves
+the definition to this project. Inspect the diff before replacing an existing
+definition. With a saved Factory selected, **Export Factory…** copies the saved
+YAML, including custom stages and checks. The template
+saves the execution target type. Select a machine and sign in separately on
+each Mac. Quorum uses the stage limits in the YAML. A native Factory revision
+loop supports up to two iterations.
+
+## Run a coding thread in SuperagentOS
+
+For a regular coding thread, choose **New Thread → More options → SuperagentOS**
+or click **This Mac** in the composer. You can start without configuring a Mac
+model, harness or Quorum workflow. Select a VM, check its network mode and pick
+one installed CLI. For example, select Codex and click **Use Codex for this thread**.
+Use **Install & sign in…** for sign-in instructions inside the VM. **Close** or
+Escape dismisses destination setup without switching the thread.
+
+The first VM turn imports a filtered copy of your project over VSOCK. The
+thread keeps its Agent Space under `/work/thread-…` on that VM. Click the copy
+icon in the composer to copy the path. Follow-ups reuse the directory, including
+unapplied edits and installed dependencies. Codex resumes its saved session ID.
+Other CLIs use recent conversation context. Start a new thread to use a different
+VM. Threads created before persistence get a new binding on the next VM turn.
+Older per-turn copies are left alone.
+
+Mac-only changes sync before each subsequent VM turn. If the same file changed
+differently on both sides, reconcile it in the VM or on your Mac before retrying.
+**Review VM changes…** shows outstanding edits against the last synchronized
+files. **Apply to This Mac** writes only the reviewed changes. SuperQode checks
+the affected files again before writing. Check source files and messages for
+embedded credentials before sending. An online VM can contact the CLI provider.
+
+Closing a tab or archiving keeps the workspace. **Delete Thread** offers to
+remove it too. The option starts unchecked when edits may be pending. Cleanup
+waits for a running VM and checks the workspace identity and contents again.
+Look under **Threads → VM cleanup** for pending requests. Removing a workspace
+leaves the Mac checkout, VM, CLI account, vendor history and separate checkpoints
+intact.
+
 ## Composer controls and isolated drafts
 
 For supported harnesses choose **Code**, **Plan** or **Chat** beside the composer.
@@ -167,7 +226,7 @@ not launch agents or install a plugin. The Mac app bundles Monty 1.x.
 
 ## Start with a local model
 
-Choose **Local model** from the connection grid, or open **Local AI**. The
+Choose **Local AI** under **More options** in New Thread. The
 newcomer screen focuses on Ollama and LM Studio. It shows your Mac's chip,
 memory and macOS, detects installed engines and presents model suggestions
 with approximate working-set ratings. Fits includes weights, context/KV cache,
@@ -272,10 +331,24 @@ tab. Connect a Codex session folder explicitly, browse/search its metadata and
 review a text handoff into a new or idle thread's draft. Source files remain
 unchanged; recorded external history does not imply live status or native resume.
 
-- **Existing harness or subscription:** connect supported agents using their own accounts and model choices.
-- **Harness with your model:** choose a harness, then connect a provider key or supported local model. Detected Ollama models can be selected directly.
-- **Protocols:** connect through ACP, A2A or UHP where the selected agent or server supports the required operations.
-- **Build your own:** start from a preset, use the guided builder, or import and edit a HarnessSpec.
+New Thread and Getting Started offer the same four choices.
+
+- **SuperQode harnesses** lets you pair a built-in harness with a local model or provider key.
+- **Coding agent CLIs** shows direct tools under **Signed in** and **Installed on this Mac**. Open **Other CLIs** to discover more tools, including a separate **Via ACP** list. Search by name, command or adapter. **Signed in** uses local sign-in evidence. Antigravity appears under installed tools when SuperQode finds `agy`, even if its version check fails. Use **Refresh** after installing, updating or signing in.
+- **Protocols** opens ACP for local agent processes, MCP for tools and client setup, or A2A for remote agents. UHP is available under Other protocols.
+- **Model providers & hosts** accepts provider keys, including OpenRouter, Baseten, Doubleword, Fireworks AI and Together AI. Alibaba Model Studio is available here too.
+
+Find **SuperagentOS**, **Local AI**, **SystemOne**, the harness builder, SDKs and the full catalog under **More options**.
+
+Select a CLI to see **Where to run**. **This Mac** is selected by default. Codex, Claude Code, Antigravity and Grok can also run as native CLIs in **SuperagentOS**. Choose a machine and confirm the guest CLI, which has its own sign-in. The external sandbox preview is informational only.
+
+Choosing a SuperQode harness in Connect or **Switch harness…** opens **Where to run** every time, including when you choose the current harness again. Restoring a conversation and sending a message keep your settings. The harness runs on **This Mac** with a local or hosted model. Choose **SuperagentOS** in setup or click **This Mac** in the composer to switch to a guest CLI. This uses the guest CLI’s own model, tools and sign-in. The SuperQode harness and its web search stay on the Mac.
+
+Use the machine dropdown or click a machine card when one to four machines are available. Start the machine to see installed, supported CLIs. Pick a CLI and confirm its name and machine before sending. **Installed** reports a local check of the guest binary. It does not verify vendor sign-in.
+
+For a first machine, open SuperagentOS, enable Local control, create and start a machine with Online (NAT) networking, and run `saos setup` in its Console. Click **Refresh** in SuperQode and open **Install & sign in…** for the sign-in commands to run in the VM.
+
+Workbench, SystemOne and other native harnesses with the web search tool also show optional search setup. **Continue** keeps the current choice. DuckDuckGo works without a key. Pick Exa, Parallel or Z.AI to use an existing key or save a new one in macOS Keychain. **Skip** discards a pending change. Click **Search · DuckDuckGo** (or the active provider) inside the prompt box or below the compact reply field to reopen the picker. **All search settings…** and **⌘, → Web Search** provide key management, Auto and provider tests. Changes apply to new runs across projects. Plan and Chat keep search off. CLI, ACP and guest agents manage their own tools and search settings.
 
 Connection options depend on the runtime. Supported ACP agents expose model, mode, configuration and slash-command controls when advertised. Resume and remote cancellation also depend on the selected runtime. Existing terminal credentials remain supported, and optional app-managed provider keys can be saved in macOS Keychain.
 

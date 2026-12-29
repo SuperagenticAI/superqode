@@ -1,5 +1,22 @@
 import SwiftUI
 
+struct SearchProviderMark: View {
+  let id: String
+  var size: CGFloat = 24
+  var body: some View {
+    Group {
+      if let image = NSImage(named: "Search-" + id) {
+        Image(nsImage: image).renderingMode(.original).resizable().scaledToFit()
+          .clipShape(RoundedRectangle(cornerRadius: size * 0.23))
+      } else if id == "zai" {
+        ProviderMark(providerID: id)
+      } else {
+        Image(systemName: "globe").resizable().scaledToFit().foregroundStyle(Brand.gradient)
+      }
+    }.frame(width: size, height: size).accessibilityHidden(true)
+  }
+}
+
 /// Readable name for a web search provider id returned by the engine.
 func webSearchProviderLabel(_ id: String) -> String {
   switch id {
@@ -73,9 +90,30 @@ func toolResultTitle(_ payload: [String: Any], fallback: String = "Tool result")
 }
 
 extension Workspace {
+  /// Both setup and Settings use the same engine validation and Keychain entry.
+  func saveWebSearchKey(_ key: String, for provider: String) async throws -> [String: Any] {
+    let result = try await engine.call("connect.websearch.key", ["provider": provider, "key": key])
+    guard let report = result as? [String: Any] else {
+      throw EngineError(message: "Couldn’t confirm the search key.")
+    }
+    do {
+      try credentialStore.save("websearch:" + provider, key: key)
+    } catch {
+      // A failed Keychain write must not silently activate a new key in Auto mode.
+      _ = try? await engine.call("connect.websearch.key", ["provider": provider])
+      await refreshWebSearchStatus()
+      throw error
+    }
+    var saved = preferences.stringArray(forKey: "nativeWebSearchKeys") ?? []
+    if !saved.contains(provider) { saved.append(provider) }
+    preferences.set(saved, forKey: "nativeWebSearchKeys")
+    webSearchStatus = report
+    return report
+  }
+
   /// Hand web search keys saved in Keychain to the local engine for this session.
   func restoreWebSearchKeys() async {
-    for provider in UserDefaults.standard.stringArray(forKey: "nativeWebSearchKeys") ?? [] {
+    for provider in preferences.stringArray(forKey: "nativeWebSearchKeys") ?? [] {
       guard ["exa", "parallel", "zai"].contains(provider) else { continue }
       if let key = try? credentialStore.read("websearch:" + provider, prompt: false) {
         _ = try? await engine.call("connect.websearch.key", ["provider": provider, "key": key])
@@ -98,36 +136,86 @@ extension Workspace {
 
 /// True when this harness includes SuperQode's web_search tool.
 func harnessUsesWebSearch(_ id: String, harnesses: [[String: Any]] = []) -> Bool {
-  if let match = harnesses.first(where: { string($0, "id") == id }),
-     let tools = match["tools"] as? [String] {
-    return tools.contains("web_search")
+  guard isSuperQodeHarness(id, harnesses: harnesses) else { return false }
+  if let match = harnesses.first(where: { string($0, "id") == id }) {
+    guard ["", "builtin"].contains(string(match, "runtime")) else { return false }
+    if let supported = match["supports_web_search"] as? Bool { return supported }
+    if let tools = match["tools"] as? [String] { return tools.contains("web_search") }
   }
   return id == "workbench" || id == "systemone"
 }
 
-/// One line when the selected harness will call Exa, Parallel, or Z.AI with the saved key.
+/// Indicate the effective provider even when a configured choice has fallen back.
 func webSearchInUseLine(_ status: [String: Any], harnessID: String, harnesses: [[String: Any]] = []) -> String {
   guard harnessUsesWebSearch(harnessID, harnesses: harnesses) else { return "" }
   let effective = string(status, "effective")
+  if effective == "duckduckgo" { return "Web search uses DuckDuckGo" }
   guard effective == "exa" || effective == "parallel" || effective == "zai" else { return "" }
   let rows = status["providers"] as? [[String: Any]] ?? []
   guard rows.first(where: { string($0, "id") == effective })?["key_set"] as? Bool == true else { return "" }
   return "Web search uses your " + webSearchProviderLabel(effective) + " API key"
 }
 
-/// Compact note for the harness list and the prompt. The key itself stays hidden.
+func composerSearchLabel(_ report: [String: Any], plan: Bool, chat: Bool = false) -> String {
+  let provider = string(report, "effective")
+  let label = provider.isEmpty ? "Web search" : "Search · " + webSearchProviderLabel(provider)
+  if plan { return label + " · Off in Plan" }
+  if chat { return label + " · Off in Chat" }
+  return label
+}
+
+extension Workspace {
+  var offersComposerSearch: Bool {
+    connected && threadGuest == nil && !connectionDisconnected && !isManaged
+      && harnessUsesWebSearch(harness, harnesses: harnesses)
+  }
+}
+
+/// Reuse the same provider and Keychain controls as Settings without leaving the draft.
+struct ComposerWebSearch: View {
+  @EnvironmentObject var app: Workspace
+  @State private var showing = false
+
+  var body: some View {
+    if app.offersComposerSearch {
+      let plan = app.enforcesSessionControls && app.interactionMode == "plan"
+      let chat = app.interactionMode == "chat"
+      let label = composerSearchLabel(app.webSearchStatus, plan: plan, chat: chat)
+      let warning = string(app.webSearchStatus, "warning")
+      nativeButton("composer.websearch", action: { showing = true }, padded: false,
+                   title: label + ", configure web search") {
+        HStack(spacing: 6) {
+          SearchProviderMark(id: string(app.webSearchStatus, "effective"), size: 16)
+          Text(label).fontWeight(.medium).lineLimit(1)
+          if !warning.isEmpty && !plan && !chat {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+          }
+          Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+        }
+        .font(.callout)
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(.primary.opacity(0.06), in: Capsule())
+      }
+      .help(warning.isEmpty ? "Choose a search provider or manage API keys for future runs" : warning)
+      .task(id: app.harness) { await app.refreshWebSearchStatus() }
+      .sheet(isPresented: $showing) {
+        HarnessSetup(harnessID: app.harness, showsDestination: false)
+      }
+    }
+  }
+}
+
+/// Compact note for the harness list. The key itself stays hidden.
 struct WebSearchInUse: View {
   @EnvironmentObject var app: Workspace
-  /// Empty follows the harness selected for the next prompt.
-  var harnessID = ""
-  private var target: String { harnessID.isEmpty ? app.harness : harnessID }
+  let harnessID: String
   private var line: String {
-    webSearchInUseLine(app.webSearchStatus, harnessID: target, harnesses: app.harnesses)
+    webSearchInUseLine(app.webSearchStatus, harnessID: harnessID, harnesses: app.harnesses)
   }
   var body: some View {
     Group {
       if !line.isEmpty {
-        Label(line, systemImage: "key.fill")
+        Label(line, systemImage: "globe")
           .font(.caption2)
           .foregroundStyle(.secondary)
           .lineLimit(1)
@@ -136,7 +224,7 @@ struct WebSearchInUse: View {
       }
     }
     .task(id: app.connected) {
-      guard harnessID.isEmpty || harnessID == "workbench" else { return }
+      guard harnessID == "workbench" else { return }
       await app.refreshWebSearchStatus()
     }
   }
@@ -168,7 +256,7 @@ struct WebSearchSettingsView: View {
   private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   private func hasKeychainKey(for providerID: String, row: [String: Any]) -> Bool {
-    let saved = UserDefaults.standard.stringArray(forKey: "nativeWebSearchKeys") ?? []
+    let saved = app.preferences.stringArray(forKey: "nativeWebSearchKeys") ?? []
     return string(row, "key_source") == "app" || saved.contains(providerID)
   }
 
@@ -333,11 +421,7 @@ struct WebSearchSettingsView: View {
 
     VStack(alignment: .leading, spacing: 8) {
       HStack(alignment: .top, spacing: 10) {
-        Image(systemName: ready ? "checkmark.circle.fill" : "circle")
-          .font(.body)
-          .foregroundStyle(ready ? Color.qAccent : Color.secondary)
-          .padding(.top, 1)
-          .accessibilityHidden(true)
+        SearchProviderMark(id: id)
 
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 6) {
@@ -490,7 +574,7 @@ struct WebSearchSettingsView: View {
   private func saveChoice(_ value: String) {
     run {
       apply(try await app.engine.call("connect.websearch.provider", ["provider": value]))
-      notice = "Web search uses " + webSearchProviderLabel(value) + " for new runs."
+      notice = "Web search uses " + activeLabel + " for new runs."
     }
   }
 
@@ -509,12 +593,7 @@ struct WebSearchSettingsView: View {
     let value = trimmedKey
     guard !value.isEmpty else { return }
     run {
-      // Hand the key to the engine first so a rejected key is never saved.
-      apply(try await app.engine.call("connect.websearch.key", ["provider": provider, "key": value]))
-      try app.credentialStore.save("websearch:" + provider, key: value)
-      var saved = UserDefaults.standard.stringArray(forKey: "nativeWebSearchKeys") ?? []
-      if !saved.contains(provider) { saved.append(provider) }
-      UserDefaults.standard.set(saved, forKey: "nativeWebSearchKeys")
+      apply(try await app.saveWebSearchKey(value, for: provider))
       key = ""
       editingKeyProvider = nil
       notice = "Saved your " + webSearchProviderLabel(provider) + " key in Keychain."
@@ -524,8 +603,8 @@ struct WebSearchSettingsView: View {
   private func removeKey(for provider: String) {
     run {
       try app.credentialStore.remove("websearch:" + provider)
-      let saved = (UserDefaults.standard.stringArray(forKey: "nativeWebSearchKeys") ?? []).filter { $0 != provider }
-      UserDefaults.standard.set(saved, forKey: "nativeWebSearchKeys")
+      let saved = (app.preferences.stringArray(forKey: "nativeWebSearchKeys") ?? []).filter { $0 != provider }
+      app.preferences.set(saved, forKey: "nativeWebSearchKeys")
       apply(try await app.engine.call("connect.websearch.key", ["provider": provider]))
       if editingKeyProvider == provider {
         editingKeyProvider = nil

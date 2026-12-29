@@ -106,8 +106,7 @@ struct WelcomeView: View {
         Spacer()
         Image(systemName: "chevron.right").foregroundStyle(.secondary)
       }.padding(16)
-        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.10)))
+        .brandSurface(radius: 12)
         .contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityIdentifier("welcome." + section)
   }
@@ -164,7 +163,7 @@ struct WelcomeView: View {
     .accessibilityLabel(app.openingProject ? "Opening project" : "Open project")
     .clipShape(RoundedRectangle(cornerRadius: 20))
     .overlay(
-      RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.08))
+      RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.12), lineWidth: 1)
         .allowsHitTesting(false))
   }
 
@@ -181,7 +180,7 @@ struct WelcomeView: View {
       Label("Start building", systemImage: "chevron.left.forwardslash.chevron.right")
         .font(.headline)
       Text(
-        "Open a project, connect the agent or model you already use, then describe your first change."
+        "Open a project, choose a harness, CLI, protocol or model provider, then describe your first change."
       )
       .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
@@ -209,7 +208,7 @@ struct WelcomeView: View {
       Label("Recent projects", systemImage: "clock").font(.headline)
       if app.projects.isEmpty {
         Text("Your projects will appear here.").font(.callout).foregroundStyle(.secondary)
-        Text("Already set up an agent in Terminal? You can connect it after opening your project.")
+        Text("Already signed in to a coding CLI in Terminal? Select it after opening your project.")
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       } else {
         ForEach(Array(app.projects.prefix(4)), id: \.projectRowID) { project in

@@ -180,7 +180,8 @@ final class WorkspaceCommandTests: XCTestCase {
     app.connected = true
     app.project = ["id": "project"]
     app.openSessionTrace("turn", source: .coding, thread: "thread")
-    XCTAssertEqual(app.section, "Factory Studio")
+    XCTAssertEqual(app.section, "SuperTrace")
+    XCTAssertFalse(app.showWelcome)
     XCTAssertEqual(app.factoryStudio.traceSource, .coding)
     XCTAssertEqual(app.factoryStudio.traceJob, "turn")
     XCTAssertEqual(app.factoryStudio.traceThread, "thread")

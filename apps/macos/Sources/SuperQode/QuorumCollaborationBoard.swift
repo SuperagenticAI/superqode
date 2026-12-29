@@ -119,6 +119,21 @@ struct QuorumAgreementSummary {
   }
 }
 
+struct QuorumMemberMark: View {
+  let id: String
+  let seat: [String: Any]?
+  let size: CGFloat
+
+  var body: some View {
+    if id.hasPrefix("local-") {
+      let model = ["model", "display_name", "name"].map { string(seat ?? [:], $0) }.first { !$0.isEmpty } ?? ""
+      LocalModelMark(model: model, size: size)
+    } else {
+      HarnessIcon(identity: HarnessIdentity(["id": id]), size: size)
+    }
+  }
+}
+
 func agentDisplayName(_ id: String) -> String {
   let lower = id.lowercased()
   if lower.hasPrefix("local-write-") { return "Local AI Builder" }
@@ -628,7 +643,7 @@ struct QuorumAgreementBanner: View {
             ForEach(summary.votes) { vote in
               let ok = vote.verdict == "APPROVE"
               HStack(spacing: 6) {
-                HarnessIcon(identity: HarnessIdentity(["id": vote.id.hasPrefix("local-") ? "ollama" : vote.id]), size: 18)
+                QuorumMemberMark(id: vote.id, seat: agents[vote.id], size: 18)
                 Text(agentFloorLabel(vote.id, agents: agents)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Text(vote.total > 0 ? "\(vote.met)/\(vote.total)" : vote.verdict.capitalized)
                   .font(.system(size: 12, weight: .bold, design: .monospaced))
@@ -718,10 +733,7 @@ private struct QuorumDebateCard: View {
                 .scaleEffect(pulsing ? 1.10 : 0.98)
                 .opacity(pulsing ? 0.35 : 0.90)
             }
-            HarnessIcon(
-              identity: HarnessIdentity(["id": member.hasPrefix("local-") ? "ollama" : member]),
-              size: 46
-            )
+            QuorumMemberMark(id: member, seat: seat, size: 46)
           }
           .frame(width: 58, height: 58)
 
@@ -889,7 +901,7 @@ private struct QuorumAgentOutputDrawer: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 12) {
-        HarnessIcon(identity: HarnessIdentity(["id": member.hasPrefix("local-") ? "ollama" : member]), size: 28)
+        QuorumMemberMark(id: member, seat: agents[member], size: 28)
         VStack(alignment: .leading, spacing: 2) {
           Text("\(agentFloorLabel(member, agents: agents)) · Turns & Output")
             .font(.title3.weight(.bold))
@@ -907,7 +919,7 @@ private struct QuorumAgentOutputDrawer: View {
               onSelectMember(id)
             } label: {
               HStack(spacing: 5) {
-                HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id]), size: 16)
+                QuorumMemberMark(id: id, seat: agents[id], size: 16)
                 Text(agentFloorLabel(id, agents: agents)).font(.system(size: 13, weight: selected ? .bold : .medium)).lineLimit(1)
               }
               .padding(.horizontal, 10).padding(.vertical, 5)
@@ -1066,7 +1078,7 @@ private struct QuorumDebateTranscript: View {
     } label: {
       HStack(spacing: 5) {
         if !id.isEmpty {
-          HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id]), size: 15)
+          QuorumMemberMark(id: id, seat: agents[id], size: 15)
         }
         Text(title).font(.system(size: 12.5, weight: selected ? .bold : .medium)).lineLimit(1)
       }
@@ -1120,7 +1132,7 @@ private struct QuorumDebateMessageCard: View {
     VStack(alignment: .leading, spacing: 9) {
       HStack(spacing: 10) {
         if !member.isEmpty {
-          HarnessIcon(identity: HarnessIdentity(["id": member.hasPrefix("local-") ? "ollama" : member]), size: 26)
+          QuorumMemberMark(id: member, seat: agents[member], size: 26)
           Text(agentFloorLabel(member, agents: agents))
             .font(.system(size: 15, weight: .bold))
             .lineLimit(1)

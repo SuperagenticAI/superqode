@@ -211,7 +211,9 @@ struct ThinkingBar: View {
 }
 
 /// Full-pane wait while a local model loads into memory.
-struct ModelWarmupCard: View {
+typealias ModelWarmupCard = BrandLoadingCard
+
+struct BrandLoadingCard: View {
   var message: String
   var subject: String = ""
   var note: String = ""

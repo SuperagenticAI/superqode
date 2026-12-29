@@ -4,6 +4,39 @@ import XCTest
 @testable import SuperQode
 
 final class RepositoryComposerTests: XCTestCase {
+  func testExpandedPromptStartsRoomyAndRespectsDragUntilReset() {
+    func height(_ text: String, saved: CGFloat = 0) -> CGFloat {
+      ComposerSizing.height(text: text, width: 400, availableHeight: 800, saved: saved)
+    }
+    XCTAssertEqual(height(""), 80)
+    XCTAssertEqual(height("Hello"), 80)
+    XCTAssertEqual(height("", saved: 165), 165)
+    XCTAssertEqual(height("Hello", saved: 165), 165)
+    XCTAssertEqual(height("Hello", saved: 0), 80)
+    XCTAssertEqual(height("", saved: 40), 40)
+  }
+
+  func testExpandedPromptFitsHardBreaksAndWrappedParagraphs() {
+    func height(_ text: String, width: CGFloat = 550) -> CGFloat {
+      ComposerSizing.height(text: text, width: width, availableHeight: 860, saved: 0)
+    }
+    XCTAssertGreaterThan(height("a\nb\nc\nd\ne"), height("a"))
+    XCTAssertGreaterThan(height("a\nb\nc\nd\ne\n"), height("a\nb\nc\nd\ne"))
+    let text = String(repeating: "Edit the highlighted block. ", count: 9)
+    XCTAssertGreaterThan(height(text, width: 240), height(text, width: 850))
+    XCTAssertGreaterThan(height(text, width: 240), 96)
+  }
+
+  func testExpandedPromptCapsBothAutoAndManualHeight() {
+    let text = String(repeating: "line\n", count: 200)
+    for saved: CGFloat in [0, 500] {
+      for (available, limit) in [(1000, 220), (600, 140), (400, 60), (300, 32)] {
+        XCTAssertEqual(ComposerSizing.height(text: text, width: 500, availableHeight: CGFloat(available),
+                                             saved: saved), CGFloat(limit))
+      }
+    }
+  }
+
   @MainActor func testTypingAndCursorCallbacksOnlyInvalidateComposer() {
     let app = Workspace(recoveryStore: WorkspaceRecoveryStore(directory: nil))
     app.files = ["src/app.swift"]

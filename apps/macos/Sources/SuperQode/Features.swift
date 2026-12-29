@@ -261,7 +261,7 @@ struct ModelRoutesView: View {
       }
       GroupBox("Active model route") {
         VStack(alignment: .leading, spacing: 14) {
-          RouteControls()
+          RouteControls(showCodingSetup: true)
           RouteReadiness()
           HStack {
             Text(

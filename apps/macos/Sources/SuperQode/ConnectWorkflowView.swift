@@ -12,8 +12,8 @@ func nativeButton<Label: View>(
     .overlay {
       NativeConnectionAction(identifier: identifier, title: title ?? [
         "connect.back": "Back", "connect.root": "All connections", "connect.close": "Close",
-        "connect.subscriptions": "Existing subscription", "connect.acp": "ACP agent",
-        "connect.models": "Local model or API key", "connect.use": "Use this connection",
+        "connect.subscriptions": "Coding agent CLIs", "connect.protocols": "Protocols",
+        "connect.models": "SuperQode harnesses", "connect.use": "Use this connection",
       ][identifier] ?? identifier, action: action)
     }
 }
@@ -145,10 +145,17 @@ struct ConnectionView: View {
     }
     return details[page] ?? [:]
   }
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage("animatedInterface") private var animatedInterface = true
+  @State private var preferredMachine = ""
+  @State private var preferredCLI = ""
+  @State private var cliBrowsing = CodingCLICatalog.Browsing()
+  @State private var guestMachines: [QuorumMachine] = []
   @State private var loading = false
   @State private var failure = ""
   @State private var search = ""
   @State private var pendingHarness = ""
+  @State private var harnessSetup: HarnessSetupRequest?
   @State private var choosingThreadProject = false
   @State private var builderPreset = "core"
   @State private var builderBackend = ""
@@ -167,6 +174,16 @@ struct ConnectionView: View {
   private static let moreHarnessRows: Set<String> = ["harness-repo"]
   init(initialPage: String = "menu:root", switchingHarness: Bool = false) {
     self.switchingHarness = switchingHarness
+    if initialPage.hasPrefix("cli:") {
+      _preferredCLI = State(initialValue: String(initialPage.dropFirst("cli:".count)))
+      _path = State(initialValue: ["menu:root", "menu:cli"])
+      return
+    }
+    if initialPage.hasPrefix("thread-vm:") {
+      _preferredMachine = State(initialValue: String(initialPage.dropFirst("thread-vm:".count)))
+      _path = State(initialValue: ["menu:root", "thread-vm"])
+      return
+    }
     let pages = initialPage.hasPrefix("acp-detail:")
       ? ["menu:root", "acp", initialPage]
       : initialPage == "menu:root" ? ["menu:root"] : ["menu:root", initialPage]
@@ -183,14 +200,39 @@ struct ConnectionView: View {
   }
   private var connectionRows: [[String: Any]] {
     let rows = menu["rows"] as? [[String: Any]] ?? []
+    if page == "menu:harness" || page == "menu:models" || page == "menu:key-models" {
+      return rows.map { row in
+        var card = row
+        switch row.projectRowID {
+        case "harness-workbench":
+          card["name"] = "Workbench"
+          card["description"] = "Full coding toolkit with web search and MCP."
+        case "harness-systemone":
+          card["description"] = "One model writes code. Another checks decisions and finds tools."
+        case "byok":
+          card["name"] = "Bring your own API key"
+          card["description"] = "Pay for usage with OpenAI, Anthropic, Google or a model host."
+        case "local":
+          card["name"] = "Local model"
+        case "plan":
+          card["name"] = "Use a subscription"
+          card["description"] = "Connect a model plan such as Alibaba Token Plan."
+        default: break
+        }
+        return card
+      }
+    }
+    if page == "menu:protocols" {
+      return rows.filter { string($0, "connector") == "acp-picker" }
+        + [["id": "protocol-mcp", "name": "Model Context Protocol (MCP)",
+            "description": "Explore SuperQode tools and connect an MCP client.", "connector": "mcp-picker"]]
+        + rows.filter { string($0, "connector") == "a2a-picker" }
+    }
     guard page == "menu:root" else { return rows }
-    let routes: [[String: Any]] = [
-      ["id": "subscriptions", "name": "Installed CLIs", "description": "Drive pre-installed, authenticated coding CLIs (Claude Code, Codex, Gemini CLI, Antigravity, Grok CLI, Copilot, OpenCode) directly."],
-      ["id": "models", "name": "Native harnesses (API Key & Local)",
-        "description": "Core, Workbench, CodeGem, PiPy, and RLM with your API keys (Doubleword, Cerebras, Alibaba, Moonshot, Google) or local Ollama.", "next": "harness"],
-      ["id": "acp", "name": "ACP agents", "description": "Connect coding agents that speak Agent Client Protocol on this Mac."],
-    ]
-    return routes + rows.filter { !["models", "existing"].contains(string($0, "id")) }
+    let categories: [[String: Any]] = (ConnectionHome.primary + ConnectionHome.secondary).map {
+      ["id": $0.id, "name": $0.name, "description": $0.detail, "destination": $0.destination, "symbol": $0.symbol]
+    }
+    return categories + (menu["cli_rows"] as? [[String: Any]] ?? [])
   }
   private func matchesSearch(_ row: [String: Any]) -> Bool {
     let terms = search.split(whereSeparator: \.isWhitespace)
@@ -201,32 +243,50 @@ struct ConnectionView: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 12) {
-        nativeButton("connect.back", action: back) {
-          Label("Back", systemImage: "chevron.left")
-        }
-        .disabled(path.count == 1 || app.projectID.isEmpty)
-        nativeButton("connect.root", action: {
-          path = ["menu:root"]
-          menu = menuCache["menu:root"] ?? [:]
-          search = ""
-        }) { Text("All connections") }.disabled(app.projectID.isEmpty)
-        if page != "menu:root" {
-          Text("/").foregroundStyle(.secondary)
-          Text(title).lineLimit(1).font(.headline)
+        if page == "menu:root" {
+          Image(systemName: "point.3.connected.trianglepath.dotted").font(.title2).foregroundStyle(Brand.gradient)
+          Text("Choose a connection").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+        } else {
+          nativeButton("connect.back", action: back) {
+            Label("Back", systemImage: "chevron.left")
+          }
+          .disabled(path.count == 1 || app.projectID.isEmpty)
+          nativeButton("connect.root", action: {
+            path = ["menu:root"]
+            preferredMachine = ""
+            menu = menuCache["menu:root"] ?? [:]
+            search = ""
+          }) { Text("All connections") }.disabled(app.projectID.isEmpty)
+          if page != "menu:cli" {
+            Text("/").foregroundStyle(.secondary)
+            Text(title).lineLimit(1).font(.headline)
+          }
         }
         Spacer()
-        if !app.connectionDisconnected {
+        if !app.connectionDisconnected || app.threadGuest != nil {
           nativeButton("connect.disconnect", action: { app.disconnectConnection(); dismiss() }, title: "Disconnect current connection") {
             Text("Disconnect")
           }.disabled(app.anyActive || app.busy)
             .help("Detach the selected connection. Saved sign-ins and history stay on your Mac.")
         }
-        nativeButton("connect.close", action: { dismiss() }) { Text("Close") }
+        nativeButton("connect.close", action: { dismiss() }, title: "Close") { Label("Close", systemImage: "xmark") }
       }.buttonStyle(.bordered).padding(20).background(Color.qPanel)
       Divider()
       Group {
         if needsProject {
           projectPicker
+        } else if page == "thread-vm" {
+          ThreadTargetPicker(selection: app.threadGuest, openGuest: true, preferredMachine: preferredMachine) { selection in
+            app.chooseThreadGuest(selection)
+            if selection != nil {
+              app.finishConnectionSelection()
+              dismiss()
+            } else { back() }
+          }
+        } else if page.hasPrefix("menu:") && menu.isEmpty && failure.isEmpty {
+          BrandLoadingCard(message: page == "menu:root" ? "Finding connections" : "Loading options",
+            note: page == "menu:root" ? "Checking installed CLIs, local models and SuperagentOS machines." : "")
+            .padding(24).transition(.opacity)
         } else if page == "source:local" {
           LocalAIStartView(project: app.projectID, compact: true, dismissOnConnect: true,
             preferredHarness: pendingHarness, openProject: {
@@ -259,21 +319,36 @@ struct ConnectionView: View {
           CustomACPAgentView(project: app.projectID, initial: customEditing, removed: { path = ["menu:root", "acp"] }) { route in
             showDetail(["name": string(route, "name"), "route": route])
           }
+        } else if page == "protocol:mcp" {
+          MCPView()
         } else if page.hasPrefix("protocol:") {
           ProtocolConnectionView(kind: String(page.dropFirst(9))) { route in
             app.chooseConnection(route)
             dismiss()
           }
         } else if page.hasPrefix("menu:") || page == "harnesses" {
-          connectionCatalog
+          connectionCatalog.transition(.opacity)
         } else {
           ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-              Text(catalogTitle).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+              if isDetail && string(selected, "menu") == "cli" {
+                CodingCLIHeader(item: CodingCLI(selected))
+              } else {
+                Text(catalogTitle).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+              }
               if !subtitle.isEmpty { Text(subtitle).font(.callout).foregroundStyle(.secondary) }
               if !failure.isEmpty { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
               if isDetail {
-                leaf
+                if string(selected, "menu") == "cli" || string(selected, "menu") == "vendors" {
+                  ThreadTargetPicker(selection: nil, cliID: string(selected, "id"), macSetup: { leaf }) { guest in
+                    guard let guest, !app.connectionPickerDisabled else { return }
+                    app.chooseThreadGuest(guest)
+                    app.finishConnectionSelection()
+                    dismiss()
+                  }
+                } else {
+                  leaf
+                }
               } else if ["acp", "acp-clients"].contains(page) {
                 agentRows
               } else if page == "runtimes" {
@@ -288,7 +363,16 @@ struct ConnectionView: View {
       height: min(740, (NSScreen.main?.visibleFrame.height ?? 840) - 100)
     ).background { BrandBackdrop() }
       .task(id: page + "\n" + app.projectID) { await loadMenu() }
-      .onExitCommand { if path.count > 1 && !app.projectID.isEmpty { back() } else { dismiss() } }
+      .sheet(item: $harnessSetup, onDismiss: {
+        // Guest CLIs bring their own model. Only a new Mac route needs the model chooser.
+        if app.threadGuest != nil || (switchingHarness && page != "menu:models") { dismiss() }
+      }) { request in
+        HarnessSetup(harnessID: request.id, onUseMac: request.onUseMac)
+      }
+      .onExitCommand {
+        if page == "thread-vm" || path.count == 1 || app.projectID.isEmpty { dismiss() }
+        else { back() }
+      }
       .onChange(of: app.projectID) { old, current in
         if choosingThreadProject && old.isEmpty && !current.isEmpty {
           choosingThreadProject = false
@@ -352,7 +436,7 @@ struct ConnectionView: View {
       Button("Open project…", systemImage: "folder.badge.plus") {
         app.chooseProject { path in openThreadProject(path) }
       }
-      .buttonStyle(.borderedProminent)
+      .buttonStyle(BrandButtonStyle())
       .disabled(choosingThreadProject)
       .accessibilityIdentifier("connect.openProject")
       if !failure.isEmpty { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
@@ -399,8 +483,45 @@ struct ConnectionView: View {
     let projectRows = harnessMenu ? app.projectHarnesses.filter(matchesSearch) : []
     return VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 10) {
-        Text(catalogTitle).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-        if !subtitle.isEmpty { Text(subtitle).font(.callout).foregroundStyle(.secondary) }
+        if page != "menu:root" {
+          HStack(spacing: 9) {
+            if harnessMenu || page == "harnesses" {
+              if let mark = NSImage(named: "BrandMark") {
+                Image(nsImage: mark).resizable().scaledToFit().frame(width: 24, height: 24).accessibilityHidden(true)
+              }
+            } else if page == "menu:models" || page == "menu:key-models" {
+              if !pendingHarness.isEmpty {
+                HarnessBadge(id: pendingHarness, size: 26)
+              } else {
+                Image(systemName: "cube").font(.title2).foregroundStyle(Brand.gradient)
+              }
+            } else if page == "menu:rlm-options" {
+              HarnessBadge(id: "rlm", size: 26)
+            } else if page == "menu:cli" {
+              Image(systemName: "terminal").font(.title2).foregroundStyle(Brand.gradient)
+            }
+            Text(catalogTitle).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if page == "menu:models", let request = HarnessSetupRequest(pendingHarness, in: app) {
+              Spacer()
+              let search = harnessUsesWebSearch(pendingHarness, harnesses: app.harnesses)
+              let label = composerSearchLabel(app.webSearchStatus, plan: false)
+              nativeButton(search ? "connect.websearch" : "connect.destination",
+                           action: { harnessSetup = request },
+                           title: search ? "This Mac, " + label : "Where to run, This Mac") {
+                HStack(spacing: 6) {
+                  Label("This Mac", systemImage: "laptopcomputer")
+                  if search {
+                    Divider().frame(height: 14)
+                    SearchProviderMark(id: string(app.webSearchStatus, "effective"), size: 16)
+                    Text(label)
+                  }
+                  Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                }.font(.callout)
+              }
+            }
+          }
+        }
+        if !subtitle.isEmpty && page != "menu:root" { Text(subtitle).font(.callout).foregroundStyle(.secondary) }
         if app.connectionReturnSection == "Factory Studio" && (page == "menu:models" || page == "menu:key-models") {
           Text("A model is optional. Factory Studio builds starter settings from your description. Choose a model only for a richer draft.")
             .font(.callout).foregroundStyle(.secondary)
@@ -409,41 +530,61 @@ struct ConnectionView: View {
             dismiss()
           }.buttonStyle(BrandButtonStyle())
         }
-        if page == "menu:root" && search.isEmpty {
-          modelStudioHint
+        if page == "menu:cli" {
+          HStack {
+            ConnectionSearchField(title: "Search by name or command", text: $cliBrowsing.search)
+            Button("Refresh", systemImage: "arrow.clockwise") {
+              Task { await refreshCLIs() }
+            }.disabled(loading).help("Check installed CLIs and adapters again")
+          }
+        } else {
+          ConnectionSearchField(title: "Search " + catalogSearchScope, text: $search)
         }
-        ConnectionSearchField(title: "Search " + catalogSearchScope, text: $search)
       }.padding(.horizontal, 24).padding(.vertical, 16)
       Divider()
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 14) {
-          if loading { ProgressView("Loading connections…").controlSize(.small) }
-          if !failure.isEmpty { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
+
+          if !failure.isEmpty {
+            HStack {
+              Text(failure).foregroundStyle(.orange).textSelection(.enabled)
+              Button("Retry") { Task { await loadMenu() } }
+            }
+          }
           if !loading && allRows.isEmpty && projectRows.isEmpty && !search.isEmpty {
             Text("No matches. Try another search.").foregroundStyle(.secondary)
           }
-          if harnessMenu {
-            projectHarnessSection(projectRows)
-            if !rows.isEmpty { harnessSectionTitle("Built-in") }
-          }
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 8)], spacing: 8) {
-            ForEach(rows, id: \.projectRowID) { row in
-              choice(row) {
-                if page == "harnesses" { selectHarness(string(row, "id")) }
-                else { activate(row) }
+          if page == "menu:root" && search.isEmpty && !menu.isEmpty {
+            connectionHome
+          } else if page == "menu:cli" {
+            if !menu.isEmpty {
+              CodingCLICatalog(menu: menu, browsing: $cliBrowsing, open: showDetail)
+            }
+          } else {
+            if page == "menu:plan" {
+              Label("Model subscriptions run on this Mac.", systemImage: "laptopcomputer")
+                .font(.callout).foregroundStyle(.secondary)
+            }
+            if harnessMenu {
+              projectHarnessSection(projectRows)
+              if !rows.isEmpty { harnessSectionTitle("Built-in") }
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 8)], spacing: 8) {
+              ForEach(rows, id: \.projectRowID) { row in
+                choice(row) {
+                  if page == "harnesses" { useHarness(string(row, "id")) }
+                  else { activate(row) }
+                }
               }
             }
-          }
-          if harnessMenu { moreHarnessSection(moreRows) }
-          if page == "menu:root" && search.isEmpty {
-            detectedConnections
-            HStack(spacing: 12) {
-              Button("SDKs & Agent Runtimes (Advanced)…") { push("runtimes") }
-              Button("Browse by language & catalog…") { push("menu:existing") }
+            if harnessMenu { moreHarnessSection(moreRows) }
+            if page == "menu:protocols", search.isEmpty {
+              Button("Other protocols · Unified Harness Protocol (UHP)") { push("protocol:uhp") }
+                .buttonStyle(.link)
             }
           }
         }.padding(24).frame(maxWidth: .infinity, alignment: .topLeading)
-      }.defaultScrollAnchor(.top).id(page)
+      }.defaultScrollAnchor(.top).id(page == "menu:cli" ? page + cliBrowsing.search : page)
     }
   }
 
@@ -473,7 +614,7 @@ struct ConnectionView: View {
       title: string(row, "name", id)) {
       ConnectionCardLabel(title: string(row, "name", id), subtitle: string(row, "description"),
         status: status.joined(separator: " · ")) {
-        Image(systemName: "doc.text").font(.title2).foregroundStyle(Color.qAccent).frame(width: 30)
+        HarnessBadge(id: id)
       }.modifier(ConnectionCardSurface())
     }
     .disabled(row["available"] as? Bool == false || app.connectionPickerDisabled)
@@ -513,17 +654,19 @@ struct ConnectionView: View {
 
   /// When switching, keep the current model if the harness fits it. Otherwise continue to model setup.
   private func useHarness(_ id: String) {
-    guard switchingHarness else {
+    let same = id == app.harness && !app.connectionDisconnected
+    guard switchingHarness, same || app.harnessFitsCurrentRoute(id) else {
       selectHarness(id)
       return
     }
-    if id == app.harness && !app.connectionDisconnected {
+    let accept: @MainActor () -> Void = {
+      if same { app.chooseThreadGuest(nil) }
+      else { app.switchHarnessKeepingModel(id) }
+    }
+    harnessSetup = HarnessSetupRequest(id, in: app, onUseMac: accept)
+    if harnessSetup == nil {
+      accept()
       dismiss()
-    } else if app.harnessFitsCurrentRoute(id) {
-      app.switchHarnessKeepingModel(id)
-      dismiss()
-    } else {
-      selectHarness(id)
     }
   }
 
@@ -531,7 +674,13 @@ struct ConnectionView: View {
     switch page {
     case "menu:root": "Choose a connection"
     case "menu:harness", "harnesses": "Choose a harness"
-    case "menu:models", "menu:key-models": "Choose a model source"
+    case "menu:models", "menu:key-models":
+      if let selected = app.harnesses.first(where: { string($0, "id") == pendingHarness }),
+         !string(selected, "name").isEmpty {
+        "Choose a model source for " + string(selected, "name")
+      } else {
+        "Choose a model source"
+      }
     case "menu:vendors": "Choose an agent"
     case "acp", "acp-clients": "Choose an ACP agent"
     default: title
@@ -542,52 +691,22 @@ struct ConnectionView: View {
     switch page {
     case "menu:harness", "harnesses": "harnesses"
     case "menu:models", "menu:key-models": "model sources"
+    case "menu:protocols": "protocols"
     case "menu:vendors": "agents"
     default: "connections"
     }
   }
 
-  private var modelStudioHint: some View {
-    HStack(alignment: .center, spacing: 10) {
-      ProviderMark(providerID: "alibaba-token-plan").frame(width: 20, height: 20)
-        .accessibilityHidden(true)
-      Text("Alibaba Token Plan")
-        .font(.callout.weight(.medium))
-      Text("Qwen4-Max, GLM-5.3 & DeepSeek V4 with your sk-sp- key.")
-        .font(.caption).foregroundStyle(.secondary)
-      Spacer(minLength: 8)
-      Button("Open Token Plan") { push("source:token-plan") }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .accessibilityIdentifier("connect.tokenPlan")
-    }
-    .padding(.horizontal, 12).padding(.vertical, 8)
-    .background(Brand.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Brand.orange.opacity(0.28), lineWidth: 1))
-  }
-
-  @ViewBuilder private var detectedConnections: some View {
-    if let chips = menu["detected"] as? [[String: Any]], !chips.isEmpty {
-      Text("Detected on this Mac").font(.headline)
-      ScrollView(.horizontal) {
-        HStack {
-          ForEach(Array(chips.enumerated()), id: \.offset) { _, chip in
-            Button(string(chip, "label")) {
-              if let route = chip["route"] as? [String: Any] {
-                showDetail(["name": string(route, "name"), "description": string(route, "description"), "route": route])
-              } else if string(chip, "kind") == "menu" {
-                push("menu:" + string(chip, "target"))
-              } else if string(chip, "kind") == "local" {
-                push("menu:harness")
-              }
-            }.disabled(string(chip, "kind") == "info")
-          }
-        }
-      }
-    }
+  private var connectionHome: some View {
+    ConnectionHome(menu: menu, machines: guestMachines, open: push, openCLI: showDetail,
+      openMachine: { machine in
+        preferredMachine = machine.id
+        push("thread-vm")
+      })
   }
 
   private var title: String {
+    if page == "thread-vm" { return "SuperagentOS" }
     if page == "configure:wizard" { return "Harness wizard" }
     if page == "configure:rlm" { return "RLM settings" }
     if page == "configure:rlm-routing" { return "A2A routing" }
@@ -598,6 +717,7 @@ struct ConnectionView: View {
     if ["acp", "acp-clients"].contains(page) { return "ACP connections" }
     if page == "harnesses" { return "Choose an existing HarnessSpec" }
     if page == "runtimes" { return "Agent runtimes" }
+    if page == "protocol:mcp" { return "Model Context Protocol (MCP)" }
     if page.hasPrefix("protocol:") {
       return page.hasSuffix("uhp") ? "Unified Harness Protocol (UHP)" : "Agent2Agent (A2A)"
     }
@@ -608,6 +728,7 @@ struct ConnectionView: View {
     return string(menu, "title", "Connect")
   }
   private var subtitle: String {
+    if page == "menu:protocols" { return "Choose a protocol for agents or tools." }
     if switchingHarness && page == "menu:harness" {
       return "Applies from your next message. A harness that fits your current model keeps it."
     }
@@ -639,6 +760,7 @@ struct ConnectionView: View {
     push(id)
   }
   private func push(_ destination: String) {
+    if destination == "menu:cli" { cliBrowsing = .init() }
     failure = ""
     loading = false
     search = ""
@@ -646,12 +768,26 @@ struct ConnectionView: View {
     menu = menuCache[destination] ?? [:]
   }
   private func back() {
+    if page == "thread-vm" { preferredMachine = "" }
     if path.count > 1 {
       path.removeLast()
       menu = menuCache[page] ?? [:]
       loading = false
       search = ""
       failure = ""
+    }
+  }
+  private func refreshCLIs() async {
+    let project = app.projectID
+    loading = true
+    do {
+      await loadMenu()
+      guard page == "menu:cli", project == app.projectID else { return }
+      try await app.refreshDefinitions()
+    } catch {
+      guard page == "menu:cli", project == app.projectID else { return }
+      loading = false
+      failure = error.localizedDescription
     }
   }
   private func loadMenu() async {
@@ -670,56 +806,96 @@ struct ConnectionView: View {
     }
     guard page.hasPrefix("menu:"), !app.projectID.isEmpty else { return }
     let target = page
-    if let cached = menuCache[target] {
+    let project = app.projectID
+    // Recheck executables after returning from setup. Keep the catalog visible during the scan.
+    if target != "menu:cli", let cached = menuCache[target] {
       menu = cached
       loading = false
       return
     }
     loading = true
-    menu = [:]
+    if target != "menu:cli" { menu = [:] }
     failure = ""
     do {
       let result =
         try await app.engine.call(
           "connect.menu", ["project": app.projectID, "menu": String(target.dropFirst(5))])
         as? [String: Any] ?? [:]
-      guard page == target else { return }
-      menu = result
+      guard !result.isEmpty else { throw EngineError(message: "Couldn’t load connection options.") }
+      let machines = target == "menu:root" ? await app.discoverThreadMachines() : []
+      guard page == target, project == app.projectID, !Task.isCancelled else { return }
+      if target == "menu:root" { guestMachines = machines.filter { $0.power == "running" } }
       menuCache[target] = result
+      if target == "menu:cli" { menuCache["menu:root"]?["cli_rows"] = result["rows"] }
+      if target == "menu:cli", !preferredCLI.isEmpty {
+        defer { preferredCLI = "" }
+        if let cli = (result["rows"] as? [[String: Any]])?.first(where: { string($0, "id") == preferredCLI }) {
+          showDetail(cli)
+          return
+        }
+      }
+      // A refresh can move an existing button between sections. Replace it in one frame.
+      let animate = animatedInterface && !reduceMotion && menu.isEmpty
+      withAnimation(animate ? .easeOut(duration: 0.20) : nil) {
+        menu = result
+        loading = false
+      }
     } catch { if page == target { failure = error.localizedDescription } }
     if page == target { loading = false }
   }
   private func choice(_ row: [String: Any], action: @escaping () -> Void) -> some View {
     let id = row.projectRowID
     let route = row["route"] as? [String: Any] ?? [:]
-    let nativeID = page == "menu:root" && ["subscriptions", "acp", "models"].contains(id)
+    let isCLI = string(row, "menu") == "cli"
+    let cli = isCLI ? CodingCLI(row) : nil
+    let description = cli.map {
+      $0.signedIn ? "Signed in" : $0.installed ? "Installed on this Mac" : "View installation and sign-in steps"
+    } ?? string(row, "description")
+    let nativeID = page == "menu:root" && !string(row, "destination").isEmpty
       ? "connect." + id : "connect.row." + id
     return nativeButton(nativeID, action: action, padded: false, title: string(row, "name")) {
-      ConnectionCardLabel(title: string(row, "name"), subtitle: string(row, "description")) {
-        if !route.isEmpty {
-          HarnessIcon(identity: HarnessIdentity(route), size: 30)
+      ConnectionCardLabel(title: string(row, "name"), subtitle: description) {
+        if page == "harnesses" {
+          HarnessBadge(id: id)
+        } else if ["menu:harness", "menu:rlm-options"].contains(page), !string(row, "runtime").isEmpty {
+          HarnessBadge(id: string(row, "runtime"))
+        } else if !route.isEmpty {
+          HarnessIcon(identity: HarnessIdentity(route), size: 30, framed: !isCLI)
         } else {
-          Image(systemName: connectionSymbol(id)).font(.title2).foregroundStyle(Color.qAccent).frame(width: 30)
+          Image(systemName: string(row, "symbol", connectionSymbol(id))).font(.title2).foregroundStyle(Brand.gradient).frame(width: 30)
         }
-      }.modifier(ConnectionCardSurface())
+      }
+      .frame(minHeight: ["menu:harness", "menu:models", "menu:key-models"].contains(page) ? 86 : nil)
+      .modifier(ConnectionCardSurface(outlined: !isCLI))
+      .modifier(SignedInCLIOutline(signedIn: cli?.signedIn == true))
     }
   }
   private func connectionSymbol(_ id: String) -> String {
     switch id {
     case "subscriptions", "plan": "person.crop.circle"
-    case "acp", "protocols", "harness-more-acp": "link"
+    case "acp", "protocols", "harness-more-acp", "protocol-acp": "link"
+    case "protocol-mcp": "wrench.and.screwdriver"
+    case "protocol-a2a": "network"
     case "harness-more-open": "shippingbox"
-    case "byok": "key"
+    case "harness-more-closed": "lock"
+    case "harness-more-language": "chevron.left.forwardslash.chevron.right"
+    case "harness-repo": "folder"
+    case "byok": "key.fill"
     case "local": "desktopcomputer"
     case "build": "hammer"
     default: "arrow.triangle.branch"
     }
   }
   private func selectHarness(_ id: String) {
-    pendingHarness = id
-    app.chooseHarness(id)
-    if id == "rlm" { app.interactionMode = "code" }
-    push("menu:models")
+    // Choosing a Mac harness clears the active VM. Wait for explicit confirmation.
+    let accept: @MainActor () -> Void = {
+      pendingHarness = id
+      app.chooseHarness(id)
+      if id == "rlm" { app.interactionMode = "code" }
+      push("menu:models")
+    }
+    harnessSetup = HarnessSetupRequest(id, in: app, onUseMac: accept)
+    if harnessSetup == nil { accept() }
   }
   private var agentRows: some View {
     ACPAgentCatalogView(registry: registry, search: $search,
@@ -875,18 +1051,19 @@ struct ConnectionView: View {
           app.chooseConnection(verifiedRoute, verified: metadata)
           dismiss()
         }, edit: { customEditing = route; push("custom-acp") },
-          setupGuidance: string(selected, "setup_guidance"))
+          setupGuidance: string(selected, "setup_guidance"), showsIdentity: string(selected, "menu") != "cli")
       } else if page.hasPrefix("acp-detail:") {
         Text("This agent is no longer in the current project’s catalog.")
         Button("Back to ACP agents", action: back)
       } else {
         if let requirements = selected["requirements"] as? [[String: Any]], !requirements.isEmpty {
           ConnectionRequirementsView(requirements: requirements)
-          Button("Check installation again") { Task { await recheckPrerequisites() } }
+          Button("Check installation again", systemImage: "arrow.clockwise") { Task { await recheckPrerequisites() } }
             .disabled(loading || app.busy || app.anyActive)
         }
         if let login = selected["login"] as? [String: Any] {
-          Button(login["interactive"] as? Bool == true ? "Configure in Terminal…" : "Sign in to " + string(login, "label")) {
+          Button(login["interactive"] as? Bool == true ? "Configure in Terminal…" : "Sign in to " + string(login, "label"),
+                 systemImage: "person.badge.key") {
             terminalError = ""
             loginNotice = "Starting sign-in. Follow the instructions in the sign-in window."
             if login["interactive"] as? Bool == true {
@@ -898,13 +1075,13 @@ struct ConnectionView: View {
           if !terminalError.isEmpty { Text(terminalError).foregroundStyle(.orange) }
           if !loginNotice.isEmpty { Text(loginNotice).font(.callout).textSelection(.enabled) }
           if string(selected, "id") == "codex-sdk" {
-            Text("Codex SDK signs in through the installed Codex CLI. If SDK setup is unavailable, choose Codex CLI from Existing subscription to use the same account without the optional SDK.")
+            Text("Codex SDK signs in through the installed Codex CLI. If SDK setup is unavailable, choose Codex CLI from Coding agent CLIs to use the same account without the optional SDK.")
               .font(.caption).foregroundStyle(.secondary)
           }
         }
         if let initialRoute = selected["route"] as? [String: Any] {
-          let route =
-            app.harnesses.first { string($0, "id") == string(initialRoute, "id") } ?? initialRoute
+          let route = string(selected, "menu") == "cli" ? initialRoute :
+            (app.harnesses.first { string($0, "id") == string(initialRoute, "id") } ?? initialRoute)
           Text(string(selected, "setup_guidance", "The agent uses its own credentials and model configuration."))
             .foregroundStyle(.secondary)
           if !string(route, "subscription_vendor").isEmpty {
@@ -989,12 +1166,9 @@ struct ConnectionView: View {
     } catch { if page == identity { failure = error.localizedDescription } }
   }
   private func activate(_ row: [String: Any]) {
-    if page == "menu:root" {
-      switch string(row, "id") {
-      case "subscriptions": push("menu:vendors"); return
-      case "acp": push("acp"); return
-      default: break
-      }
+    if page == "menu:root", let destination = row["destination"] as? String {
+      push(destination)
+      return
     }
     if let vendor = row["vendor_key"] as? [String: Any], string(row, "harness_ref").isEmpty,
       row["attachment"] == nil
@@ -1012,6 +1186,7 @@ struct ConnectionView: View {
       let choice = string(row, "id")
       push(choice == "systemone-google" ? "systemone:google" : choice == "systemone-openai" ? "systemone:openai" : "systemone")
     case "acp-picker": push("acp")
+    case "mcp-picker": push("protocol:mcp")
     case "a2a-picker": push("protocol:a2a")
     case "uhp-picker": push("protocol:uhp")
     case "harness-use":

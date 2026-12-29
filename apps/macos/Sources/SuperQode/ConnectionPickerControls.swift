@@ -1,5 +1,56 @@
 import SwiftUI
 
+/// Distinguish the built-in choices during setup while keeping the SuperQode
+/// logo for the family in thread history and the connection bar.
+struct HarnessBadge: View {
+  let id: String
+  var size: CGFloat = 30
+
+  static func emoji(for id: String) -> String? {
+    switch id {
+    case "workbench": "🧰"
+    case "core", "superqode": "⚙️"
+    case "rlm": "🌀"
+    case "rlm-docker", "rlm-hybrid-docker": "🐳"
+    case "rlm-monty": "🛡️"
+    case "rlm-hybrid": "🔀"
+    case "pipy": "🐍"
+    case "codegem": "💎"
+    case "systemone": "🧠"
+    case "silicon": "🔬"
+    case "no-tool": "💬"
+    default: nil
+    }
+  }
+
+  var body: some View {
+    Group {
+      if let mark = Self.emoji(for: id) {
+        Text(mark).font(.system(size: size * 0.8))
+      } else if id == "apple-local" {
+        AppleDeviceMark().fill(.primary).padding(size * 0.14)
+      } else {
+        Image(systemName: "doc.text").font(.system(size: size * 0.68)).foregroundStyle(Brand.gradient)
+      }
+    }
+    .frame(width: size, height: size)
+    .accessibilityHidden(true)
+  }
+}
+
+struct ConnectionHeading: View {
+  let title: String
+  let symbol: String
+  var font: Font = .headline
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Image(systemName: symbol).foregroundStyle(Brand.gradient).accessibilityHidden(true)
+      Text(title).accessibilityAddTraits(.isHeader)
+    }.font(font)
+  }
+}
+
 struct ConnectionSearchField: View {
   let title: String
   @Binding var text: String
@@ -80,12 +131,17 @@ struct ConnectionChoiceStyle: ButtonStyle {
 struct ConnectionCardSurface: ViewModifier {
   var selected = false
   var pressed = false
+  var outlined = true
 
   func body(content: Content) -> some View {
     let shape = RoundedRectangle(cornerRadius: 7)
     content
       .foregroundStyle(.primary)
       .background(selected ? Color.qAccent.opacity(0.13) : .primary.opacity(pressed ? 0.11 : 0.045), in: shape)
-      .overlay(shape.strokeBorder(selected ? Color.qAccent : .primary.opacity(0.10)).allowsHitTesting(false))
+      .overlay {
+        if outlined {
+          shape.strokeBorder(selected ? Color.qAccent : .primary.opacity(0.10)).allowsHitTesting(false)
+        }
+      }
   }
 }

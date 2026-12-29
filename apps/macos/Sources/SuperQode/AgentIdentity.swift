@@ -65,10 +65,12 @@ struct HarnessIdentity: Identifiable, Equatable {
 struct HarnessIcon: View {
   let identity: HarnessIdentity
   var size: CGFloat = 30
+  var framed = true
   var body: some View {
+    let shape = RoundedRectangle(cornerRadius: size * 0.28)
     mark.padding(size * 0.18).frame(width: size, height: size).clipped()
-      .background(Color.qPanel, in: RoundedRectangle(cornerRadius: size * 0.28))
-      .overlay(RoundedRectangle(cornerRadius: size * 0.28).strokeBorder(.primary.opacity(0.16)))
+      .background { if framed { shape.fill(Color.qPanel) } }
+      .overlay { if framed { shape.strokeBorder(.primary.opacity(0.16)) } }
       .accessibilityLabel(identity.name).help(identity.name)
   }
 
@@ -81,6 +83,8 @@ struct HarnessIcon: View {
       let picture = Image(nsImage: displayImage(image))
         .renderingMode(identity.keepsBrandColours ? .original : .template)
       if identity.keepsBrandColours { picture } else { picture.foregroundStyle(.primary) }
+    } else if identity.iconKey == "muse" {
+      ProviderMark(providerID: "meta")
     } else if identity.iconKey == "superqode" {
       // The workbench mark ships in the app asset catalog; prefer it even when
       // the named lookup is unavailable (e.g. resource-less test hosts).

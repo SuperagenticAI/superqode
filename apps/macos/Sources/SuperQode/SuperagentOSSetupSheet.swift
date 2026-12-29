@@ -73,10 +73,11 @@ struct SuperagentOSSetupSheet: View {
 
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 8) {
-            Text("SuperagentOS Guest Setup")
+            Text("Guest CLI setup")
               .font(.title2.bold())
-            Text(machine.name)
+            Text("VM · " + machine.name)
               .font(.system(size: 13, weight: .semibold, design: .monospaced))
+              .lineLimit(1).truncationMode(.middle)
               .padding(.horizontal, 9).padding(.vertical, 3)
               .background(Color.qPanel, in: Capsule())
               .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
@@ -86,28 +87,19 @@ struct SuperagentOSSetupSheet: View {
                 .foregroundStyle(.secondary)
             }
           }
-          Text("Install and sign in to coding agents inside the isolated Linux VM. Host credentials are never copied into the guest.")
+          Text("Run these commands in the VM’s Console. Installation checks don’t verify your vendor account.")
             .font(.callout)
             .foregroundStyle(.secondary)
         }
 
         Spacer(minLength: 10)
 
-        Button {
-          SuperagentOSAppLauncher.openOrDownload()
-        } label: {
-          Label("Open SuperagentOS.app", systemImage: "arrow.up.forward.app")
+        nativeButton("executionTarget.openApp", action: SuperagentOSAppLauncher.openOrDownload,
+                     title: "Open SuperagentOS") {
+          Label("Open SuperagentOS", systemImage: "arrow.up.forward.app")
         }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
 
-        Button("Done") {
-          onUpdated()
-          dismiss()
-        }
-        .keyboardShortcut(.cancelAction)
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
+        nativeButton("executionTarget.setupDone", action: close, title: "Close") { Label("Close", systemImage: "xmark") }
       }
 
       // Machine status & network bar
@@ -127,7 +119,7 @@ struct SuperagentOSSetupSheet: View {
           .overlay(Capsule().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
 
         if !agents.isEmpty && currentPower == "running" {
-          Text("\(readyCount)/\(agents.count) agents ready")
+          Text("\(readyCount)/\(agents.count) CLIs available")
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(readyCount == agents.count ? Color.green : Color.secondary)
         }
@@ -154,7 +146,7 @@ struct SuperagentOSSetupSheet: View {
         Button {
           Task { await probe() }
         } label: {
-          Label(loading ? "Checking..." : "Re-check All Agents", systemImage: "arrow.clockwise")
+          Label(loading ? "Checking…" : "Check again", systemImage: "arrow.clockwise")
         }
         .buttonStyle(.bordered)
         .controlSize(.regular)
@@ -200,7 +192,7 @@ struct SuperagentOSSetupSheet: View {
       .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
       .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
 
-      // Tier-1 agent checklist
+      // The local readiness check does not confirm vendor authentication.
       ScrollView {
         VStack(spacing: 12) {
           if loading && agents.isEmpty {
@@ -219,10 +211,18 @@ struct SuperagentOSSetupSheet: View {
       }
     }
     .padding(24)
-    .frame(width: 760, height: 610)
+    .frame(width: min(760, (NSScreen.main?.visibleFrame.width ?? 880) - 100),
+           height: min(665, (NSScreen.main?.visibleFrame.height ?? 765) - 100))
+    .background(Color.qPanel)
+    .onExitCommand(perform: close)
     .task {
       await probe()
     }
+  }
+
+  private func close() {
+    dismiss()
+    onUpdated()
   }
 
   private func agentRow(_ row: [String: Any]) -> some View {
@@ -235,7 +235,7 @@ struct SuperagentOSSetupSheet: View {
 
     let badgeTitle: String = {
       switch status {
-      case "ready": return "Ready"
+      case "ready": return "Installed"
       case "not_installed": return "Not installed"
       case "needs_login": return "Sign-in required"
       case "stopped": return "Machine stopped"
@@ -271,34 +271,29 @@ struct SuperagentOSSetupSheet: View {
         }
         .padding(.horizontal, 11).padding(.vertical, 5)
         .background(Color.qPanel, in: Capsule())
-        .overlay(Capsule().strokeBorder((ready ? Color.green : Color.orange).opacity(0.55), lineWidth: 1))
       }
 
-      if !ready && currentPower == "running" {
+      if currentPower == "running" {
         if !reason.isEmpty {
           Text(reason)
             .font(.system(size: 12.5))
             .foregroundStyle(.secondary)
             .textSelection(.enabled)
         }
-        HStack(spacing: 10) {
-          Text("Sign-in command:")
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(.secondary)
-          copyCommandPill(loginCmd)
-          Spacer()
+        if !loginCmd.isEmpty {
+          HStack(spacing: 10) {
+            Text(status == "not_installed" ? "After installing" : "Sign in")
+              .font(.system(size: 12.5, weight: .semibold))
+              .foregroundStyle(.secondary)
+            copyCommandPill(loginCmd)
+            Spacer()
+          }
         }
       }
     }
     .padding(14)
     .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 11, style: .continuous)
-        .strokeBorder(
-          ready ? AnyShapeStyle(Color.green.opacity(0.45)) : AnyShapeStyle(Color.primary.opacity(0.14)),
-          lineWidth: 1
-        )
-    )
+    .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.14)))
   }
 
   private func copyCommandPill(_ command: String) -> some View {
@@ -346,8 +341,8 @@ struct SuperagentOSSetupSheet: View {
     do {
       let res = try await app.engine.call(
         "quorum.superagentos.agent_check",
-        ["machine": machine.id, "members": ["codex", "claude", "antigravity", "grok"]],
-        timeout: .seconds(45)
+        ["machine": machine.id, "members": ThreadGuest.agents],
+        timeout: .seconds(65)
       ) as? [String: Any] ?? [:]
       power = string(res, "power", machine.power)
       network = string(res, "network", machine.network)

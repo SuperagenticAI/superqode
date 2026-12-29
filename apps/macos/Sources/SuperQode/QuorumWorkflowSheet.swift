@@ -724,7 +724,7 @@ struct QuorumWorkflowSheet: View {
 
   private func member(_ id: String, _ role: String) -> some View {
     HStack(spacing: 9) {
-      HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id, "name": seatName(id)]), size: 30)
+      QuorumMemberMark(id: id, seat: seats.first { string($0, "id") == id }, size: 30)
       VStack(alignment: .leading, spacing: 2) {
         Text(seatName(id)).font(.system(size: 16, weight: .semibold)).lineLimit(2)
         Text(role + " · " + string(seats.first { string($0,"id") == id } ?? [:], "family", "unknown") + (target.guest ? " · SuperagentOS" : " · This Mac"))
@@ -771,7 +771,7 @@ struct QuorumWorkflowSheet: View {
                 if included { excluded.remove(id) } else { excluded.insert(id); if planner == id { planner = "" } }
               })) {
                 HStack {
-                  HarnessIcon(identity: HarnessIdentity(["id": id]), size: 20)
+                  QuorumMemberMark(id: id, seat: seats.first { string($0, "id") == id }, size: 20)
                   Text(seatName(id))
                 }
               }
@@ -779,7 +779,7 @@ struct QuorumWorkflowSheet: View {
           }
           if !planner.isEmpty {
             HStack {
-              HarnessIcon(identity: HarnessIdentity(["id": planner]), size: 25)
+              QuorumMemberMark(id: planner, seat: seats.first { string($0, "id") == planner }, size: 25)
               Text(seatName(planner) + " selects from eligible agents using your goal and top-level file names. Up to 3 calls from your budget.").foregroundStyle(.secondary)
             }
           }
@@ -821,7 +821,7 @@ struct QuorumWorkflowSheet: View {
               ForEach(availableSeatIDs.filter { $0 != builder && isReviewerAllowed($0) }, id: \.self) { id in
                 Toggle(isOn: Binding(get: { selectedReviewers.contains(id) }, set: { _ in toggleReviewer(id) })) {
                   HStack {
-                    HarnessIcon(identity: HarnessIdentity(["id": id]), size: 20)
+                    QuorumMemberMark(id: id, seat: seats.first { string($0, "id") == id }, size: 20)
                     Text(seatName(id))
                   }
                 }
@@ -1246,15 +1246,17 @@ struct WorkflowFindings: View {
 
 private struct PlanBallots: View {
   let round: [String: Any]
+  let agents: [String: [String: Any]]
   var body: some View {
     ForEach(Array((round["ballots"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, ballot in
-      PlanBallotRow(ballot: ballot)
+      PlanBallotRow(ballot: ballot, agents: agents)
     }
   }
 }
 
 private struct PlanBallotRow: View {
   let ballot: [String: Any]
+  let agents: [String: [String: Any]]
   var draftAuthor = ""
   var body: some View {
     let id = string(ballot, "member_id")
@@ -1276,10 +1278,10 @@ private struct PlanBallotRow: View {
       }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
     } label: {
       HStack {
-        HarnessIcon(identity: HarnessIdentity(["id": id]), size: 21)
-        Text(id.capitalized).bold()
+        QuorumMemberMark(id: id, seat: agents[id], size: 21)
+        Text(agentFloorLabel(id, agents: agents)).bold()
         if !draftAuthor.isEmpty {
-          Text("on " + draftAuthor.capitalized + "’s draft").foregroundStyle(.secondary)
+          Text("on " + agentFloorLabel(draftAuthor, agents: agents) + "’s draft").foregroundStyle(.secondary)
         }
         Text(string(ballot, "verdict").replacingOccurrences(of: "_", with: " ").capitalized)
         Spacer()
@@ -1303,7 +1305,7 @@ struct WorkflowRoundDetails: View {
       }
       ForEach(Array(proposals.enumerated()), id: \.offset) { _, item in
         if let grade = item["peer_grade"] as? [String: Any] {
-          PlanBallotRow(ballot: grade, draftAuthor: string(item, "member"))
+          PlanBallotRow(ballot: grade, agents: agents, draftAuthor: string(item, "member"))
         }
       }
       Divider()
@@ -1337,10 +1339,10 @@ struct WorkflowRoundDetails: View {
       ForEach(Array(rounds.dropLast().enumerated()), id: \.offset) { index, previous in
         DisclosureGroup("Earlier plan · Round " + String(index + 1)) {
           Text(string(previous, "plan")).textSelection(.enabled)
-          PlanBallots(round: previous)
+          PlanBallots(round: previous, agents: agents)
         }
       }
-      PlanBallots(round: last)
+      PlanBallots(round: last, agents: agents)
     } else if let last = rounds.last {
       let review = last["quorum"] as? [String: Any] ?? [:]
       if let score = (last["scoring"] ?? review["scoring"]) as? [String: Any] {
@@ -1349,7 +1351,7 @@ struct WorkflowRoundDetails: View {
       ForEach(Array((last["ballots"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, ballot in
         let id = string(ballot, "member_id")
         HStack {
-          HarnessIcon(identity: HarnessIdentity(["id": id.hasPrefix("local-") ? "ollama" : id]), size: 21)
+          QuorumMemberMark(id: id, seat: agents[id], size: 21)
           Text(agentFloorLabel(id, agents: agents)).bold()
           Text(string(ballot, "verdict").replacingOccurrences(of: "_", with: " ").capitalized)
         }

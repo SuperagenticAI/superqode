@@ -74,6 +74,7 @@ struct ACPSetupView: View {
   let use: ([String: Any], [String: Any]) -> Void
   var edit: () -> Void = {}
   var setupGuidance = ""
+  var showsIdentity = true
   @State private var metadata: [String: Any] = [:]
   @State private var install: [String: Any] = [:]
   @State private var knownLogin: [String: Any] = [:]
@@ -124,11 +125,13 @@ struct ACPSetupView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
-      HStack(spacing: 12) {
-        HarnessIcon(identity: HarnessIdentity(route), size: 44)
-        VStack(alignment: .leading, spacing: 3) {
-          Text(string(route, "name")).font(.headline)
-          Text("Runs over ACP").font(.caption).foregroundStyle(.secondary)
+      if showsIdentity {
+        HStack(spacing: 12) {
+          HarnessIcon(identity: HarnessIdentity(route), size: 44)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(string(route, "name")).font(.headline)
+            Text("Runs over ACP").font(.caption).foregroundStyle(.secondary)
+          }
         }
       }
       Text(credentialGuidance).font(.callout).foregroundStyle(.secondary)
@@ -141,7 +144,10 @@ struct ACPSetupView: View {
         Text(string(route, "registry_source") + (string(route, "registry_version").isEmpty ? "" : " · " + string(route, "registry_version")))
           .font(.caption).foregroundStyle(.secondary)
       }
-      Text("Launch command").font(.headline)
+      HStack(spacing: 7) {
+        Image(systemName: "terminal").foregroundStyle(Brand.gradient)
+        Text("Launch command").font(.headline)
+      }
       Text(string(route, "command")).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
       if let toolchain = route["toolchain"] as? [String: Any] {
         Text("SuperQode " + string(toolchain, "language") + " " + string(toolchain, "version"))

@@ -58,7 +58,7 @@ struct ProviderConnectionView: View {
     "deepseek", "moonshot", "zai", "minimax", "doubao", "baidu", "siliconflow",
   ]
   private static let usOrder = ["google", "anthropic", "openai", "amazon", "xai", "meta", "nvidia", "poolside"]
-  private static let hostOrder = ["doubleword", "baseten", "fireworks", "together", "modal", "openrouter"]
+  private static let hostOrder = ["openrouter", "baseten", "doubleword", "fireworks", "together", "modal"]
   private static let shortNames = [
     "alibaba-token-plan": "Alibaba Token Plan",
     "amazon": "Amazon",
@@ -205,7 +205,7 @@ struct ProviderConnectionView: View {
 
   private func credentialUpdate(_ providerName: String) -> some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text(providerName).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+      ConnectionHeading(title: providerName, symbol: "key.fill", font: .title2.bold())
       SecureField("Inference API key", text: $key).controlSize(.large).textFieldStyle(.roundedBorder)
         .accessibilityLabel("Doubleword inference API key")
         .onSubmit { if !suppliedKey.isEmpty { updateFactoryKey() } }
@@ -266,9 +266,25 @@ struct ProviderConnectionView: View {
       .filter { query.isEmpty || $0.searchText.localizedCaseInsensitiveContains(query) } : []
     return VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 12) {
-        Text("Choose a provider").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-        if let name = harness["name"] as? String, !app.connectionDisconnected {
-          Text("Model provider for \(name)").font(.callout).foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+          Image(systemName: "key.fill").font(.title2).foregroundStyle(Brand.gradient)
+            .frame(width: 40, height: 40)
+            .background(Brand.gradient.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 3) {
+            Text("Choose a model provider or host").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            Text("Use your own API key to access models from the provider.")
+              .font(.callout).foregroundStyle(.secondary)
+          }
+          Spacer(minLength: 0)
+          if let name = harness["name"] as? String, !app.connectionDisconnected, !app.isManaged {
+            HStack(spacing: 5) {
+              HarnessBadge(id: app.harness, size: 20)
+              Text(name).font(.callout.weight(.medium)).lineLimit(1)
+            }
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(.primary.opacity(0.055), in: Capsule())
+          }
         }
         if !rows.isEmpty {
           Picker("Provider catalog", selection: $showAllProviders) {
@@ -299,7 +315,9 @@ struct ProviderConnectionView: View {
               providerGrid(results)
             }
           } else {
+            providerSection("Model hosts", rows: curated, category: "Model Hosts", order: Self.hostOrder)
             if planFeatured != nil || featured != nil {
+              ConnectionHeading(title: "Alibaba Model Studio", symbol: "square.stack.3d.up")
               LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 10)], spacing: 10) {
                 if let planFeatured {
                   providerButton(
@@ -318,7 +336,6 @@ struct ProviderConnectionView: View {
             providerSection("China Labs", rows: curated, category: "China Labs", order: Self.chinaOrder)
             providerSection("US Labs", rows: curated, category: "US Labs", order: Self.usOrder)
             providerSection("Other labs", rows: curated, category: "Other Labs")
-            providerSection("Model hosts", rows: curated, category: "Model Hosts", order: Self.hostOrder)
             providerSection("Other providers", rows: curated, category: "Local / Self-Hosted")
           }
         }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
@@ -340,7 +357,7 @@ struct ProviderConnectionView: View {
     }, orderedBy: order)
     if !entries.isEmpty {
       VStack(alignment: .leading, spacing: 8) {
-        Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+        ConnectionHeading(title: title, symbol: category == "Model Hosts" ? "server.rack" : "square.stack.3d.up")
         providerGrid(entries)
       }
     }
@@ -388,7 +405,7 @@ struct ProviderConnectionView: View {
         } label: {
           Label("Providers", systemImage: "chevron.left")
         }.disabled(working)
-        ProviderMark(providerID: choice.id).frame(width: 22, height: 22).accessibilityHidden(true)
+        ProviderMark(providerID: choice.id).frame(width: 26, height: 26).accessibilityHidden(true)
         Text(choice.name).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
         if choice.id == "doubleword" {
           HStack(spacing: 5) {
@@ -406,6 +423,7 @@ struct ProviderConnectionView: View {
           Link(destination: url) { Label("Provider docs", systemImage: "arrow.up.right.square") }
         }
       }.padding(.horizontal, 24).padding(.vertical, 14)
+        .background(Brand.gradient.opacity(0.07))
       if choice.routes.contains("qwen-intl") {
         let shown = choice.routes.filter { $0 != "alibaba" }
         if route == "alibaba" {
@@ -503,7 +521,7 @@ struct ProviderConnectionView: View {
     }
     return VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 8) {
-        Text("Model").font(.headline).accessibilityAddTraits(.isHeader)
+        ConnectionHeading(title: "Model", symbol: "cube")
         ConnectionSearchField(title: "Search models", text: $modelQuery)
       }.padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 8)
       ScrollView {
@@ -559,7 +577,7 @@ struct ProviderConnectionView: View {
 
   private var credentials: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Text("API key").font(.headline).accessibilityAddTraits(.isHeader)
+      ConnectionHeading(title: "API key", symbol: "key.fill")
       if configured {
         Label("Credential configured", systemImage: "checkmark.circle")
           .font(.callout).foregroundStyle(.secondary)
@@ -1001,6 +1019,7 @@ struct InstalledLocalModelPicker: View {
   var compact = false
   var openAdvanced: ((String) -> Void)?
   @State private var form: InstalledLocalDraft
+  @State private var setupRequest: HarnessSetupRequest?
   @State private var learnMore = false
   @State private var confirmLarge = false
   @State private var hideContinue = false
@@ -1142,6 +1161,9 @@ struct InstalledLocalModelPicker: View {
 
   var body: some View {
     selectionContent
+      .sheet(item: $setupRequest, onDismiss: {
+        if dismissOnUse && app.threadGuest != nil { dismiss() }
+      }) { HarnessSetup(harnessID: $0.id) }
       .centeredDialog(isPresented: $showDownload, title: "Download a local model", onDismiss: afterDialog) {
         LocalQuickStartView(project: project, showInstalled: false, form: downloadDraft).environmentObject(app)
       }
@@ -1333,8 +1355,13 @@ struct InstalledLocalModelPicker: View {
           ConnectionCardLabel(title: string(row, "name"),
             subtitle: string(row, "description"),
             status: row["selectable"] as? Bool == true ? "Ready to connect" : note) {
-            Image(systemName: active ? "checkmark.circle.fill" : "cpu")
-              .font(.title3).foregroundStyle(Color.qAccent)
+            HarnessBadge(id: id, size: 27)
+              .overlay(alignment: .bottomTrailing) {
+                if active {
+                  Image(systemName: "checkmark.circle.fill").font(.caption)
+                    .foregroundStyle(.white, Color.qAccent).offset(x: 3, y: 3)
+                }
+              }
           }
         }
         .buttonStyle(ConnectionChoiceStyle(selected: active))
@@ -1355,6 +1382,7 @@ struct InstalledLocalModelPicker: View {
   private func choose(_ id: String) {
     harness = id
     failure = ""
+    if !needsInstall { setupRequest = HarnessSetupRequest(id, in: app) }
   }
 
   private func modelCaption(_ row: [String: Any]) -> String {
@@ -2005,7 +2033,10 @@ extension InstalledLocalModelPicker {
 
   /// Shown only when the project has Apple-compatible harness files.
   private var appleHarnessPicker: some View {
-    Picker("Harness:", selection: Binding(get: { appleHarness }, set: { form.appleHarness = $0 })) {
+    Picker("Harness:", selection: Binding(get: { appleHarness }, set: {
+      form.appleHarness = $0
+      setupRequest = HarnessSetupRequest($0, in: app)
+    })) {
       Text("Silicon Harness").tag("silicon")
       ForEach(app.appleProjectHarnesses, id: \.projectRowID) { row in
         Text(string(row, "name", string(row, "id")) + " · This project").tag(string(row, "id"))
@@ -2339,7 +2370,7 @@ extension InstalledLocalModelPicker {
       Label(returnsToFactory ? "Factory worker" : "Coding harness", systemImage: "wrench.and.screwdriver")
         .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
       HStack(spacing: 8) {
-        HarnessIcon(identity: HarnessIdentity(harnessRow ?? [:]), size: 23)
+        HarnessBadge(id: harness, size: 23)
         if harnesses.isEmpty {
           Text(string(localAdvice, "harness").isEmpty ? "Unavailable" :
             string(localAdvice, "harness").capitalized + " · Suggested").font(.headline)
@@ -2348,8 +2379,12 @@ extension InstalledLocalModelPicker {
             get: { form.automaticHarness ? "auto" : harness },
             set: { value in
               form.automaticHarness = value == "auto"
-              harness = form.automaticHarness ? suggestedHarness : value
-              failure = ""
+              if form.automaticHarness {
+                harness = suggestedHarness
+                failure = ""
+              } else {
+                choose(value)
+              }
             })) {
               Text(suggestedHarness.isEmpty ? "Automatic" : "Auto · " + harnessName(suggestedHarness)).tag("auto")
               Divider()

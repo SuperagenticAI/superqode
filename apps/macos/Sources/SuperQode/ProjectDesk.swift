@@ -279,10 +279,7 @@ struct ProjectDesk: View {
       ForEach(Array(items.enumerated()), id: \.offset) { _, row in
         let id = string(row, "id")
         HStack {
-          HarnessIcon(
-            identity: HarnessIdentity([
-              "id": id.hasPrefix("local-") ? "ollama" : id, "name": id.capitalized,
-            ]), size: 30)
+          QuorumMemberMark(id: id, seat: row, size: 30)
           VStack(alignment: .leading) {
             Text(
               string(row, "name", id) + " · "
@@ -305,7 +302,8 @@ struct ProjectDesk: View {
         ).font(.callout)
         ForEach(models, id: \.self) { name in
           HStack {
-            Text(name + (name == string(extra, "recommended") ? " · Recommended" : ""))
+            LocalModelMark(model: name, size: 28)
+            Text(name)
             Spacer()
             Button("Test writer") { qualify(name, "writer") }
             Button("Test reviewer") { qualify(name, "reviewer") }
@@ -380,15 +378,12 @@ struct ProjectDesk: View {
         let role = roles[i]
         let options = candidates(for: role)
         let id = roster.indices.contains(i) ? roster[i] : ""
-        let name = string(
-          options.first(where: { string($0, "id") == id }) ?? [:], "name", "Choose an agent")
+        let seat = options.first(where: { string($0, "id") == id })
+        let name = string(seat ?? [:], "name", "Choose an agent")
         HStack {
           Text(role).frame(width: 92, alignment: .leading)
           if !id.isEmpty {
-            HarnessIcon(
-              identity: HarnessIdentity([
-                "id": id.hasPrefix("local-") ? "ollama" : id, "name": name,
-              ]), size: 24)
+            QuorumMemberMark(id: id, seat: seat, size: 24)
           }
           Menu(name) {
             ForEach(Array(options.enumerated()), id: \.offset) { _, option in

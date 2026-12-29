@@ -17,7 +17,7 @@ struct GettingStartedView: View {
     app.starterTourRequested || (!starterGuideCompleted && showStarterGuide && !hasRun)
   }
   private var hasConnection: Bool {
-    app.isManaged || (!app.model.isEmpty && app.routeStatus["ready"] as? Bool == true)
+    app.threadGuest != nil || app.isManaged || (!app.model.isEmpty && app.routeStatus["ready"] as? Bool == true)
   }
   var body: some View {
     ScrollView {
@@ -42,30 +42,27 @@ struct GettingStartedView: View {
   private var newThreadStart: some View {
     // Disconnected: the connection grid is the whole task, so keep it compact
     // enough to sit above the composer without scrolling in a normal window.
-    let disconnected = app.connectionDisconnected
+    let disconnected = app.connectionDisconnected && app.threadGuest == nil
     return VStack(spacing: disconnected ? 14 : 22) {
       BrandMark().frame(width: disconnected ? 32 : 44, height: disconnected ? 32 : 44)
-      Text(disconnected ? "Connect an agent or a model to start" : "What should we work on?")
+      Text(disconnected ? "Choose a connection" : "What should we work on?")
         .font(.system(size: disconnected ? 22 : 28, weight: .semibold)).multilineTextAlignment(.center)
       if disconnected {
         VStack(spacing: 12) {
-          Text("Use a coding agent you already have, or your own model through a local runtime or API key.")
-            .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
           ConnectionStartGrid()
           if !app.connected {
             Text("Waiting for the local engine…").font(.caption).foregroundStyle(.secondary)
           }
         }
-        .padding(16).frame(maxWidth: 860)
-        .background(Color.qPanel.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.orange.opacity(0.45), lineWidth: 1))
+        .padding(.horizontal, 12).frame(maxWidth: 860)
       } else {
         HStack(spacing: 12) {
-          if let identity = app.composerHarnessIdentity { HarnessIcon(identity: identity, size: 30) }
+          if let guest = app.threadGuest {
+            HarnessIcon(identity: HarnessIdentity(["id": guest.agent]), size: 30)
+          } else if let identity = app.composerHarnessIdentity { HarnessIcon(identity: identity, size: 30) }
           VStack(alignment: .leading, spacing: 2) {
             Text("Connected").font(.caption).foregroundStyle(.secondary)
-            Text(app.connectionDisplayName).font(.system(size: 14, weight: .medium)).lineLimit(1)
+            Text(app.threadGuest.map { "\(agentDisplayName($0.agent)) · VM · \($0.name)" } ?? app.connectionDisplayName).font(.system(size: 14, weight: .medium)).lineLimit(1)
           }
           Spacer(minLength: 12)
           Button("Change") { app.openConnections() }.disabled(app.connectionPickerDisabled)
@@ -79,7 +76,7 @@ struct GettingStartedView: View {
       Button("Getting started & learning") { app.showLearningGuide = true }
         .buttonStyle(.link).font(.caption)
     }
-    .padding(.horizontal, 28).padding(.top, app.connectionDisconnected ? 20 : 48).padding(.bottom, 32)
+    .padding(.horizontal, 28).padding(.top, disconnected ? 20 : 48).padding(.bottom, 32)
     .frame(maxWidth: .infinity)
   }
   private var guide: some View {
@@ -91,8 +88,8 @@ struct GettingStartedView: View {
             subtitle: "Bring your project and the coding agent or model you already use.")
           step(1, "Open your project", "Choose the folder containing your code.", done: false)
           step(
-            2, "Connect your agent or model",
-            "Use an existing subscription, a local model or your API key.", done: false)
+            2, "Choose a connection",
+            "Use a SuperQode harness, an installed CLI, a protocol or a provider API key.", done: false)
           step(
             3, "Describe a change", "Watch the work, decide on permissions and review the diff.",
             done: false)
@@ -110,7 +107,13 @@ struct GettingStartedView: View {
           Text("No SuperQode account required. Requests go to the agent or provider you choose.")
             .font(.caption).foregroundStyle(.secondary)
         } else if showsGuide {
-          HStack {
+          HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 8) {
+              Text("GETTING STARTED").font(.system(size: 11, weight: .bold, design: .monospaced))
+                .tracking(2).modifier(BrandText())
+              Text(hasConnection ? "Ask for your first change" : "Choose a connection")
+                .font(.system(size: 26, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            }
             Spacer()
             Button(action: closeGuide) {
               Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
@@ -118,17 +121,11 @@ struct GettingStartedView: View {
             }.buttonStyle(.borderless).help("Close getting started. Reopen it from Getting started & learning.")
               .accessibilityLabel("Close getting started")
           }
-          PageTitle(
-            eyebrow: "Getting started",
-            title: hasConnection ? "Ask for your first change." : "Connect your coding agent.",
-            subtitle:
-              "Use an existing subscription, a local model or your API key. Advanced setup can wait."
-          )
           HStack(spacing: 14) {
             Label("Project opened", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
             Label(
-              hasConnection ? "Connection selected" : "Connect your agent",
+              hasConnection ? "Connection selected" : "Connect",
               systemImage: hasConnection ? "checkmark.circle.fill" : "circle"
             )
             .foregroundStyle(hasConnection ? Color.green : .secondary)
@@ -138,22 +135,27 @@ struct GettingStartedView: View {
           if !hasConnection {
             ConnectionStartGrid()
           }
-          Button("Start with a project overview") {
-            app.draft =
-              "Explain how this project is structured and suggest one small improvement. Do not edit files or run commands."
-          }.disabled(!draftStore.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .help("Adds a suggested prompt without sending it. Keep or edit it before starting.")
-          Button("Start with a harness setup check · no model calls") {
-            app.section = "Evaluations"
-            app.showWelcome = false
-          }
-          HStack {
-            Button("How it works") { app.showLearningGuide = true }
-            Spacer()
-            Button("Hide getting started", action: closeGuide).font(.caption)
+          VStack(alignment: .leading, spacing: 14) {
+            Divider()
+            FlowLayout(spacing: 10) {
+              Button("Start with a project overview") {
+                app.draft =
+                  "Explain how this project is structured and suggest one small improvement. Do not edit files or run commands."
+              }.disabled(!draftStore.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Adds a suggested prompt without sending it. Keep or edit it before starting.")
+              Button("Check harness setup · no model calls") {
+                app.section = "Evaluations"
+                app.showWelcome = false
+              }
+            }
+            HStack {
+              Button("How it works") { app.showLearningGuide = true }
+              Spacer()
+              Button("Hide getting started", action: closeGuide)
+            }.font(.callout).buttonStyle(.plain).foregroundStyle(.secondary)
           }
         }
-      }.padding(28).frame(maxWidth: 680, alignment: .leading).frame(
+      }.padding(28).frame(maxWidth: 860, alignment: .leading).frame(
         maxWidth: .infinity, alignment: .leading)
   }
   private func step(_ number: Int, _ title: String, _ detail: String, done: Bool) -> some View {
@@ -243,7 +245,7 @@ struct LearningGuideView: View {
             )
             lesson(
               "2 · Connect what you already use",
-              "Choose Connect → Existing harnesses → Subscriptions for your coding agent. The agent handles its account and model. For your own local model or API key, choose a harness with your model instead. Protocols and custom harnesses are optional advanced paths."
+              "Choose Coding agent CLIs to use a command-line tool installed on your Mac. Sign in through the CLI. Choose SuperQode harnesses for local models, Model providers & hosts for API keys, or Protocols for ACP, MCP and A2A."
             )
             lesson(
               "3 · Ask, approve, review",

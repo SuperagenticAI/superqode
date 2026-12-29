@@ -33,6 +33,12 @@ struct QuorumTarget: Sendable {
   var connected = false
   var appVersion = ""
   var machines: [QuorumMachine] = []
+  var discoveryRevision = 0
+  var showsMachineCards: Bool { (1...4).contains(machines.count) }
+  mutating func refreshMachines() {
+    connected = false
+    discoveryRevision += 1
+  }
   var selected: QuorumMachine? { machines.first { $0.id == machine } }
   var network: String { selected?.network ?? "unknown" }
 
@@ -70,80 +76,96 @@ struct QuorumExecutionTarget: View {
   @Binding var target: QuorumTarget
   let routes: [[String: Any]]
   let members: [String]
+  var threadMode = false
+  var guestUnavailableReason: String? = nil
+  var harnessSetup = false
   @State private var guidance = ""
-  @State private var revision = 0
   @State private var loading = false
   @State private var startingMachine = false
   @State private var showSetupSheet = false
+  @State private var copiedSetup = false
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
+    VStack(alignment: .leading, spacing: harnessSetup ? 10 : 16) {
       HStack {
         Label("Where to run", systemImage: "desktopcomputer")
           .font(.title3.weight(.semibold))
         Spacer()
         if target.guest {
-          Button {
-            revision += 1
-          } label: {
+          nativeButton("executionTarget.refresh", action: { target.refreshMachines() },
+                       title: "Refresh machines and installed CLIs") {
             Label("Refresh", systemImage: "arrow.clockwise")
           }
-          .buttonStyle(.bordered)
-          .controlSize(.regular)
-          .disabled(loading)
+          .disabled(loading || startingMachine)
         }
       }
 
       HStack(spacing: 12) {
         destinationCard(
+          id: "executionTarget.mac",
           selected: !target.guest,
           icon: "laptopcomputer",
           title: "This Mac",
-          subtitle: "Run local subscription CLIs directly on macOS",
+          subtitle: harnessSetup ? "Run the harness here with a local or hosted model."
+            : threadMode ? "Use your current Mac agent or model" : "Run local subscription CLIs directly on macOS",
           statusText: nil,
           statusDot: nil
         ) {
           target.guest = false
+          target.connected = false
         }
 
         destinationCard(
+          id: "executionTarget.superagentos",
           selected: target.guest,
           icon: "lock.shield",
           title: "SuperagentOS",
-          subtitle: "Isolated Linux VM over VSOCK with OverlayFS forks",
-          statusText: target.guest
+          subtitle: guestUnavailableReason ?? (threadMode ? "Run one CLI in a Linux VM for this thread" : "Isolated Linux VM over VSOCK with OverlayFS forks"),
+          statusText: target.guest && !threadMode
             ? (target.connected
               ? (target.appVersion.isEmpty ? "Connected" : "v\(target.appVersion) connected")
               : (loading ? "Connecting..." : "Open SuperagentOS.app"))
             : nil,
           statusDot: target.connected ? Color.green : Color.orange
         ) {
-          target.guest = true
+          if guestUnavailableReason == nil { target.guest = true }
         }
+        .disabled(guestUnavailableReason != nil)
       }
       .accessibilityIdentifier("quorum.executionTarget")
+
+      HStack(spacing: 8) {
+        Image(systemName: "shippingbox").foregroundStyle(Brand.gradient)
+        Text("External sandboxes").fontWeight(.semibold)
+        Text("Coming soon · Connect your own sandbox to SuperQode.")
+          .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+      .font(.callout)
+      .accessibilityElement(children: .combine)
+      .accessibilityIdentifier("quorum.externalSandboxPreview")
 
       if target.guest {
         Divider()
         VStack(alignment: .leading, spacing: 14) {
-          if !target.connected && !loading {
-            disconnectedGuideCard
-          } else if target.connected && target.machines.isEmpty {
-            emptyMachinesGuideCard
+          if loading {
+            ProgressView("Looking for SuperagentOS machines…").controlSize(.small)
+          } else if !target.connected || target.machines.isEmpty {
+            firstMachineGuide
           } else {
             HStack(spacing: 10) {
               Text("Machine").font(.system(size: 14, weight: .semibold))
               Picker("Machine", selection: $target.machine) {
                 Text("Select a SuperagentOS machine").tag("")
                 ForEach(target.machines) { row in
-                  Text("\(row.name) · \(row.power.capitalized) · \(QuorumMachine.badge(row.network))").tag(row.id)
+                  Text(target.showsMachineCards ? row.name :
+                    "\(row.name) · \(row.power.capitalized) · \(QuorumMachine.badge(row.network))").tag(row.id)
                 }
               }
               .labelsHidden()
               .controlSize(.large)
-              .disabled(loading || target.machines.isEmpty)
-
-              if loading { ProgressView().controlSize(.small) }
+              .disabled(startingMachine)
+              .accessibilityIdentifier("executionTarget.machines")
+              Spacer(minLength: 0)
 
               Button {
                 SuperagentOSAppLauncher.openOrDownload()
@@ -155,19 +177,24 @@ struct QuorumExecutionTarget: View {
               .help("Open SuperagentOS.app to view VM console or create machines")
             }
 
+            if target.showsMachineCards {
+              LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8),
+                                       count: min(2, target.machines.count)), spacing: 8) {
+                ForEach(target.machines) { machine in
+                  machineCard(machine).disabled(startingMachine)
+                }
+              }
+            }
+
             if let machine = target.selected {
               HStack(spacing: 10) {
-                Circle()
-                  .fill(machine.power == "running" ? Color.green : Color.orange)
-                  .frame(width: 8, height: 8)
-                  .accessibilityHidden(true)
-                Text(machine.power.capitalized)
-                  .font(.system(size: 14, weight: .semibold))
-                Text(QuorumMachine.badge(machine.network))
-                  .font(.system(size: 12.5, weight: .semibold))
-                  .padding(.horizontal, 10).padding(.vertical, 4)
-                  .background(Color.qPanel, in: Capsule())
-                  .overlay(Capsule().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1))
+                if !target.showsMachineCards {
+                  machineStatus(machine)
+                } else if threadMode {
+                  Text(machine.network == "nat" ? "Guest CLIs can reach online providers." :
+                    machine.network == "offline" ? "Offline VM. Cloud CLIs need a network connection." : "Check the network in SuperagentOS.")
+                    .font(.callout).foregroundStyle(.secondary)
+                }
                 Spacer()
                 if machine.power != "running" {
                   Button {
@@ -192,13 +219,13 @@ struct QuorumExecutionTarget: View {
               }
 
               if machine.power != "running" {
-                Text("This VM is stopped. Click Start Machine Now above (boots in ~4s over VSOCK) or keep Auto-start on.")
+                Text(threadMode ? "Start this machine to see its installed CLIs." : "Start the machine before running the workflow.")
                   .font(.system(size: 12.5))
                   .foregroundStyle(.secondary)
               }
             }
 
-            if target.network == "nat" && target.connected {
+            if target.network == "nat" && target.connected && !threadMode {
               Text("Online NAT enabled: guest CLIs can reach their cloud providers. Your Mac checkout remains isolated.")
                 .font(.callout).foregroundStyle(.secondary)
             }
@@ -209,37 +236,39 @@ struct QuorumExecutionTarget: View {
             }
 
             if target.connected {
-              HStack(spacing: 10) {
-                Text("Agent Space").font(.system(size: 14, weight: .semibold))
-                HStack(spacing: 4) {
-                  Text("/work/").font(.system(size: 14, design: .monospaced)).foregroundStyle(.secondary)
-                  TextField("space-name", text: $target.space)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.large)
-                    .font(.system(size: 14, design: .monospaced))
-                    .accessibilityLabel("Agent Space")
+              if !threadMode {
+                HStack(spacing: 10) {
+                  Text("Agent Space").font(.system(size: 14, weight: .semibold))
+                  HStack(spacing: 4) {
+                    Text("/work/").font(.system(size: 14, design: .monospaced)).foregroundStyle(.secondary)
+                    TextField("space-name", text: $target.space)
+                      .textFieldStyle(.roundedBorder)
+                      .controlSize(.large)
+                      .font(.system(size: 14, design: .monospaced))
+                      .accessibilityLabel("Agent Space")
+                  }
+                  Button {
+                    target.regenerateSpace(projectPath: string(app.project, "path"))
+                  } label: {
+                    Label("Fresh name", systemImage: "arrow.triangle.2.circlepath")
+                  }
+                  .buttonStyle(.bordered)
+                  .controlSize(.regular)
+                  .help("Generate a new unique Agent Space name so this run starts clean.")
                 }
-                Button {
-                  target.regenerateSpace(projectPath: string(app.project, "path"))
-                } label: {
-                  Label("Fresh name", systemImage: "arrow.triangle.2.circlepath")
+
+                if !target.valid {
+                  Label("Select a machine and enter a simple space name (letters, numbers, hyphens).", systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.orange)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-                .help("Generate a new unique Agent Space name so this run starts clean.")
-              }
 
-              if !target.valid {
-                Label("Select a machine and enter a simple space name (letters, numbers, hyphens).", systemImage: "exclamationmark.triangle")
-                  .font(.callout).foregroundStyle(.orange)
-              }
+                HStack(spacing: 10) {
+                  Text("Verify in").font(.system(size: 14, weight: .semibold))
+                  isolationOption("Overlay fork (fast)", value: "overlay_fork")
+                  isolationOption("Disposable VM", value: "ephemeral_vm")
+                }
 
-              HStack(spacing: 10) {
-                Text("Verify in").font(.system(size: 14, weight: .semibold))
-                isolationOption("Overlay fork (fast)", value: "overlay_fork")
-                isolationOption("Disposable VM", value: "ephemeral_vm")
               }
-
               if !members.isEmpty {
                 readiness
               }
@@ -248,118 +277,97 @@ struct QuorumExecutionTarget: View {
         }
       }
     }
-    .padding(18)
-    .outlinedSurface(radius: 14)
+    .padding(harnessSetup ? 0 : 18)
+    .background {
+      if !harnessSetup { Color.clear.outlinedSurface(radius: 14) }
+    }
     .sheet(isPresented: $showSetupSheet) {
       if let machine = target.selected {
         SuperagentOSSetupSheet(machine: machine) {
-          revision += 1
+          target.refreshMachines()
         }
       }
     }
-    .task(id: [String(target.guest), String(revision)]) {
+    .task(id: [String(target.guest), String(target.discoveryRevision)]) {
       guard target.guest else { return }
       await discover()
     }
   }
 
-  private var disconnectedGuideCard: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 10) {
-        Image(systemName: "bolt.horizontal.circle.fill")
-          .font(.system(size: 20))
-          .foregroundStyle(Brand.gradient)
-        VStack(alignment: .leading, spacing: 2) {
-          Text("Connect SuperagentOS for Mac")
-            .font(.system(size: 15.5, weight: .bold))
-          Text("Run coding agents inside an isolated Linux VM without exposing your Mac files or keys.")
-            .font(.system(size: 13))
-            .foregroundStyle(.secondary)
-        }
-      }
-
-      VStack(alignment: .leading, spacing: 6) {
-        Text("1. Open SuperagentOS.app (v0.2.0 or later) on this Mac.")
-        Text("2. Keep Local control enabled so SuperQode can bridge commands over private VSOCK.")
-        Text("3. Create or start a Linux agent machine, then click Check Connection below.")
-      }
-      .font(.system(size: 13))
-      .foregroundStyle(.secondary)
-
-      HStack(spacing: 10) {
-        Button {
-          SuperagentOSAppLauncher.openOrDownload()
-        } label: {
-          HStack(spacing: 6) {
-            Image(systemName: SuperagentOSAppLauncher.isInstalled ? "arrow.up.forward.app" : "arrow.down.circle")
-            Text(SuperagentOSAppLauncher.isInstalled ? "Launch SuperagentOS.app" : "Get SuperagentOS for Mac")
-          }
-          .font(.system(size: 13.5, weight: .bold))
-          .foregroundStyle(.white)
-          .padding(.horizontal, 14).padding(.vertical, 8)
-          .background(Brand.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-
-        Button {
-          revision += 1
-        } label: {
-          Label("Check Connection", systemImage: "arrow.clockwise")
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.regular)
-      }
+  private func machineStatus(_ machine: QuorumMachine) -> some View {
+    HStack(spacing: 6) {
+      Circle().fill(machine.power == "running" ? Color.green : Color.orange).frame(width: 7, height: 7)
+      Text(machine.power.capitalized + " · " + QuorumMachine.badge(machine.network))
+        .font(.callout).foregroundStyle(.secondary)
     }
-    .padding(14)
-    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.25))
   }
 
-  private var emptyMachinesGuideCard: some View {
-    VStack(alignment: .leading, spacing: 12) {
+  private func machineCard(_ machine: QuorumMachine) -> some View {
+    let selected = target.machine == machine.id
+    let name = target.machines.filter { $0.name == machine.name }.count > 1
+      ? machine.name + " · " + String(machine.id.prefix(8)) : machine.name
+    return nativeButton("executionTarget.machine." + machine.id, action: { target.machine = machine.id },
+                        padded: false, title: [name, machine.power, QuorumMachine.badge(machine.network),
+                          selected ? "selected" : ""].joined(separator: " ")) {
       HStack(spacing: 10) {
-        Image(systemName: "plus.rectangle.on.folder")
-          .font(.system(size: 19))
-          .foregroundStyle(Brand.gradient)
-        VStack(alignment: .leading, spacing: 2) {
-          Text("Create your first SuperagentOS machine")
-            .font(.system(size: 15.5, weight: .bold))
-          Text("SuperagentOS.app is connected, but no Linux agent VMs exist yet.")
-            .font(.system(size: 13))
-            .foregroundStyle(.secondary)
+        Image(systemName: "desktopcomputer").font(.title2)
+          .foregroundStyle(selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.secondary))
+        VStack(alignment: .leading, spacing: 4) {
+          Text(name).font(.headline).lineLimit(1).truncationMode(.middle)
+          machineStatus(machine)
         }
+        Spacer(minLength: 0)
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+          .foregroundStyle(selected ? AnyShapeStyle(Brand.gradient) : AnyShapeStyle(Color.secondary.opacity(0.5)))
       }
-
-      VStack(alignment: .leading, spacing: 6) {
-        Text("1. Open SuperagentOS.app and click + New Machine (for example, name it Quorum).")
-        Text("2. Start with Online (NAT) during first-time CLI sign-in; you can switch to Offline anytime.")
-        Text("3. Boot the machine, then click Refresh Machines below to authorize your coding agents.")
-      }
-      .font(.system(size: 13))
-      .foregroundStyle(.secondary)
-
-      HStack(spacing: 10) {
-        Button {
-          SuperagentOSAppLauncher.openOrDownload()
-        } label: {
-          Label("Open SuperagentOS.app", systemImage: "arrow.up.forward.app")
-            .font(.system(size: 13.5, weight: .semibold))
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.regular)
-
-        Button {
-          revision += 1
-        } label: {
-          Label("Refresh Machines", systemImage: "arrow.clockwise")
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.regular)
-      }
+      .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+      .background(.primary.opacity(selected ? 0.09 : 0.04), in: RoundedRectangle(cornerRadius: 10))
     }
-    .padding(14)
-    .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Brand.gradient, lineWidth: 1.25))
+  }
+
+  private var firstMachineGuide: some View {
+    let installed = SuperagentOSAppLauncher.isInstalled
+    let launch = installed ? "Open SuperagentOS" : "Get SuperagentOS"
+    return VStack(alignment: .leading, spacing: 12) {
+      Label(target.connected ? "Create your first machine" : "Connect SuperagentOS",
+            systemImage: "plus.circle.fill").font(.title3.weight(.semibold))
+      if !target.connected {
+        Text("Open SuperagentOS on this Mac and enable Local control. If you already have a machine, click Refresh.")
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      guideStep("1", "Click + New Machine in SuperagentOS. Choose Online (NAT) for installation and sign-in, then start the machine.")
+      guideStep("2", "Open the machine’s Console and run this command. Select the coding CLIs you want to install.")
+      HStack {
+        Text("saos setup").font(.body.monospaced()).textSelection(.enabled)
+        Spacer()
+        nativeButton("executionTarget.copySetup", action: {
+          NSPasteboard.general.clearContents()
+          copiedSetup = NSPasteboard.general.setString("saos setup", forType: .string)
+        }, padded: false, title: "Copy saos setup") {
+          Label(copiedSetup ? "Copied" : "Copy", systemImage: copiedSetup ? "checkmark" : "doc.on.doc")
+        }
+      }.padding(10).background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.leading, 28)
+      guideStep("3", "Click Refresh here, then choose your machine. Open Install & sign in for each CLI’s sign-in command.")
+      HStack(spacing: 12) {
+        nativeButton("executionTarget.launch", action: SuperagentOSAppLauncher.openOrDownload,
+                     title: launch, highlighted: true) {
+          Label(launch, systemImage: installed ? "arrow.up.forward.app" : "arrow.down.circle")
+        }
+        nativeButton("executionTarget.retry", action: { target.refreshMachines() }, title: "Refresh machines") {
+          Label("Refresh", systemImage: "arrow.clockwise")
+        }
+      }
+    }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+      .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+  }
+
+  private func guideStep(_ step: String, _ text: String) -> some View {
+    HStack(alignment: .top, spacing: 8) {
+      Text(step).font(.callout.weight(.semibold)).frame(width: 20, height: 20)
+        .background(.primary.opacity(0.1), in: Circle())
+      Text(text).fixedSize(horizontal: false, vertical: true)
+    }
   }
 
   private func isolationOption(_ title: String, value: String) -> some View {
@@ -386,6 +394,7 @@ struct QuorumExecutionTarget: View {
   }
 
   private func destinationCard(
+    id: String,
     selected: Bool,
     icon: String,
     title: String,
@@ -394,7 +403,8 @@ struct QuorumExecutionTarget: View {
     statusDot: Color?,
     action: @escaping () -> Void
   ) -> some View {
-    Button(action: action) {
+    nativeButton(id, action: action, padded: false,
+      title: [title, selected ? "Selected" : "", subtitle, statusText ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")) {
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 10) {
           Image(systemName: icon)
@@ -427,8 +437,8 @@ struct QuorumExecutionTarget: View {
           .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
         }
       }
-      .padding(14)
-      .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+      .padding(harnessSetup ? 12 : 14)
+      .frame(maxWidth: .infinity, minHeight: harnessSetup ? 84 : 96, alignment: .topLeading)
       .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -439,7 +449,6 @@ struct QuorumExecutionTarget: View {
       )
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
   }
 
   private var readiness: some View {
@@ -452,7 +461,7 @@ struct QuorumExecutionTarget: View {
           Button {
             showSetupSheet = true
           } label: {
-            Label("Setup & Sign In Agents", systemImage: "wrench.and.screwdriver")
+            Label("Install & sign in…", systemImage: "wrench.and.screwdriver")
               .font(.system(size: 12.5, weight: anyNeedsSetup ? .bold : .medium))
               .foregroundStyle(.primary)
               .padding(.horizontal, 10).padding(.vertical, 5)
@@ -490,7 +499,7 @@ struct QuorumExecutionTarget: View {
         HStack(spacing: 8) {
           Image(systemName: "info.circle")
             .foregroundStyle(.orange)
-          Text("One or more guest CLIs need install or sign-in inside \(target.selected?.name ?? "the VM"). Click Setup & Sign In Agents for exact step-by-step commands.")
+          Text("One or more CLIs need setup in \(target.selected?.name ?? "the VM"). Open Install & sign in for commands.")
             .font(.system(size: 12.5))
             .foregroundStyle(.secondary)
         }
@@ -508,7 +517,7 @@ struct QuorumExecutionTarget: View {
         ["machine": machineID],
         timeout: .seconds(130)
       )
-      await discover()
+      target.refreshMachines()
     } catch {
       guidance = error.localizedDescription
     }
@@ -526,7 +535,7 @@ struct QuorumExecutionTarget: View {
       var seen = Set<String>()
       target.machines = rows.compactMap { QuorumMachine($0) }.filter { seen.insert($0.id).inserted }
       target.appVersion = string(result, "app_version")
-      if target.selected == nil {
+      if target.selected == nil && (!threadMode || target.machine.isEmpty) {
         // Auto-select the best ready default machine (running first, else first available).
         let preferred = target.machines.first { $0.power == "running" && $0.network == "offline" }
           ?? target.machines.first { $0.power == "running" }
@@ -536,7 +545,9 @@ struct QuorumExecutionTarget: View {
       }
       target.connected = result["connected"] as? Bool == true
       guidance = string(result, "guidance")
-      if target.connected && target.machines.isEmpty {
+      if threadMode && target.connected && !target.machines.isEmpty && target.selected == nil {
+        guidance = "That machine is no longer available. Choose another machine."
+      } else if target.connected && target.machines.isEmpty {
         guidance = "Create a machine in SuperagentOS.app and click Refresh."
       }
     } catch {
@@ -549,38 +560,40 @@ struct QuorumExecutionTarget: View {
 struct FlowLayout: Layout {
   var spacing: CGFloat = 8
 
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    let maxWidth = proposal.width ?? .infinity
+  // Use the same row breaks for sizing and placement. A short last row must
+  // never shrink the container and force earlier rows to wrap a second time.
+  private func layout(width: CGFloat, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+    var frames = [CGRect]()
+    var size = CGSize.zero
     var x: CGFloat = 0
     var y: CGFloat = 0
-    var rowHeight: CGFloat = 0
     for view in subviews {
-      let size = view.sizeThatFits(.unspecified)
-      if x + size.width > maxWidth && x > 0 {
-        x = 0
-        y += rowHeight + spacing
-        rowHeight = 0
+      var item = view.sizeThatFits(.unspecified)
+      if item.width > width {
+        item = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
       }
-      rowHeight = max(rowHeight, size.height)
-      x += size.width + spacing
+      if x > 0 && x + item.width > width {
+        x = 0
+        y = size.height + spacing
+      }
+      let frame = CGRect(origin: CGPoint(x: x, y: y), size: item)
+      frames.append(frame)
+      size.width = max(size.width, frame.maxX)
+      size.height = max(size.height, frame.maxY)
+      x = frame.maxX + spacing
     }
-    return CGSize(width: min(maxWidth, max(x, 0)), height: y + rowHeight)
+    return (size, frames)
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    layout(width: proposal.width ?? .infinity, subviews: subviews).size
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    var x = bounds.minX
-    var y = bounds.minY
-    var rowHeight: CGFloat = 0
-    for view in subviews {
-      let size = view.sizeThatFits(.unspecified)
-      if x + size.width > bounds.maxX && x > bounds.minX {
-        x = bounds.minX
-        y += rowHeight + spacing
-        rowHeight = 0
-      }
-      view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-      rowHeight = max(rowHeight, size.height)
-      x += size.width + spacing
+    let frames = layout(width: bounds.width, subviews: subviews).frames
+    for (view, frame) in zip(subviews, frames) {
+      view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                 anchor: .topLeading, proposal: ProposedViewSize(frame.size))
     }
   }
 }

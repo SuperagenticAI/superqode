@@ -671,6 +671,8 @@ extension Dictionary where Key == String, Value == Any {
 struct RouteControls: View {
   @EnvironmentObject var app: Workspace
   var allowACP = true
+  var showCodingSetup = false
+  @State private var setupRequest: HarnessSetupRequest?
   var body: some View {
     HStack(alignment: .bottom, spacing: 12) {
       VStack(alignment: .leading, spacing: 6) {
@@ -679,7 +681,13 @@ struct RouteControls: View {
           (!allowACP && app.isManaged ? [CatalogPopupOption(id: app.harness, title: "Choose a HarnessSpec")] : [])
           + app.pickerHarnesses.filter { allowACP || string($0, "desktop_kind").isEmpty }.map {
             CatalogPopupOption(id: string($0, "id"), title: app.harnessPickerTitle($0))
-          }, selection: Binding(get: { app.harness }, set: { app.chooseHarness($0) }),
+          }, selection: Binding(get: { app.harness }, set: { id in
+            if showCodingSetup, let request = HarnessSetupRequest(id, in: app, onUseMac: { app.chooseHarness(id) }) {
+              setupRequest = request
+            } else {
+              app.chooseHarness(id)
+            }
+          }),
           placeholder: "Choose a harness")
           .frame(minWidth: 170)
       }
@@ -700,6 +708,7 @@ struct RouteControls: View {
             minWidth: 150)
       }
     }
+    .sheet(item: $setupRequest) { HarnessSetup(harnessID: $0.id, onUseMac: $0.onUseMac) }
   }
 }
 struct CodingView: View {
@@ -1174,6 +1183,33 @@ struct ChangeStrip: View {
     }
   }
 }
+/// Only the expanded prompt uses this height. The reply and working bars
+/// keep their own layout, independent of the last manual resize.
+enum ComposerSizing {
+  static let minimum: CGFloat = 32
+  static let initial: CGFloat = 80
+
+  static func maximum(availableHeight: CGFloat) -> CGFloat {
+    // Leave 60% for the conversation and 100 pt for the surrounding controls.
+    max(minimum, min(220, floor(availableHeight * 0.4) - 100))
+  }
+
+  static func height(text: String, width: CGFloat, availableHeight: CGFloat, saved: CGFloat) -> CGFloat {
+    let cap = maximum(availableHeight: availableHeight)
+    if saved > 0 { return min(cap, max(minimum, saved)) }
+    guard cap > initial, !text.isEmpty, width > 18 else { return min(initial, cap) }
+    // Match PromptEditor's 4 pt insets and NSTextContainer's 5 pt line padding.
+    // Limit measurement on large pastes and count a trailing blank line.
+    let sample = String(text.prefix(4096)) + (text.last?.isNewline == true ? " " : "")
+    // Measure past the cap by one line. AppKit omits partially visible lines.
+    let bounds = (sample as NSString).boundingRect(
+      with: NSSize(width: width - 18, height: cap + minimum),
+      options: [.usesLineFragmentOrigin, .usesFontLeading],
+      attributes: [.font: NSFont.systemFont(ofSize: 15)])
+    return min(cap, max(initial, ceil(bounds.height) + 12))
+  }
+}
+
 struct CodingComposer: View {
   @ObservedObject var draftStore: DraftStore
   @EnvironmentObject var app: Workspace
@@ -1217,22 +1253,10 @@ struct CodingComposer: View {
   @AppStorage("nativeComposerEditorHeight") private var savedEditorHeight: Double = 0
   @State private var dragStartHeight: CGFloat?
   @State private var resizeCursorPushed = false
-  private static let lineHeight: CGFloat = 20
-  private static let minEditorHeight: CGFloat = lineHeight + 12
-  /// Give the transcript generous breathing room and cap the editor cleanly.
-  private var maxEditorHeight: CGFloat {
-    let transcriptReserve = min(560, availableHeight * 0.68)
-    return max(Self.minEditorHeight, min(96, availableHeight * 0.18, availableHeight - transcriptReserve - 100))
-  }
+  @State private var editorWidth: CGFloat = 0
   private var composerHeight: CGFloat {
-    if draftStore.text.isEmpty { return Self.minEditorHeight }
-    if savedEditorHeight > 0 {
-      return min(maxEditorHeight, max(Self.minEditorHeight, CGFloat(savedEditorHeight)))
-    }
-    // The editor scrolls once the draft exceeds the height cap.
-    let lines = 1 + draftStore.text.utf8.lazy.filter { $0 == 10 }.prefix(5).count
-    let grown = CGFloat(lines) * Self.lineHeight + 12
-    return min(maxEditorHeight, grown)
+    ComposerSizing.height(text: draftStore.text, width: editorWidth, availableHeight: availableHeight,
+                          saved: savedEditorHeight)
   }
   private var resizeHandle: some View {
     Capsule().fill(Color.secondary.opacity(0.35)).frame(width: 36, height: 4)
@@ -1251,7 +1275,8 @@ struct CodingComposer: View {
           .onChanged { value in
             let start = dragStartHeight ?? composerHeight
             if dragStartHeight == nil { dragStartHeight = start }
-            let next = min(maxEditorHeight, max(Self.minEditorHeight, start - value.translation.height))
+            let next = min(ComposerSizing.maximum(availableHeight: availableHeight),
+                           max(ComposerSizing.minimum, start - value.translation.height))
             savedEditorHeight = Double(next.rounded())
           }
           .onEnded { _ in dragStartHeight = nil }
@@ -1314,7 +1339,7 @@ struct CodingComposer: View {
   /// connection is chosen the composer collapses to its connection bar so the
   /// grid fits small screens. A kept draft always keeps the editor visible.
   private var awaitingConnection: Bool {
-    app.connected && app.connectionDisconnected && app.selectedJob.isEmpty
+    app.connected && app.threadGuest == nil && app.connectionDisconnected && app.selectedJob.isEmpty
       && draftStore.text.isEmpty && app.imageAttachments.isEmpty && app.contextFiles.isEmpty
   }
   private var hasDraft: Bool {
@@ -1348,6 +1373,7 @@ struct CodingComposer: View {
   private var composer: some View {
     VStack(alignment: .leading, spacing: composerCollapsed ? 0 : 8) {
       SuperagentActiveBanner()
+      ThreadGuestReceipt().id(app.selectedJob)
       if let active = app.blockingProjectRun {
         HStack(spacing: 8) {
           Image(systemName: app.selectedConversationActiveRun != nil
@@ -1382,7 +1408,10 @@ struct CodingComposer: View {
           }.buttonStyle(.borderless).font(.caption)
         }
       } else if showsReplyBar {
-        HStack(spacing: 10) {
+        let withSearch = app.offersComposerSearch
+        let layout = withSearch ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                : AnyLayout(HStackLayout(spacing: 10))
+        layout {
           Button {
             showPrompt = true
             focusRequest += 1
@@ -1412,54 +1441,74 @@ struct CodingComposer: View {
           .onHover { replyFieldHovered = $0 }
           .disabled(app.detail["archived"] as? Bool == true)
           .accessibilityIdentifier("composer.reply")
-          InlineCLISwitcher()
-          ConnectionReadyPill()
-          dictationButton
-          AntigravityQuotaBadge()
+          HStack(spacing: 8) {
+            ThreadTargetPill().id(app.composerKey)
+            if withSearch {
+              ComposerWebSearch().layoutPriority(1)
+              Spacer(minLength: 0)
+            }
+            if app.threadGuest == nil {
+              InlineCLISwitcher()
+              ConnectionReadyPill()
+              AntigravityQuotaBadge()
+            }
+            dictationButton
+          }
         }
         .transition(.opacity)
       } else {
       HStack(spacing: 8) {
-        Menu {
-          Button(app.connectionDisconnected ? "Connect an agent…" : "Change agent or model…") { app.openConnections() }
-            .disabled(!app.connected || app.active || app.busy)
-          if !app.connectionDisconnected {
-            Button("Switch harness…") { app.openHarnessSwitcher() }
-              .disabled(app.connectionPickerDisabled)
-          }
-          Button("Connection and model options…") { showOptions = true }.disabled(app.connectionDisconnected)
-          if app.isManaged { Button("Connection diagnostics…") { app.showConnectionInspector = true } }
-          if !app.connectionDisconnected {
-            Divider()
-            Button("Disconnect", action: app.disconnectConnection).disabled(app.anyActive || app.busy)
-          }
-        } label: {
-          HStack(spacing: 8) {
-            if let identity = app.composerHarnessIdentity {
-              HarnessIcon(identity: identity, size: 26)
-            } else {
-              Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-                .font(.system(size: 18)).frame(width: 26, height: 26)
+        ThreadTargetPill().id(app.composerKey)
+        if let guest = app.threadGuest {
+          HarnessIcon(identity: HarnessIdentity(["id": guest.agent]), size: 22)
+          Text(agentDisplayName(guest.agent)).font(.callout.weight(.semibold))
+          Text(QuorumMachine.badge(guest.network)).font(.caption).foregroundStyle(.secondary)
+        } else {
+          Menu {
+            Button(app.connectionDisconnected ? "Choose a connection…" : "Change agent or model…") { app.openConnections() }
+              .disabled(!app.connected || app.active || app.busy)
+            if !app.connectionDisconnected {
+              Button("Switch harness…") { app.openHarnessSwitcher() }
+                .disabled(app.connectionPickerDisabled)
             }
-            Text(app.connectionDisplayName)
-              .font(.system(size: 13, weight: .medium)).lineLimit(1)
-              .foregroundStyle(app.connectionDisconnected ? Color.orange : Color.primary)
-            if app.connectionDisconnected {
-              Text("Connect").font(.system(size: 12, weight: .semibold)).foregroundStyle(.orange)
+            Button("Connection and model options…") { showOptions = true }.disabled(app.connectionDisconnected)
+            if app.isManaged { Button("Connection diagnostics…") { app.showConnectionInspector = true } }
+            if !app.connectionDisconnected {
+              Divider()
+              Button("Disconnect", action: app.disconnectConnection).disabled(app.anyActive || app.busy)
             }
-          }
-          .padding(.horizontal, 8).padding(.vertical, 4)
-          .background(
-            (app.connectionDisconnected ? Color.orange.opacity(0.12) : Color.secondary.opacity(0.08)),
-            in: RoundedRectangle(cornerRadius: 8))
-        }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
-          .help(app.connectionDisconnected ? "No agent connected. Choose a connection for this new thread." : "Connection for your next message. Compatible sessions resume; other routes receive bounded thread context.")
-          .popover(isPresented: $showOptions, arrowEdge: .top) { connectionOptions }
-        InlineCLISwitcher()
-        ConnectionReadyPill()
-        AntigravityQuotaBadge()
-        WebSearchInUse()
-        if app.connected && !app.projectID.isEmpty {
+          } label: {
+            HStack(spacing: 8) {
+              if let identity = app.composerHarnessIdentity {
+                HarnessIcon(identity: identity, size: 26)
+              } else {
+                Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Brand.gradient)
+                  .font(.system(size: 18)).frame(width: 26, height: 26)
+              }
+              Text(app.connectionDisplayName)
+                .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                .foregroundStyle(.primary)
+              if app.connectionDisconnected {
+                Text("Connect").font(.system(size: 12, weight: .semibold))
+              }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(
+              (app.connectionDisconnected ? Color.qPanel : Color.secondary.opacity(0.08)),
+              in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+              if app.connectionDisconnected {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.16), lineWidth: 0.75).allowsHitTesting(false)
+              }
+            }
+          }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
+            .help(app.connectionDisconnected ? "No agent connected. Choose a connection for this new thread." : "Connection for your next message. Compatible sessions resume; other routes receive bounded thread context.")
+            .popover(isPresented: $showOptions, arrowEdge: .top) { connectionOptions }
+          InlineCLISwitcher()
+          ConnectionReadyPill()
+          AntigravityQuotaBadge()
+        }
+        if app.threadGuest == nil && app.connected && !app.projectID.isEmpty {
           Menu {
             Button("Choose local files…") { worktreeFiles = []; worktreeOptions = true }
           } label: {
@@ -1503,7 +1552,9 @@ struct CodingComposer: View {
       let showRouteNotice = app.checkingConnection
         || app.routeStatus["ready"] as? Bool == false
         || ["connection-failed", "check-required"].contains(routeState)
-      if app.needsSavedProviderKey {
+      if app.threadGuest != nil {
+        Text("This thread keeps its VM workspace. Mac edits sync on send. VM edits stay there until you apply them here.").font(.caption).foregroundStyle(.secondary)
+      } else if app.needsSavedProviderKey {
         HStack {
           Text("Use your saved API key to continue with this model.")
             .font(.caption).foregroundStyle(.secondary)
@@ -1545,148 +1596,160 @@ struct CodingComposer: View {
         }
       }
       PendingCommentsTray(store: app.pendingComments)
-      ProviderHealthStrip()
+      if app.threadGuest == nil { ProviderHealthStrip() }
       attachments
-      PromptEditor(
-        text: $draftStore.text,
-        onCursorPrefix: app.noteComposerCursor,
-        onImagePaste: app.pasteImage,
-        onInterceptReturn: app.acceptTopMentionIfNeeded,
-        onRecallPrevious: app.recallLastPrompt,
-        onFocusChange: { focused in
-          app.composerHasFocus = focused
-          // Focus can change while AppKit is applying a SwiftUI update.
-          DispatchQueue.main.async { editorFocused = focused }
-        },
-        focusRequest: focusRequest,
-        blurRequest: blurRequest,
-        dictationRequest: dictationRequest
-      ) { app.send(continueSession: continuesConversation) }
-        .frame(height: composerHeight).padding(.horizontal, 8).padding(.vertical, 3)
-        .outlinedSurface(radius: 8)
-        .onDrop(of: [.fileURL], isTargeted: nil) { app.consumeFileDrop($0) }
-        .overlay(alignment: .topLeading) {
-          if draftStore.text.isEmpty && !editorFocused {
-            Text(app.showsWorking ? "Enter a steering instruction…" : continuesConversation ? "Ask a follow-up or describe the next change…" : "Describe the change you want to make…")
-              .font(.system(size: 15)).foregroundStyle(.secondary)
-              .padding(.horizontal, 13).padding(.top, 8).allowsHitTesting(false)
+      VStack(alignment: .leading, spacing: 0) {
+        PromptEditor(
+          text: $draftStore.text,
+          onCursorPrefix: app.noteComposerCursor,
+          onImagePaste: app.pasteImage,
+          onInterceptReturn: app.acceptTopMentionIfNeeded,
+          onRecallPrevious: app.recallLastPrompt,
+          onFocusChange: { focused in
+            app.composerHasFocus = focused
+            // Focus can change while AppKit is applying a SwiftUI update.
+            DispatchQueue.main.async { editorFocused = focused }
+          },
+          focusRequest: focusRequest,
+          blurRequest: blurRequest,
+          dictationRequest: dictationRequest
+        ) { app.send(continueSession: continuesConversation) }
+          .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editorWidth = $0 }
+          .frame(height: composerHeight).padding(.horizontal, 8).padding(.vertical, 3)
+          .onDrop(of: [.fileURL], isTargeted: nil) { app.consumeFileDrop($0) }
+          .overlay(alignment: .topLeading) {
+            if draftStore.text.isEmpty && !editorFocused {
+              Text(app.showsWorking ? "Enter a steering instruction…" : continuesConversation ? "Ask a follow-up or describe the next change…" : "Describe the change you want to make…")
+                .font(.system(size: 15)).foregroundStyle(.secondary)
+                .padding(.horizontal, 13).padding(.top, 8).allowsHitTesting(false)
+            }
           }
+          .accessibilityLabel("Message your coding agent")
+        if !composerCollapsed && app.offersComposerSearch {
+          ComposerWebSearch().padding(.leading, 9).padding(.bottom, 8)
         }
-        .accessibilityLabel("Message your coding agent")
-      slashCommandChoices
+      }.outlinedSurface(radius: 8)
+      if app.threadGuest == nil { slashCommandChoices }
       mentionChoices
-      if app.enforcesSessionControls && app.interactionMode == "plan" {
-        Text("Plan mode inspects the repository. It does not edit files, run shell commands, or use the network.")
-          .font(.caption).foregroundStyle(.secondary)
-      }
-      if app.enforcesSessionControls && app.interactionMode != "plan" && app.interactionMode != "chat" && app.permissionMode == "full" {
-        Text("Full runs tools without a prompt. Plan mode stays closed. This app is not an OS sandbox.")
-          .font(.caption).foregroundStyle(.orange)
-      }
-      if app.isACP {
-        Text(ACPPermissionCopy.caption(app.permissionMode))
-          .font(.caption)
-          .foregroundStyle(app.permissionMode == "full" ? Color.orange : Color.secondary)
-      }
-      if app.connected && !app.connectionDisconnected && !route.isEmpty && !app.isManaged && !app.enforcesSessionControls && app.interactionMode != "chat" {
-        Text("This harness runs its own tools and permissions. SuperQode Ask and Plan do not apply.")
-          .font(.caption).foregroundStyle(.secondary)
+      if app.threadGuest == nil {
+        if app.enforcesSessionControls && app.interactionMode == "plan" {
+          Text("Plan mode inspects the repository. It does not edit files, run shell commands, or use the network.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        if app.enforcesSessionControls && app.interactionMode != "plan" && app.interactionMode != "chat" && app.permissionMode == "full" {
+          Text("Full runs tools without a prompt. Plan mode stays closed. This app is not an OS sandbox.")
+            .font(.caption).foregroundStyle(.orange)
+        }
+        if app.isACP {
+          Text(ACPPermissionCopy.caption(app.permissionMode))
+            .font(.caption)
+            .foregroundStyle(app.permissionMode == "full" ? Color.orange : Color.secondary)
+        }
+        if app.connected && !app.connectionDisconnected && !route.isEmpty && !app.isManaged && !app.enforcesSessionControls && app.interactionMode != "chat" {
+          Text("This harness runs its own tools and permissions. SuperQode Ask and Plan do not apply.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
       }
       HStack(spacing: 12) {
-        if app.isACP {
-          HStack(spacing: 4) {
-            Image(systemName: "lock.shield")
-              .font(.system(size: 12))
-              .foregroundStyle(.secondary)
-            Picker("Permissions", selection: $app.permissionMode) {
-              Text("Ask").tag("ask")
-              Text("Auto-edit").tag("auto-edit")
-              Text("Full").tag("full")
+        if app.threadGuest == nil {
+          if app.isACP {
+            HStack(spacing: 4) {
+              Image(systemName: "lock.shield")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+              Picker("Permissions", selection: $app.permissionMode) {
+                Text("Ask").tag("ask")
+                Text("Auto-edit").tag("auto-edit")
+                Text("Full").tag("full")
+              }
+              .pickerStyle(.menu).labelsHidden().fixedSize()
+              .disabled(app.busy)
+              .accessibilityLabel("Permissions")
             }
-            .pickerStyle(.menu).labelsHidden().fixedSize()
-            .disabled(app.busy)
-            .accessibilityLabel("Permissions")
+            .help(ACPPermissionCopy.caption(app.permissionMode))
           }
-          .help(ACPPermissionCopy.caption(app.permissionMode))
-        }
-        if !app.isManaged {
-          Picker("Mode", selection: $app.interactionMode) {
-            Text("Code").tag("code")
-            if app.enforcesSessionControls { Text("Plan").tag("plan") }
-            Text("Chat").tag("chat")
-          }.pickerStyle(.menu).labelsHidden().fixedSize().disabled(app.active)
-            .accessibilityLabel("Interaction mode")
-          if app.interactionMode == "chat" {
-            Text("Chat").font(.caption).foregroundStyle(.secondary)
-              .help("Chat answers without tools.")
-          } else if app.enforcesSessionControls && app.interactionMode == "plan" {
-            Text("Ask").font(.caption).foregroundStyle(.secondary)
-              .help("Plan keeps Ask. Writes, shell, and network stay closed.")
-          } else if app.enforcesSessionControls {
-            Picker("Permission", selection: $app.permissionMode) {
-              Text("Ask").tag("ask")
-              Text("Auto-edit").tag("auto-edit")
-              Text("Full").tag("full")
-            }.pickerStyle(.menu).labelsHidden().fixedSize()
-              .accessibilityLabel("Permission mode")
-          }
-          if app.usesLocalCodingModel {
-            Picker("Output limit", selection: Binding(
-              get: { app.localOutputTokens },
-              set: { app.localOutputTokens = $0; app.savePreferences() }
-            )) {
-              Text("Output: 1K").tag(1024)
-              Text("Output: 2K").tag(2048)
-              Text("Output: 4K").tag(4096)
-              Text("Output: 8K").tag(8192)
+          if !app.isManaged {
+            Picker("Mode", selection: $app.interactionMode) {
+              Text("Code").tag("code")
+              if app.enforcesSessionControls { Text("Plan").tag("plan") }
+              Text("Chat").tag("chat")
             }.pickerStyle(.menu).labelsHidden().fixedSize().disabled(app.active)
-              .accessibilityLabel("Local model output limit")
-              .help("Maximum generated tokens per model call, including reasoning. Start with 2K; use 4K or 8K for larger edits. Context is managed separately.")
-          }
-          if !app.nativeReasoningOptions.isEmpty {
-            Picker("Thinking", selection: Binding(
-              get: { app.effectiveNativeReasoningEffort },
-              set: {
-                app.reasoningEffort = $0
-                app.savePreferences()
-              }
-            )) {
-              ForEach(app.nativeReasoningOptions, id: \.value) { option in
-                Text(option.label).tag(option.value)
-              }
-            }.pickerStyle(.menu).labelsHidden().fixedSize().disabled(app.active)
-              .accessibilityLabel("Thinking level")
-              .help("Lower thinking levels reduce generation for everyday coding. Thinking Off disables DS4 reasoning.")
+              .accessibilityLabel("Interaction mode")
+            if app.interactionMode == "chat" {
+              Text("Chat").font(.caption).foregroundStyle(.secondary)
+                .help("Chat answers without tools.")
+            } else if app.enforcesSessionControls && app.interactionMode == "plan" {
+              Text("Ask").font(.caption).foregroundStyle(.secondary)
+                .help("Plan keeps Ask. Writes, shell, and network stay closed.")
+            } else if app.enforcesSessionControls {
+              Picker("Permission", selection: $app.permissionMode) {
+                Text("Ask").tag("ask")
+                Text("Auto-edit").tag("auto-edit")
+                Text("Full").tag("full")
+              }.pickerStyle(.menu).labelsHidden().fixedSize()
+                .accessibilityLabel("Permission mode")
+            }
+            if app.usesLocalCodingModel {
+              Picker("Output limit", selection: Binding(
+                get: { app.localOutputTokens },
+                set: { app.localOutputTokens = $0; app.savePreferences() }
+              )) {
+                Text("Output: 1K").tag(1024)
+                Text("Output: 2K").tag(2048)
+                Text("Output: 4K").tag(4096)
+                Text("Output: 8K").tag(8192)
+              }.pickerStyle(.menu).labelsHidden().fixedSize().disabled(app.active)
+                .accessibilityLabel("Local model output limit")
+                .help("Maximum generated tokens per model call, including reasoning. Start with 2K; use 4K or 8K for larger edits. Context is managed separately.")
+            }
+            if !app.nativeReasoningOptions.isEmpty {
+              Picker("Thinking", selection: Binding(
+                get: { app.effectiveNativeReasoningEffort },
+                set: {
+                  app.reasoningEffort = $0
+                  app.savePreferences()
+                }
+              )) {
+                ForEach(app.nativeReasoningOptions, id: \.value) { option in
+                  Text(option.label).tag(option.value)
+                }
+              }.pickerStyle(.menu).labelsHidden().fixedSize().disabled(app.active)
+                .accessibilityLabel("Thinking level")
+                .help("Lower thinking levels reduce generation for everyday coding. Thinking Off disables DS4 reasoning.")
+            }
           }
         }
         Menu {
           Button("Project text files…", action: app.attachFiles)
-          Button("PDF, audio, video, or doc…", action: app.attachMultimodalFiles)
-          Button("Images…", action: app.attachImages)
-          Button("Paste image", action: app.pasteImage)
+          if app.threadGuest == nil {
+            Button("PDF, audio, video, or doc…", action: app.attachMultimodalFiles)
+            Button("Images…", action: app.attachImages)
+            Button("Paste image", action: app.pasteImage)
+          }
         } label: { Image(systemName: "paperclip").font(.system(size: 16)) }
           .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 28)
           .accessibilityLabel("Attach context").disabled(app.projectID.isEmpty)
         Button("Context…") { showContext = true }.font(.caption)
-        Menu("Tasks") {
-          Button("Open queue…") { showQueue = true }
-          Button("Add draft to queue", action: app.enqueueDraft).disabled(app.draft.isEmpty || app.connectionDisconnected)
-          Button("Isolate draft in a worktree") { previewIsolation() }
-            .disabled(app.busy)
-        }.menuStyle(.borderlessButton).fixedSize().font(.caption).disabled(app.projectID.isEmpty)
-        if app.isManaged && !app.agentCommands.isEmpty {
-          Menu("Agent commands") {
-            ForEach(app.agentCommands, id: \.projectRowID) { command in
-              Button("/" + string(command, "name")) { app.stageAgentCommand(string(command, "name")) }
-            }
-          }.font(.caption).disabled(app.active)
-        }
-        if app.hasCLIControls {
-          Button("Agent controls…") { showCLIControls = true }
-            .font(.caption).disabled(app.active || app.checkingConnection)
+        if app.threadGuest == nil {
+          Menu("Tasks") {
+            Button("Open queue…") { showQueue = true }
+            Button("Add draft to queue", action: app.enqueueDraft).disabled(app.draft.isEmpty || app.connectionDisconnected)
+            Button("Isolate draft in a worktree") { previewIsolation() }
+              .disabled(app.busy)
+          }.menuStyle(.borderlessButton).fixedSize().font(.caption).disabled(app.projectID.isEmpty)
+          if app.isManaged && !app.agentCommands.isEmpty {
+            Menu("Agent commands") {
+              ForEach(app.agentCommands, id: \.projectRowID) { command in
+                Button("/" + string(command, "name")) { app.stageAgentCommand(string(command, "name")) }
+              }
+            }.font(.caption).disabled(app.active)
+          }
+          if app.hasCLIControls {
+            Button("Agent controls…") { showCLIControls = true }
+              .font(.caption).disabled(app.active || app.checkingConnection)
+          }
         }
         Spacer()
-        WebSearchInUse()
         if app.canSteer {
           Button("Steer run", action: app.steerDraft).disabled(app.draft.isEmpty)
         }
@@ -1765,7 +1828,7 @@ struct CodingComposer: View {
         Text("The selected agent owns sign-in, models and tools. Its supported settings appear after the first connection.")
           .font(.caption).foregroundStyle(.secondary)
       } else if !app.isManaged {
-        RouteControls()
+        RouteControls(showCodingSetup: true)
         Picker("Interaction", selection: $app.interactionMode) {
           Text("Code").tag("code")
           if app.enforcesSessionControls { Text("Plan").tag("plan") }

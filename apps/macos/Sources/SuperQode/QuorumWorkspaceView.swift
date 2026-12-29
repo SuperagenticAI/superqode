@@ -19,6 +19,10 @@ struct QuorumWorkspaceView: View {
   @State private var selectedReviewers: [String] = ["grok", "antigravity"]
   @State private var selectedPhases: Set<String> = ["plan", "build"]
   @State private var checksOnly = false
+  @State private var projectFactory: [String: Any] = [:]
+  @State private var usingFactory = false
+  @State private var useFactoryTeams = false
+  @State private var showFactorySave = false
   @State private var serialReviewers = false
   @State private var policy = "severity-gated"
   @State private var mode = "independent_parallel"
@@ -177,6 +181,9 @@ struct QuorumWorkspaceView: View {
       let name = target.selected?.name ?? "SuperagentOS VM"
       return ("SuperagentOS · \(name) (isolated guest VM)", false)
     }
+    if usingFactory && useFactoryTeams {
+      return ("This Mac · the saved stage teams receive scoped code", false)
+    }
     var active = [builder] + selectedReviewers
     if onExhaustion == "chair_resolve" && !chair.isEmpty {
       active.append(chair)
@@ -267,7 +274,7 @@ struct QuorumWorkspaceView: View {
     if builder == "kimi" && orderedPhases.contains(where: { $0 != "build" }) {
       return "Kimi Code can only run in Build-only workflows until CLI-enforced read-only mode is available."
     }
-    if selectedPhases.contains("release") && selectedReviewers.count < 2 {
+    if selectedPhases.contains("release") && selectedReviewers.count < 2 && !(usingFactory && useFactoryTeams) {
       return "Release gate requires at least two independent reviewers."
     }
     if selectedPhases.contains("release") && onExhaustion == "accept_with_dissent" {
@@ -380,6 +387,11 @@ struct QuorumWorkspaceView: View {
       Button("Delete", role: .destructive) { deleteHistoryRun(run) }
     } message: { run in
       Text("Remove \"\(string(run, "task", string(run, "run_id")))\" and its local evidence?")
+    }
+    .sheet(isPresented: $showFactorySave) {
+      QuorumFactorySaveSheet(parameters: configParams, source: usingFactory ? projectFactory : nil) {
+        Task { await refreshFactory() }
+      }
     }
     .onDisappear {
       previewTask?.cancel()
@@ -566,9 +578,14 @@ struct QuorumWorkspaceView: View {
           HStack {
             Text("Workflow template").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.secondary)
             Spacer()
+            Button(usingFactory ? "Export Factory…" : "Save or export Factory…") { showFactorySave = true }
+              .accessibilityIdentifier("quorum.factory.save")
+              .disabled(usingFactory ? string(projectFactory, "digest").isEmpty : selectedReviewers.isEmpty || builder.isEmpty)
+              .help(usingFactory ? "Export the saved Factory YAML with all custom stages." : "Preview YAML, save to this project or export a copy.")
             Menu("All templates") {
               ForEach(QuorumTemplate.allCases) { tpl in
                 Button {
+                  usingFactory = false
                   selectedPhases = tpl.phases
                   checksOnly = tpl.testsOnly
                 } label: {
@@ -584,6 +601,11 @@ struct QuorumWorkspaceView: View {
             templateCard(.planBuild, title: "Plan -> Build", detail: "Plan, build & cross-review")
             templateCard(.planBuildTest, title: "Plan -> Build -> Test", detail: "Build with SuperGauge checks")
             templateCard(.release, title: "Release gate", detail: "Full verify & release review")
+          }
+          if projectFactory["exists"] as? Bool == true {
+            QuorumFactoryCard(info: projectFactory, selected: usingFactory, useFactoryTeams: $useFactoryTeams,
+              stages: preview["stages"] as? [[String: Any]] ?? [],
+              choose: chooseFactory, reload: { Task { await refreshFactory() } })
           }
         }
       }
@@ -608,8 +630,9 @@ struct QuorumWorkspaceView: View {
   }
 
   private func templateCard(_ template: QuorumTemplate, title: String, detail: String) -> some View {
-    let selected = selectedPhases == template.phases && checksOnly == template.testsOnly
+    let selected = !usingFactory && selectedPhases == template.phases && checksOnly == template.testsOnly
     return Button {
+      usingFactory = false
       selectedPhases = template.phases
       checksOnly = template.testsOnly
     } label: {
@@ -943,10 +966,7 @@ struct QuorumWorkspaceView: View {
     }()
 
     return HStack(spacing: 12) {
-      HarnessIcon(
-        identity: HarnessIdentity(["id": isLocal ? "ollama" : id]),
-        size: 36
-      )
+      QuorumMemberMark(id: id, seat: seat, size: 36)
       .opacity(available ? 1 : 0.45)
 
       VStack(alignment: .leading, spacing: 3) {
@@ -1041,6 +1061,7 @@ struct QuorumWorkspaceView: View {
       builder = lead
       selectedReviewers = reviewers
       if let phasesOverride {
+        usingFactory = false
         selectedPhases = phasesOverride
         checksOnly = false
       }
@@ -1157,6 +1178,7 @@ struct QuorumWorkspaceView: View {
           Spacer()
           if builder == "kimi" && orderedPhases.contains(where: { $0 != "build" }) {
             Button("Switch to Build only") {
+              usingFactory = false
               selectedPhases = ["build"]
               checksOnly = false
             }
@@ -1322,7 +1344,7 @@ struct QuorumWorkspaceView: View {
                   Button {
                     resumeWorkflow()
                   } label: {
-                    Label("Resume", systemImage: "play.fill")
+                    Label(result["pending_human_gate"] == nil ? "Resume" : "Approve and resume", systemImage: "play.fill")
                   }
                   .buttonStyle(.bordered)
                   .controlSize(.large)
@@ -1613,10 +1635,56 @@ struct QuorumWorkspaceView: View {
 
   // MARK: - Actions & RPCs
 
+  private func chooseFactory() {
+    guard projectFactory["valid"] as? Bool == true,
+      let stages = projectFactory["stages"] as? [[String: Any]] else { return }
+    usingFactory = true
+    useFactoryTeams = false
+    selectedPhases = Set(stages.map { string($0, "phase") == "qa" ? "verify" : string($0, "phase") })
+    let rules = stages.compactMap { $0["quorum"] as? [String: Any] }
+    checksOnly = rules.contains { $0["checks_only"] as? Bool == true }
+    if let first = rules.first {
+      if let destination = first["execution_target"] as? String {
+        target.guest = destination == "superagentos"
+      }
+      if let lead = first["builder"] as? String,
+         let panel = first["members"] as? [String], !panel.isEmpty,
+         rules.allSatisfy({ string($0, "builder") == lead && ($0["members"] as? [String]) == panel }) {
+        builder = lead
+        selectedReviewers = panel
+      }
+      if let cap = rules.compactMap({ $0["max_review_rounds"] as? Int }).max() { maxRounds = cap }
+      if let rule = first["policy"] as? String { policy = rule }
+    }
+  }
+
+  private func refreshFactory() async {
+    let project = app.projectID
+    guard !project.isEmpty else { return }
+    do {
+      let response = try await app.engine.call("quorum.factory.inspect", ["project": project])
+      guard !Task.isCancelled, project == app.projectID else { return }
+      projectFactory = response as? [String: Any] ?? [:]
+      let requested = app.factoryQuorumProject == project
+      if requested { app.factoryQuorumProject = "" }
+      if requested || usingFactory {
+        if projectFactory["valid"] as? Bool == true {
+          chooseFactory()
+        } else {
+          usingFactory = false
+          self.error = string(projectFactory, "error", "Save the Factory definition in Factory Studio first.")
+        }
+      }
+    } catch {
+      if !Task.isCancelled { self.error = error.localizedDescription }
+    }
+  }
+
   private func loadInitial() async {
     await updatePrivacy()
     await loadLocalSeats()
     await loadHistory()
+    await refreshFactory()
     await refreshPreview()
   }
 
@@ -1696,6 +1764,7 @@ struct QuorumWorkspaceView: View {
   private var configKey: String {
     [
       target.key,
+      usingFactory ? string(projectFactory, "digest") + String(useFactoryTeams) : "builtin",
       String(checksOnly),
       builder,
       selectedReviewers.joined(separator: ","),
@@ -1725,7 +1794,7 @@ struct QuorumWorkspaceView: View {
     if builder == "kimi" && orderedPhases.contains(where: { $0 != "build" }) {
       return false
     }
-    if selectedPhases.contains("release") && selectedReviewers.count < 2 { return false }
+    if selectedPhases.contains("release") && selectedReviewers.count < 2 && !(usingFactory && useFactoryTeams) { return false }
     if selectedPhases.contains("release") && onExhaustion == "accept_with_dissent" { return false }
     if onExhaustion == "chair_resolve" && (chair.isEmpty || !chairCandidates.contains(chair)) {
       return false
@@ -1743,7 +1812,19 @@ struct QuorumWorkspaceView: View {
     loadingPreview = true
     defer { if key == configKey { loadingPreview = false } }
     do {
-      let response = try await app.engine.call("quorum.workflow.preview", configParams, timeout: .seconds(180))
+      var params = configParams
+      if usingFactory {
+        params["factory_digest"] = string(projectFactory, "digest")
+        params["use_selected_team"] = !useFactoryTeams
+        let imported = try await app.engine.call("quorum.factory.import", params) as? [String: Any]
+        guard !Task.isCancelled, key == configKey else { return }
+        guard let config = imported?["config"] as? [String: Any] else {
+          previewError = "The Factory returned no stages. Reload its definition."
+          return
+        }
+        params["config"] = config
+      }
+      let response = try await app.engine.call("quorum.workflow.preview", params, timeout: .seconds(180))
       guard !Task.isCancelled, key == configKey else { return }
       preview = response as? [String: Any] ?? [:]
       if target.guest, let info = preview["superagentos"] as? [String: Any],
@@ -1763,7 +1844,7 @@ struct QuorumWorkspaceView: View {
   }
 
   private func startWorkflow() {
-    guard canRun else { return }
+    guard canRun, !usingFactory || preview["config"] is [String: Any] else { return }
     let id = "wfr-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)
     runID = id
     running = true
@@ -1774,6 +1855,7 @@ struct QuorumWorkspaceView: View {
     progressTask?.cancel()
     let project = app.projectID
     var params = configParams
+    if usingFactory { params["config"] = preview["config"] }
     params["project"] = project
     params["team"] = [
       "selection": "manual",
@@ -1784,6 +1866,7 @@ struct QuorumWorkspaceView: View {
       "reviewers": selectedReviewers,
       "reason": "",
     ] as [String: Any]
+    if usingFactory && useFactoryTeams { params.removeValue(forKey: "team") }
     params["task"] = task.trimmingCharacters(in: .whitespacesAndNewlines)
     params["run_id"] = id
     progressTask = Task { await pollProgress(id: id, project: project) }
