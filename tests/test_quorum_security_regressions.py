@@ -2134,3 +2134,225 @@ def test_r5_p1_3_long_nested_paths_archive_and_rollback_cleanly(tmp_path, monkey
     assert "return a - b" in (repo_b / "app.py").read_text(encoding="utf-8")
     assert "VALUE = 1" in deep_file_b.read_text(encoding="utf-8")
     assert not list(repo_b.rglob(".sq-apply-bak-*"))
+
+
+# --- Round 6 P1: Coordinated kqueue cutoff catches separate-process saves ----
+
+
+def _spawn_open_fd_editor(target_path: Path, payload: str) -> subprocess.Popen:
+    """Spawn a separate OS process that opens `target_path` r+ and waits for a line on stdin
+    before writing `payload`, calling fsync(), closing, and printing 'DONE'."""
+    script = (
+        "import os, sys\n"
+        "p, msg = sys.argv[1], sys.argv[2]\n"
+        "f = open(p, 'r+', encoding='utf-8')\n"
+        "print('READY', flush=True)\n"
+        "sys.stdin.readline()\n"
+        "f.seek(0)\n"
+        "f.write(msg)\n"
+        "f.truncate()\n"
+        "f.flush()\n"
+        "os.fsync(f.fileno())\n"
+        "f.close()\n"
+        "print('DONE', flush=True)\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script, str(target_path), payload],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert proc.stdout is not None
+    assert proc.stdout.readline().strip() == "READY"
+    return proc
+
+
+def _trigger_editor_save(proc: subprocess.Popen) -> None:
+    assert proc.stdin is not None and proc.stdout is not None
+    proc.stdin.write("SAVE\n")
+    proc.stdin.flush()
+    assert proc.stdout.readline().strip() == "DONE"
+    proc.wait(timeout=10)
+
+
+@pytest.mark.parametrize(
+    "timing",
+    ["dest_check", "forward_backup", "reverse_backup", "metadata_stat"],
+)
+def test_r6_p1_kqueue_cutoff_catches_separate_process_saves_across_every_validation_phase(
+    tmp_path, monkeypatch, timing
+):
+    repo = _init_repo(tmp_path / f"repo_{timing}")
+    (repo / "second.py").write_text("def sub(a, b):\n    return a + b\n", encoding="utf-8")
+    _git(repo, "add", "second.py")
+    _git(repo, "commit", "-m", "add second")
+
+    state = tmp_path / f"state_{timing}"
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+    res = run_workflow(
+        repo,
+        cfg,
+        "Fix both",
+        state_root=state,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            (c / "second.py").write_text("def sub(a, b):\n    return a - b\n"),
+            "fixed both",
+        )[2],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+
+    marker = f"separate process edit during {timing}"
+    editor_proc = _spawn_open_fd_editor(
+        repo / "app.py",
+        f"def add(a, b):\n    return 909  # {marker}\n",
+    )
+    real_read_bytes = Path.read_bytes
+    real_stat = Path.stat
+    second_backup_reads = 0
+    second_dest_reads = 0
+    second_backup_stats = 0
+    fired = False
+
+    def hooked_read_bytes(self):
+        nonlocal second_backup_reads, second_dest_reads, fired
+        if not fired:
+            if (
+                timing == "dest_check"
+                and self == repo / "second.py"
+                and list((state / res["repo_id"] / res["run_id"]).glob("applied_originals/*"))
+            ):
+                second_dest_reads += 1
+                if second_dest_reads == 1:
+                    fired = True
+                    _trigger_editor_save(editor_proc)
+            elif "applied_originals" in self.parts and self.name.endswith("-second.py"):
+                second_backup_reads += 1
+                if (timing == "forward_backup" and second_backup_reads == 1) or (
+                    timing == "reverse_backup" and second_backup_reads == 2
+                ):
+                    fired = True
+                    _trigger_editor_save(editor_proc)
+        return real_read_bytes(self)
+
+    def hooked_stat(self, *args, **kwargs):
+        nonlocal second_backup_stats, fired
+        if (
+            not fired
+            and timing == "metadata_stat"
+            and "applied_originals" in self.parts
+            and self.name.endswith("-second.py")
+        ):
+            second_backup_stats += 1
+            if second_backup_stats == 2:
+                fired = True
+                _trigger_editor_save(editor_proc)
+        return real_stat(self, *args, **kwargs)
+
+    try:
+        monkeypatch.setattr(Path, "read_bytes", hooked_read_bytes)
+        monkeypatch.setattr(Path, "stat", hooked_stat)
+        with pytest.raises(ValueError, match="open file handle"):
+            apply_workflow(repo, res["run_id"], res["candidate_digest"], state_root=state)
+    finally:
+        monkeypatch.setattr(Path, "read_bytes", real_read_bytes)
+        monkeypatch.setattr(Path, "stat", real_stat)
+        if editor_proc.poll() is None:
+            editor_proc.kill()
+            editor_proc.wait(timeout=5)
+
+    assert fired is True
+    assert marker in (repo / "app.py").read_text(encoding="utf-8")
+    assert "return a + b" in (repo / "second.py").read_text(encoding="utf-8")
+
+
+def test_r6_p1_post_cutoff_separate_process_save_explicitly_surfaced(tmp_path, monkeypatch):
+    import superqode.quorum.workflow as wf
+
+    cfg = default_workflow_config(builder="codex", reviewers=["grok"], phases=["build"])
+
+    # Case A: Editor saves after the atomic cutoff, during post-apply cleanup before return.
+    repo_a = _init_repo(tmp_path / "repo_a")
+    state_a = tmp_path / "state_a"
+    res_a = run_workflow(
+        repo_a,
+        cfg,
+        "Fix add",
+        state_root=state_a,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            "fixed",
+        )[1],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+    editor_a = _spawn_open_fd_editor(
+        repo_a / "app.py",
+        "def add(a, b):\n    return 701  # post-cutoff before return\n",
+    )
+    real_remove = wf._remove_build_worktree
+
+    def remove_then_editor_saves(root, tree):
+        real_remove(root, tree)
+        _trigger_editor_save(editor_a)
+
+    monkeypatch.setattr(wf, "_remove_build_worktree", remove_then_editor_saves)
+    try:
+        applied_a = apply_workflow(
+            repo_a, res_a["run_id"], res_a["candidate_digest"], state_root=state_a
+        )
+    finally:
+        monkeypatch.setattr(wf, "_remove_build_worktree", real_remove)
+        if editor_a.poll() is None:
+            editor_a.kill()
+            editor_a.wait(timeout=5)
+
+    assert applied_a["applied"] is True
+    assert applied_a["apply_warning"]
+    assert len(applied_a["concurrent_archived_edits"]) == 1
+    assert applied_a["concurrent_archived_edits"][0]["path"] == "app.py"
+    backup_a = Path(applied_a["concurrent_archived_edits"][0]["backup_path"])
+    assert "post-cutoff before return" in backup_a.read_text(encoding="utf-8")
+
+    # Case B: Editor saves AFTER apply_workflow() already returned -> load_workflow_run()
+    # and list_workflow_runs() dynamically surface the concurrent archived edit.
+    repo_b = _init_repo(tmp_path / "repo_b")
+    state_b = tmp_path / "state_b"
+    res_b = run_workflow(
+        repo_b,
+        cfg,
+        "Fix add",
+        state_root=state_b,
+        writer_invoker=lambda m, p, c, t: (
+            (c / "app.py").write_text("def add(a, b):\n    return a + b\n"),
+            "fixed",
+        )[1],
+        invoker=lambda m, p, c, t: json.dumps({"verdict": "APPROVE", "summary": "ok"}),
+    )
+    editor_b = _spawn_open_fd_editor(
+        repo_b / "app.py",
+        "def add(a, b):\n    return 702  # post-return save\n",
+    )
+    try:
+        applied_b = apply_workflow(
+            repo_b, res_b["run_id"], res_b["candidate_digest"], state_root=state_b
+        )
+        assert applied_b["applied"] is True
+        assert applied_b["apply_warning"] == ""
+        assert applied_b["concurrent_archived_edits"] == []
+        _trigger_editor_save(editor_b)
+    finally:
+        if editor_b.poll() is None:
+            editor_b.kill()
+            editor_b.wait(timeout=5)
+
+    reloaded = wf.load_workflow_run(repo_b, res_b["run_id"], state_root=state_b)
+    assert reloaded is not None
+    assert reloaded["apply_warning"]
+    assert len(reloaded["concurrent_archived_edits"]) == 1
+    assert "post-return save" in Path(
+        reloaded["concurrent_archived_edits"][0]["backup_path"]
+    ).read_text(encoding="utf-8")
+    listed = wf.list_workflow_runs(repo_b, state_root=state_b)
+    assert listed and listed[0]["apply_warning"]
+    assert len(listed[0]["concurrent_archived_edits"]) == 1

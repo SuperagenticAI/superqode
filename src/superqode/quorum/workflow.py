@@ -25,6 +25,7 @@ import json
 import os
 import re
 import secrets
+import select
 import shutil
 import subprocess
 import time
@@ -2263,6 +2264,173 @@ def _atomic_noreplace_rename(source: Path, dest: Path) -> bool:
     return False
 
 
+class _VnodeMutationWatcher:
+    """Coordinated kernel vnode watcher for multi-file Apply validation cutoff.
+
+    On macOS/BSD, registers every displaced original inode and installed destination
+    inode on a single `kqueue` (`KQ_FILTER_VNODE`) so all watched files share one
+    atomic non-blocking `kq.control()` cutoff syscall rather than sequential per-file
+    checks. Degrades gracefully to a no-op watcher on platforms without `kqueue`.
+    """
+
+    def __init__(self) -> None:
+        self._kq: Any = None
+        self._fd_to_rel: dict[int, str] = {}
+        self._open_fds: list[int] = []
+        if hasattr(select, "kqueue") and hasattr(select, "KQ_FILTER_VNODE"):
+            try:
+                self._kq = select.kqueue()
+            except OSError:
+                self._kq = None
+
+    @property
+    def active(self) -> bool:
+        return self._kq is not None
+
+    def _watch(self, path: Path, rel: str, fflags: int) -> None:
+        if self._kq is None:
+            return
+        open_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+        try:
+            fd = os.open(str(path), open_flags)
+        except OSError:
+            return
+        try:
+            ev = select.kevent(
+                fd,
+                filter=select.KQ_FILTER_VNODE,
+                flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                fflags=fflags,
+            )
+            self._kq.control([ev], 0, 0)
+            self._open_fds.append(fd)
+            self._fd_to_rel[fd] = rel
+        except OSError:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def watch_backup(self, path: Path, rel: str) -> None:
+        """Watch a displaced original inode for writes, extends, attrib changes, or unlink."""
+        if self._kq is None:
+            return
+        fflags = (
+            select.KQ_NOTE_WRITE
+            | select.KQ_NOTE_EXTEND
+            | select.KQ_NOTE_ATTRIB
+            | select.KQ_NOTE_DELETE
+        )
+        self._watch(path, rel, fflags)
+
+    def watch_dest(self, path: Path, rel: str) -> None:
+        """Watch an installed destination inode for any mutation, replacement, or rename."""
+        if self._kq is None:
+            return
+        fflags = (
+            select.KQ_NOTE_WRITE
+            | select.KQ_NOTE_EXTEND
+            | select.KQ_NOTE_ATTRIB
+            | select.KQ_NOTE_DELETE
+            | select.KQ_NOTE_RENAME
+        )
+        self._watch(path, rel, fflags)
+
+    def poll_mutated(self) -> list[str]:
+        """Execute a single atomic non-blocking kernel cutoff poll across all watched vnodes."""
+        if self._kq is None or not self._fd_to_rel:
+            return []
+        max_events = max(16, len(self._fd_to_rel) * 2)
+        try:
+            events = self._kq.control(None, max_events, 0)
+        except OSError:
+            return []
+        mutated: list[str] = []
+        for ev in events:
+            rel = self._fd_to_rel.get(int(ev.ident))
+            if rel and rel not in mutated:
+                mutated.append(rel)
+        return mutated
+
+    def close(self) -> None:
+        for fd in self._open_fds:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self._open_fds.clear()
+        self._fd_to_rel.clear()
+        if self._kq is not None:
+            try:
+                self._kq.close()
+            except OSError:
+                pass
+            self._kq = None
+
+
+def _detect_concurrent_archived_edits(
+    archive_records: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Detect displaced pre-apply originals modified via an open FD after Apply cutoff."""
+    edited: list[dict[str, Any]] = []
+    for rec in archive_records:
+        if not isinstance(rec, dict):
+            continue
+        rel = str(rec.get("path") or "")
+        bpath_str = str(rec.get("backup_path") or "")
+        expected_sha = str(rec.get("sha256") or "")
+        expected_mode = rec.get("mode")
+        if not bpath_str or not expected_sha:
+            continue
+        bpath = Path(bpath_str)
+        try:
+            if not bpath.is_file() or bpath.is_symlink():
+                continue
+            raw = bpath.read_bytes()
+            actual_sha = hashlib.sha256(raw).hexdigest()
+            actual_mode = bpath.stat().st_mode & 0o777
+            mode_changed = expected_mode is not None and actual_mode != (int(expected_mode) & 0o777)
+            if actual_sha != expected_sha or mode_changed:
+                edited.append(
+                    {
+                        "path": rel,
+                        "backup_path": bpath_str,
+                        "expected_sha256": expected_sha,
+                        "actual_sha256": actual_sha,
+                        "mode_changed": mode_changed,
+                        "detail": (
+                            f"Original file {rel} was modified through an open file "
+                            f"descriptor after Apply displacement; preserved at {bpath_str}."
+                        ),
+                    }
+                )
+        except OSError:
+            continue
+    return edited
+
+
+def _surface_concurrent_archived_edits(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Populate `concurrent_archived_edits` and `apply_warning` if archived originals changed."""
+    records = data.get("pre_apply_archive_records")
+    if not data.get("applied") or not isinstance(records, list) or not records:
+        return []
+    edited = _detect_concurrent_archived_edits(records)
+    if not edited:
+        return []
+    paths_str = ", ".join(dict.fromkeys(str(item.get("path") or "") for item in edited[:5]))
+    backups_str = ", ".join(
+        dict.fromkeys(str(item.get("backup_path") or "") for item in edited[:5])
+    )
+    warning = (
+        f"Concurrent open-file edit detected after Apply cutoff for {paths_str}; "
+        f"preserved in pre-apply archive ({backups_str}). Inspect and merge if needed."
+    )
+    data["concurrent_archived_edits"] = edited
+    data["apply_warning"] = warning
+    data["reason"] = warning
+    return edited
+
+
 def _sync_worktree_changes(
     root: Path,
     worktree: Path,
@@ -2272,7 +2440,7 @@ def _sync_worktree_changes(
     expected_originals: dict[str, dict[str, Any] | None] | None = None,
     expected_targets: dict[str, dict[str, Any] | None] | None = None,
     backup_archive_dir: Path | None = None,
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], list[dict[str, Any]]]:
     """Copy the reviewed candidate's exact immutable bytes into the live workspace.
 
     - Validates the exact in-memory bytes and executable bits against the reviewed digest
@@ -2526,6 +2694,7 @@ def _sync_worktree_changes(
                     preserved_backups.append(str(backup))
                 continue
 
+    watcher = _VnodeMutationWatcher()
     try:
         for rel, dest, before, mode, after, new_mode, _src_exec in changes:
             expected_orig = (
@@ -2553,6 +2722,9 @@ def _sync_worktree_changes(
                             f"Live checkout changed during apply ({rel}). "
                             "Refusing to overwrite concurrent file."
                         ) from exc
+                    temp_path.unlink(missing_ok=True)
+                    temp_path = None
+                    watcher.watch_dest(dest, rel)
                     written.append((dest, None, None, mode, after, new_mode))
                 else:
                     backup_path = dest.parent / f".sq-apply-bak-{secrets.token_hex(8)}"
@@ -2561,6 +2733,11 @@ def _sync_worktree_changes(
                     except FileNotFoundError as exc:
                         backup_path = None
                         raise ValueError(f"Live checkout changed during apply ({rel}).") from exc
+
+                    # Register kernel vnode watch BEFORE reading initial displaced bytes so
+                    # writes before registration fail content validation and writes at or
+                    # after registration are caught at the single atomic kernel cutoff.
+                    watcher.watch_backup(backup_path, rel)
 
                     displaced_ok = False
                     try:
@@ -2607,6 +2784,11 @@ def _sync_worktree_changes(
                                     preserved_backups.append(str(backup_path))
                             backup_path = None
                             raise OSError(f"Apply failed installing {rel}: {exc}") from exc
+                        # Unlink temp_path BEFORE registering dest watch so dropping the
+                        # extra hard-link count does not trigger KQ_NOTE_ATTRIB.
+                        temp_path.unlink(missing_ok=True)
+                        temp_path = None
+                        watcher.watch_dest(dest, rel)
                         written.append((dest, backup_path, before, mode, after, new_mode))
                         backup_path = None
             finally:
@@ -2624,6 +2806,7 @@ def _sync_worktree_changes(
         # restores every displaced file cleanly.
         archived_written: list[tuple[Path, Path | None, bytes | None, int, bytes | None, int]] = []
         retained_archive_paths: list[str] = []
+        archive_records: list[dict[str, Any]] = []
 
         for idx, (dest, backup, before, mode, after, new_mode) in enumerate(written):
             if backup is None:
@@ -2642,76 +2825,70 @@ def _sync_worktree_changes(
                 ) from exc
             archived_written.append((dest, moved_path, before, mode, after, new_mode))
             retained_archive_paths.append(str(moved_path))
+            if before is not None:
+                archive_records.append(
+                    {
+                        "path": rel_posix,
+                        "backup_path": str(moved_path),
+                        "sha256": hashlib.sha256(before).hexdigest(),
+                        "mode": mode,
+                    }
+                )
         written = archived_written
 
-        # Revalidate EVERY displaced original AND installed destination in two full
-        # alternating passes (forward 0..N-1, then reverse N-1..0), followed by a final
-        # stat convergence check across all backups. Checking in both directions catches
-        # concurrent open-FD saves to file 1 occurring during file 2's validation (and
-        # vice versa) and rolls back cleanly rather than reporting Apply success.
-        def _stat_sig(path: Path) -> tuple[int, int, int, int, int]:
-            st = path.stat()
-            return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_mode)
+        # Validate installed destinations first, then archived originals (forward +
+        # reverse for platforms without kqueue), then execute ONE coordinated atomic
+        # kernel cutoff syscall across every watched backup and destination inode
+        # simultaneously so no sequential per-file check runs after the cutoff.
+        dest_mutated = [
+            dest.relative_to(root).as_posix()
+            for dest, _backup, _before, _mode, after, new_mode in written
+            if not file_matches_bytes_and_mode(dest, after, new_mode)
+        ]
+        if dest_mutated:
+            names = ", ".join(dict.fromkeys(dest_mutated[:5]))
+            raise ValueError(
+                f"Live checkout changed during apply ({names}). "
+                "Rolling back and preserving the modified original."
+            )
 
-        def _validate_pass(
-            order: Sequence[tuple[Path, Path | None, bytes | None, int, bytes | None, int]],
-            baseline: dict[Path, tuple[int, int, int, int, int]] | None = None,
-        ) -> dict[Path, tuple[int, int, int, int, int]]:
-            observed: dict[Path, tuple[int, int, int, int, int]] = {}
-            mutated: list[Path] = []
-            for dest, backup, before, mode, after, new_mode in order:
-                if backup is not None:
-                    if not file_matches_bytes_and_mode(backup, before, mode):
-                        mutated.append(dest)
-                    else:
-                        sig = _stat_sig(backup)
-                        if baseline is not None and baseline.get(backup) != sig:
-                            mutated.append(dest)
-                        observed[backup] = sig
-                if not file_matches_bytes_and_mode(dest, after, new_mode):
-                    mutated.append(dest)
-            if mutated:
-                names = ", ".join(
-                    dict.fromkeys(d.relative_to(root).as_posix() for d in mutated[:5])
-                )
+        backup_orders = [written] if len(written) <= 1 else [written, list(reversed(written))]
+        for order in backup_orders:
+            mutated_backups = [
+                dest.relative_to(root).as_posix()
+                for dest, backup, before, mode, _after, _new_mode in order
+                if backup is not None and not file_matches_bytes_and_mode(backup, before, mode)
+            ]
+            if mutated_backups:
+                names = ", ".join(dict.fromkeys(mutated_backups[:5]))
                 raise ValueError(
                     f"Live checkout changed via an open file handle during apply ({names}). "
                     "Rolling back and preserving the modified original."
                 )
-            return observed
 
-        pass1_stats = _validate_pass(written)
-        if len(written) > 1:
-            _validate_pass(list(reversed(written)), pass1_stats)
-            for dest, backup, before, mode, after, new_mode in written:
-                if backup is not None and _stat_sig(backup) != pass1_stats.get(backup):
-                    raise ValueError(
-                        f"Live checkout changed via an open file handle during apply "
-                        f"({dest.relative_to(root).as_posix()}). "
-                        "Rolling back and preserving the modified original."
-                    )
-                if not file_matches_bytes_and_mode(dest, after, new_mode):
-                    raise ValueError(
-                        f"Live checkout changed during apply "
-                        f"({dest.relative_to(root).as_posix()}). "
-                        "Rolling back and preserving the modified original."
-                    )
-        else:
-            for dest, backup, _before, _mode, _after, _new_mode in written:
-                if backup is not None and _stat_sig(backup) != pass1_stats.get(backup):
-                    raise ValueError(
-                        f"Live checkout changed via an open file handle during apply "
-                        f"({dest.relative_to(root).as_posix()}). "
-                        "Rolling back and preserving the modified original."
-                    )
+        # Single atomic kernel cutoff across all N backups and N destinations simultaneously.
+        kernel_mutated = watcher.poll_mutated()
+        if kernel_mutated:
+            names = ", ".join(dict.fromkeys(kernel_mutated[:5]))
+            raise ValueError(
+                f"Live checkout changed via an open file handle during apply ({names}). "
+                "Rolling back and preserving the modified original."
+            )
     except (ValueError, OSError) as exc:
+        watcher.close()
         rollback_written()
         if preserved_backups:
             recovery = ", ".join(dict.fromkeys(preserved_backups))
             raise type(exc)(f"{exc} Preserved recovery backup(s) on disk: {recovery}") from exc
         raise
+    finally:
+        watcher.close()
 
-    return [dest.relative_to(root).as_posix() for dest, *_ in written], retained_archive_paths
+    return (
+        [dest.relative_to(root).as_posix() for dest, *_ in written],
+        retained_archive_paths,
+        archive_records,
+    )
 
 
 def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
@@ -2791,7 +2968,7 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
         audit("apply_requested", [])
         pre_apply_archive = run_dir / "applied_originals"
         try:
-            applied, retained_backups = _sync_worktree_changes(
+            applied, retained_backups, archive_records = _sync_worktree_changes(
                 root,
                 tree,
                 base,
@@ -2830,10 +3007,21 @@ def apply_workflow(root, run_id, digest, *, state_root=None, lease_root=None):
             can_apply=False,
             applied_paths=applied,
             pre_apply_backups=retained_backups,
+            pre_apply_archive_records=archive_records,
+            concurrent_archived_edits=[],
+            apply_warning="",
             reason="Applied to this checkout. No commit or release created.",
         )
         audit("applied", applied)
         _remove_build_worktree(root, tree)
+        # Explicitly surface any concurrent open-FD edit that landed after the
+        # atomic kernel cutoff (never return silent warning-free success).
+        post_cutoff_edits = _surface_concurrent_archived_edits(data)
+        if post_cutoff_edits:
+            audit(
+                "apply_concurrent_archived_edit",
+                [str(item.get("path") or "") for item in post_cutoff_edits],
+            )
         return data
     finally:
         lease.close()
@@ -4648,6 +4836,7 @@ def list_workflow_runs(
         if data.get("workspace", str(root_path)) != str(root_path):
             continue
         _refresh_proof_status(path.parent, data)
+        _surface_concurrent_archived_edits(data)
         stages = data.get("stages") or []
         raw_agents = data.get("agents") if isinstance(data.get("agents"), dict) else {}
         agents_summary = [
@@ -4674,6 +4863,8 @@ def list_workflow_runs(
                 "verified": bool(data.get("verified")),
                 "applied": bool(data.get("applied")),
                 "apply_pending": bool(data.get("apply_pending")),
+                "apply_warning": data.get("apply_warning") or "",
+                "concurrent_archived_edits": data.get("concurrent_archived_edits") or [],
                 "evidence_stale": bool(data.get("evidence_stale")),
                 "release_ready": bool(data.get("release_ready")),
                 "can_apply": bool(data.get("can_apply")),
@@ -4732,6 +4923,7 @@ def load_workflow_run(
     if data.get("run_id") != safe_id or data.get("repo_id", repo_id) != repo_id:
         return None
     _refresh_proof_status(path.parent, data)
+    _surface_concurrent_archived_edits(data)
     data["usage"] = usage(data)
     data["locator"] = locator(root_path, safe_id)
     data["state_path"] = str(path)
