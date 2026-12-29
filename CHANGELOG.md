@@ -5,6 +5,14 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.53.0] - 2026-12-29
+
+- **Quorum multi-agent workflows** expand across US labs (Codex, Claude Code, Antigravity, Grok), China frontier CLIs (Qwen Code, Kimi Code), Local AI engines (Ollama, LM Studio, llama.cpp, MLX), and isolated SuperagentOS VMs. Apply is digest-bound with atomic rollback, coordinated macOS `kqueue` cutoff, isolated recovery archives, and hardened subscription environment filtering.
+- **Persistent SuperagentOS coding threads** keep a dedicated `/work/thread-*` workspace per conversation with native Codex session resumption, 3-way Mac/VM synchronization, explicit Review & Apply, and verified workspace cleanup on thread delete.
+- **Bidirectional Software Factory and Quorum bridge** lets you import `.superqode/factory.yaml` into Quorum with preserved human-approval gates, launch Quorum loops directly from Factory Studio, and preview, save, or export portable Factory YAML.
+- **macOS app `2.53.0` (build `136`)** syncs its version with the bundled Python engine and introduces a redesigned New Thread connection picker, CLI discovery catalog, inline Web Search key setup, and a more spacious expanded prompt box.
+- **iOS, watchOS, and Widget Companion `0.3.0` (build `21`)** adds SuperagentOS thread visibility, VM diff Review & Apply, Quorum workflow monitoring and launch, digest-bound Factory human-gate approvals, and Factory Quorum loop launches.
+
 ## [2.52.0] - 2026-12-28
 
 - **Quorum** runs reviewers in parallel by default on SuperagentOS. Guest workflows report snapshot transfers, review forks, agent activity and trace exports. Grok and Antigravity support headless reviews in plan mode.
