@@ -65,7 +65,7 @@ def projects_for(access, device):
 
 
 def require_mac_reply(service, project, parent):
-    """The Companion cannot select a guest target. Never default a VM thread to the host."""
+    """Never default a VM thread to the host for a Mac, Watch or session-only reply."""
     from .thread_spaces import binding
 
     with service.lock:

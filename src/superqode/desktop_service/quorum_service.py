@@ -55,6 +55,7 @@ class QuorumDesktopService:
         self.service = desktop_service
         self._attempt_lock = threading.Lock()
         self._active_cancels: dict[str, threading.Event] = {}
+        self._workflow_projects: dict[str, str] = {}
 
     @property
     def state_root(self) -> Path:
@@ -729,6 +730,7 @@ class QuorumDesktopService:
                 raise ValueError(f"Quorum workflow {run_id!r} is already running")
             cancel_ev = threading.Event()
             self._active_cancels[run_id] = cancel_ev
+            self._workflow_projects[run_id] = project_id
         try:
             state = run_workflow(
                 root,
@@ -749,6 +751,7 @@ class QuorumDesktopService:
         finally:
             with self._attempt_lock:
                 self._active_cancels.pop(run_id, None)
+                self._workflow_projects.pop(run_id, None)
             (self.state_root / _repo_storage_key(root) / run_id / "progress.json").unlink(
                 missing_ok=True
             )
@@ -770,6 +773,7 @@ class QuorumDesktopService:
                 raise ValueError(f"Quorum workflow {run_id!r} is already running")
             cancel_ev = threading.Event()
             self._active_cancels[run_id] = cancel_ev
+            self._workflow_projects[run_id] = project_id
         try:
             state = run_workflow(
                 root,
@@ -779,6 +783,7 @@ class QuorumDesktopService:
                 cancel_event=cancel_ev,
                 run_id=run_id,
                 resume=True,
+                expected_gate_digest=params.get("expected_gate_digest"),
                 lease_root=self.service.root,
             )
             state["state_path"] = str(
@@ -788,6 +793,7 @@ class QuorumDesktopService:
         finally:
             with self._attempt_lock:
                 self._active_cancels.pop(run_id, None)
+                self._workflow_projects.pop(run_id, None)
             (self.state_root / _repo_storage_key(root) / run_id / "progress.json").unlink(
                 missing_ok=True
             )
@@ -1124,6 +1130,8 @@ class QuorumDesktopService:
         with self._attempt_lock:
             ev = self._active_cancels.get(run_id)
             if ev is not None:
+                if self._workflow_projects.get(run_id) != params["project"]:
+                    raise ValueError("Workflow not found in this project.")
                 ev.set()
                 signalled = True
         try:

@@ -4279,6 +4279,24 @@ def _persist_workflow_state(run_dir: Path, payload: dict[str, Any]) -> None:
         tmp.replace(run_dir / "supertrace.json")
 
 
+def human_gate_digest(state: dict[str, Any]) -> str:
+    """Bind an approval to this exact paused Factory stage and its reviewed evidence."""
+    if state.get("status") != "paused" or not state.get("pending_human_gate"):
+        return ""
+    fields = (
+        "workspace",
+        "run_id",
+        "pending_human_gate",
+        "resume_count",
+        "config_digest",
+        "task",
+        "stages",
+        "candidate_digest",
+        "base_head",
+    )
+    return _digest(json.dumps({key: state.get(key) for key in fields}, sort_keys=True))
+
+
 def _load_resume_state(
     root_path: Path,
     run_id: str,
@@ -4353,6 +4371,7 @@ def run_workflow(
     run_id: str = "",
     team: dict[str, Any] | None = None,
     resume: bool = False,
+    expected_gate_digest: str | None = None,
     lease_root: str | Path | None = None,
     progress: Any = None,
 ) -> dict[str, Any]:
@@ -4431,6 +4450,10 @@ def run_workflow(
             if resume
             else None
         )
+        if expected_gate_digest is not None and (
+            not expected_gate_digest or human_gate_digest(prior_state or {}) != expected_gate_digest
+        ):
+            raise ValueError("The Factory gate changed. Refresh before approving it.")
         attempt = int(prior_state.get("resume_count", 0)) + 1 if prior_state else 0
         cancel_event = _WorkflowCancellation(cancel_event, run_dir, attempt)
         if invoker is invoke_native_cli:
@@ -4994,6 +5017,16 @@ def list_workflow_runs(
                 "evidence_stale": bool(data.get("evidence_stale")),
                 "release_ready": bool(data.get("release_ready")),
                 "can_apply": bool(data.get("can_apply")),
+                "has_gate": bool(data.get("pending_human_gate")),
+                "stage_count": len((data.get("config") or {}).get("stages", [])) or len(stages),
+                "agreement": next(
+                    (
+                        s["rounds"][-1].get("approval_ratio")
+                        for s in reversed(stages)
+                        if s.get("rounds")
+                    ),
+                    None,
+                ),
                 "elapsed_seconds": data.get("elapsed_seconds", 0),
                 "scoped": data.get("workspace") == str(root_path),
                 "reviewed": bool(data.get("reviewed")),

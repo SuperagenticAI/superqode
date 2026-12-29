@@ -201,6 +201,7 @@ class DesktopService:
             "CREATE INDEX IF NOT EXISTS jobs_project_command ON jobs(project, json_extract(request,'$.command_id'))"
         )
         self._threads: set[threading.Thread] = set()
+        self.mobile_workflows: dict[tuple[str, str], str] = {}
         self._closing = False
         self._closed = False
         self.pending: dict[str, str] = {}
@@ -698,9 +699,19 @@ class DesktopService:
                 and (params.get("remote_origin") is not None or key.startswith("companion:"))
             ):
                 # Recheck under the writer lock in case the thread changed since RPC admission.
-                from .remote_sessions import require_mac_reply
+                if params.get("execution_target") == "superagentos":
+                    from .remote_quorum import validate_continuation
 
-                require_mac_reply(self, project_id, params["parent_id"])
+                    validate_continuation(
+                        self,
+                        project_id,
+                        params["parent_id"],
+                        (params.get("superagentos") or {}).get("machine"),
+                    )
+                else:
+                    from .remote_sessions import require_mac_reply
+
+                    require_mac_reply(self, project_id, params["parent_id"])
             # A stopped process may still be reaping; keep its project writer lease.
             active = next(
                 (

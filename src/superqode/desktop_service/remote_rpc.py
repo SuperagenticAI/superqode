@@ -12,6 +12,7 @@ from .remote_project import (
     factory_list_snapshot,
     factory_run_snapshot,
     factory_trace_snapshot,
+    fields,
     project_path,
     queue_snapshot,
     checkpoint_snapshot,
@@ -97,6 +98,9 @@ WRITES = {
             "context_files",
             "image_ids",
             "watch_reply",
+            "execution_target",
+            "superagentos",
+            "guest_agent",
             "reply_connection",
             "superagent_id",
             "superagent_mode",
@@ -152,8 +156,10 @@ WRITES = {
 }
 
 
-from . import remote_editing, remote_sessions
+from . import remote_editing, remote_quorum, remote_sessions
 
+READS.update(remote_quorum.READS)
+WRITES.update(remote_quorum.WRITES)
 READS.update(remote_editing.READS)
 WRITES.update(remote_editing.WRITES)
 
@@ -262,6 +268,8 @@ def dispatch(access, device, method, params, key):
                 "watch_reply": True,
                 "quorum_activity": True,
                 "quorum_presets": True,
+                "quorum_workflows": True,
+                "superagentos_threads": True,
                 "session_replies": True,
                 "all_sessions": device["id"] in access.config.get("session_devices", []),
                 "threads": ["search", "pagination", "rename", "pin", "archive"],
@@ -326,6 +334,7 @@ def dispatch(access, device, method, params, key):
         )
         summaries = service.job_summaries(identities=[row["id"] for row in rows])
         visible = {row["id"]: row for row in summaries if row["project"] in projects}
+        remote_quorum.tag_jobs(service, list(visible.values()))
         return [visible[row["id"]] for row in rows if row["id"] in visible]
     if method not in READS and method not in WRITES:
         raise PermissionError("This action is not available through the companion API")
@@ -342,8 +351,27 @@ def dispatch(access, device, method, params, key):
         raise PermissionError("Deleting a Superagent also requires approval access")
     if permission not in permissions:
         raise PermissionError("Allow this action in the Mac's device pairing permissions first")
-    if method == "quorum.preset" and "review" not in permissions:
+    if method in {"quorum.preset", "quorum.workflow.run"} and "review" not in permissions:
         raise PermissionError("Allow reviews before starting a Mac preset.")
+    mobile_work = method in remote_quorum.READS or method in remote_quorum.WRITES
+    if mobile_work:
+        shared = next((p for p in profiles if p["project"] == request.get("project")), None)
+        if not shared:
+            raise PermissionError("Choose a shared project for this action.")
+        if shared["local_only"] and method in {"quorum.workflow.run", "quorum.workflow.resume"}:
+            raise PermissionError("A local-only profile cannot launch subscription agents.")
+    guest = method == "tasks.start" and request.get("execution_target") == "superagentos"
+    if method == "tasks.start":
+        if guest and ("profile" not in request or "watch_reply" in request):
+            raise PermissionError(
+                "A SuperagentOS turn requires a shared project on iPhone or iPad."
+            )
+        if not guest and (
+            request.get("execution_target", "local") != "local"
+            or "superagentos" in request
+            or "guest_agent" in request
+        ):
+            raise ValueError("Choose an explicit SuperagentOS target for a guest CLI.")
     job = None
     profile = None
     if method == "tasks.start" and "profile" not in request:
@@ -530,10 +558,14 @@ def dispatch(access, device, method, params, key):
                     (parent, profile["project"]),
                 ):
                     raise PermissionError("Continue a conversation in the same shared project")
-                remote_sessions.require_mac_reply(service, profile["project"], parent)
+                if not guest:
+                    remote_sessions.require_mac_reply(service, profile["project"], parent)
             # Revalidate the route and local endpoint at execution time, not just pairing.
-            profile = access.validate_profile(profile)
-            request.update({k: profile[k] for k in ("harness", "provider", "model")})
+            if guest:
+                remote_quorum.prepare_guest(service, request, profile)
+            else:
+                profile = access.validate_profile(profile)
+                request.update({k: profile[k] for k in ("harness", "provider", "model")})
             request.update(
                 command_id=f"companion:{device['id']}:{key}",
                 remote_origin={"device": device["id"], "name": device["name"]},
@@ -551,7 +583,7 @@ def dispatch(access, device, method, params, key):
                     raise ValueError(
                         "Direct Chat requires a local or API model connection. Use Code for conversations with this agent."
                     )
-                if profile["enforces_controls"]:
+                if not guest and profile["enforces_controls"]:
                     # The Mac chooses how much a phone task may do without prompts.
                     request["permission_mode"] = profile.get("companion_permission") or "ask"
                 if "watch_reply" in request:
@@ -600,7 +632,9 @@ def dispatch(access, device, method, params, key):
             (device["id"], key, signature, time.time()),
         )
     try:
-        if method in {"quorum.activity", "quorum.stop", "quorum.preset"}:
+        if mobile_work:
+            result = remote_quorum.execute(access, method, request)
+        elif method in {"quorum.activity", "quorum.stop", "quorum.preset"}:
             from superqode.desk.api import mobile, phone
             from superqode.quorum.engine import host_quorum_root
 
@@ -710,7 +744,10 @@ def dispatch(access, device, method, params, key):
                     )
                 },
                 "apply_pending": bool(item.get("apply_pending")),
+                "stopped": item.get("status") == "paused"
+                and "cancelled" in str(item.get("reason", "")).lower(),
                 "evidence_stale": bool(item.get("evidence_stale")),
+                **fields(item, ("can_apply", "has_gate", "agreement", "stage_count")),
                 "stages": [
                     {k: stage[k] for k in ("id", "status", "rounds")} for stage in item["stages"]
                 ],
@@ -718,7 +755,10 @@ def dispatch(access, device, method, params, key):
             for item in summaries["items"]
             if item.get("scoped")
         ]
+    if method == "threads.list":
+        remote_quorum.tag_jobs(service, result.get("items", []))
     if method == "jobs.get":
+        remote_quorum.tag_jobs(service, [result])
         result["pending_request_id"] = service.pending.get(job)
         result["pending_approval"] = None
         if result["pending_request_id"]:
@@ -750,6 +790,7 @@ def dispatch(access, device, method, params, key):
                 "harness",
                 "parent_id",
                 "interaction_mode",
+                "execution_target",
                 "remote_origin",
             }
         }

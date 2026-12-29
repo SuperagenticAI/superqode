@@ -368,7 +368,7 @@ def test_local_writer_rejects_path_and_ambiguous_replacement(project, monkeypatc
     monkeypatch.setattr(
         local_reviewer,
         "_ask",
-        lambda *a: json.dumps(dict(path="../outside", find="x", replace="y")),
+        lambda *a, **kwargs: json.dumps(dict(path="../outside", find="x", replace="y")),
     )
     with pytest.raises(ValueError):
         local_writer._request("fixture", "task", {"app.py": "x"}, 1)
