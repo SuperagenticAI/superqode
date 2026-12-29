@@ -26,6 +26,13 @@ def harness_source(definition, root) -> str:
     return "built-in"
 
 
+def supports_web_search(spec) -> bool:
+    """Only SuperQode's own tool loop consumes desktop search settings."""
+    return spec.runtime.backend == "builtin" and (
+        spec.name == "systemone" or any("web_search" in agent.tools for agent in spec.agents)
+    )
+
+
 def picker_fields(definition, root, names: dict[str, str] | None = None) -> dict:
     """Row metadata the harness pickers use to group and filter harnesses.
 
@@ -42,6 +49,7 @@ def picker_fields(definition, root, names: dict[str, str] | None = None) -> dict
         "source": harness_source(definition, root),
         "category": definition.category,
         "apple_compatible": profile in APPLE_PROFILES,
+        "supports_web_search": supports_web_search(definition.spec),
         "based_on": inherits,
         "based_on_name": based_on_name,
         "path": str(definition.path) if definition.path else None,

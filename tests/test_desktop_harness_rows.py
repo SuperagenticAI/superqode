@@ -60,6 +60,10 @@ def test_harnesses_list_marks_project_user_and_builtin_sources(desktop, tmp_path
     assert rows["core"]["source"] == "built-in"
     assert rows["core"]["recommended_start"] is False
     assert rows["workbench"]["recommended_start"] is True
+    assert rows["workbench"]["supports_web_search"] is True
+    assert rows["systemone"]["supports_web_search"] is True
+    assert rows["core"]["supports_web_search"] is False
+    assert rows["pipy"]["supports_web_search"] is False
     assert rows["pipy"]["recommended_start"] is False
     assert rows["core"]["profile"] == "core"
     assert rows["core"]["apple_compatible"] is False

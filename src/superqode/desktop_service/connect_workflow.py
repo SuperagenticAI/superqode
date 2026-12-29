@@ -7,6 +7,8 @@ from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
+import shlex
+import shutil
 from urllib.parse import urlsplit
 
 from .routes import acp_routes
@@ -239,15 +241,118 @@ def profile_route(root: Path, profile_id: str):
     return route
 
 
-def connection_menu(root: Path, menu: str):
-    from superqode.providers.connection_profiles import (
-        list_connection_profiles,
-        connect_menu_titles,
-    )
+def _running_local_chips():
+    """Only advertise responding loopback services. Never start or load a model."""
+    from concurrent.futures import ThreadPoolExecutor
+    from superqode.quorum import local_reviewer as local
 
-    title = connect_menu_titles().get(menu, ("Protocols" if menu == "protocols" else "Connect", ""))
+    def probe(engine):
+        try:
+            if engine == "ollama":
+                reply = local._api("tags", timeout=0.45)
+                return isinstance(reply.get("models"), list)
+            reply = local._openai_api(engine, "/v1/models", timeout=0.45)
+            return isinstance(reply.get("data"), list)
+        except (ValueError, OSError):
+            return False
+
+    with ThreadPoolExecutor(max_workers=len(local.SUPPORTED_ENGINES)) as pool:
+        available = pool.map(probe, local.SUPPORTED_ENGINES)
+        return [
+            {"kind": "local", "label": f"{local.engine_label(engine)} · running", "target": engine}
+            for engine, running in zip(local.SUPPORTED_ENGINES, available, strict=True)
+            if running
+        ]
+
+
+# The user's interactive CLI can be distinct from the executable that speaks ACP.
+# Keep detection separate from account readiness and adapter availability.
+_ADAPTER_CLIS = {
+    "amp": "amp",
+    "claude": "claude",
+    "mistral-vibe": "vibe",
+    "pi": "pi",
+}
+_CLI_NAMES = {
+    "copilot": "GitHub Copilot CLI",
+    "cursor": "Cursor CLI",
+    "devin": "Devin CLI",
+    "kilo": "Kilo Code",
+}
+_ACP_MODES = {"acp", "--acp", "acp-daemon", "serve-acp"}
+
+
+def _cli_signed_in(agent: str) -> bool:
+    """A local sign-in hint only. Never launch a CLI or infer login from an ACP session."""
+    from superqode.providers.subscription_login import get_login_spec, has_local_login
+    from superqode.quorum.readiness import status
+
+    account = status(agent)
+    if account == "auth_required":
+        return False
+    if account == "signed_in":
+        return True
+    try:
+        spec = get_login_spec(agent)
+    except KeyError:
+        return False
+    return has_local_login(spec)
+
+
+def _acp_cli_rows(root: Path, direct: list[dict]) -> list[dict]:
+    """Discover CLI products behind bundled ACP routes, excluding aliases and SDKs."""
+    seen = {row["id"].removesuffix("-cli") for row in direct}
     rows = []
-    for p in list_connection_profiles(menu):
+    for route in acp_routes(root):
+        agent = route["agent_id"]
+        if agent in seen or route["id"] != f"acp:{agent}":
+            continue
+        parts = shlex.split(route["command"])
+        if not parts:
+            continue
+        launcher = Path(parts[0]).name
+        # A package runner or standalone protocol server isn't a coding CLI.
+        if launcher in {"npx", "uvx"}:
+            continue
+        if agent not in _ADAPTER_CLIS and _ACP_MODES.isdisjoint(parts[1:]):
+            continue
+        command = _ADAPTER_CLIS.get(agent, launcher)
+        installed = bool(route.get("toolchain") or shutil.which(command))
+        name = _CLI_NAMES.get(agent, route["name"].removesuffix(" (ACP)"))
+        adapter = launcher if command != launcher else ""
+        row = {
+            "id": route["id"],
+            "menu": "cli",
+            "connector": "acp",
+            "transport": "ACP",
+            "name": name,
+            "route": route,
+            "cli_command": command,
+            "cli_installed": installed,
+            "cli_signed_in": installed and _cli_signed_in(agent),
+            "cli_adapter": adapter,
+        }
+        if adapter:
+            row["description"] = f"{name} uses the {adapter} adapter to connect over ACP."
+            if installed and not route["available"]:
+                row["description"] = f"{name} is installed. Set up {adapter} to connect over ACP."
+        if agent == "gemini":
+            row["setup_guidance"] = (
+                "Check account eligibility. Google ended individual account access to Gemini CLI."
+            )
+        rows.append(row)
+        seen.add(agent)
+    return rows
+
+
+def _profile_rows(root: Path, menu: str) -> list[dict]:
+    from superqode.providers.connection_profiles import list_connection_profiles
+
+    rows = []
+    # The home shortcuts and direct setup flow only accept native CLI profiles.
+    for p in list_connection_profiles("vendors" if menu == "cli" else menu):
+        if menu == "cli" and (p.transport != "CLI" or p.connector != "runtime"):
+            continue
         row = {
             "id": p.id,
             "name": p.label,
@@ -262,6 +367,8 @@ def connection_menu(root: Path, menu: str):
             "next": MENU_CONNECTORS.get(p.connector, ""),
             "menu": menu,
         }
+        if menu == "cli" and not p.label.endswith(" CLI"):
+            row["name"] = f"{p.label} CLI"
         if guidance := p.setup_guidance:
             row["setup_guidance"] = guidance
         if p.connector == "language-harness-picker":
@@ -299,6 +406,16 @@ def connection_menu(root: Path, menu: str):
         row["setup_ready"] = all(
             r["installed"] for r in row["requirements"] if r.get("required_for_connection", True)
         )
+        if menu == "cli":
+            from superqode.runtime.cli_binaries import agy_binary
+
+            row["cli_command"] = "agy" if p.id == "antigravity" else p.id.removesuffix("-cli")
+            row["cli_installed"] = (
+                agy_binary() is not None if p.id == "antigravity" else row["setup_ready"]
+            )
+            row["cli_signed_in"] = row["cli_installed"] and _cli_signed_in(
+                p.id.removesuffix("-cli")
+            )
         if p.auth_mode == "subscription" or p.connector in {"runtime", "copilot", "acp"}:
             from superqode.providers.subscription_env import resolve_vendor
             from superqode.providers.subscription_login import get_login_spec, binary_path
@@ -322,12 +439,35 @@ def connection_menu(root: Path, menu: str):
         except ValueError:
             pass
         rows.append(row)
+    return rows
+
+
+def connection_menu(root: Path, menu: str):
+    from superqode.providers.connection_profiles import connect_menu_titles
+
+    title = connect_menu_titles().get(menu, ("Protocols" if menu == "protocols" else "Connect", ""))
+    if menu == "cli":
+        # Opening or refreshing this menu is an explicit installation check. A
+        # stale version result must not keep a freshly installed agy disabled.
+        from superqode.runtime.antigravity_status import clear_antigravity_cli_cache
+
+        clear_antigravity_cli_cache()
+        title = (
+            "Coding agent CLIs",
+            "Sign-in is detected locally when possible. Each CLI verifies account access when you use it.",
+        )
+    rows = _profile_rows(root, menu)
     result = {"menu": menu, "title": title[0], "subtitle": title[1], "rows": rows}
+    if menu == "cli":
+        result["acp_cli_rows"] = _acp_cli_rows(root, rows)
     if menu == "root":
         from superqode.providers.connection_profiles import detected_chips
 
         chips = []
         for chip in detected_chips(root):
+            if chip.kind == "local":
+                # The terminal catalog reports installations, including stopped servers.
+                continue
             item = asdict(chip)
             if chip.kind == "profile":
                 try:
@@ -335,7 +475,8 @@ def connection_menu(root: Path, menu: str):
                 except ValueError:
                     pass
             chips.append(item)
-        result["detected"] = chips
+        result["detected"] = [*chips, *_running_local_chips()]
+        result["cli_rows"] = _profile_rows(root, "cli")
     return result
 
 

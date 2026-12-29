@@ -34,7 +34,11 @@ def _accepts_key(definition) -> bool:
         or (definition.tier == ProviderTier.LOCAL and definition.deployment_mode != "cloud")
         or definition.id in ADVANCED_AUTH
         or (definition.id not in PROVIDERS and len(definition.env_vars) != 1)
-        or any("BASE" in field or "CREDENTIALS" in field for field in definition.env_vars)
+        # BASETEN_API_KEY is a key. Match the BASE field in e.g. AZURE_API_BASE.
+        or any(
+            "BASE" in field.split("_") or "BASEURL" in field or "CREDENTIALS" in field
+            for field in definition.env_vars
+        )
     )
 
 

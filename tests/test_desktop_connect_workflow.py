@@ -62,6 +62,80 @@ def test_native_menu_uses_terminal_profiles_and_order(desktop):
     )
 
 
+def test_cli_discovery_distinguishes_cli_adapter_and_login(desktop, monkeypatch, tmp_path):
+    service, project, _ = desktop
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    monkeypatch.setenv("PATH", str(tools))
+    for name in ("pi", "kiro-cli", "claude-agent-acp", "muse"):
+        (tools / name).symlink_to("/usr/bin/false")
+
+    def catalog():
+        menu = service.dispatch("connect.menu", {"project": project["id"], "menu": "cli"})
+        rows = menu["rows"] + menu["acp_cli_rows"]
+        assert len({r["id"] for r in rows}) == len(rows)
+        assert all(r["route"]["id"] == r["id"] for r in menu["acp_cli_rows"])
+        return {r["id"]: r for r in rows}
+
+    rows = catalog()
+    assert {"acp:amp", "acp:copilot", "acp:opencode", "acp:droid", "acp:gemini"} <= rows.keys()
+    assert (
+        not {"acp:codex", "acp:grok", "acp:antigravity", "acp:stdio-bus", "acp:letta"} & rows.keys()
+    )
+    assert rows["muse"]["cli_installed"]
+    assert rows["acp:kiro"]["cli_installed"]
+    assert rows["acp:pi"]["cli_installed"] and not rows["acp:pi"]["route"]["available"]
+    assert rows["acp:pi"]["cli_adapter"] == "pi-acp"
+    assert not rows["acp:claude"]["cli_installed"]
+    assert not rows["acp:opencode"]["cli_installed"]
+    assert rows["acp:opencode"]["route"]["install"]["reference"] == "acp:opencode"
+    (tools / "opencode").symlink_to("/usr/bin/false")
+    assert catalog()["acp:opencode"]["cli_installed"]
+
+
+def test_cli_discovery_recognizes_managed_install_and_ignores_aliases(tmp_path, monkeypatch):
+    from superqode.desktop_service import connect_workflow
+
+    route = {
+        "agent_id": "pi",
+        "id": "acp:pi",
+        "name": "Pi (ACP)",
+        "command": "'/App Support/managed/bin/pi-acp'",
+        "available": True,
+        "toolchain": {"language": "Node.js"},
+    }
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(connect_workflow, "acp_routes", lambda _: [dict(route, id="pi"), route])
+    (row,) = connect_workflow._acp_cli_rows(tmp_path, [])
+    assert row["cli_command"] == "pi" and row["cli_installed"]
+    assert row["cli_adapter"] == "pi-acp" and row["route"] == route
+
+
+def test_cli_sign_in_requires_local_evidence_and_respects_failed_checks(monkeypatch):
+    from superqode.desktop_service.connect_workflow import _cli_signed_in
+    from superqode.providers import subscription_login
+    from superqode.quorum import readiness
+
+    states = {"claude": "signed_in", "grok": "auth_required"}
+    monkeypatch.setattr(readiness, "status", lambda agent: states.get(agent, "unknown"))
+    monkeypatch.setattr(
+        subscription_login, "has_local_login", lambda spec: spec.id in {"codex", "grok"}
+    )
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "test-only")
+    assert _cli_signed_in("claude") and _cli_signed_in("codex")
+    assert not _cli_signed_in("grok")
+    assert not _cli_signed_in("copilot")
+    assert not _cli_signed_in("kiro")
+
+
+def test_search_control_uses_available_harness_tools(desktop):
+    service, project, _ = desktop
+    rows = service.dispatch("harnesses.list", {"project": project["id"]})
+    supported = {r["id"] for r in rows if r.get("supports_web_search")}
+    assert {"workbench", "systemone"} <= supported
+    assert "core" not in supported
+
+
 def test_model_subscription_guidance_is_not_an_agent_connection(desktop):
     _, _, root = desktop
     plans = connection_menu(root, "plan")["rows"]
@@ -136,6 +210,30 @@ def test_cli_requirement_blocks_connection_even_if_profile_probe_is_stale(deskto
     route = profile_route(root, "codex")
     assert not route["available"]
     assert "@openai/codex" in route["issue"]
+
+
+def test_cli_menu_rechecks_an_installed_agy_without_claiming_login(desktop, monkeypatch, tmp_path):
+    from superqode.runtime import antigravity_status as agy
+
+    service, project, _ = desktop
+    binary = tmp_path / "agy"
+    monkeypatch.setenv("SUPERQODE_AGY_BIN", str(binary))
+    monkeypatch.setattr(agy, "_cached", None)
+    monkeypatch.setattr("superqode.quorum.readiness.status", lambda _: "unknown")
+    assert not agy.probe_antigravity_cli().installed
+
+    def antigravity():
+        menu = service.dispatch("connect.menu", {"project": project["id"], "menu": "cli"})
+        return next(row for row in menu["rows"] if row["id"] == "antigravity")
+
+    binary.write_text("#!/bin/sh\nexit 1\n")
+    binary.chmod(0o700)
+    row = antigravity()
+    assert row["cli_installed"] and not row["route"]["available"]
+    binary.write_text("#!/bin/sh\necho 'agy 1.6.5'\n")
+    row = antigravity()
+    assert row["cli_installed"] and not row["cli_signed_in"]
+    assert row["route"]["available"] and row["setup_ready"]
 
 
 def test_rechecking_connection_menu_detects_new_cli_installation(desktop, monkeypatch):

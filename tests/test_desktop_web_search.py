@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from test_desktop_service import desktop, wait_job  # noqa: F401  (fixture)
+from test_desktop_service import desktop, desktop_acp_route, wait_job  # noqa: F401  (fixtures)
 from superqode.desktop_service import web_search as desktop_web
 from superqode.tools.web_search import providers as web
 from superqode.tools.web_search.parallel import ParallelProvider
@@ -187,6 +187,62 @@ def test_task_job_redacts_parallel_key_without_redacting_provider_name(desktop, 
     assert "https://docs.parallel.ai" in data["output"]
     assert "PAR_PRIVATE_KEY" not in data["output"]
     assert "[REDACTED]" in data["output"]
+
+
+@pytest.mark.parametrize(
+    "harness,mode",
+    [
+        ("connection:codex", "code"),
+        ("acp:desktop-fixture", "code"),
+        ("superagentos:codex", "code"),
+        ("core", "code"),
+        ("workbench", "plan"),
+        ("workbench", "chat"),
+    ],
+)
+def test_tasks_without_superqode_search_do_not_receive_app_settings(
+    desktop_acp_route,
+    monkeypatch,
+    harness,
+    mode,  # noqa: F811
+):
+    (service, project, _), _route = desktop_acp_route
+    service.dispatch("connect.websearch.provider", {"provider": "parallel"})
+    service.dispatch("connect.websearch.key", {"provider": "parallel", "key": "APP_PRIVATE"})
+    monkeypatch.setattr(
+        "superqode.desktop_service.connect_workflow.profile_route",
+        lambda *_: {"id": harness, "available": True, "runtime": "codex-cli", "kind": "runtime"},
+    )
+    seen = []
+    original = subprocess.Popen
+
+    def spawn(args, **kwargs):
+        if args[-2:] == ["-m", "superqode.desktop_service.worker"]:
+            seen.append(kwargs["env"])
+            return original([sys.executable, "-c", "import sys; sys.stdin.readline()"], **kwargs)
+        return original(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    params = {
+        "project": project["id"],
+        "harness": harness,
+        "interaction_mode": mode,
+        "prompt": "Hello",
+        "provider": "openai",
+        "model": "gpt-4o-mini",
+    }
+    if harness.startswith("superagentos:"):
+        params.update(
+            provider="agent",
+            execution_target="superagentos",
+            superagentos={"machine": "demo", "network_mode": "offline"},
+        )
+    job = service.dispatch("tasks.start", params)
+    wait_job(service, job["id"])
+    assert len(seen) == 1
+    assert web.PROVIDER_ENV not in seen[0]
+    assert "PARALLEL_API_KEY" not in seen[0]
+    assert "APP_PRIVATE" not in seen[0].values()
 
 
 def test_desktop_zai_region_endpoint_and_shared_web_search_key(desktop):  # noqa: F811

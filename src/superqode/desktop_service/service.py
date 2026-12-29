@@ -1127,19 +1127,23 @@ class DesktopService:
                     secrets = tuple(sorted(set(secrets) | {key}, key=len, reverse=True))
                 decision_key_env = ""
                 decision_environment = {}
-                if (
-                    kind != "check"
-                    and params.get("harness")
-                    and not (
-                        params.get("_desktop_route")
-                        or params.get("_desktop_connection")
-                        or params.get("_local_harness")
-                    )
-                ):
+                # External routes keep their own tools, search choices and credentials.
+                external_route = bool(
+                    params.get("_desktop_route")
+                    or params.get("_desktop_connection")
+                    or params.get("_local_harness")
+                )
+                use_search = kind not in {"check", "local", "task"} and not external_route
+                if kind != "check" and params.get("harness") and not external_route:
                     from superqode.systemone.config import resolve_systemone
                     from superqode.harness.catalog import resolve_harness
+                    from .harness_rows import supports_web_search
 
                     decision_spec = resolve_harness(params["harness"], root=root).spec
+                    if kind == "task":
+                        use_search = supports_web_search(decision_spec) and params.get(
+                            "interaction_mode", "code"
+                        ) not in {"plan", "chat"}
                     if kind == "tuning":
                         from .tuning import directory as tuning_directory
                         from superqode.systemone.tune import load_run
@@ -1244,7 +1248,7 @@ class DesktopService:
                         credential_env["SUPERQODE_UTILITY_PROVIDER"] = (
                             "apple-foundation/system-on-device"
                         )
-                if kind not in {"check", "local"}:
+                if use_search:
                     # Web search provider and app-held Exa/Parallel keys.
                     from .web_search import job_environment as web_search_environment
 
@@ -1299,7 +1303,7 @@ class DesktopService:
                     "SUPERQODE_ZAI_SEARCH_CONTENT_SIZE",
                     "ZAI_API_BASE",
                 }
-                if kind != "check":
+                if use_search:
                     from .web_search import key_env_names
 
                     allowed.update(key_env_names())
