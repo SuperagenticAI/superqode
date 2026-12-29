@@ -564,6 +564,8 @@ Read the [beta notes](BETA-NOTES.md), [verify the checksum](https://github.com/S
 
 ## Build from source
 
+For the full Python, macOS, Homebrew tap, and Apple Companion release workflow, see [RELEASING.md](../../RELEASING.md).
+
 Requires Xcode with the macOS SDK, Apple Silicon and macOS 14 or later. Packaging the [Swift MCP helper](SwiftMCP/README.md) requires Swift 6.2.3 or newer. The packaged hosted MCP inspector and private harness tasks use the helper on macOS 15 and later. macOS 14 and standalone SwiftPM builds use the JSON client.
 
 Create the isolated engine environment and payload from the repository root:
