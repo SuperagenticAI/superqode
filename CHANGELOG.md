@@ -5,6 +5,14 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.53.1] - 2026-12-30
+
+- **Companion Quorum launch on default pairings:** Default paired iPhone and iPad devices can launch new Quorum workflows and Factory Quorum loops with standard task access while keeping Git staging (`review`), Factory gate approvals, and Apply (`approve`) strictly separated.
+- **Resume paused Quorum workflows from iPhone:** Added lease-bound `quorum.workflow.continue` with strict attempt checking (`resume_count`), uncommitted-change guidance, and clear Mac-inspection notices for failed runs.
+- **Active-first Quorum history & concurrent preloading:** Projects with running workflows, pending gates, or Quorum history surface first in **Sessions -> Quorum**, load concurrently up to four projects at a time, publish refreshed Watch counts once complete, filter checkout-scoped runs before applying history limits, and show explicit errors with **Retry** when loading fails.
+- **macOS per-device permission toggles (`2.53.1`, build `137`):** Added a **Permissions** section under each paired device in **Settings -> Remote** with toggles for `tasks`, `cancel`, `steer`, `evaluate`, `approve`, `review`, `superagents`, `edit`, `queue`, `restore`, and `optimize` so permissions can be adjusted or downgraded to read-only without re-pairing.
+- **iOS, watchOS, and Widget Companion `0.3.1` (build `22`):** Ships with default-pair Quorum launch, active-first project ordering, paused workflow resume, explicit history error recovery, and synchronized Watch updates.
+
 ## [2.53.0] - 2026-12-29
 
 - **Quorum multi-agent workflows** expand across US labs (Codex, Claude Code, Antigravity, Grok), China frontier CLIs (Qwen Code, Kimi Code), Local AI engines (Ollama, LM Studio, llama.cpp, MLX), and isolated SuperagentOS VMs. Apply is digest-bound with atomic rollback, coordinated macOS `kqueue` cutoff, isolated recovery archives, and hardened subscription environment filtering.

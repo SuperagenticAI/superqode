@@ -1,5 +1,14 @@
 # SuperQode for macOS public beta
 
+## 2.53.1 (build 137)
+
+This bug-fix release bundles Python engine 2.53.1 and pairs with iOS, watchOS, and Widget Companion 0.3.1 (build 22).
+
+- **Default-pair Companion Quorum launch:** Paired iPhones and iPads using default permissions can now launch Quorum workflows and Factory Quorum loops without granting Git staging (`review`). Approval-gated actions (Factory human gates and Apply) and project isolation remain enforced.
+- **Per-device Remote permission toggles:** Open **Settings -> Remote** and expand **Permissions** under any paired device to toggle `tasks`, `cancel`, `steer`, `evaluate`, `approve`, `review`, `superagents`, `edit`, `queue`, `restore`, and `optimize` without re-pairing.
+- **Paused workflow resume & scoped history:** Added lease-bound Quorum resume (`quorum.workflow.continue`) with stale-attempt checks and checkout-scoped listing before applying mobile history limits.
+- **Companion `0.3.1` (build `22`):** Surfaces active and historical Quorum projects first, loads projects concurrently with a single Watch refresh, shows explicit history load errors with **Retry**, and adds **Resume workflow** for eligible paused or stopped runs.
+
 ## 2.53.0 (build 136)
 
 This version syncs the macOS app version with bundled Python engine 2.53.0 and pairs with iOS, watchOS, and Widget Companion 0.3.0 (build 21).
