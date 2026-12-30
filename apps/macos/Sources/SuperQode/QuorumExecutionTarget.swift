@@ -61,7 +61,7 @@ struct QuorumTarget: Sendable {
   }
   var key: String {
     guard guest else { return "local" }
-    return ["superagentos", machine, space, network, isolation, String(autoStart), String(connected)]
+    return ["superagentos", machine, space, network, isolation, String(autoStart), String(connected), String(discoveryRevision)]
       .joined(separator: "|")
   }
   var parameters: [String: Any] {
@@ -84,6 +84,9 @@ struct QuorumExecutionTarget: View {
   @State private var startingMachine = false
   @State private var showSetupSheet = false
   @State private var copiedSetup = false
+  @State private var installMember = ""
+  @State private var installing = false
+  @State private var installMessage = ""
 
   var body: some View {
     VStack(alignment: .leading, spacing: harnessSetup ? 10 : 16) {
@@ -480,19 +483,40 @@ struct QuorumExecutionTarget: View {
         ForEach(members, id: \.self) { id in
           let route = routes.first { string($0, "id") == id }
           let ready = route?["available"] as? Bool
-          let dot: Color = ready == nil ? .secondary : (ready == true ? .green : .orange)
+          let restoring = route?["restore_on_start"] as? Bool == true
+          let version = route?["pinned_version"] as? String ?? ""
+          let dot: Color = ready == nil ? .secondary : (ready == true && !restoring ? .green : .orange)
           HStack(spacing: 7) {
             HarnessIcon(identity: HarnessIdentity(["id": id]), size: 20)
             Text(agentDisplayName(id))
               .font(.system(size: 13, weight: .semibold))
             Circle().fill(dot).frame(width: 7, height: 7)
-            Text(ready == nil ? "Checking" : (ready == true ? "Ready" : "Setup needed"))
+            Text(restoring ? "Restore on start" : (ready == nil ? "Checking" : (ready == true ? "Ready" : "Setup needed")))
               .font(.system(size: 12, weight: .medium))
               .foregroundStyle(.secondary)
+            if !version.isEmpty {
+              Text("v" + version).font(.caption).foregroundStyle(.secondary)
+            }
           }
           .padding(.vertical, 6).padding(.horizontal, 11)
           .background(Color.qPanel, in: Capsule())
           .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+        }
+      }
+      if routes.contains(where: { $0["restore_on_start"] as? Bool == true }) {
+        Label("Antigravity updated itself. Starting Quorum will restore the verified VM version and keep the updated files.", systemImage: "arrow.counterclockwise")
+          .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+      }
+      if !threadMode && target.network == "nat" {
+        ForEach(members, id: \.self) { id in
+          if routes.contains(where: { string($0, "id") == id && string($0, "host") == target.machine && $0["missing"] as? Bool == true }) {
+            Button("Install \(agentShortName(id)) in this VM…") { installMember = id }
+              .disabled(installing)
+          }
+        }
+        if installing { ProgressView("Installing in SuperagentOS…").controlSize(.small) }
+        if !installMessage.isEmpty {
+          Text(installMessage).font(.callout).foregroundStyle(.secondary)
         }
       }
       if anyNeedsSetup {
@@ -504,6 +528,35 @@ struct QuorumExecutionTarget: View {
             .foregroundStyle(.secondary)
         }
       }
+    }
+    .onChange(of: target.machine) { _, _ in installMember = ""; installMessage = "" }
+    .confirmationDialog("Install \(agentShortName(installMember)) in \(target.selected?.name ?? "the VM")?",
+      isPresented: Binding(get: { !installMember.isEmpty }, set: { if !$0 { installMember = "" } }),
+      titleVisibility: .visible, presenting: installMember) { member in
+        Button("Install in VM") {
+          let machine = target.machine
+          let project = app.projectID
+          Task { await installMissing(member, machine: machine, project: project) }
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: { _ in
+        Text("SuperagentOS will download and verify its pinned Linux package. Sign in inside the VM after installation. Your Mac CLI stays unchanged.")
+      }
+  }
+
+  private func installMissing(_ member: String, machine: String, project: String) async {
+    guard !member.isEmpty, !installing else { return }
+    installing = true
+    installMessage = ""
+    defer { installing = false }
+    do {
+      _ = try await app.engine.call("quorum.superagentos.install_missing",
+        ["project": project, "machine": machine, "member": member, "confirmed": true], timeout: .seconds(270))
+      guard machine == target.machine else { return }
+      installMessage = "\(agentShortName(member)) installed. Sign in inside the VM before starting."
+      target.refreshMachines()
+    } catch {
+      if machine == target.machine { installMessage = error.localizedDescription }
     }
   }
 

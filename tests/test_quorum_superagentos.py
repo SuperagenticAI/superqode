@@ -262,6 +262,51 @@ def test_guest_workflow(control, tmp_path, monkeypatch, mode):
     assert json.loads(trace.read_text())["collaboration_events"][-1]["action"] == "applied"
 
 
+def test_vm_test_template_passes_frozen_results_and_per_agent_flags(control, tmp_path):
+    root = _init_repo(tmp_path / "sample")
+    _write_verify_setup(root, breaking=False)
+    with (root / "adapter.py").open("a") as out:
+        out.write("print('private-verification-output')\n")
+    seal_tests(root, ["adapter.py"], actor="pytest")
+    _git(root, "add", "adapter.py")
+    _git(root, "commit", "-m", "baseline")
+    cfg = default_workflow_config(
+        execution_target="superagentos",
+        superagentos={"machine": "dev"},
+        reviewers=["grok", "antigravity"],
+        checks_only=True,
+        agent_options={
+            "grok": {"model": "grok-4.7-build-fast", "reasoning_effort": "low"},
+            "codex": {"reasoning_effort": "medium"},
+            "antigravity": {"reasoning_effort": "high"},
+        },
+    )
+    result = run_workflow(root, cfg, "Fix add", state_root=tmp_path / "state")
+    assert result["verified"] and result["can_apply"], result["reason"]
+    assert result["agents"]["grok"]["reasoning_effort"] == "low"
+    for client, flags, *_ in control.agents:
+        if client == "grok":
+            assert flags[:4] == ["--model", "grok-4.7-build-fast", "--reasoning-effort", "low"]
+        elif client == "agy":
+            assert flags[:2] == ["--effort", "high"]
+        elif client == "codex":
+            assert flags[:3] == ["exec", "-c", 'model_reasoning_effort="medium"']
+    events = result["collaboration_events"]
+    checks = [e for e in events if e["action"] == "build_checks"]
+    assert len(checks) == 1
+    assert checks[0]["candidate_digest"] == result["candidate_digest"]
+    assert [e["stage"] for e in events if e["action"] == "check_output"] == ["build", "verify"]
+    requests = [
+        e
+        for e in events
+        if e["stage"] == "build" and e["action"] == "request" and e["member"] != "codex"
+    ]
+    assert {e["member"] for e in requests} == {"grok", "antigravity"}
+    for request in requests:
+        assert checks[0]["verification"]["proof_digest"] in request["prompt"]
+        assert "private-verification-output" not in request["prompt"]
+
+
 def test_rpc_live_and_cli(control, tmp_path, monkeypatch):
     root = _init_repo(tmp_path / "project")
     monkeypatch.chdir(root)

@@ -20,7 +20,7 @@ from superqode.sandbox.superagentos import (
     identifier,
     project_bundle,
 )
-from .adapters import NATIVE_CLI_COMMANDS, WRITABLE_CLI_COMMANDS, MODEL_FAMILY
+from .adapters import NATIVE_CLI_COMMANDS, WRITABLE_CLI_COMMANDS, MODEL_FAMILY, cli_argv
 
 if TYPE_CHECKING:
     from .workflow import _WorkflowContext
@@ -93,6 +93,17 @@ def probe_guest_agents(
                 }
                 if statuses.get(client) == "ok":
                     entry["installed"] = True
+                if statuses.get(client) == "invalid-install":
+                    entry.update(
+                        status="invalid_install",
+                        reason=(
+                            f"The VM package check failed for {client}. Open Quorum to check recovery."
+                            if client == "agy"
+                            else f"Review the {client} installation in SuperagentOS."
+                        ),
+                    )
+                    agents.append(entry)
+                    continue
                 if not reply.get("timed_out") and statuses.get(client) == "missing":
                     entry.update(
                         installed=False,
@@ -223,6 +234,129 @@ def check_machine(
     return row
 
 
+# Older SuperagentOS images rebuild the entire environment inside access.run,
+# dropping AGY_CLI_DISABLE_AUTO_UPDATE from the parent. Extend just that
+# process's environment builder, then run the normal saos CLI including its
+# package validation, credential policy, umask and error handling.
+_MANAGED_AGY = """\
+import runpy, sys
+sys.path.insert(0, "/usr/local/lib/superagentos")
+import access
+environment = access.environment
+def managed_environment(tool, refs):
+    env = environment(tool, refs)
+    if tool == "agy":
+        env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+    return env
+access.environment = managed_environment
+sys.argv = sys.argv[1:]
+runpy.run_path("/usr/local/bin/saos", run_name="__main__")
+"""
+
+
+def _agy_command(command: list[str], managed: bool) -> list[str]:
+    if managed:
+        command = ["/usr/bin/python3", "-I", "-B", "-c", _MANAGED_AGY, *command]
+    return ["env", "SSH_TTY=vsock", *command]
+
+
+def _check_cli_options(backend, machine, member, options):
+    """Check the selected VM CLI's flags before uploading a project or spending a turn."""
+    client = CLIENTS[member]
+    command = ["saos", "agent", "run", client, "--"]
+    if member == "codex":
+        command.append("exec")
+    command.append("--help")
+    if member == "antigravity":
+        command = _agy_command(command, True)
+    reply = backend.exec(machine, command, timeout_sec=20)
+    if reply["exit_code"] or reply.get("timed_out"):
+        raise ValueError(
+            f"Could not check the {client} CLI options inside the VM. Refresh the machine."
+        )
+    help_text = reply["stdout"] + "\n" + reply["stderr"]
+    flags = []
+    if options.get("model"):
+        flags.append("--model")
+    if options.get("reasoning_effort"):
+        flags.append({"codex": "--config", "grok": "--reasoning-effort"}.get(member, "--effort"))
+    for flag in flags:
+        if flag not in help_text:
+            raise ValueError(
+                f"The VM's {client} CLI lacks {flag}. Choose CLI defaults under Models & reasoning "
+                "or update the managed CLI in SuperagentOS."
+            )
+
+
+def _guest_failure(result, member):
+    # saos reports installation failures as JSON on stdout. Never paste a
+    # provider response or arbitrary guest JSON into a user-visible error.
+    try:
+        payload = json.loads(result.get("stdout") or "{}")
+    except ValueError:
+        payload = {}
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if isinstance(error, str) and "installation differs from the lock" in error:
+        return f"{member} changed inside the VM. Refresh Quorum to check the managed installation."
+    if result.get("stderr", "").strip():
+        return result["stderr"].strip()[:500]
+    return f"{member or 'Guest command'} exited with code {result.get('exit_code', '?')}."
+
+
+def _maintenance(backend, machine, action, clients):
+    reply = backend.exec(
+        machine,
+        ["/usr/bin/python3", "-I", "-B", "-", action, *clients],
+        stdin=Path(__file__).with_name("guest_maintenance.py").read_bytes(),
+        timeout_sec=45,
+    )
+    if reply["exit_code"] or reply.get("timed_out"):
+        raise ValueError("Could not verify the original managed package.")
+    payload = json.loads(reply["stdout"])
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid managed package response.")
+    return payload
+
+
+def _ready_check(backend, machine, client):
+    reply = backend.exec(machine, ["saos", "ready", "--agent", client, "--json"])
+    if reply.get("timed_out"):
+        raise ValueError(f"Timed out checking {client} in the VM.")
+    data = json.loads(reply["stdout"])
+    if not isinstance(data, dict):
+        raise ValueError("Unexpected guest readiness response.")
+    checks = [c for c in data.get("checks", []) if isinstance(c, dict)]
+    entry = next((c for c in checks if c.get("name") == client), {})
+    other_failures = any(
+        c.get("name") != client and c.get("required") is True and c.get("status") != "ok"
+        for c in checks
+    )
+    ok = not reply["exit_code"] and data.get("ready") is True and not other_failures
+    return ok and (not entry or entry.get("status") == "ok"), entry, other_failures
+
+
+def install_missing_agent(machine: str, member: str) -> dict:
+    """Explicit macOS action. The VM chooses and verifies its own pinned Linux build."""
+    machine = identifier(machine)
+    client = CLIENTS.get(member)
+    if not client:
+        raise ValueError("Choose a supported VM agent.")
+    backend = SuperagentOSBackend(timeout=240)
+    check_machine(backend, machine, SuperagentOSConfig(machine=machine, network_mode="nat"))
+    ready, entry, other_failures = _ready_check(backend, machine, client)
+    if ready or entry.get("status") != "missing" or other_failures:
+        raise ValueError("The installation status changed. Refresh the VM agents first.")
+    reply = backend.exec(machine, ["saos", "agent", "install", client, "--apply"], timeout_sec=225)
+    if reply["exit_code"] or reply.get("timed_out"):
+        raise ValueError(
+            f"SuperagentOS could not install {client}. Check the VM network and available space."
+        )
+    ready, entry, _ = _ready_check(backend, machine, client)
+    if not ready or entry.get("verified") is not True or entry.get("source") != "installed":
+        raise ValueError(f"SuperagentOS could not verify the new {client} installation.")
+    return {"installed": True, "member": member, "machine": machine}
+
+
 def guest_routes(
     config: SuperagentOSConfig,
     members: list[str],
@@ -230,6 +364,7 @@ def guest_routes(
     allowed: bool,
     *,
     allow_start: bool = True,
+    repair: bool = False,
 ) -> tuple[dict, list[dict], list[str]]:
     blockers = []
     metadata = config.to_dict()
@@ -271,23 +406,35 @@ def guest_routes(
     routes = []
     for member in members:
         client = CLIENTS.get(member)
+        managed = pending = missing = False
         problem = blockers[0] if blockers else ""
         if not client:
             problem = f"{member} is unavailable in SuperagentOS. Choose {', '.join(CLIENTS)}."
         elif not problem and not stopped_pending_autostart:
             setup = f"Inside the guest run saos setup and saos agent run {client} -- login, then check saos ready --agent {client} --json."
             try:
-                reply = backend.exec(
-                    config.machine,
-                    ["saos", "ready", "--agent", client, "--json"],
+                ready, entry, other_failures = _ready_check(backend, config.machine, client)
+                missing = not ready and entry.get("status") == "missing" and not other_failures
+                if entry.get("status") == "invalid-install":
+                    setup = f"The {client} installation failed the VM package check. Review it in SuperagentOS before restarting."
+                    if client == "agy" and not other_failures:
+                        if repair:
+                            restored = _maintenance(backend, config.machine, "restore", [client])
+                            if not restored.get("retained"):
+                                raise ValueError("Missing Antigravity recovery receipt.")
+                            metadata["retained_agy_package"] = restored["retained"]
+                            ready, entry, _ = _ready_check(backend, config.machine, client)
+                            if not ready or entry.get("verified") is not True:
+                                raise ValueError(
+                                    "Antigravity did not pass verification after recovery."
+                                )
+                        else:
+                            check = _maintenance(backend, config.machine, "inspect", [client])
+                            pending = check.get("recoverable") is True
+                managed = (
+                    ready and entry.get("verified") is True and entry.get("source") == "installed"
                 )
-                ready = json.loads(reply["stdout"])
-                if (
-                    reply["exit_code"]
-                    or reply.get("timed_out")
-                    or not isinstance(ready, dict)
-                    or ready.get("ready") is not True
-                ):
+                if not ready and not pending:
                     problem = setup
             except (ValueError, OSError, SuperagentOSError) as exc:
                 problem = f"{exc}. {setup}"
@@ -301,6 +448,9 @@ def guest_routes(
                 id=member,
                 client=client,
                 available=not problem,
+                managed=managed,
+                missing=missing,
+                restore_on_start=pending,
                 reason=reason,
                 host=config.machine,
                 family=MODEL_FAMILY.get(member, member),
@@ -310,6 +460,17 @@ def guest_routes(
                 read_only_enforced=True,
             )
         )
+    clients = [r["client"] for r in routes if r["managed"] or r["restore_on_start"]]
+    if clients:
+        try:
+            versions = _maintenance(backend, config.machine, "versions", clients).get("versions")
+            if isinstance(versions, dict):
+                for route in routes:
+                    if route["client"] in clients:
+                        route["pinned_version"] = str(versions.get(route["client"], ""))[:48]
+        except (ValueError, OSError, SuperagentOSError):
+            pass  # The optional label cannot override saos ready.
+    metadata["managed_clients"] = [r["client"] for r in routes if r["managed"]]
     return metadata, routes, blockers
 
 
@@ -472,6 +633,9 @@ class GuestWorkflow:
         if self.prepared:
             return
         check_machine(self.backend, self.machine, self.config)
+        for member, options in self.ctx.config.agent_options.items():
+            if CLIENTS.get(member) in self.meta.get("managed_clients", []):
+                _check_cli_options(self.backend, self.machine, member, options)
         build = next((stage for stage in self.ctx.config.stages if stage.kind == "build"), None)
         tree = self.ctx.root
         if build:
@@ -542,13 +706,13 @@ class GuestWorkflow:
             }
         return branch
 
-    def cleanup_forks(self, machine: str | None = None) -> None:
+    def cleanup_forks(self, machine: str | None = None, *, only: str = "") -> None:
         """Best-effort unmount and delete read-only overlay forks using a fresh bounded backend."""
         target = machine or self.config.machine
         if not target:
             return
         with self.ctx.reservation_lock:
-            pending = sorted(self._forks.get(target, ()))
+            pending = sorted(b for b in self._forks.get(target, ()) if not only or b == only)
         if not pending:
             return
         # Always use a fresh backend without cancel_event so cancelled runs still clean up forks.
@@ -729,17 +893,27 @@ class GuestWorkflow:
             )
             if receipt.get("timed_out") or result.get("timed_out"):
                 label = member.capitalize() if member else "Guest command"
+                hint = (
+                    " Choose a faster model, lower reasoning effort or increase Time per call."
+                    if member in {"grok", "codex", "antigravity", "claude"}
+                    else ""
+                )
                 raise SuperagentOSError(
-                    f"{label} timed out after {exec_timeout}s in SuperagentOS (run {run})."
+                    f"{label} timed out after {exec_timeout}s in SuperagentOS.{hint} (run {run})"
                 )
             if any(r["exit_code"] for r in (result, receipt)):
-                raise SuperagentOSError(f"Guest run {run} failed: {result['stderr'][:500]}")
+                failure = _guest_failure(
+                    {**result, "exit_code": receipt["exit_code"] or result["exit_code"]}, member
+                )
+                raise SuperagentOSError(f"Guest run {run} failed: {failure}")
             if member and not write and _has_file_changes(receipt):
                 raise SuperagentOSError("A read-only guest agent modified its fork.")
             return result
         finally:
             if not write:
-                self.cleanup_forks(machine)
+                # A parallel reviewer may have just created its fork but not
+                # yet started saos exec. Only reclaim our own fork here.
+                self.cleanup_forks(machine, only=space)
 
     def ingest(self, rows: list[dict], member: str, run: str = "") -> None:
         with self.ctx.reservation_lock:
@@ -766,14 +940,14 @@ class GuestWorkflow:
                 prompt,
             ]
         else:
-            args = [prompt if arg == "{prompt}" else arg for arg in commands[member][1:]]
+            args = cli_argv(member, commands[member], prompt, self.ctx.config.agent_options)[1:]
             if member == "claude" and not write:
                 args.extend(["--permission-mode", "plan"])
         command = ["saos", "agent", "run", CLIENTS[member], "--", *args]
         if member == "antigravity":
             # Headless agy selects file-based OAuth storage (instead of GNOME Keyring)
             # when SSH_TTY is set, and SuperagentOS access.py preserves SSH_TTY.
-            command = ["env", "SSH_TTY=vsock", *command]
+            command = _agy_command(command, "agy" in self.meta.get("managed_clients", []))
         result = self.tracked(member, command, timeout, write=write)
         if write:
             self.save(f"build-{self.ctx.repair}-{self.ctx.round}")

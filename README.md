@@ -177,6 +177,8 @@ One coding model regularly misses defects that another model catches immediately
 
 [Read the Quorum Guide](docs/quorum.md) · [Explore SuperQode Quorum](https://superqode.dev/quorum) · [CLI Reference](docs/cli-reference/quorum-commands.md)
 
+In the Mac app, set **Reasoning** on each supported agent’s card. Open **Advanced settings** to choose models and a time limit per call. These choices apply only to this Quorum workflow.
+
 ## CodeGem for Gemini and Gemma
 
 CodeGem is SuperQode's native six-tool Python harness for Google's model

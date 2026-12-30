@@ -119,10 +119,16 @@ The welcome page and **Help → Getting Started & Learning** guide you through c
 
 ## Start a Quorum task
 
-Open a Git project, choose **Quorum**, type a goal and select **Preview team**.
-Check the two agent cards, privacy summary and call range. Choose **Start Quorum**
-when ready. Manual is the default. Automatic and recursive planning are optional.
-A run leaves a separate candidate for you to inspect and apply.
+Open a Git project, choose **Quorum**, enter a goal and select a team. Set
+**Reasoning** on each Codex, Grok, Antigravity or Claude Code card. Expand
+**Advanced settings** to change models or the team's **Time per call**.
+The workflow's remaining time still limits each call.
+
+For SuperagentOS, check the CLI versions on the selected VM. Confirm any
+missing CLI installation and sign in on the VM. Check the team, privacy
+summary and call range in the preview. Choose **Start Quorum**
+when ready. Inspect the candidate and the check results in **SuperTrace**
+before you apply the change.
 
 Use **Privacy** to prevent new Quorum agent and check launches for this repository.
 You can still preview teams and inspect traces. Local inference alone cannot

@@ -2,6 +2,55 @@ import XCTest
 @testable import SuperQode
 
 final class QuorumSetupTests: XCTestCase {
+  func testModelResetKeepsReasoningWhenAgentsSwapRoles() {
+    var options = QuorumAgentOptions()
+    options.effort["grok"] = "medium"
+    options.effort["codex"] = "xhigh"
+    options.models["claude"] = "other-team-model"
+    options.timeout = 300
+    options.useDefaultModels(for: ["codex", "grok"])
+    XCTAssertEqual(options.parameters(["grok", "codex"], guest: true), [
+      "codex": ["reasoning_effort": "xhigh"], "grok": ["reasoning_effort": "medium"]
+    ])
+    XCTAssertEqual(options.models["claude"], "other-team-model")
+    XCTAssertEqual(options.timeout, 300)
+  }
+
+  @MainActor func testInlineReasoningHasRoomInSmallTeamCards() {
+    for id in ["codex", "grok", "antigravity", "claude", "local-ollama", "kimi"] {
+      let picker = QuorumReasoningPicker(options: .constant(QuorumAgentOptions()), id: id, guest: true)
+      let size = NSHostingView(rootView: picker).fittingSize
+      if QuorumAgentOptions.efforts[id] != nil {
+        XCTAssertGreaterThan(size.height, 16, id)
+        XCTAssertLessThanOrEqual(size.width, 202, id)
+      } else {
+        XCTAssertEqual(size.height, 0, id)
+      }
+    }
+  }
+
+  func testCLIOptionsFollowSelectedTeamAndTarget() {
+    var options = QuorumAgentOptions()
+    let team = ["codex", "grok", "antigravity", "local-ollama"]
+    XCTAssertEqual(options.parameters(team, guest: false), [:])
+    XCTAssertEqual(options.parameters(team, guest: true), [
+      "grok": ["model": "grok-4.7-build-fast", "reasoning_effort": "low"]
+    ])
+    let original = options.key(team, guest: true)
+    options.effort["antigravity"] = "medium"
+    options.models["codex"] = "  model-1 "
+    options.effort["local-ollama"] = "high"
+    XCTAssertNotEqual(options.key(team, guest: true), original)
+    XCTAssertEqual(options.parameters(["codex", "antigravity", "local-ollama"], guest: true),
+      ["codex": ["model": "model-1"], "antigravity": ["reasoning_effort": "medium"]])
+    let before = options.key(team, guest: true)
+    options.timeout = 900
+    XCTAssertNotEqual(options.key(team, guest: true), before)
+    options.effort["grok"] = ""
+    options.models["grok"] = ""
+    XCTAssertEqual(options.parameters(["grok"], guest: true), [:])
+  }
+
   func testTemplateScope() {
     XCTAssertEqual(QuorumTemplate.plan.phases, ["plan"])
     XCTAssertEqual(QuorumTemplate.build.phases, ["build"])

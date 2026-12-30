@@ -647,7 +647,9 @@ class QuorumDesktopService:
         if isinstance(raw, dict):
             # A target selected in the UI must also apply to saved workflows.
             overrides = {
-                key: params[key] for key in ("execution_target", "superagentos") if key in params
+                key: params[key]
+                for key in ("execution_target", "superagentos", "agent_options")
+                if key in params
             }
             return workflow_config_from_dict({**raw, **overrides})
         reviewers = params.get("reviewers") or ["antigravity"]
@@ -667,6 +669,7 @@ class QuorumDesktopService:
             builder=str(params.get("builder") or "codex"),
             execution_target=execution_target,
             superagentos=params.get("superagentos", {}),
+            agent_options=params.get("agent_options", {}),
             reviewers=reviewers,
             phases=phases,
             policy=str(params.get("policy") or "severity-gated"),
@@ -1183,6 +1186,15 @@ class QuorumDesktopService:
             return probe_guest_agents(
                 machine_id,
                 [str(m) for m in members] if isinstance(members, list) else None,
+            )
+        if action == "superagentos.install_missing":
+            from superqode.quorum.superagentos import install_missing_agent
+
+            if params.get("confirmed") is not True:
+                raise ValueError("Confirm the VM agent installation first.")
+            require_execution(self.service.project(params["project"]), self.state_root)
+            return install_missing_agent(
+                str(params.get("machine") or ""), str(params.get("member") or "")
             )
         if action == "privacy":
             return policy(

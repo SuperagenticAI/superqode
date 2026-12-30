@@ -856,6 +856,56 @@ def _extract_kimi_stream_json(raw: str) -> str:
 Invoker = Callable[[str, str, Path, int], str]
 
 
+CLI_EFFORTS = {
+    "codex": ("low", "medium", "high", "xhigh"),
+    "grok": ("low", "medium", "high"),
+    "antigravity": ("none", "low", "medium", "high", "xhigh", "max"),
+    "claude": ("low", "medium", "high", "max"),
+}
+
+
+def normalize_agent_options(raw: Any) -> dict[str, dict[str, str]]:
+    """Only allow explicit per-run model and effort overrides, never arbitrary CLI flags."""
+    if not isinstance(raw, dict):
+        raise ValueError("agent_options must be a mapping")
+    result = {}
+    for member, options in raw.items():
+        if member not in CLI_EFFORTS or not isinstance(options, dict):
+            raise ValueError(f"Unsupported CLI options for {member!r}")
+        if set(options) - {"model", "reasoning_effort"}:
+            raise ValueError(f"Unknown CLI option for {member}")
+        model = options.get("model", "")
+        effort = options.get("reasoning_effort", "")
+        if not isinstance(model, str) or (
+            model and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/()+ -]{0,119}", model)
+        ):
+            raise ValueError(f"Enter a valid model name for {member}")
+        if not isinstance(effort, str) or (effort and effort not in CLI_EFFORTS[member]):
+            raise ValueError(f"Unsupported reasoning effort for {member}")
+        if model or effort:
+            result[member] = {key: value for key, value in options.items() if value}
+    return result
+
+
+def cli_argv(
+    member: str, template: list[str], prompt: str, agent_options: dict | None = None
+) -> list[str]:
+    """Build the same argument vector for local and guest seats, preserving role flags."""
+    options = normalize_agent_options(agent_options or {}).get(member, {})
+    flags = []
+    if model := options.get("model"):
+        flags.extend(["--model", model])
+    if effort := options.get("reasoning_effort"):
+        if member == "codex":
+            flags.extend(["-c", f'model_reasoning_effort="{effort}"'])
+        else:
+            flags.extend(["--reasoning-effort" if member == "grok" else "--effort", effort])
+    position = 2 if member == "codex" else 1
+    argv = [prompt if part == "{prompt}" else part for part in template]
+    argv[position:position] = flags
+    return argv
+
+
 def invoke_native_cli(
     member_id: str,
     prompt: str,
@@ -864,6 +914,7 @@ def invoke_native_cli(
     *,
     require_verified_route: bool = True,
     cancel_event: Any = None,
+    agent_options: dict | None = None,
 ) -> str:
     """Invoke an installed official coding-agent CLI strictly in subscription-only read-only mode.
 
@@ -914,7 +965,7 @@ def invoke_native_cli(
             "Use only the supplied evidence and return the requested response directly.\n" + prompt
         )
     before_tree = snapshot_directory_digest(cwd)
-    argv = [part.replace("{prompt}", prompt) for part in template]
+    argv = cli_argv(cid, template, prompt, agent_options)
     proc = _run_cli_process(
         argv,
         cwd=cwd,
@@ -958,6 +1009,7 @@ def invoke_native_cli_write(
     *,
     require_verified_route: bool = True,
     cancel_event: Any = None,
+    agent_options: dict | None = None,
 ) -> str:
     """Invoke one native CLI as an authorized single writer for a build stage.
 
@@ -987,7 +1039,7 @@ def invoke_native_cli_write(
             raise UnverifiedRouteError(
                 f"Builder {cid!r} route is unverified ({check.status}): {check.reason}"
             )
-    argv = [part.replace("{prompt}", prompt) for part in template]
+    argv = cli_argv(cid, template, prompt, agent_options)
     proc = _run_cli_process(
         argv,
         cwd=cwd,

@@ -40,6 +40,14 @@ Quorum mixes any combination of supported builders and reviewers in the same wor
 - **China Frontier CLIs:** Alibaba Qwen Code (`qwen`) and Moonshot Kimi Code (`kimi`). Kimi Code runs with automatic permissions in noninteractive prompt mode and is restricted to the Builder role until its CLI provides an enforced read-only review mode.
 - **Local AI Engines:** Ollama, LM Studio, llama.cpp, and MLX on your Mac.
 
+### Set reasoning and call limits on Mac
+
+Select a team, then choose **Reasoning** on the Codex, Grok, Antigravity or Claude Code card. For example, you can give the builder more time to reason and use a lower effort for a quick review. Each choice follows the agent if you swap roles. It leaves the CLI’s own preferences unchanged.
+
+In **Advanced settings**, choose a model for each supported agent and set **Time per call** for the team. The default is 10 minutes. Each call also ends when the overall workflow budget runs out. On SuperagentOS, Grok starts with `grok-4.7-build-fast` and low reasoning effort. **Use CLI model defaults** resets model choices and keeps the reasoning settings.
+
+For a SuperagentOS run, check the CLI versions on the selected machine. Confirm any missing CLI installation and sign in inside the VM. If Antigravity updated itself, Quorum can restore a saved copy of the pinned version when it matches the VM’s installation record. Preview shows pending recovery. Starting the workflow performs it.
+
 ### Local Quorum on Mac (Local Writer & Local Reviewer)
 
 You can run Quorum entirely on your Mac using local models, or pair a **Local Reviewer** alongside a US or China frontier CLI Builder:

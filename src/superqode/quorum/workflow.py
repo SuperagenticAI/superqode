@@ -45,6 +45,7 @@ from .adapters import (
     InvocationCancelled,
     invoke_native_cli,
     invoke_native_cli_write,
+    normalize_agent_options,
     snapshot_directory_digest,
 )
 from .ballot import (
@@ -175,12 +176,14 @@ class WorkflowConfig:
     checks_only: bool = False
     execution_target: str = "local"
     superagentos: SuperagentOSConfig = field(default_factory=SuperagentOSConfig)
+    agent_options: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "execution_target": self.execution_target,
             "superagentos": self.superagentos.to_dict(),
+            **({"agent_options": self.agent_options} if self.agent_options else {}),
             "policy": self.policy,
             "max_rounds": self.max_rounds,
             "stagnation_rounds": self.stagnation_rounds,
@@ -410,6 +413,7 @@ def normalize_workflow_config(config: WorkflowConfig) -> WorkflowConfig:
         name=name,
         execution_target=config.execution_target,
         superagentos=SuperagentOSConfig.parse(config.superagentos),
+        agent_options=normalize_agent_options(config.agent_options),
         policy=policy,
         max_rounds=max_rounds,
         stagnation_rounds=stagnation_rounds,
@@ -481,6 +485,7 @@ def workflow_config_from_dict(data: dict[str, Any]) -> WorkflowConfig:
             max_provider_calls=int(data.get("max_provider_calls") or 24),
             max_wall_seconds=int(data.get("max_wall_seconds") or 1800),
             timeout_s=int(data.get("timeout_s") or 180),
+            agent_options=data.get("agent_options", {}),
             base_ref=str(data.get("base_ref") or "HEAD"),
             checks_only=data.get("checks_only") is True,
             challenge=data.get("challenge") is True,
@@ -578,6 +583,7 @@ def default_workflow_config(
     challenge: bool = False,
     execution_target: str = "local",
     superagentos: SuperagentOSConfig | dict[str, Any] | None = None,
+    agent_options: dict[str, dict[str, str]] | None = None,
 ) -> WorkflowConfig:
     if serial_reviewers is None:
         serial_reviewers = execution_target != "superagentos"
@@ -596,6 +602,7 @@ def default_workflow_config(
             name="quorum-workflow",
             execution_target=execution_target,
             superagentos=SuperagentOSConfig.parse({} if superagentos is None else superagentos),
+            agent_options={} if agent_options is None else agent_options,
             checks_only=checks_only,
             challenge=challenge,
             serial_reviewers=serial_reviewers,
@@ -1944,6 +1951,7 @@ def workflow_preflight(
     *,
     state_root=None,
     preview_only: bool = False,
+    repair_guest: bool = False,
 ) -> dict:
     from .adapters import (
         BUILDER_ONLY_CLI_MEMBERS,
@@ -1969,6 +1977,7 @@ def workflow_preflight(
             writers,
             privacy["execution_allowed"],
             allow_start=not preview_only,
+            repair=repair_guest and not preview_only,
         )
     local_identities: dict[str, tuple[set[str], str]] = {}
     for route in map(
@@ -2057,6 +2066,8 @@ def workflow_preflight(
                 canonical_identity=primary_canon,
             )
         routes.append(route_entry)
+    for route in routes:
+        route.update(config.agent_options.get(route["id"], {}))
     calls = sum(_stage_calls(config, stage) for stage in config.stages)
     checks = any(s.phase == "qa" for s in config.stages) and (root / config.verify_config).is_file()
     blockers = list(guest_blockers) if privacy["execution_allowed"] else [privacy["notice"]]
@@ -3822,6 +3833,61 @@ def _run_build_stage(
     return result
 
 
+def _guest_review_evidence(ctx, worktree, digest, round_num):
+    """Give read-only Build reviewers independent evidence for the Test template.
+
+    This is advisory. The Test gate still verifies the accepted candidate again.
+    """
+    if not ctx.guest or not ctx.config.checks_only:
+        return ""
+    from dataclasses import replace
+    from .guest_checks import _digest as snapshot_digest
+
+    qa = next((s for s in ctx.config.stages if s.phase == "qa"), None)
+    if not qa:
+        return ""
+    if _verification_inputs(ctx.root, ctx.config.verify_config) != ctx.verification_inputs:
+        raise ValueError("Verification inputs changed before Build review.")
+    snapshot = snapshot_digest(worktree)
+    evidence_id = f"build-evidence-{round_num}-{ctx.budget.calls}"
+    original = ctx.candidate
+    try:
+        ctx.candidate = worktree
+        proof = _maybe_run_verification(ctx, replace(qa, id=evidence_id))
+    finally:
+        ctx.candidate = original
+    if (
+        _candidate_digest(worktree, ctx.config.base_ref) != digest
+        or snapshot_digest(worktree) != snapshot
+        or _verification_inputs(ctx.root, ctx.config.verify_config) != ctx.verification_inputs
+    ):
+        raise ValueError("Candidate or verification inputs changed during Build checks.")
+    if not proof or not proof.get("proof_digest"):
+        raise ValueError((proof or {}).get("error") or "Missing independent Build check evidence.")
+    ctx.record(
+        ctx.stage,
+        "build_checks",
+        candidate_digest=digest,
+        verification=proof,
+        verdict="passed" if proof["passed"] else "failed",
+    )
+    # Never copy command output, local paths, or free-form summaries into prompts.
+    evidence = dict(
+        candidate_digest=digest,
+        proof_digest=proof["proof_digest"],
+        passed=proof["passed"],
+        layers=[
+            {"measure_id": item["measure_id"], "passed": item["passed"]} for item in proof["layers"]
+        ],
+    )
+    return (
+        "\nINDEPENDENT SUPERGAUGE EXECUTION on this exact frozen candidate in a fresh "
+        "SuperagentOS fork using the sealed project checks. Evaluate verification against "
+        "these results and review test coverage separately. No need to rerun commands.\n"
+        + json.dumps(evidence)
+    )
+
+
 def _run_build_stage_rounds(
     ctx: _WorkflowContext,
     stage: StageSpec,
@@ -3973,6 +4039,7 @@ def _run_build_stage_rounds(
             )
             if before_review != pending["digest"]:
                 raise ValueError("Candidate changed before review. Start a fresh workflow.")
+            assignment += _guest_review_evidence(ctx, worktree, before_review, round_num)
 
             def review_invoker(member, prompt, cwd, timeout):
                 # Serial panels can spend most of the deadline on the first reviewer.
@@ -4494,9 +4561,13 @@ def run_workflow(
         attempt = int(prior_state.get("resume_count", 0)) + 1 if prior_state else 0
         cancel_event = _WorkflowCancellation(cancel_event, run_dir, attempt)
         if invoker is invoke_native_cli:
-            invoker = functools.partial(invoker, cancel_event=cancel_event)
+            invoker = functools.partial(
+                invoker, cancel_event=cancel_event, agent_options=cfg.agent_options
+            )
         if writer_invoker is invoke_native_cli_write:
-            writer_invoker = functools.partial(writer_invoker, cancel_event=cancel_event)
+            writer_invoker = functools.partial(
+                writer_invoker, cancel_event=cancel_event, agent_options=cfg.agent_options
+            )
         return _run_workflow_locked(
             root_path=root_path,
             cfg=cfg,
@@ -4635,8 +4706,9 @@ def _run_workflow_locked(
     if prior_state and prior_state.get("verification_inputs", checks) != checks:
         raise ValueError("Verification inputs changed. Start a new workflow.")
     payload["verification_inputs"] = checks
+    ctx.verification_inputs = checks
     payload["preflight"] = workflow_preflight(
-        root_path, cfg, state_root=base_state, preview_only=False
+        root_path, cfg, state_root=base_state, preview_only=False, repair_guest=True
     )
     local_dup_blockers = [
         b
@@ -4648,6 +4720,7 @@ def _run_workflow_locked(
     if cfg.execution_target == "superagentos":
         require_runnable(payload["preflight"])
         metadata = payload.setdefault("superagentos", dict(payload["preflight"]["superagentos"]))
+        metadata.update(payload["preflight"]["superagentos"])
         ctx.guest = GuestWorkflow(ctx, metadata, base_commit)
     payload.setdefault("repair_history", [])
     ctx.repair = len(payload["repair_history"])
@@ -4700,7 +4773,7 @@ def _run_workflow_locked(
                 role="lead" if route["permission"] == "isolated writer" else "reviewer",
             ),
         )
-        for meta_key in ("engine", "engine_label", "model", "display_name"):
+        for meta_key in ("engine", "engine_label", "model", "display_name", "reasoning_effort"):
             if route.get(meta_key):
                 seat[meta_key] = route[meta_key]
         seat.pop("started_at", None)

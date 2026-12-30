@@ -7,6 +7,12 @@ struct QuorumWorkflowSheet: View {
   @EnvironmentObject var app: Workspace
   @State private var localSeats: [[String: Any]] = []
   @State private var target = QuorumTarget()
+  @State private var agentOptions = QuorumAgentOptions()
+  private var optionMembers: [String] {
+    var ids = [builder] + selectedReviewers
+    if onExhaustion == "chair_resolve", !chair.isEmpty, !ids.contains(chair) { ids.append(chair) }
+    return ids
+  }
   @State private var previewTask: Task<Void, Never>?
   @State private var localLead = "codex"
   @State private var localReviewers: [String] = []
@@ -189,6 +195,8 @@ struct QuorumWorkflowSheet: View {
       "max_rounds": maxRounds,
       "max_provider_calls": max(1, maxProviderCalls - formationSpent),
       "max_wall_seconds": maxWallSeconds,
+      "timeout_s": agentOptions.timeout,
+      "agent_options": agentOptions.parameters(optionMembers, guest: target.guest),
     ]
     if target.guest { params["superagentos"] = target.parameters }
     if onExhaustion == "chair_resolve" && !chair.isEmpty { params["chair"] = chair }
@@ -197,7 +205,7 @@ struct QuorumWorkflowSheet: View {
 
   private var configKey: String {
     [target.key, String(checksOnly), builder, selectedReviewers.joined(separator: ","), orderedPhases.joined(separator: ","),
-     policy, mode, String(serialReviewers), onExhaustion, chair, String(maxRounds), String(maxProviderCalls - formationSpent), String(maxWallSeconds), app.projectID]
+     policy, mode, String(serialReviewers), onExhaustion, chair, String(maxRounds), String(maxProviderCalls - formationSpent), String(maxWallSeconds), agentOptions.key(optionMembers, guest: target.guest), app.projectID]
       .joined(separator: "|")
   }
 
@@ -723,19 +731,25 @@ struct QuorumWorkflowSheet: View {
   }
 
   private func member(_ id: String, _ role: String) -> some View {
-    HStack(spacing: 9) {
-      QuorumMemberMark(id: id, seat: seats.first { string($0, "id") == id }, size: 30)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(seatName(id)).font(.system(size: 16, weight: .semibold)).lineLimit(2)
-        Text(role + " · " + string(seats.first { string($0,"id") == id } ?? [:], "family", "unknown") + (target.guest ? " · SuperagentOS" : " · This Mac"))
-          .font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(2)
+    VStack(alignment: .leading, spacing: 7) {
+      HStack(spacing: 9) {
+        QuorumMemberMark(id: id, seat: seats.first { string($0, "id") == id }, size: 30)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(seatName(id)).font(.system(size: 16, weight: .semibold)).lineLimit(2)
+          Text(role + " · " + string(seats.first { string($0,"id") == id } ?? [:], "family", "unknown") + (target.guest ? " · SuperagentOS" : " · This Mac"))
+            .font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(2)
+        }
+        if running && string(liveProgress, "member") == id {
+          ProgressView().controlSize(.small)
+        } else if !availableSeatIDs.contains(id) {
+          Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+        }
+        Spacer()
       }
-      if running && string(liveProgress, "member") == id {
-        ProgressView().controlSize(.small)
-      } else if !availableSeatIDs.contains(id) {
-        Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+      if !running && !viewingHistory {
+        QuorumReasoningPicker(options: $agentOptions, id: id, guest: target.guest)
+          .disabled(planning || preparing)
       }
-      Spacer()
     }.padding(10)
       .background((role == "Reviewer" ? Color.teal : Color.indigo).opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
   }
@@ -838,9 +852,17 @@ struct QuorumWorkflowSheet: View {
   }
 
   private var teamSummary: some View {
-    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: min(3, selectedReviewers.count + 1)), alignment: .leading) {
-      member(builder, selectedPhases.contains("build") ? "Builder" : "Lead")
-      ForEach(selectedReviewers, id: \.self) { id in member(id, "Reviewer") }
+    let columns = optionMembers.count < 3
+      ? Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .topLeading), count: optionMembers.count)
+      : [GridItem(.adaptive(minimum: 222), spacing: 10, alignment: .topLeading)]
+    return LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
+      ForEach(optionMembers, id: \.self) { id in
+        if id == builder {
+          member(id, selectedPhases.contains("build") ? "Builder" : "Lead")
+        } else {
+          member(id, selectedReviewers.contains(id) ? "Reviewer" : "Chair")
+        }
+      }
     }
   }
 
@@ -898,6 +920,13 @@ struct QuorumWorkflowSheet: View {
               .disabled(planning)
               .onChange(of: target.guest) { _, guest in switchTarget(guest) }
             team.controlSize(.large).font(.system(size: 14))
+            QuorumAgentSettings(options: $agentOptions, members: optionMembers,
+              guest: target.guest, wallSeconds: maxWallSeconds)
+              .disabled(planning)
+            if target.guest && checksOnly && selectedPhases.contains("verify") {
+              Text("SuperGauge checks each build before review and tests the approved change again.")
+                .font(.caption).foregroundStyle(.secondary)
+            }
             if preview["same_family"] as? Bool == true {
               Label("Some models share a family. Independent votes may share blind spots.",systemImage:"person.2").font(.callout).foregroundStyle(.secondary)
             }

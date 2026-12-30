@@ -14,6 +14,12 @@ struct QuorumWorkspaceView: View {
   // Goal & workflow setup
   @State private var task = ""
   @State private var target = QuorumTarget()
+  @State private var agentOptions = QuorumAgentOptions()
+  private var optionMembers: [String] {
+    var ids = [builder] + selectedReviewers
+    if onExhaustion == "chair_resolve", !chair.isEmpty, !ids.contains(chair) { ids.append(chair) }
+    return ids
+  }
   @State private var localSeats: [[String: Any]] = []
   @State private var builder = "codex"
   @State private var selectedReviewers: [String] = ["grok", "antigravity"]
@@ -142,7 +148,7 @@ struct QuorumWorkspaceView: View {
   /// Any active Builder or Reviewer selected from a tab other than the one currently visible.
   private func selectedOtherTabSeats(excluding visibleIDs: Set<String>) -> [[String: Any]] {
     guard !target.guest else { return [] }
-    let activeIDs = Set([builder] + selectedReviewers).subtracting(visibleIDs)
+    let activeIDs = Set(optionMembers).subtracting(visibleIDs)
     guard !activeIDs.isEmpty else { return [] }
     return allSeats.filter { activeIDs.contains(string($0, "id")) }
   }
@@ -237,7 +243,8 @@ struct QuorumWorkspaceView: View {
       "max_rounds": maxRounds,
       "max_provider_calls": maxProviderCalls,
       "max_wall_seconds": maxWallSeconds,
-      "timeout_s": 300,
+      "timeout_s": agentOptions.timeout,
+      "agent_options": agentOptions.parameters(optionMembers, guest: target.guest),
     ]
     if target.guest { params["superagentos"] = target.parameters }
     if onExhaustion == "chair_resolve" && !chair.isEmpty { params["chair"] = chair }
@@ -607,6 +614,10 @@ struct QuorumWorkspaceView: View {
               stages: preview["stages"] as? [[String: Any]] ?? [],
               choose: chooseFactory, reload: { Task { await refreshFactory() } })
           }
+          if target.guest && checksOnly && selectedPhases.contains("verify") {
+            Text("SuperGauge checks each build before review and tests the approved change again.")
+              .font(.caption).foregroundStyle(.secondary)
+          }
         }
       }
       .padding(20)
@@ -782,7 +793,7 @@ struct QuorumWorkspaceView: View {
 
       if target.guest || rosterTab == "frontier" {
         // Clean 1-click Team Presets (neutral surface + brand border when active)
-        HStack(spacing: 8) {
+        FlowLayout(spacing: 8) {
           teamPresetButton("Codex + Grok + Antigravity", lead: "codex", reviewers: ["grok", "antigravity"])
           teamPresetButton("Codex + Claude", lead: "codex", reviewers: ["claude"])
           teamPresetButton("Claude + Codex + Grok", lead: "claude", reviewers: ["codex", "grok"])
@@ -851,7 +862,7 @@ struct QuorumWorkspaceView: View {
             .foregroundStyle(.secondary)
         }
       } else if rosterTab == "china" {
-        HStack(spacing: 8) {
+        FlowLayout(spacing: 8) {
           teamPresetButton("Kimi + Qwen (Build)", lead: "kimi", reviewers: ["qwen"], phasesOverride: ["build"])
           teamPresetButton("Qwen + Codex", lead: "qwen", reviewers: ["codex"])
           teamPresetButton("Kimi + Qwen + Codex (Build)", lead: "kimi", reviewers: ["qwen", "codex"], phasesOverride: ["build"])
@@ -889,7 +900,19 @@ struct QuorumWorkspaceView: View {
           await loadLocalSeats()
           await refreshPreview()
         }
+        let activeCLIs = optionMembers.filter { QuorumAgentOptions.efforts[$0] != nil }
+        if !activeCLIs.isEmpty {
+          Text("Also active in this team").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+          ForEach(activeCLIs, id: \.self) { id in
+            if let seat = allSeats.first(where: { string($0, "id") == id }) {
+              agentSelectionRow(seat)
+            }
+          }
+        }
       }
+      Divider()
+      QuorumAgentSettings(options: $agentOptions, members: optionMembers,
+        guest: target.guest, wallSeconds: maxWallSeconds)
     }
     .padding(18)
     .outlinedSurface(radius: 14)
@@ -935,6 +958,7 @@ struct QuorumWorkspaceView: View {
     let isLocal = id.hasPrefix("local-")
     let isBuilder = builder == id
     let isReviewer = selectedReviewers.contains(id)
+    let showReasoning = optionMembers.contains(id) && QuorumAgentOptions.efforts[id] != nil
     let available = availableSeatIDs.contains(id)
     let canBuild = builders.contains(id)
     let reviewerAllowed = isReviewerAllowed(id)
@@ -965,9 +989,9 @@ struct QuorumWorkspaceView: View {
       return nil
     }()
 
-    return HStack(spacing: 12) {
+    let identity = HStack(spacing: 12) {
       QuorumMemberMark(id: id, seat: seat, size: 36)
-      .opacity(available ? 1 : 0.45)
+        .opacity(available ? 1 : 0.45)
 
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 7) {
@@ -986,9 +1010,12 @@ struct QuorumWorkspaceView: View {
               .foregroundStyle(badge.color)
           }
         }
-        Text(isLocal ? family : (family + (target.guest ? " · SuperagentOS" : " · Local CLI")))
+        let model = showReasoning ? agentOptions.model(id, guest: target.guest) : ""
+        let detail = model.isEmpty ? (target.guest ? "SuperagentOS" : "Local CLI") : model
+        Text(isLocal ? family : "\(family) · \(detail)")
           .font(.system(size: 12.5))
           .foregroundStyle(.secondary)
+          .lineLimit(2)
         if !available && installed && !seatReason.isEmpty {
           Text(seatReason)
             .font(.system(size: 11.5))
@@ -998,19 +1025,22 @@ struct QuorumWorkspaceView: View {
           Text(terms)
             .font(.system(size: 11.5))
             .foregroundStyle(.secondary.opacity(0.85))
-            .lineLimit(1)
+            .lineLimit(2)
+        }
+        if showReasoning {
+          QuorumReasoningPicker(options: $agentOptions, id: id, guest: target.guest)
+            .padding(.top, 2)
         }
       }
-
-      Spacer(minLength: 8)
-
+    }
+    let roles = HStack(spacing: 8) {
       Button {
         selectBuilder(id)
       } label: {
         Text(isBuilder ? "Builder ✓" : "Builder")
           .font(.system(size: 13, weight: isBuilder ? .bold : .medium))
           .foregroundStyle(isBuilder ? .primary : .secondary)
-          .padding(.horizontal, 12).padding(.vertical, 7)
+          .frame(width: 86).padding(.vertical, 7)
           .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
           .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1030,7 +1060,7 @@ struct QuorumWorkspaceView: View {
         Text(isReviewer ? "Reviewer ✓" : "Reviewer")
           .font(.system(size: 13, weight: isReviewer ? .bold : .medium))
           .foregroundStyle(isReviewer ? .primary : .secondary)
-          .padding(.horizontal, 12).padding(.vertical, 7)
+          .frame(width: 100).padding(.vertical, 7)
           .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
           .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1044,6 +1074,17 @@ struct QuorumWorkspaceView: View {
       .disabled(!available || isBuilder || !reviewerAllowed)
       .opacity((!available || isBuilder || !reviewerAllowed) ? 0.4 : 1)
       .help(reviewerAllowed ? "Assign as independent Reviewer" : "Builder only until CLI-enforced read-only mode is available.")
+    }
+    .fixedSize()
+    return ViewThatFits(in: .horizontal) {
+      HStack(spacing: 10) {
+        identity.frame(minWidth: 228, idealWidth: 228, maxWidth: .infinity, alignment: .leading)
+        roles
+      }
+      VStack(alignment: .leading, spacing: 10) {
+        identity
+        roles.frame(maxWidth: .infinity, alignment: .trailing)
+      }
     }
     .padding(.horizontal, 14).padding(.vertical, 11)
     .background(Color.qPanel, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -1776,7 +1817,7 @@ struct QuorumWorkspaceView: View {
       chair,
       String(maxRounds),
       String(maxProviderCalls),
-      String(maxWallSeconds),
+      String(maxWallSeconds), agentOptions.key(optionMembers, guest: target.guest),
       app.projectID,
     ].joined(separator: "|")
   }
