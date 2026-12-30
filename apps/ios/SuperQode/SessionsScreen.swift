@@ -77,6 +77,20 @@ private struct RepositoryBadge: View {
   }
 }
 
+enum QuorumProjectOrder {
+  static func sorted(_ projects: [RemoteRecord], workflows: [String: [RemoteRecord]],
+                     activity: [String: [RemoteRecord]], receipts: [String: [RemoteRecord]]) -> [RemoteRecord] {
+    func rank(_ item: RemoteRecord) -> Int {
+      let runs = (workflows[item.id] ?? []) + (activity[item.id] ?? [])
+      if runs.contains(where: { $0.active || $0.flag("running") || $0.flag("has_gate") }) { return 0 }
+      if !runs.isEmpty || !(receipts[item.id] ?? []).isEmpty { return 1 }
+      return 2
+    }
+    // Swift's stable sort preserves the project picker order within each group.
+    return projects.sorted { rank($0) < rank($1) }
+  }
+}
+
 struct SessionsScreen: View {
   @State private var opened: OpenSession?
   @EnvironmentObject private var store: CompanionStore
@@ -96,6 +110,14 @@ struct SessionsScreen: View {
       return (project.isEmpty || project == projectID) && (query.isEmpty ||
         [agent.text("name"), agent.text("role"), agent.text("repo_path"), store.projectLabel(projectID)]
           .contains { $0.localizedCaseInsensitiveContains(query) })
+    }
+  }
+
+  private var quorumProjects: [RemoteRecord] {
+    guard viewMode == "quorum" else { return [] }
+    return (store.features.flag("quorum_workflows") ? store.toolProjects : store.projects).filter {
+      (project.isEmpty || $0.id == project) &&
+      (query.isEmpty || store.projectLabel($0.id).localizedCaseInsensitiveContains(query))
     }
   }
 
@@ -150,25 +172,21 @@ struct SessionsScreen: View {
       if viewMode == "quorum" {
         Section {
           Label(store.features.flag("quorum_workflows")
-            ? "Follow reviews, approve Factory stages and apply reviewed changes to your Mac."
+            ? "Start a workflow or tap a run to see progress, resume work or review an approval."
             : "Review progress and stop work on your Mac. Only approved presets can start from this device.", systemImage:"checkmark.shield")
             .font(.callout).foregroundStyle(.secondary)
         }
         .listRowBackground(Color.orange.opacity(0.08))
-        let shared = (store.features.flag("quorum_workflows") ? store.toolProjects : store.projects).filter {
-          (project.isEmpty || $0.id == project) &&
-          (query.isEmpty || store.projectLabel($0.id).localizedCaseInsensitiveContains(query))
-        }
+        let shared = QuorumProjectOrder.sorted(quorumProjects, workflows: store.quorumWorkflows,
+          activity: store.workReviews, receipts: store.quorumReceipts)
         if shared.isEmpty {
           ContentUnavailableView("No matching projects", systemImage: "checkmark.shield",
-            description: Text("Reviews appear here for shared projects. Start a review in Quorum on your Mac."))
+            description: Text(project.isEmpty && query.isEmpty
+              ? "Share project tools for this device in Remote settings on your Mac."
+              : "Clear the search or select All projects to see other workflows."))
         }
         ForEach(shared) { item in
-          Section {
-            QuorumHistory(project: item.id)
-          } header: {
-            HStack { RepositoryBadge(quorum: true); Text(store.projectLabel(item.id)) }
-          }.listRowBackground(CompanionTheme.panel)
+          QuorumHistory(project: item.id)
         }
       } else if viewMode == "superagents" {
         let agents = filteredSuperagents
@@ -263,14 +281,13 @@ struct SessionsScreen: View {
         ToolbarItem(placement: .confirmationAction) { Button("Done") { settings = false } }
       } }
     }
+    // List creates sections lazily. Load off-screen projects too so a run can surface at the top.
+    .task(id: store.reachable ? quorumProjects.map(\.id) : []) {
+      await store.preloadQuorumReceipts(for: quorumProjects)
+    }
     .refreshable {
       await store.refresh()
-      if viewMode == "quorum" {
-        for item in store.projects where project.isEmpty || project == item.id {
-          if Task.isCancelled { break }
-          _ = await store.loadQuorumReceipts(project: item.id)
-        }
-      }
+      await store.preloadQuorumReceipts(for: quorumProjects)
     }
   }
 
@@ -820,26 +837,62 @@ private struct QuorumHistory: View {
   }
 
   var body: some View {
-    Group {
+    Section {
       if !store.reachable {
         Text("Reconnect to view reviews.")
       } else if store.isPreview {
         Text("Run a review on a paired Mac to see results here.")
-      } else if let items = store.quorumReceipts[project] {
+      } else {
         if supportsWorkflows {
           NavigationLink { QuorumLaunchView(project: project) } label: {
             Label("New Quorum workflow", systemImage: "plus.circle")
           }.disabled(!store.canLaunchWorkflow(project))
-          if !store.canLaunchWorkflow(project) {
-            Text("Allow tasks and reviews for a shared project with agent access on your Mac to launch workflows.")
+          if let help = store.workflowAccessIssue(project) {
+            Text(help)
               .font(.caption).foregroundStyle(.secondary)
           }
         }
+        if let items = store.quorumReceipts[project] {
+          history(items)
+        } else if let error = store.quorumListIssues[project], !loading {
+          Label("Couldn’t load Quorum history", systemImage: "exclamationmark.triangle")
+            .foregroundStyle(CompanionTheme.warning)
+          Text(error).font(.footnote).foregroundStyle(.secondary)
+          Button("Retry", action: reload)
+        } else {
+          ProgressView("Loading reviews…")
+        }
+      }
+    } header: {
+      HStack { RepositoryBadge(quorum: true); Text(store.projectLabel(project)) }
+    }
+    .listRowBackground(CompanionTheme.panel)
+    .task(id: store.reachable ? refreshID : nil) {
+      guard store.reachable, !store.isPreview else { return }
+      if loading {
+        _ = await store.loadQuorumReceipts(project: project)
+        loading = false
+      }
+      while store.reachable && !Task.isCancelled {
+        await store.syncWork(project)
+        do { try await Task.sleep(for: .seconds(10)) } catch { return }
+        if supportsWorkflows { _ = await store.loadQuorumReceipts(project: project, publish: false) }
+      }
+    }
+  }
+
+  private func reload() {
+    loading = true
+    refreshID = UUID()
+  }
+
+  @ViewBuilder private func history(_ items: [RemoteRecord]) -> some View {
+    Group {
         HStack {
           if let stamp=store.workSync[project] { Text("Updated \(stamp,style:.relative) ago").font(.caption) }
           else { Text("Workflow status unavailable").font(.caption) }
           Spacer()
-          Button("Refresh"){refreshID=UUID()}
+          Button("Refresh", action: reload).disabled(loading)
         }
         ForEach(supportsWorkflows ? [] : store.workReviews[project] ?? []) { row in
           VStack(alignment:.leading,spacing:5){
@@ -914,23 +967,6 @@ private struct QuorumHistory: View {
         if !issue.isEmpty {
           Text(issue).font(.caption).foregroundStyle(.orange)
         }
-      } else if loading {
-        ProgressView("Loading reviews…")
-      } else {
-        Button("Reviews unavailable. Retry") { refreshID = UUID() }
-      }
-    }
-    .task(id: store.reachable ? refreshID : nil) {
-      guard store.reachable else { return }
-      loading = true
-      defer { loading = false }
-      _ = await store.loadQuorumReceipts(project: project)
-      loading=false
-      while store.reachable && !Task.isCancelled && !store.isPreview {
-        await store.syncWork(project)
-        do { try await Task.sleep(for:.seconds(10)) } catch {return}
-        if supportsWorkflows { _ = await store.loadQuorumReceipts(project: project, publish: false) }
-      }
     }
   }
 }

@@ -416,6 +416,8 @@ class RemoteAccess:
                 return enable_all_for_device(self, params)
             if method == "remote.devices.grant":
                 return self._set_device_grant(params)
+            if method == "remote.devices.permissions":
+                return self._set_device_permissions(params)
             if method == "remote.devices.sessions":
                 device = text(params.get("id"), "a device")
                 if (
@@ -1048,6 +1050,39 @@ class RemoteAccess:
                 (json.dumps(updated), device_id),
             )
             self._audit(device_id, "granted" if allow else "ungranted")
+
+    def _set_device_permissions(self, params):
+        """Change one active pairing from the Mac, without modifying project grants."""
+        device = text(params.get("id"), "a device")
+        selected = params.get("permissions")
+        if not isinstance(selected, list) or any(
+            not isinstance(p, str) or p not in PERMISSIONS for p in selected
+        ):
+            raise ValueError("Choose supported remote permissions.")
+        permissions = sorted({"read", *selected})
+        with self.service.lock, self.service.db as db:
+            row = db.execute(
+                "SELECT id,name,expires,permissions FROM companion_devices "
+                "WHERE id=? AND revoked IS NULL AND expires>?",
+                (device, time.time()),
+            ).fetchone()
+            if not row:
+                raise ValueError("Choose an active paired device.")
+            current = sorted(json.loads(row["permissions"]))
+            if params.get("expected_permissions", current) != current:
+                raise ValueError(
+                    "Device permissions changed. Refresh Remote settings and try again."
+                )
+            if permissions != current:
+                db.execute(
+                    "UPDATE companion_devices SET permissions=? WHERE id=?",
+                    (json.dumps(permissions), device),
+                )
+                db.execute(
+                    "INSERT INTO companion_audit(device,action,project,job,created) VALUES(?,?,?,?,?)",
+                    (device, "permissions", "", "", time.time()),
+                )
+        return {**dict(row), "permissions": permissions}
 
     def _set_device_grant(self, params):
         device = text(params.get("id"), "a device")

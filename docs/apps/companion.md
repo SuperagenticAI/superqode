@@ -14,6 +14,10 @@ The companion connects to your Mac over your own Tailscale network. The Mac runs
 
 ## Control edits and commands
 
+To change access without pairing again, open **Settings → Remote** on the Mac and expand **Permissions** under the paired device. Changes take effect on its next refresh. A project still needs its own sharing grant.
+
+Starting tasks, stopping work, steering active tasks and running evaluations have separate switches. To let a read-only device start and stop Quorum workflows, enable both **Start tasks** and **Stop running tasks, workflows and factories**. Approval and Git staging have their own switches. Turning off every switch on a default pairing leaves only read access.
+
 In the Mac's Remote settings, expand project access for the device. Review **Phone task permissions** for each shared connection.
 
 | Setting | File edits | Commands |
@@ -34,9 +38,17 @@ Search by project or title. Use **Browse all projects and older sessions** to fi
 | Context and files | Preview up to ten project text files and attach up to four supported images. Refresh changed files before submitting a revision-bound edit. |
 | Review | Compare a turn, branch or working tree. Select lines for feedback. Staging requires a separate Review grant. Inspect exports before sharing Markdown, JSON or HTML. |
 | Queues and checkpoints | Queue controls and checkpoint restore require separate grants. Manage WorkOrders on the Mac. |
-| Superagents | Task access permits bound sessions. A custom invitation with administration access permits changes to engineers and memory. Deletion also needs approval access. Re-pair older devices to add administration. |
-| Quorum | Launch new multi-agent Quorum workflows (on This Mac or SuperagentOS), follow live stage progress and round agreement, inspect reviewer findings and ballots, stop an authorized run, approve paused Factory human gates, and explicitly Review & Apply approved candidates (requires Approval access). |
+| Superagents | Task access permits bound sessions. Enable **Manage Superagents and their memory** to edit them. Deletion also needs approval access. |
+| Quorum | Task access lets you start a workflow on This Mac or SuperagentOS and resume an eligible pause. Stop requires cancellation access. Approving a Factory stage and applying reviewed changes each require approval access. |
 | Factory trials & Quorum loops | Authorize the saved revision under **Remote → Factory trials** to run native trials, or tap **Run with Quorum Loop** on Factories with closed-circuit `quorum:` stages and approve human gates right from your device. |
 | Evaluation and optimization | Review configured models, splits and budgets. Authorize live evaluation explicitly. Review staged candidates on the Mac for adoption. |
 
 If a control is missing, check the Mac version, device permissions, shared project and connection capabilities. For expired invitations, generate a new code. If the Mac is unreachable, verify both Tailscale identities and the listener before changing permissions. See [Watch sharing](watch.md) and the [companion build and compatibility guide](https://github.com/SuperagenticAI/superqode/blob/main/apps/ios/README.md).
+
+## Find or resume a Quorum workflow
+
+Open **Sessions → Quorum** and select **All projects**. Active runs and approvals appear first, followed by projects with history. A run belongs to the shared checkout where it started. If it is missing, check the original folder on the Mac and share its project tools. Session sync alone does not grant those tools.
+
+Tap a paused or stopped run and read the reason. If uncommitted changes blocked the run, commit or stash them on the Mac first. Choose **Resume workflow** to continue from the first unfinished stage. For a Factory checkpoint, inspect the stage result and use **Approve stage and resume**. If someone else has advanced the run, refresh before deciding again.
+
+Local-only connections cannot start subscription agents from the phone. Use local Quorum on the Mac for those projects. Older app versions can require both task and review access to start workflows. Update both apps to separate these permissions. Scheduled phone presets still require both.

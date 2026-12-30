@@ -10,7 +10,7 @@ from pathlib import Path
 from .remote_access import text
 from .remote_project import fields
 from .thread_spaces import binding
-from superqode.quorum.workflow import human_gate_digest
+from superqode.quorum.workflow import can_continue_workflow, human_gate_digest
 from superqode.sandbox.superagentos import identifier
 
 AGENTS = ("codex", "claude", "antigravity", "grok")
@@ -39,6 +39,7 @@ WRITES = {
             "superagentos",
         },
     ),
+    "quorum.workflow.continue": ("tasks", {"project", "run_id", "resume_count"}),
     "quorum.workflow.resume": ("approve", {"project", "run_id", "stage_id", "gate_digest"}),
     "quorum.workflow.apply": ("approve", {"project", "run_id", "expected_digest"}),
 }
@@ -358,6 +359,7 @@ def workflow_snapshot(data):
             "verified",
             "applied",
             "apply_pending",
+            "writer_pending",
             "evidence_stale",
             "candidate_digest",
             "provider_calls",
@@ -367,6 +369,7 @@ def workflow_snapshot(data):
             "outcome",
         ),
     )
+    result["resume_count"] = data.get("resume_count", 0)
     result["progress"] = fields(
         data.get("progress") or {},
         (
@@ -535,6 +538,19 @@ def workflow_action(service, method, p):
         or result.get("apply_pending")
     ):
         raise ValueError("Refresh the complete review on the Mac before continuing.")
+    if method == "quorum.workflow.continue":
+        count = p.get("resume_count")
+        if not can_continue_workflow(data, count) or (
+            data.get("status") == "running" and data.get("running") is not False
+        ):
+            raise ValueError(
+                "The workflow changed or requires approval. Refresh before resuming it."
+            )
+        return _schedule(
+            service,
+            "quorum.workflow.resume",
+            dict(project=project, run_id=run_id, expected_resume_count=count),
+        )
     if method == "quorum.workflow.resume":
         gate = result.get("pending_human_gate")
         if (

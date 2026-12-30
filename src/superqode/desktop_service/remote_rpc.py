@@ -269,6 +269,8 @@ def dispatch(access, device, method, params, key):
                 "quorum_activity": True,
                 "quorum_presets": True,
                 "quorum_workflows": True,
+                "quorum_workflows_tasks_only": True,
+                "quorum_workflow_continue": True,
                 "superagentos_threads": True,
                 "session_replies": True,
                 "all_sessions": device["id"] in access.config.get("session_devices", []),
@@ -351,14 +353,18 @@ def dispatch(access, device, method, params, key):
         raise PermissionError("Deleting a Superagent also requires approval access")
     if permission not in permissions:
         raise PermissionError("Allow this action in the Mac's device pairing permissions first")
-    if method in {"quorum.preset", "quorum.workflow.run"} and "review" not in permissions:
+    if method == "quorum.preset" and "review" not in permissions:
         raise PermissionError("Allow reviews before starting a Mac preset.")
     mobile_work = method in remote_quorum.READS or method in remote_quorum.WRITES
     if mobile_work:
         shared = next((p for p in profiles if p["project"] == request.get("project")), None)
         if not shared:
             raise PermissionError("Choose a shared project for this action.")
-        if shared["local_only"] and method in {"quorum.workflow.run", "quorum.workflow.resume"}:
+        if shared["local_only"] and method in {
+            "quorum.workflow.run",
+            "quorum.workflow.resume",
+            "quorum.workflow.continue",
+        }:
             raise PermissionError("A local-only profile cannot launch subscription agents.")
     guest = method == "tasks.start" and request.get("execution_target") == "superagentos"
     if method == "tasks.start":
@@ -727,7 +733,9 @@ def dispatch(access, device, method, params, key):
     if method == "quorum.list" and not request.get("conversation_id"):
         # Pairing grants read access to summaries for this exact checkout only.
         # Never transmit prompts, paths, provider output or candidate digests.
-        summaries = service.quorum.workflow_list({"project": request["project"], "limit": 5})
+        summaries = service.quorum.workflow_list(
+            {"project": request["project"], "limit": 5, "scoped_only": True}
+        )
         result["workflows"] = [
             {
                 **{

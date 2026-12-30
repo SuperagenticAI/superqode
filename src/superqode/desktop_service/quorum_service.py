@@ -784,6 +784,7 @@ class QuorumDesktopService:
                 run_id=run_id,
                 resume=True,
                 expected_gate_digest=params.get("expected_gate_digest"),
+                expected_resume_count=params.get("expected_resume_count"),
                 lease_root=self.service.root,
             )
             state["state_path"] = str(
@@ -804,7 +805,14 @@ class QuorumDesktopService:
             return {"items": []}
         root = Path(self.service.project(project_id)).resolve()
         limit = min(max(int(params.get("limit") or 20), 1), 50)
-        return {"items": list_workflow_runs(root, state_root=self.state_root, limit=limit)}
+        return {
+            "items": list_workflow_runs(
+                root,
+                state_root=self.state_root,
+                limit=limit,
+                scoped_only=params.get("scoped_only") is True,
+            )
+        }
 
     def workflow_status(self, params: dict[str, Any]) -> dict[str, Any]:
         project_id = str(params.get("project") or "").strip()

@@ -11,9 +11,10 @@ from test_desktop_companion import companion, enable_remote, pair, pair_opt_in  
 from test_desktop_service import desktop, wait_job  # noqa: F401
 from test_desktop_thread_spaces import guest  # noqa: F401
 from test_quorum_release import approve, fix
-from test_quorum_workflow import _ballot
+from test_quorum_workflow import _ballot, _plan_config
 
 from superqode.desktop_service import remote_quorum as mobile
+from superqode.desktop_service.remote_access import DEFAULT_PERMISSIONS
 from superqode.quorum import workflow
 from superqode.quorum.factory_preset import save_factory_preset, import_factory_to_quorum_config
 
@@ -25,7 +26,7 @@ THREAD = dict(
 )
 
 
-def phone(guest):
+def phone(guest, permissions=PERMISSIONS):
     access = enable_remote(guest.service)
     profile = access.handle(
         "remote.profiles.save",
@@ -38,7 +39,7 @@ def phone(guest):
             local_only=False,
         ),
     )
-    _, device = pair(access, profile, PERMISSIONS)
+    _, device = pair(access, profile, permissions)
     return access, device, profile["id"]
 
 
@@ -64,10 +65,61 @@ def test_permission_and_key_required(companion, method):
     _, full = pair(access, profile, PERMISSIONS)
     with pytest.raises(ValueError, match="idempotency"):
         access.rpc(full, method, args)
-    if method == "quorum.workflow.run":
-        _, tasks = pair(access, profile, ["read", "tasks"])
-        with pytest.raises(PermissionError, match="reviews"):
-            access.rpc(tasks, method, args, "no-review")
+
+
+def test_default_pair_can_launch_without_granting_review(companion, monkeypatch):
+    service, project, _, profile, access = companion
+    _, device = pair(access, profile)
+    catalog = access.rpc(device, "companion.catalog", {})
+    assert catalog["features"]["quorum_workflows_tasks_only"]
+    assert catalog["features"]["quorum_workflow_continue"]
+    assert catalog["permissions"] == sorted(DEFAULT_PERMISSIONS)
+    assert "review" not in catalog["permissions"]
+    queued = []
+    monkeypatch.setattr(service, "_background", queued.append)
+    monkeypatch.setattr(service.quorum, "routes", ready_seats)
+    args = dict(project=project["id"])
+    receipt = access.rpc(device, "quorum.workflow.run", dict(args, **LAUNCH), "launch")
+    assert receipt["running"] and len(queued) == 1
+    for method in ("quorum.delete", "quorum.preset", "review.stage"):
+        with pytest.raises(PermissionError):
+            access.rpc(device, method, args, "denied")
+
+
+def test_mac_device_permissions_are_local_and_effective_on_refresh(companion):
+    service, _, _, profile, access = companion
+    _, device = pair(access, profile)
+    _, second = pair(access, profile)
+    method = "remote.devices.permissions"
+    request = dict(id=device["id"], permissions=["tasks", "review", "tasks"])
+    with pytest.raises(PermissionError):
+        access.rpc(device, method, request, "local-only")
+    for invalid in (["bad"], ["tasks", {}], None, "tasks"):
+        with pytest.raises(ValueError):
+            service.dispatch(method, dict(request, permissions=invalid))
+    updated = service.dispatch(method, request)
+    assert updated["id"] == device["id"] and "token_hash" not in updated
+    assert updated["permissions"] == ["read", "review", "tasks"]
+    assert access.rpc(device, "companion.catalog", {})["permissions"] == updated["permissions"]
+    assert access.rpc(second, "companion.catalog", {})["permissions"] == sorted(DEFAULT_PERMISSIONS)
+    assert (
+        len(
+            service._all(
+                "SELECT seq FROM companion_audit WHERE device=? AND action='permissions'",
+                (device["id"],),
+            )
+        )
+        == 1
+    )
+    with pytest.raises(ValueError, match="changed"):
+        service.dispatch(method, dict(request, expected_permissions=sorted(DEFAULT_PERMISSIONS)))
+    assert service.dispatch(method, dict(request, permissions=[]))["permissions"] == ["read"]
+    access.handle("remote.devices.revoke", {"id": device["id"]})
+    with pytest.raises(ValueError, match="active"):
+        service.dispatch(method, request)
+    service._write("UPDATE companion_devices SET expires=0 WHERE id=?", (second["id"],))
+    with pytest.raises(ValueError, match="active"):
+        service.dispatch(method, dict(request, id=second["id"]))
 
 
 def test_session_only_device_and_local_only_profile(companion):
@@ -90,6 +142,13 @@ def test_session_only_device_and_local_only_profile(companion):
         access.rpc(device, "quorum.workflow.run", dict(request, **LAUNCH), "launch")
     with pytest.raises(PermissionError):
         access.rpc(device, "quorum.workflow.resume", dict(request, run_id="wfr-test"), "resume")
+    with pytest.raises(PermissionError):
+        access.rpc(
+            device,
+            "quorum.workflow.continue",
+            dict(request, run_id="wfr-test", resume_count=0),
+            "continue",
+        )
 
 
 def test_machine_readiness_no_start_or_path(guest):
@@ -237,7 +296,7 @@ def ready_seats(params):
 
 
 def test_factory_launch_through_companion_and_reviewed_apply(guest, monkeypatch):
-    access, device, _ = phone(guest)
+    access, device, _ = phone(guest, DEFAULT_PERMISSIONS)
     service = guest.service
     args = dict(project=guest.project)
     monkeypatch.setattr(service.quorum, "routes", ready_seats)
@@ -285,7 +344,7 @@ def test_factory_launch_through_companion_and_reviewed_apply(guest, monkeypatch)
 
 
 def test_real_factory_approval_is_bound_under_lease(guest, monkeypatch):
-    access, device, _ = phone(guest)
+    access, device, profile_id = phone(guest)
     service = guest.service
     root = guest.checkout
     save_factory_preset(root, phases=["plan"], confirmed=True)
@@ -307,6 +366,21 @@ def test_real_factory_approval_is_bound_under_lease(guest, monkeypatch):
     gate = detail["pending_human_gate"]
     assert gate["stage_id"] == "plan" and gate["gate_digest"]
     params = dict(ref, stage_id="plan", gate_digest=gate["gate_digest"])
+    _, tasks = pair(access, {"id": profile_id}, ["read", "tasks"])
+    with pytest.raises(PermissionError):
+        access.rpc(tasks, "quorum.workflow.resume", params, "no-approval")
+    with pytest.raises(ValueError, match="requires approval"):
+        access.rpc(tasks, "quorum.workflow.continue", dict(ref, resume_count=0), "pending")
+    with pytest.raises(ValueError, match="workflow changed"):
+        workflow.run_workflow(
+            root,
+            config,
+            "Review",
+            resume=True,
+            run_id=paused["run_id"],
+            expected_resume_count=0,
+            **kwargs,
+        )
     for index, change in enumerate([dict(stage_id="other"), dict(gate_digest="expired")]):
         with pytest.raises(ValueError, match="gate changed"):
             access.rpc(device, "quorum.workflow.resume", {**params, **change}, f"invalid-{index}")
@@ -330,6 +404,122 @@ def test_real_factory_approval_is_bound_under_lease(guest, monkeypatch):
     queued.pop()()
     done = access.rpc(device, "quorum.workflow.get", ref)
     assert done["status"] == "completed" and "pending_human_gate" not in done, done
+
+
+def test_shared_checkout_history_is_filtered_before_limit(companion):
+    service, project, root, profile, access = companion
+    _, device = pair(access, profile)
+    args = dict(project=project["id"])
+    directory = service.quorum.state_root / workflow._repo_storage_key(root.resolve())
+    for index in range(17):
+        run_id = f"wfr-visible-{index}"
+        state = dict(
+            run_id=run_id, created_at=f"2026-12-{index + 1:02}", status="paused", stages=[]
+        )
+        if index == 0:
+            state["workspace"] = str(root.resolve())
+        elif index == 1:
+            state["workspace"] = str(root.parent / "different")
+        folder = directory / run_id
+        folder.mkdir(parents=True)
+        (folder / "state.json").write_text(json.dumps(state))
+    assert len(service.quorum.workflow_list(args)["items"]) == 16
+    for method, key in [("quorum.list", "workflows"), ("quorum.activity", "items")]:
+        rows = access.rpc(device, method, args)[key]
+        assert [r["run_id"] for r in rows] == ["wfr-visible-0"]
+
+
+def test_task_continue_binds_attempt_under_writer_lease(guest, monkeypatch):
+    from superqode.desktop_service import quorum_service
+
+    access, _, profile_id = phone(guest)
+    _, device = pair(access, {"id": profile_id}, ["read", "tasks"])
+    service = guest.service
+    queued = []
+    monkeypatch.setattr(service, "_background", queued.append)
+    cancel = threading.Event()
+
+    def stop(member, prompt, cwd, timeout):
+        cancel.set()
+        return "proposal"
+
+    def invoke(member, prompt, cwd, timeout):
+        return _ballot() if "independent reviewer" in prompt else "proposal"
+
+    cfg = workflow.workflow_config_from_dict(_plan_config())
+    kwargs = dict(state_root=service.quorum.state_root, lease_root=service.root, writer_invoker=fix)
+    state = workflow.run_workflow(
+        guest.checkout, cfg, "Plan", invoker=stop, cancel_event=cancel, **kwargs
+    )
+    ref = dict(project=guest.project, run_id=state["run_id"])
+    get = "quorum.workflow.get"
+    method = "quorum.workflow.continue"
+    detail = access.rpc(device, get, ref)
+    assert detail["status"] in ("paused", "stopped") and detail["resume_count"] == 0
+    for ix, count in enumerate((None, -1, False, 0.0, "0", 1)):
+        with pytest.raises(ValueError, match="workflow changed"):
+            access.rpc(device, method, dict(ref, resume_count=count), f"bad-{ix}")
+    request = dict(ref, resume_count=0)
+    receipt = access.rpc(device, method, request, "continue")
+    assert receipt == access.rpc(device, method, request, "continue") and len(queued) == 1
+    with pytest.raises(ValueError):
+        access.rpc(device, method, request, "already-running")
+
+    # The Mac advances and stops again before the queued phone command takes the lease.
+    cancel.clear()
+    advanced = workflow.run_workflow(
+        guest.checkout,
+        cfg,
+        "Plan",
+        resume=True,
+        run_id=state["run_id"],
+        invoker=stop,
+        cancel_event=cancel,
+        **kwargs,
+    )
+    assert advanced["resume_count"] == 1
+    observed = []
+
+    def run(*args, **params):
+        observed.append(params["expected_resume_count"])
+        return workflow.run_workflow(*args, **params, invoker=invoke, writer_invoker=fix)
+
+    monkeypatch.setattr(quorum_service, "run_workflow", run)
+    queued.pop()()
+    rejected = access.rpc(device, get, ref)
+    assert observed == [0] and rejected["resume_count"] == 1 and rejected["notice"]
+    access.rpc(device, method, dict(ref, resume_count=1), "fresh")
+    queued.pop()()
+    done = access.rpc(device, get, ref)
+    assert observed == [0, 1] and done["resume_count"] == 2 and done["status"] == "completed", done
+
+
+@pytest.mark.parametrize(
+    "flag",
+    ["running", "writer_pending", "applied", "apply_pending", "evidence_stale", "rpc_truncated"],
+)
+def test_non_gate_continue_rejects_unavailable_run(companion, monkeypatch, flag):
+    service, project, root, profile, access = companion
+    _, device = pair(access, profile, ["read", "tasks"])
+    ref = dict(project=project["id"], run_id="wfr-test", resume_count=0)
+    state = dict(ref, status="paused", workspace=str(root.resolve()))
+    state[flag] = True
+    monkeypatch.setattr(service.quorum, "workflow_status", lambda _: state)
+    with pytest.raises(ValueError):
+        access.rpc(device, "quorum.workflow.continue", ref, "unavailable")
+
+
+@pytest.mark.parametrize("status", ["paused", "stopped", "cancelled", "interrupted", "running"])
+def test_task_retry_of_stopped_or_interrupted_run(companion, monkeypatch, status):
+    service, project, root, profile, access = companion
+    _, device = pair(access, profile, ["read", "tasks"])
+    ref = dict(project=project["id"], run_id="wfr-interrupted", resume_count=3)
+    state = dict(ref, status=status, running=False, workspace=str(root.resolve()))
+    monkeypatch.setattr(service.quorum, "workflow_status", lambda _: state)
+    queued = []
+    monkeypatch.setattr(service, "_background", queued.append)
+    result = access.rpc(device, "quorum.workflow.continue", ref, "retry")
+    assert result["running"] and len(queued) == 1
 
 
 def test_template_validation_and_vm_target(guest, monkeypatch):

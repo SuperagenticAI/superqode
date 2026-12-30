@@ -3,7 +3,7 @@ import XCTest
 import UIKit
 @testable import SuperQodeCompanion
 
-private actor MemoryVault: DeviceCredentialVault {
+actor MemoryVault: DeviceCredentialVault {
   var credential: DeviceCredential?
   private(set) var reads = 0
   private(set) var removals = 0

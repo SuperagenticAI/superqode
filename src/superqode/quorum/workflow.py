@@ -4297,6 +4297,36 @@ def human_gate_digest(state: dict[str, Any]) -> str:
     return _digest(json.dumps({key: state.get(key) for key in fields}, sort_keys=True))
 
 
+_STOPPED_STATES = {"paused", "stopped", "cancelled", "canceled", "interrupted"}
+
+
+def can_continue_workflow(state: dict[str, Any], resume_count: int) -> bool:
+    """A task retry can never acknowledge a Factory gate or act on a later attempt.
+
+    A persisted 'running' status can denote an interrupted process. Callers must
+    check live ownership (workflow_status) or hold the project writer lease.
+    """
+    recorded = state.get("resume_count", 0)
+    return (
+        type(resume_count) is int
+        and type(recorded) is int
+        and recorded == resume_count >= 0
+        and state.get("status") in _STOPPED_STATES | {"running"}
+        and not any(
+            state.get(key)
+            for key in (
+                "running",
+                "pending_human_gate",
+                "writer_pending",
+                "applied",
+                "apply_pending",
+                "evidence_stale",
+                "rpc_truncated",
+            )
+        )
+    )
+
+
 def _load_resume_state(
     root_path: Path,
     run_id: str,
@@ -4312,7 +4342,7 @@ def _load_resume_state(
         raise ValueError(
             "Writer was interrupted. Inspect the isolated worktree and start a fresh review."
         )
-    if prior_state.get("status") not in {"paused", "failed", "running"}:
+    if prior_state.get("status") not in _STOPPED_STATES | {"failed", "running"}:
         raise ValueError("Only paused, failed, or interrupted workflow runs can be resumed")
     expected_digest = _digest(json.dumps(cfg.to_dict(), sort_keys=True))
     if "execution_target" not in prior_state.get("config", {}) and cfg.execution_target == "local":
@@ -4372,6 +4402,7 @@ def run_workflow(
     team: dict[str, Any] | None = None,
     resume: bool = False,
     expected_gate_digest: str | None = None,
+    expected_resume_count: int | None = None,
     lease_root: str | Path | None = None,
     progress: Any = None,
 ) -> dict[str, Any]:
@@ -4454,6 +4485,12 @@ def run_workflow(
             not expected_gate_digest or human_gate_digest(prior_state or {}) != expected_gate_digest
         ):
             raise ValueError("The Factory gate changed. Refresh before approving it.")
+        if expected_resume_count is not None and (
+            not prior_state
+            or prior_state.get("workspace") != str(root_path)
+            or not can_continue_workflow(prior_state, expected_resume_count)
+        ):
+            raise ValueError("The workflow changed. Refresh before resuming it.")
         attempt = int(prior_state.get("resume_count", 0)) + 1 if prior_state else 0
         cancel_event = _WorkflowCancellation(cancel_event, run_dir, attempt)
         if invoker is invoke_native_cli:
@@ -4969,6 +5006,7 @@ def list_workflow_runs(
     *,
     state_root: str | Path | None = None,
     limit: int = 20,
+    scoped_only: bool = False,
 ) -> list[dict[str, Any]]:
     root_path = Path(root).resolve()
     repo_id = _repo_storage_key(root_path)
@@ -4982,7 +5020,9 @@ def list_workflow_runs(
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             continue
-        if data.get("workspace", str(root_path)) != str(root_path):
+        # Legacy runs without a checkout remain visible locally. Exclude them
+        # before applying Companion's history limit so they cannot crowd out scoped runs.
+        if data.get("workspace", None if scoped_only else str(root_path)) != str(root_path):
             continue
         _refresh_proof_status(path.parent, data)
         _surface_concurrent_archived_edits(data)

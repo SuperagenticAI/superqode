@@ -4,6 +4,40 @@ import XCTest
 @testable import SuperQode
 
 final class QuorumBridgeTests: XCTestCase {
+  func testDevicePermissionChangePreservesReadAndUnrelatedGrants() {
+    let original = ["read", "cancel", "steer", "evaluate", "tasks"]
+    let next = CompanionDevicePermissions.updating(original, permission: "review", enabled: true)
+    XCTAssertEqual(next, (original + ["review"]).sorted())
+    XCTAssertEqual(CompanionDevicePermissions.updating(next, permission: "review", enabled: false), original.sorted())
+    XCTAssertEqual(CompanionDevicePermissions.updating(["tasks"], permission: "tasks", enabled: false), ["read"])
+  }
+
+  func testPairedDeviceCanBecomeReadOnlyAndRestoreEachPermission() {
+    let controls = CompanionDevicePermissions.controls.map(\.0)
+    let defaults = ["read", "tasks", "approve", "cancel", "steer", "evaluate"]
+    XCTAssertEqual(Set(controls), [
+      "tasks", "cancel", "steer", "evaluate", "approve", "review", "superagents", "edit", "queue", "restore", "optimize"
+    ])
+    var grants = defaults
+    for key in controls {
+      grants = CompanionDevicePermissions.updating(grants, permission: key, enabled: false)
+    }
+    XCTAssertEqual(grants, ["read"])
+    for key in defaults.dropFirst() {
+      grants = CompanionDevicePermissions.updating(grants, permission: key, enabled: true)
+      if key == "tasks" { XCTAssertEqual(grants, ["read", "tasks"]) }
+    }
+    XCTAssertEqual(grants, defaults.sorted())
+    for key in controls {
+      grants = CompanionDevicePermissions.updating(grants, permission: key, enabled: true)
+    }
+    XCTAssertEqual(grants, (controls + ["read"]).sorted())
+    for key in controls {
+      grants = CompanionDevicePermissions.updating(grants, permission: key, enabled: false)
+    }
+    XCTAssertEqual(grants, ["read"])
+  }
+
   func testFactoryExportPreservesSavedYAMLAndRejectsProjectDestination() throws {
     let fm = FileManager.default
     let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)

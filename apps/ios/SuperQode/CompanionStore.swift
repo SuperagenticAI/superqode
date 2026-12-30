@@ -21,6 +21,7 @@ enum MacConnectionPhase: Equatable {
   @Published private(set) var workSync: [String:Date] = [:]
   @Published private(set) var quorumWorkflows: [String: [RemoteRecord]] = [:]
   @Published private(set) var quorumReceipts: [String: [RemoteRecord]] = [:]
+  @Published private(set) var quorumListIssues: [String: String] = [:]
   @Published private(set) var permissions: Set<String> = []
   @Published private(set) var features: [String: JSONValue] = [:]
   @Published private(set) var deviceExpires: Date?
@@ -106,8 +107,28 @@ enum MacConnectionPhase: Equatable {
   var canMutate: Bool { reachable && !isPreview }
 
   func canLaunchWorkflow(_ project: String) -> Bool {
-    canMutate && features.flag("quorum_workflows") && permissions.isSuperset(of: ["tasks", "review"])
-      && profiles.contains { $0.text("project") == project && !$0.flag("local_only") }
+    workflowAccessIssue(project) == nil
+  }
+
+  func workflowAccessIssue(_ project: String, continuing: Bool = false) -> String? {
+    guard canMutate else { return "Reconnect to your Mac to run Quorum." }
+    guard features.flag("quorum_workflows"),
+          !continuing || features.flag("quorum_workflow_continue") else {
+      return "Update SuperQode on your Mac or resume the workflow there."
+    }
+    guard let profile = profiles.first(where: { $0.text("project") == project }) else {
+      return "Share project tools for this device in Remote settings on your Mac."
+    }
+    guard !profile.flag("local_only") else {
+      return "This project is local-only. Run a local Quorum on your Mac."
+    }
+    if !continuing && !features.flag("quorum_workflows_tasks_only") && !permissions.contains("review") {
+      return "This Mac requires task and review access. Update SuperQode on the Mac or use a custom pairing invitation with both permissions."
+    }
+    guard permissions.contains("tasks") else {
+      return "Allow tasks for this device in Remote settings on your Mac."
+    }
+    return nil
   }
 
   /// Discard stale results when a device disconnects or the Mac changes.
@@ -249,6 +270,7 @@ enum MacConnectionPhase: Equatable {
         workSync = workSync.filter { key,_ in nextProjects.contains { $0.id == key } }
         quorumWorkflows = quorumWorkflows.filter { key, _ in nextProjects.contains { $0.id == key } }
         quorumReceipts = quorumReceipts.filter { key, _ in nextProjects.contains { $0.id == key } }
+        quorumListIssues = quorumListIssues.filter { key, _ in nextProjects.contains { $0.id == key } }
       }
       if jobs != nextJobs { jobs = nextJobs }
       if !isPreview {
@@ -296,6 +318,7 @@ enum MacConnectionPhase: Equatable {
         workSync = workSync.filter { key,_ in nextProjects.contains { $0.id == key } }
         quorumWorkflows = quorumWorkflows.filter { key, _ in nextProjects.contains { $0.id == key } }
         quorumReceipts = quorumReceipts.filter { key, _ in nextProjects.contains { $0.id == key } }
+        quorumListIssues = quorumListIssues.filter { key, _ in nextProjects.contains { $0.id == key } }
       }
       if jobs != next { jobs = next }
       if !isPreview {
@@ -321,6 +344,7 @@ enum MacConnectionPhase: Equatable {
       generation += 1
       phase = .authorizationExpired
       suites = []; permissions = []; features = [:]; deviceExpires = nil
+      quorumListIssues = [:]
       factoryIssue = ""; watchDraftID = nil
       profiles = []; projects = []; jobs = []; superagents = []; quorumReceipts = [:]; quorumWorkflows = [:]; workReviews=[:]; workPresets=[:]; workSync=[:]; factories = []
       message = value
@@ -363,6 +387,7 @@ enum MacConnectionPhase: Equatable {
       factories = []; factoryIssue = ""; selectedTab = 0
       phase = .unpaired
       profiles = []; projects = []; jobs = []; superagents = []; quorumReceipts = [:]; quorumWorkflows = [:]; workReviews=[:]; workPresets=[:]; workSync=[:]; suites = []; permissions = []
+      quorumListIssues = [:]
       features = [:]
       deviceExpires = nil
       message = ""
@@ -395,6 +420,7 @@ enum MacConnectionPhase: Equatable {
     phase = .unpaired
     address = ""; pairingCode = ""; message = ""
     projects = []; profiles = []; jobs = []; superagents = []; quorumReceipts = [:]; quorumWorkflows = [:]; workReviews=[:]; workPresets=[:]; workSync=[:]; suites = []; permissions = []; features = [:]
+    quorumListIssues = [:]
     selectedTab = 0
   }
 
@@ -537,6 +563,29 @@ enum MacConnectionPhase: Equatable {
     }
   }
 
+  /// Refill a slot as soon as any project finishes so one slow Mac response can't stall the list.
+  func preloadQuorumReceipts(for projects: [RemoteRecord],
+                             publish: @MainActor () -> Void = { WatchBridge.shared.publish() }) async {
+    guard !projects.isEmpty, reachable, !isPreview, !Task.isCancelled else { return }
+    let request = generation
+    let limit = 4
+    await withTaskGroup(of: Void.self) { group in
+      for (index, project) in projects.enumerated() {
+        if index >= limit { await group.next() }
+        guard !Task.isCancelled, request == generation, reachable else {
+          group.cancelAll()
+          return
+        }
+        group.addTask { @MainActor [self] in
+          guard !Task.isCancelled, request == generation else { return }
+          _ = await loadQuorumReceipts(project: project.id, publish: false)
+        }
+      }
+    }
+    guard !Task.isCancelled, request == generation, reachable else { return }
+    publish()
+  }
+
   /// Read-only project-scoped Quorum receipts (never expands session-only permissions).
   func loadQuorumReceipts(project: String, publish: Bool = true) async -> [RemoteRecord] {
     let request = generation
@@ -546,15 +595,19 @@ enum MacConnectionPhase: Equatable {
         "project": .string(project),
         "limit": .number(5),
       ]).object
+      guard case .array = res["items"] else { throw CompanionError("The Mac returned an incomplete review list.") }
       let items = res.records("items")
       guard request == generation, !Task.isCancelled, reachable,
         projects.contains(where: { $0.id == project }) else { return [] }
       quorumWorkflows[project] = res.records("workflows")
+      quorumListIssues[project] = nil
       quorumReceipts[project] = items
       if publish { WatchBridge.shared.publish(force: true) }
       return items
     } catch {
-      guard request == generation, !Task.isCancelled, !handleRevocation(error) else { return [] }
+      guard request == generation, !Task.isCancelled, !handleRevocation(error), reachable,
+        projects.contains(where: { $0.id == project }) else { return [] }
+      quorumListIssues[project] = error.localizedDescription
       quorumWorkflows[project] = nil
       quorumReceipts[project] = nil
       if publish { WatchBridge.shared.publish(force: true) }

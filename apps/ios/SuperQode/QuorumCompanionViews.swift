@@ -13,6 +13,21 @@ struct WorkflowState {
     completeReview && data.text("status") == "paused"
       && !gate.text("gate_digest").isEmpty && !gate.text("stage_id").isEmpty
   }
+  var retryable: Bool {
+    completeReview && !data.flag("has_gate") && data["pending_human_gate"] == nil
+      && !data.flag("writer_pending")
+      && ["paused", "stopped", "cancelled", "canceled", "interrupted"].contains(data.text("status"))
+  }
+  var canContinue: Bool {
+    guard case .number(let count) = data["resume_count"], count >= 0, Int(exactly: count) != nil else {
+      return false
+    }
+    return retryable
+  }
+  var needsCleanCheckout: Bool {
+    let reasons = [data.text("reason")] + stages.map { $0.text("reason") }
+    return reasons.contains { $0.localizedCaseInsensitiveContains("uncommitted") }
+  }
   var canApply: Bool {
     completeReview && data.text("status") == "completed" && data.flag("can_apply")
       && !data.text("candidate_digest").isEmpty && !data.text("diff").isEmpty
@@ -99,8 +114,8 @@ struct FactoryQuorumLink: View {
         NavigationLink { QuorumLaunchView(project: project, factory: true) } label: {
           Label("Run with Quorum Loop", systemImage: "play.circle.fill")
         }.disabled(!store.canLaunchWorkflow(project))
-        if !store.canLaunchWorkflow(project) {
-          Text("Allow coding tasks and reviews for this project on your Mac.").font(.footnote).foregroundStyle(.secondary)
+        if let issue = store.workflowAccessIssue(project) {
+          Text(issue).font(.footnote).foregroundStyle(.secondary)
         }
       } else {
         Text("Review this Factory in Factory Studio on the Mac.").font(.footnote).foregroundStyle(CompanionTheme.warning)
@@ -194,6 +209,9 @@ struct QuorumLaunchView: View {
       }
       Section {
         if !issue.isEmpty { Text(issue).foregroundStyle(CompanionTheme.warning) }
+        if let help = store.workflowAccessIssue(project) {
+          Text(help).font(.footnote).foregroundStyle(.secondary)
+        }
         Button(launching ? "Starting…" : "Start Quorum") { Task { await launch() } }.disabled(!canStart)
       } footer: {
         Text("Uses the selected CLIs’ signed-in accounts. Changes stay separate until you review and apply them.")
@@ -286,6 +304,28 @@ struct QuorumDetailView: View {
           }
           if data.flag("truncated") || data.flag("evidence_stale") || data.flag("apply_pending") {
             Text("Review the full current evidence on the Mac before continuing.").foregroundStyle(CompanionTheme.warning)
+          } else if data.flag("writer_pending") && !state.running {
+            Text("A writer was interrupted. Inspect the isolated worktree on your Mac before starting a new review.")
+              .foregroundStyle(CompanionTheme.warning)
+          } else if !state.running && data.text("status") == "failed" {
+            Text("Inspect the failure on your Mac before resuming.")
+              .font(.footnote).foregroundStyle(.secondary)
+          } else if state.retryable {
+            if state.needsCleanCheckout {
+              Text("Commit or stash the uncommitted changes on your Mac before resuming.")
+                .font(.footnote).foregroundStyle(CompanionTheme.warning)
+            }
+            if let help = store.workflowAccessIssue(project, continuing: true) {
+              Label(help, systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
+            } else if state.canContinue, let count = data["resume_count"] {
+              Button {
+                Task { await submit("quorum.workflow.continue", ["resume_count": count]) }
+              } label: {
+                Label("Resume workflow", systemImage: "play.circle")
+              }.disabled(busy || reading || !issue.isEmpty)
+            } else {
+              Text("Refresh this workflow or resume it on the Mac.").font(.footnote)
+            }
           }
         }
       }
@@ -303,8 +343,10 @@ struct QuorumDetailView: View {
           let fields = state.gate.filter { ["stage_id", "gate_digest"].contains($0.key) }
           Button("Approve stage and resume") {
             Task { await submit("quorum.workflow.resume", fields) }
-          }.disabled(locked || !state.canResume)
-          permissionGuide
+          }.disabled(locked || !state.canResume || localOnly)
+          if localOnly {
+            Text("This project is local-only. Review this stage on the Mac.").font(.footnote)
+          } else { permissionGuide }
         }
       } else if state.canApply {
         Section {
@@ -323,11 +365,13 @@ struct QuorumDetailView: View {
     .refreshable { await refresh() }
     .task(id: store.reachable && scenePhase == .active) {
       guard store.reachable, scenePhase == .active else { return }
-      repeat {
-        await refresh()
-        guard state.running || !state.gate.isEmpty else { break }
+      await refresh()
+    }
+    .task(id: shouldPoll) {
+      while shouldPoll && !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(state.running ? 3 : 10)) } catch { break }
-      } while !Task.isCancelled
+        await refresh()
+      }
     }
     .confirmationDialog("Apply these changes to \(store.projectLabel(project)) on the Mac?", isPresented: $confirming, titleVisibility: .visible) {
       Button("Apply to Mac") {
@@ -335,6 +379,14 @@ struct QuorumDetailView: View {
         Task { await submit("quorum.workflow.apply", ["expected_digest": .string(digest)]) }
       }
     }
+  }
+
+  private var shouldPoll: Bool {
+    store.reachable && scenePhase == .active && (state.running || !state.gate.isEmpty)
+  }
+
+  private var localOnly: Bool {
+    store.profiles.contains { $0.text("project") == project && $0.flag("local_only") }
   }
 
   @ViewBuilder private var permissionGuide: some View {
@@ -359,6 +411,10 @@ struct QuorumDetailView: View {
 
   private func submit(_ method: String, _ params: [String: JSONValue] = [:]) async {
     guard !busy, !reading, store.canMutate else { return }
+    if method == "quorum.workflow.continue" {
+      guard state.canContinue, params["resume_count"] == data["resume_count"],
+            store.workflowAccessIssue(project, continuing: true) == nil else { return }
+    }
     var fields = params
     fields["run_id"] = .string(runID)
     if attempt?.method != method || attempt?.params != fields {
@@ -375,7 +431,7 @@ struct QuorumDetailView: View {
       } else if method == "quorum.workflow.apply" {
         notice = response.flag("warning") ? "Check the recovery notice on the Mac." :
           (response.flag("applied") ? "Changes applied." : "Check the Apply result on the Mac.")
-      } else { data = response }
+      } else { notice = ""; data = response }
       busy = false
       await refresh()
       _ = await store.loadQuorumReceipts(project: project, publish: false)

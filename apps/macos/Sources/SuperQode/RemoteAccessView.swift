@@ -2,6 +2,29 @@ import AppKit
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
+enum CompanionDevicePermissions {
+  static let controls = [
+    ("tasks", "Start tasks and run or resume Quorum workflows"),
+    ("cancel", "Stop running tasks, workflows and factories"),
+    ("steer", "Steer running tasks"),
+    ("evaluate", "Run evaluations"),
+    ("approve", "Approve requests, approve Factory stages and apply changes"),
+    ("review", "Stage reviewed files, run review presets and delete receipts"),
+    ("superagents", "Manage Superagents and their memory"),
+    ("edit", "Edit and create files"),
+    ("queue", "Manage the task queue"),
+    ("restore", "Restore checkpoints"),
+    ("optimize", "Start optimizations"),
+  ]
+
+  static func updating(_ current: [String], permission: String, enabled: Bool) -> [String] {
+    var next = Set(current)
+    if enabled { next.insert(permission) } else { next.remove(permission) }
+    next.insert("read")
+    return next.sorted()
+  }
+}
+
 struct RemoteAccessSettingsView: View {
   @EnvironmentObject private var app: Workspace
   @State private var showAdvanced = false
@@ -21,6 +44,7 @@ struct RemoteAccessSettingsView: View {
   @State private var allowOptimization = false
   @State private var allowReview = false
   @State private var extraPermissions: Set<String> = []
+  @State private var permissionErrors: [String: String] = [:]
   @State private var profileName = ""
   @State private var reflectionModel = ""
   @State private var optimizerModel = ""
@@ -318,13 +342,14 @@ struct RemoteAccessSettingsView: View {
         Divider()
         Label(string(device, "name"), systemImage: "iphone").font(.headline)
           .fixedSize(horizontal: false, vertical: true)
+        devicePermissions(device)
         Toggle("Sync existing and future sessions from all folders", isOn: Binding(
           get: { device["all_sessions"] as? Bool == true },
           set: { enabled in action {
             _ = try await call("remote.devices.sessions", ["id": string(device, "id"), "enabled": enabled])
           } }
         )).fixedSize(horizontal: false, vertical: true)
-        Text("Includes replies and actions allowed at pairing. Separate project grants stay in effect.")
+        Text("Uses this device’s current permissions. Separate project grants stay in effect.")
           .font(.caption).foregroundStyle(.secondary)
         if device["all_sessions"] as? Bool == true, !hasAccess, !app.projectID.isEmpty {
           let excluded = device["excluded_projects"] as? [String] ?? []
@@ -557,7 +582,7 @@ struct RemoteAccessSettingsView: View {
         } else {
           Text("Includes starting and stopping tasks, steering, approvals and evaluation. Superagent administration is separate.").foregroundStyle(.secondary)
           Toggle("Allow staged optimization", isOn: $allowOptimization)
-          Toggle("Allow staging reviewed files", isOn: $allowReview)
+          Toggle("Allow staging reviewed files, review presets and receipt deletion", isOn: $allowReview)
           Text("Staging changes the Git index after a review on the phone. It does not commit or merge code.").font(.caption).foregroundStyle(.secondary)
           ForEach([("superagents", "Manage Superagents and memory, including deletion"), ("edit", "Allow file editing and creation"), ("queue", "Allow queue management"), ("restore", "Allow checkpoint restoration")], id: \.0) { permission, title in
             Toggle(title, isOn: Binding(get: { extraPermissions.contains(permission) }, set: { enabled in
@@ -597,8 +622,41 @@ struct RemoteAccessSettingsView: View {
             Button("Revoke", role: .destructive) { action { _ = try await call("remote.devices.revoke", ["id": string(device, "id")]) } }
               .disabled(device["revoked"] is Double)
           }
+          if activeDevices.contains(where: { $0.remoteID == device.remoteID }) {
+            devicePermissions(device)
+          }
         }
       }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+
+  private func devicePermissions(_ device: [String: Any]) -> some View {
+    let id = string(device, "id")
+    let current = (device["permissions"] as? [String] ?? []).sorted()
+    return DisclosureGroup("Permissions") {
+      VStack(alignment: .leading, spacing: 8) {
+        Text("Changes take effect on the next refresh. Read access stays on for shared projects.")
+          .font(.caption).foregroundStyle(.secondary)
+        ForEach(CompanionDevicePermissions.controls, id: \.0) { permission, title in
+          Toggle(title, isOn: Binding(get: { current.contains(permission) }, set: { enabled in
+            guard !working else { return }
+            let next = CompanionDevicePermissions.updating(current, permission: permission, enabled: enabled)
+            action {
+              permissionErrors[id] = nil
+              do {
+                _ = try await call("remote.devices.permissions", [
+                  "id": id, "permissions": next, "expected_permissions": current
+                ])
+              } catch {
+                permissionErrors[id] = "Couldn’t update permissions. " + error.localizedDescription
+              }
+            }
+          })).accessibilityIdentifier("remote.permissions.\(id).\(permission)")
+        }
+        if let message = permissionErrors[id] {
+          Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        }
+      }.padding(.top, 6).frame(maxWidth: .infinity, alignment: .leading)
     }
   }
 

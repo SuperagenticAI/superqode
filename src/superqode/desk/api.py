@@ -92,7 +92,7 @@ def agents(root, p):
 
 def mobile(root):
     items = []
-    for row in wf.list_workflow_runs(root, limit=15):
+    for row in wf.list_workflow_runs(root, limit=15, scoped_only=True):
         d = runs.state(root, row["run_id"])
         grades = []
         for s in d["stages"]:
