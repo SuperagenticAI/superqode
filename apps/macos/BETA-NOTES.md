@@ -1,5 +1,14 @@
 # SuperQode for macOS public beta
 
+## 2.53.2 (build 138)
+
+This release includes the SuperQode 2.53.2 Python engine.
+
+- Set **Reasoning** on individual Codex, Grok, Antigravity and Claude Code cards. Open **Advanced settings** to choose models and adjust **Time per call** without changing your CLI preferences.
+- On SuperagentOS, Grok defaults to Grok 4.7 Build Fast with low reasoning effort. Review the selected machine’s CLI versions and confirm any missing installations before you start.
+- If Antigravity updated itself in a managed VM, Quorum can restore a saved version that matches the installation record. It keeps the updated files.
+- In a SuperagentOS **Plan → Build → Test** workflow, Build reviewers get the SuperGauge results for the current candidate. Test verifies the agreed candidate again. Review the evidence in **SuperTrace** before applying.
+
 ## 2.53.1 (build 137)
 
 This bug-fix release bundles Python engine 2.53.1 and pairs with iOS, watchOS, and Widget Companion 0.3.1 (build 22).

@@ -5,6 +5,14 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.53.2] - 2026-12-30
+
+- **Quorum reasoning controls.** Choose reasoning effort on each Codex, Grok, Antigravity or Claude Code card. Use **Advanced settings** to choose models and set a time limit per call for this workflow.
+- **Faster Grok reviews on SuperagentOS.** The Mac app starts Grok in the VM with `grok-4.7-build-fast` and low reasoning effort. You can change both before starting.
+- **VM readiness and recovery.** Check CLI versions and install missing agents with confirmation. Quorum checks support for the selected options before sending the project. If Antigravity updates itself, Quorum can restore a verified copy of the pinned VM version while retaining the updated files.
+- **SuperGauge evidence during Build.** In SuperagentOS **Plan → Build → Test** runs, reviewers see check results for the exact patch they review. The Test stage checks the agreed patch again. Inspect the evidence in SuperTrace before you apply.
+- **macOS 2.53.2 (build 138)** bundles the matching Python 2.53.2 engine.
+
 ## [2.53.1] - 2026-12-30
 
 - **Companion Quorum launch on default pairings:** Default paired iPhone and iPad devices can launch new Quorum workflows and Factory Quorum loops with standard task access while keeping Git staging (`review`), Factory gate approvals, and Apply (`approve`) strictly separated.
