@@ -50,6 +50,158 @@ def _ballot(
     return json.dumps(payload)
 
 
+@pytest.mark.parametrize("needs_proof", [False, True])
+def test_build_document_review_uses_frozen_evidence(tmp_path: Path, needs_proof):
+    repo = _init_repo(tmp_path / "repo")
+    original = b"# Example\n\none\ntwo\nthree\n## Run\nexample\n"
+    revised = original.replace(b"## Run", b"## Quick Start")
+    (repo / "README.md").write_bytes(original)
+    (repo / "index.md").write_text("private preamble\n[Run](./README.md#RUN)")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "docs")
+    prompts = {}
+    writes = []
+
+    def write(member, prompt, cwd, timeout_s):
+        writes.append(member)
+        (cwd / "README.md").write_bytes(revised)
+        return "Changed the heading."
+
+    def review(member, prompt, cwd, timeout_s):
+        prompts[member] = prompt
+        return _ballot(
+            criteria={
+                "correctness": "MET",
+                "scope_security": "MET",
+                "verification": "CONCERN" if member == "antigravity" and needs_proof else "MET",
+                "maintainability": "MET",
+                "edge_cases": "MET",
+            }
+        )
+
+    config = default_workflow_config(
+        builder="codex", reviewers=["grok", "antigravity"], phases=["build"]
+    )
+    state = tmp_path / "state"
+    result = run_workflow(
+        repo,
+        config,
+        "Rename Run to Quick Start.",
+        state_root=state,
+        invoker=review,
+        writer_invoker=write,
+    )
+    assert writes == ["codex"], result["reason"]
+    assert set(prompts) == {"grok", "antigravity"}, result["reason"]
+    trace = json.loads(
+        (state / result["repo_id"] / result["run_id"] / "supertrace.json").read_text()
+    )
+    (check,) = [e for e in trace["collaboration_events"] if e["action"] == "document_checks"]
+    evidence = check["verification"]
+    (doc,) = evidence["documents"]
+    assert doc["only_changed_line"] == 6
+    assert doc["all_other_lines_byte_identical"] and doc["line_ending_preserved"]
+    assert doc["markdown_files_containing_anchor_text"] == 1
+    for prompt in prompts.values():
+        assert evidence["candidate_digest"] in prompt
+        assert "INDEPENDENT DOCUMENT CHECKS" in prompt and "private preamble" not in prompt
+        assert "Shell commands are unavailable" in prompt
+    assert (repo / "README.md").read_bytes() == original
+    assert not result["verified"]
+    if needs_proof:
+        assert result["status"] == "paused" and not result["can_apply"]
+        assert result["stages"][-1]["resolution"] == "needs_verification"
+        assert "antigravity" in result["reason"] and "grok" not in result["reason"]
+    else:
+        assert result["can_apply"] and result["candidate_digest"] == check["candidate_digest"]
+        assert "No test stage" in result["reason"]
+
+
+def test_document_checks_distinguish_line_endings_mixed_and_stale_changes(tmp_path: Path):
+    import hashlib
+
+    from superqode.quorum.build_evidence import document_evidence
+
+    root = _init_repo(tmp_path / "repo")
+    path = root / "README.md"
+    path.write_bytes(b"## Run\nend\n")
+    _git(root, "add", ".")
+    _git(root, "commit", "-m", "docs")
+    path.write_bytes(b"## Run\r\nend\n")
+    files = {"README.md": {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "exec": 0}}
+    check = document_evidence(root, "HEAD", "snapshot", files)["documents"][0]
+    assert not check["line_ending_preserved"]
+    assert check["markdown_files_containing_anchor_text"] == 0
+    assert document_evidence(root, "HEAD", "snapshot", dict(files, **{"app.py": None})) is None
+    path.write_bytes(b"## Changed\n")
+    with pytest.raises(ValueError, match="Candidate changed"):
+        document_evidence(root, "HEAD", "snapshot", files)
+
+
+def test_only_safe_sealed_test_names_are_in_scope_guidance(tmp_path: Path):
+    from superqode.quorum.workflow import _scope_guidance
+
+    repo = _init_repo(tmp_path / "repo")
+    (repo / "AGENTS.md").write_text("private project details")
+    seal = repo / ".superqode/test-seal.json"
+    seal.parent.mkdir()
+    (repo / "credentials.json").write_text("private data")
+    (repo / "link.py").symlink_to(repo / "app.py")
+    files = {
+        p: "private checksum" for p in ["app.py", "credentials.json", "../other.py", "link.py"]
+    }
+    seal.write_text(json.dumps({"files": files, "actor": "private name"}))
+    guidance = _scope_guidance(repo, True)
+    assert "app.py" in guidance and "AGENTS.md" in guidance
+    assert all(word not in guidance for word in ("private", "credentials", "other.py", "link.py"))
+    assert "app.py" not in _scope_guidance(repo, False)
+    seal.write_text("invalid")
+    assert "app.py" not in _scope_guidance(repo, True)
+
+
+@pytest.mark.parametrize("serial", [False, True])
+def test_three_agent_challenges_follow_panel_policy_and_keep_drafts_separate(tmp_path, serial):
+    import threading
+
+    repo = _init_repo(tmp_path / "repo")
+    barrier = threading.Barrier(3, timeout=5)
+    calls = []
+    peers = {"grok": "codex", "antigravity": "grok", "codex": "antigravity"}
+
+    def read(member, prompt, cwd, timeout_s):
+        if "one participant in an automated" in prompt:
+            return "draft-" + member
+        if "Challenge this anonymous proposal" in prompt:
+            assert prompt.count("draft-") == 1 and "draft-" + peers[member] in prompt
+            assert "objection-" not in prompt
+            calls.append((member, cwd))
+            if not serial:
+                barrier.wait()
+            return "objection-" + member
+        if "lead/synthesizer" in prompt:
+            assert len(calls) == 3 and prompt.count("objection-") == 3
+            return "shared plan"
+        return _ballot(
+            criteria={
+                "correctness": "MET",
+                "scope_security": "MET",
+                "verification": "MET",
+                "requirements_coverage": "MET",
+                "risk_mitigation": "MET",
+            }
+        )
+
+    cfg = default_workflow_config(
+        phases=["plan"], challenge=True, serial_reviewers=serial, reviewers=["grok", "antigravity"]
+    )
+    result = run_workflow(repo, cfg, "Small edit", state_root=tmp_path / "state", invoker=read)
+    assert result["status"] == "completed", result["reason"]
+    assert len({cwd for _, cwd in calls}) == 3
+    assert result["provider_calls"] == 9
+    if serial:
+        assert [member for member, _ in calls] == list(peers)
+
+
 def _plan_config(**overrides) -> dict:
     cfg = {
         "name": "test-plan",

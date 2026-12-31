@@ -603,18 +603,22 @@ struct QuorumWorkspaceView: View {
             .controlSize(.regular)
             .fixedSize()
           }
-          HStack(spacing: 12) {
-            templateCard(.plan, title: "Plan only", detail: "Draft & debate a plan")
-            templateCard(.planBuild, title: "Plan -> Build", detail: "Plan, build & cross-review")
-            templateCard(.planBuildTest, title: "Plan -> Build -> Test", detail: "Build with SuperGauge checks")
-            templateCard(.release, title: "Release gate", detail: "Full verify & release review")
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 172), spacing: 10)], spacing: 10) {
+            templateCard(.plan, title: "Plan only", detail: "Discuss a plan")
+            templateCard(.build, title: "Build and review", detail: "Small edits · skip planning")
+            templateCard(.planBuild, title: "Plan → Build", detail: "Plan, build and review")
+            templateCard(.planBuildTest, title: "Plan → Build → Test", detail: "Run SuperGauge checks")
+            templateCard(.release, title: "Release gate", detail: "Verify and review release")
           }
           if projectFactory["exists"] as? Bool == true {
             QuorumFactoryCard(info: projectFactory, selected: usingFactory, useFactoryTeams: $useFactoryTeams,
               stages: preview["stages"] as? [[String: Any]] ?? [],
               choose: chooseFactory, reload: { Task { await refreshFactory() } })
           }
-          if target.guest && checksOnly && selectedPhases.contains("verify") {
+          if !usingFactory && selectedPhases == QuorumTemplate.build.phases {
+            Text("Reviewers see the diff and a file comparison for documentation edits. Choose Build → Test under All templates to run SuperGauge.")
+              .font(.caption).foregroundStyle(.secondary)
+          } else if target.guest && checksOnly && selectedPhases.contains("verify") {
             Text("SuperGauge checks each build before review and tests the approved change again.")
               .font(.caption).foregroundStyle(.secondary)
           }
@@ -656,6 +660,7 @@ struct QuorumWorkspaceView: View {
             .font(.system(size: 15, weight: .bold))
             .foregroundStyle(.primary)
             .lineLimit(1)
+            .minimumScaleFactor(0.82)
         }
         Text(detail)
           .font(.system(size: 13))
@@ -1338,7 +1343,7 @@ struct QuorumWorkspaceView: View {
                 .font(.system(size: 14))
                 .foregroundStyle(.secondary)
             } else if !string(result, "reason").isEmpty {
-              Text(string(result, "reason"))
+              Text(QuorumReviewStatus.message(for: result))
                 .font(.system(size: 14))
                 .foregroundStyle(string(result, "status") == "failed" ? Color.red : Color.secondary)
                 .textSelection(.enabled)

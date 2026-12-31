@@ -124,6 +124,12 @@ Open a Git project, choose **Quorum**, enter a goal and select a team. Set
 **Advanced settings** to change models or the team's **Time per call**.
 The workflow's remaining time still limits each call.
 
+For a small edit, choose **Build and review** to skip planning. For an
+automated check as well, choose **All templates → Build → Test** with a
+sealed SuperGauge suite. If the workflow pauses for evidence, open
+**Build review notes** under **Deliverables & Verification** to see which
+check the reviewer needs.
+
 For SuperagentOS, check the CLI versions on the selected VM. Confirm any
 missing CLI installation and sign in on the VM. Check the team, privacy
 summary and call range in the preview. Choose **Start Quorum**

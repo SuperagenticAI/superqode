@@ -304,6 +304,8 @@ def test_vm_test_template_passes_frozen_results_and_per_agent_flags(control, tmp
     assert {e["member"] for e in requests} == {"grok", "antigravity"}
     for request in requests:
         assert checks[0]["verification"]["proof_digest"] in request["prompt"]
+        assert "adapter.py" in request["prompt"] and "Protected paths" in request["prompt"]
+        assert "Shell commands are unavailable" in request["prompt"]
         assert "private-verification-output" not in request["prompt"]
 
 

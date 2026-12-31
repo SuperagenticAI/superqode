@@ -1,5 +1,57 @@
 import SwiftUI
 
+enum QuorumReviewStatus {
+  static func openRequirements(_ criteria: [String: String]) -> [String] {
+    guard !criteria.isEmpty else { return [] }
+    return [("correctness", "correctness"), ("scope_security", "scope and security"),
+            ("verification", "verification")].compactMap { key, title in
+      criteria[key]?.uppercased() == "MET" ? nil : title
+    }
+  }
+
+  static func reviewOnly(_ run: [String: Any]) -> Bool {
+    guard run["reviewed"] as? Bool == true, run["evidence_stale"] as? Bool != true,
+          let config = run["config"] as? [String: Any],
+          let stages = config["stages"] as? [[String: Any]] else { return false }
+    return stages.contains { string($0, "kind") == "build" }
+      && !stages.contains { ["qa", "verify", "release"].contains(string($0, "phase")) }
+  }
+
+  /// Older runs stored only a generic stagnation message. Use the last Build
+  /// round, never an earlier vote or a previous stage, to explain that hold.
+  static func missingEvidence(_ run: [String: Any]) -> [String] {
+    guard string(run, "status") == "paused", run["evidence_stale"] as? Bool != true,
+          let stage = (run["stages"] as? [[String: Any]])?.last,
+          string(stage, "kind") == "build", string(stage, "status") == "paused",
+          string(stage, "resolution") == "needs_verification"
+            || string(run, "reason").contains("All mandatory criteria must be MET"),
+          let round = (stage["rounds"] as? [[String: Any]])?.last,
+          let ballots = round["ballots"] as? [[String: Any]],
+          let reviewers = stage["reviewers"] as? [String],
+          Set(reviewers) == Set(ballots.map { string($0, "member_id") }) else { return [] }
+    var waiting: [String] = []
+    for ballot in ballots {
+      guard string(ballot, "verdict") == "APPROVE",
+            (ballot["blocking_issues"] as? [[String: Any]] ?? []).isEmpty,
+            let ratings = ballot["criteria"] as? [String: String],
+            ratings["correctness"] == "MET", ratings["scope_security"] == "MET",
+            !ratings.values.contains("BLOCKER") else { return [] }
+      if ["CONCERN", "PENDING"].contains(ratings["verification"] ?? "") {
+        waiting.append(string(ballot, "member_id"))
+      }
+    }
+    return waiting
+  }
+
+  static func message(for run: [String: Any]) -> String {
+    let waiting = missingEvidence(run)
+    guard !waiting.isEmpty else { return string(run, "reason") }
+    let agents = run["agents"] as? [String: [String: Any]] ?? [:]
+    let names = waiting.map { agentFloorLabel($0, agents: agents) }.joined(separator: ", ")
+    return "Verification still needed by \(names). Open the Build review notes to see which check is missing."
+  }
+}
+
 /// Summarizes live consensus and per-agent agreement scores from a Quorum run.
 struct QuorumAgreementSummary {
   struct AgentVote: Identifiable {
@@ -9,6 +61,10 @@ struct QuorumAgreementSummary {
     let total: Int
     let summary: String
     let criteria: [String: String]
+    var requirementsMet: Bool {
+      verdict == "APPROVE" && !criteria.values.contains("BLOCKER")
+        && QuorumReviewStatus.openRequirements(criteria).isEmpty
+    }
   }
 
   let hasVotes: Bool
@@ -241,7 +297,7 @@ struct QuorumCollaborationBoard: View {
 
   private var activeMemberIDs: Set<String> {
     guard running else { return [] }
-    let workingStates: Set<String> = ["planning", "building", "reviewing", "challenging", "grading", "synthesizing", "verifying"]
+    let workingStates: Set<String> = ["planning", "building", "revising", "reviewing", "challenging", "grading", "synthesizing", "verifying"]
     return Set(agents.compactMap { id, seat in
       let state = string(seat, "state", "idle").lowercased()
       if seat["started_at"] != nil || workingStates.contains(state) { return id }
@@ -252,7 +308,7 @@ struct QuorumCollaborationBoard: View {
   private var debateEvents: [[String: Any]] {
     let actions = Set([
       "proposal", "peer_grade", "challenge", "synthesis", "implementation",
-      "frozen_diff", "revision", "repair", "vote", "decision", "finding",
+      "frozen_diff", "document_checks", "build_checks", "revision", "repair", "vote", "decision", "finding",
       "verification", "defect", "applied", "apply_failed", "failed",
     ])
     return events.filter { actions.contains(string($0, "action")) }
@@ -451,6 +507,12 @@ struct QuorumCollaborationBoard: View {
   }
 
   private var latestGuestActivity: String {
+    let work = activeMemberIDs.sorted().compactMap { id -> String? in
+      guard let seat = agents[id], seat["started_at"] is NSNumber else { return nil }
+      let action = sanitizePublicDisplay(string(seat, "current_action"))
+      return action.isEmpty ? nil : agentShortName(id) + " · " + action
+    }
+    if !work.isEmpty { return work.joined(separator: "   ") }
     if let current = guest["current_activity"] as? [String: Any],
        !string(current, "detail").isEmpty {
       return string(current, "detail")
@@ -641,7 +703,7 @@ struct QuorumAgreementBanner: View {
         if summary.hasVotes {
           HStack(spacing: 8) {
             ForEach(summary.votes) { vote in
-              let ok = vote.verdict == "APPROVE"
+              let ok = vote.requirementsMet
               HStack(spacing: 6) {
                 QuorumMemberMark(id: vote.id, seat: agents[vote.id], size: 18)
                 Text(agentFloorLabel(vote.id, agents: agents)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
@@ -771,8 +833,9 @@ private struct QuorumDebateCard: View {
                 .background(Color.qPanel, in: Capsule())
                 .overlay(Capsule().strokeBorder(Brand.gradient, lineWidth: 1.2))
               } else if let vote {
-                let ok = vote.verdict == "APPROVE"
-                Text(vote.total > 0 ? "\(vote.verdict.capitalized) · \(vote.met)/\(vote.total)" : vote.verdict.capitalized)
+                let ok = vote.requirementsMet
+                let label = vote.verdict == "APPROVE" && !ok ? "Checks open" : vote.verdict.capitalized
+                Text(vote.total > 0 ? "\(label) · \(vote.met)/\(vote.total)" : label)
                   .font(.system(size: 11, weight: .bold))
                   .foregroundStyle(ok ? Color.green : Color.orange)
                   .padding(.horizontal, 8).padding(.vertical, 3)

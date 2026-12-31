@@ -354,7 +354,13 @@ def evaluate_panel_criteria(
     elif not mandatory_met:
         can_advance = False
         disposition = "hold"
-        reason = "All mandatory criteria must be MET by every reviewer."
+        missing = [
+            f"{spec.title} ({', '.join(names)})"
+            for spec in rubric
+            if spec.mandatory
+            and (names := [m for m, label in matrix[spec.id].items() if label != "MET"])
+        ]
+        reason = "Required review still open — " + ", ".join(missing) + "."
     elif not support_threshold_met:
         can_advance = False
         disposition = "hold"

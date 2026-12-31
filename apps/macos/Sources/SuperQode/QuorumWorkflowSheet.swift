@@ -1091,10 +1091,10 @@ struct QuorumWorkflowSheet: View {
               }
               if !string(result, "reason").isEmpty {
                 if status == "failed" || status == "paused" {
-                  Label(string(result, "reason"), systemImage: "exclamationmark.triangle.fill")
+                  Label(QuorumReviewStatus.message(for: result), systemImage: "exclamationmark.triangle.fill")
                     .font(.body).foregroundStyle(status == "failed" ? .red : .orange)
                 } else {
-                  Text(string(result, "reason")).font(.body).foregroundStyle(.secondary)
+                  Text(QuorumReviewStatus.message(for: result)).font(.body).foregroundStyle(.secondary)
                 }
               }
               ForEach(Array(stages.enumerated()), id: \.offset) { _, stage in
@@ -1103,13 +1103,16 @@ struct QuorumWorkflowSheet: View {
                     Text(string(stage, "id", "stage").uppercased()).font(.body.bold())
                     Text(string(stage, "status")).font(.body).foregroundStyle(.secondary)
                     if !string(stage, "resolution").isEmpty {
-                      Text("· \(string(stage, "resolution"))").font(.body).foregroundStyle(.secondary)
+                      Text("· " + string(stage, "resolution").replacingOccurrences(of: "_", with: " "))
+                        .font(.body).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Text("\((stage["rounds"] as? [[String: Any]] ?? []).count) round(s)")
                       .font(.callout).foregroundStyle(.secondary)
                   }
-                  Text(string(stage, "reason")).font(.callout).foregroundStyle(.secondary)
+                  if string(stage, "reason") != string(result, "reason") {
+                    Text(string(stage, "reason")).font(.callout).foregroundStyle(.secondary)
+                  }
                   if !string(stage, "worktree").isEmpty {
                     Text("Worktree: \(string(stage, "worktree"))")
                       .font(.callout.monospaced()).foregroundStyle(.secondary)
@@ -1379,10 +1382,20 @@ struct WorkflowRoundDetails: View {
       }
       ForEach(Array((last["ballots"] as? [[String: Any]] ?? []).enumerated()), id: \.offset) { _, ballot in
         let id = string(ballot, "member_id")
+        let open = QuorumReviewStatus.openRequirements(ballot["criteria"] as? [String: String] ?? [:])
         HStack {
           QuorumMemberMark(id: id, seat: agents[id], size: 21)
           Text(agentFloorLabel(id, agents: agents)).bold()
-          Text(string(ballot, "verdict").replacingOccurrences(of: "_", with: " ").capitalized)
+          if string(ballot, "verdict") == "APPROVE" && !open.isEmpty {
+            Text("Needs " + open.joined(separator: ", ")).foregroundStyle(.orange)
+          } else {
+            Text(string(ballot, "verdict").replacingOccurrences(of: "_", with: " ").capitalized)
+          }
+        }
+        if !open.isEmpty && !string(ballot, "summary").isEmpty {
+          DisclosureGroup(string(stage, "phase").capitalized + " review notes · " + agentShortName(id)) {
+            Text(string(ballot, "summary")).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+          }
         }
       }
     }

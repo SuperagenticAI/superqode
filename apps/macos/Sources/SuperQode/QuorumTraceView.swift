@@ -143,11 +143,18 @@ struct QuorumOutcome: View {
     let agreed = run["reviewed"] as? Bool == true
     let applied = run["applied"] as? Bool == true
     let pending = run["apply_pending"] as? Bool == true
+    let needsProof = !QuorumReviewStatus.missingEvidence(run).isEmpty
+    let reviewOnly = QuorumReviewStatus.reviewOnly(run)
     HStack {
-      Label(agreed ? "Agreed" : "No agreement", systemImage: agreed ? "person.2.fill" : "pause.circle")
+      Label(agreed ? "Agreed" : needsProof ? "Needs evidence" : "No agreement",
+            systemImage: agreed ? "person.2.fill" : "pause.circle")
       Spacer()
-      Label(verified ? "Checks passed" : "Unverified", systemImage: verified ? "checkmark.seal.fill" : "exclamationmark.triangle")
-        .foregroundStyle(verified ? Color.teal : Color.orange)
+      if reviewOnly && !verified {
+        Label("No test stage", systemImage: "doc.text").foregroundStyle(.secondary)
+      } else {
+        Label(verified ? "Checks passed" : "Unverified", systemImage: verified ? "checkmark.seal.fill" : "exclamationmark.triangle")
+          .foregroundStyle(verified ? Color.teal : Color.orange)
+      }
       Spacer()
       Label(pending ? "Apply unconfirmed" : applied ? "Applied" : "Not applied", systemImage: applied ? "checkmark.circle" : "tray")
     }.font(.callout.weight(.medium))
@@ -275,7 +282,7 @@ struct QuorumTraceDetail: View {
         Text("\(calls)/\(cap) calls · \(planner) planning · \(repairs.count) repairs").monospacedDigit()
       }
       if !string(team, "reason").isEmpty { Text(string(team, "reason")).foregroundStyle(.secondary) }
-      if !string(run, "reason").isEmpty { Text(string(run, "reason")).textSelection(.enabled) }
+      if !string(run, "reason").isEmpty { Text(QuorumReviewStatus.message(for: run)).textSelection(.enabled) }
       if run["evidence_stale"] as? Bool == true { Text("Evidence changed. Run fresh checks.").foregroundStyle(.orange) }
       if !events.isEmpty {
         activity

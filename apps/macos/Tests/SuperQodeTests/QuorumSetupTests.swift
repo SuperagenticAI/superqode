@@ -2,6 +2,46 @@ import XCTest
 @testable import SuperQode
 
 final class QuorumSetupTests: XCTestCase {
+  func testQuorumExplainsApprovalWithMissingEvidenceWithoutHidingFailures() {
+    let met = ["correctness": "MET", "scope_security": "MET", "verification": "MET"]
+    var concern = met
+    concern["verification"] = "CONCERN"
+    concern["edge_cases"] = "CONCERN"
+    let votes: [[String: Any]] = [
+      ["member_id": "grok", "verdict": "APPROVE", "criteria": met],
+      ["member_id": "antigravity", "verdict": "APPROVE", "criteria": concern]
+    ]
+    let stage: [String: Any] = [
+      "kind": "build", "phase": "build", "status": "paused",
+      "reviewers": ["grok", "antigravity"], "rounds": [["ballots": votes]]
+    ]
+    var run: [String: Any] = [
+      "status": "paused", "stages": [stage],
+      "reason": "Build debate stagnated (All mandatory criteria must be MET by every reviewer.)"
+    ]
+    XCTAssertEqual(QuorumReviewStatus.missingEvidence(run), ["antigravity"])
+    XCTAssertTrue(QuorumReviewStatus.message(for: run).contains("Antigravity"))
+    XCTAssertEqual(QuorumAgreementSummary.compute(from: run).votes.map(\.requirementsMet), [true, false])
+    run["reason"] = "Candidate changed during review."
+    XCTAssertEqual(QuorumReviewStatus.message(for: run), "Candidate changed during review.")
+    run["stages"] = [stage.merging(["resolution": "needs_verification"]) { _, new in new }]
+    XCTAssertEqual(QuorumReviewStatus.missingEvidence(run), ["antigravity"])
+    run["evidence_stale"] = true
+    XCTAssertTrue(QuorumReviewStatus.missingEvidence(run).isEmpty)
+  }
+
+  func testReviewOnlyLabelRequiresAnAgreedBuildAndNoTestStage() {
+    let build = ["kind": "build", "phase": "build"]
+    var run: [String: Any] = ["reviewed": true, "config": ["stages": [build]]]
+    XCTAssertTrue(QuorumReviewStatus.reviewOnly(run))
+    run["config"] = ["stages": [build, ["phase": "qa"]]]
+    XCTAssertFalse(QuorumReviewStatus.reviewOnly(run))
+    XCTAssertFalse(QuorumReviewStatus.reviewOnly(["reviewed": true]))
+    XCTAssertTrue(QuorumReviewStatus.openRequirements([
+      "correctness": "MET", "scope_security": "MET", "verification": "MET", "edge_cases": "CONCERN"
+    ]).isEmpty)
+  }
+
   func testModelResetKeepsReasoningWhenAgentsSwapRoles() {
     var options = QuorumAgentOptions()
     options.effort["grok"] = "medium"

@@ -36,6 +36,10 @@ New teams default to Plan → Build → Verify. Select **Templates** or pass `--
 
 Test requires a configured, sealed SuperGauge suite. Verify can give an advisory review when tests are unavailable. Use `--strict` to require verified agreement. The results separate approval, test success and application. Approval never publishes a release. Inspect the candidate before running `sq quorum workflow apply RUN_ID --candidate DIGEST`.
 
+For a small edit, choose **Build and review** on Mac or use `--template build`. For documentation-only changes, Quorum compares the candidate with the Git base and shares observations with reviewers. For a one-line README edit, reviewers can see the changed line number and whether the other lines stayed identical. This comparison does not count as a passing SuperGauge test.
+
+If Build pauses after an approval, check the reviewer's notes in SuperTrace. Each reviewer must also mark the required criteria as met. If a required test is missing, add it to your project checks, review the updated test seal and start a new run.
+
 ### Two-agent planning
 
 Select **Plan** and keep **Independent first** on Mac, or use a CLI template that includes Plan. With two coding agents, the same rule applies to manual and automatic teams. For an older saved YAML workflow, set top-level `challenge: true` with `mode: independent_parallel` on the plan stage. Check `plan_voters` in `sq quorum workflow preview --json` before starting.
