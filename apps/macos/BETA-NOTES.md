@@ -1,5 +1,13 @@
 # SuperQode for macOS public beta
 
+## 2.53.3 (build 139)
+
+This release includes the SuperQode 2.53.3 Python engine.
+
+- Choose **Build and review** for a small edit. For documentation changes, Quorum can show reviewers exactly which line changed, including whether line endings were preserved.
+- When a review pauses for evidence, open **Build review notes** to see what the reviewer needs. **No test stage** identifies runs that finished with review alone.
+- Watch the current agent activity on SuperagentOS. Teams with parallel review enabled can challenge separate proposals at the same time.
+
 ## 2.53.2 (build 138)
 
 This release includes the SuperQode 2.53.2 Python engine.

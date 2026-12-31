@@ -5,6 +5,13 @@ All notable changes to SuperQode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.53.3] - 2026-12-31
+
+- **Quorum for small edits.** Choose **Build and review** directly on the Mac setup screen to skip planning. For documentation-only changes, reviewers get a comparison against the Git base. A one-line edit shows which line changed and whether the other lines stayed identical.
+- **Clearer review decisions.** When reviewers approve a patch but still need verification evidence, Quorum identifies the reviewer and shows their notes. The Mac app distinguishes review-only runs from runs that passed automated tests.
+- **More focused planning.** Agents get guidance to follow project instructions, check existing test coverage and keep acceptance criteria tied to the goal. Independent peer challenges can run concurrently when parallel review is enabled.
+- **macOS 2.53.3 (build 139)** bundles the matching Python 2.53.3 engine.
+
 ## [2.53.2] - 2026-12-30
 
 - **Quorum reasoning controls.** Choose reasoning effort on each Codex, Grok, Antigravity or Claude Code card. Use **Advanced settings** to choose models and set a time limit per call for this workflow.
